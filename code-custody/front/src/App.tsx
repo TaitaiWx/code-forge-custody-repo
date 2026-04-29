@@ -1,8 +1,16 @@
-import { useState } from "react";
-import { fetchInsights, type InsightsResponse } from "./api";
+import { useEffect, useRef, useState } from "react";
 import {
-  CardCIFailure,
+  streamInsights,
+  streamSample,
+  type BlockedPRCard,
+  type CIFailureCard,
+  type Project,
+  type RiskFilesCard,
+  type Stream,
+} from "./api";
+import {
   CardBlockedPR,
+  CardCIFailure,
   CardRiskFiles,
   CardSkeleton,
 } from "./Cards";
@@ -19,26 +27,66 @@ const DEFAULTS: FormState = {
   project: "",
 };
 
+type CardSlots = {
+  ci_failure: CIFailureCard | null;
+  blocked_pr: BlockedPRCard | null;
+  risk_files: RiskFilesCard | null;
+};
+
+const EMPTY_SLOTS: CardSlots = {
+  ci_failure: null,
+  blocked_pr: null,
+  risk_files: null,
+};
+
 export default function App() {
   const [form, setForm] = useState<FormState>(DEFAULTS);
-  const [loading, setLoading] = useState(false);
+  const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [data, setData] = useState<InsightsResponse | null>(null);
+  const [project, setProject] = useState<Project | null>(null);
+  const [generatedAt, setGeneratedAt] = useState<string | null>(null);
+  const [slots, setSlots] = useState<CardSlots>(EMPTY_SLOTS);
+  const abortRef = useRef<AbortController | null>(null);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // Cancel any in-flight stream when the component unmounts or a new run starts.
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const reset = () => {
     setError(null);
-    setLoading(true);
-    setData(null);
+    setProject(null);
+    setGeneratedAt(null);
+    setSlots(EMPTY_SLOTS);
+  };
+
+  const run = async (kind: "real" | "sample", e?: React.FormEvent) => {
+    e?.preventDefault();
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    reset();
+    setRunning(true);
     try {
-      const out = await fetchInsights(form);
-      setData(out);
+      const handlers: Stream = {
+        onProject: (p) => setProject(p),
+        onCard: (ev) => setSlots((prev) => ({ ...prev, [ev.kind]: ev.data })),
+        onDone: (info) => setGeneratedAt(info.generated_at),
+        onError: (msg) => setError(msg),
+      };
+      if (kind === "sample") {
+        await streamSample(handlers, ac.signal);
+      } else {
+        await streamInsights(form, handlers, ac.signal);
+      }
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e));
+      if ((e as { name?: string })?.name !== "AbortError") {
+        setError(e instanceof Error ? e.message : String(e));
+      }
     } finally {
-      setLoading(false);
+      setRunning(false);
     }
   };
+
+  const showCards = running || project !== null || error !== null;
 
   return (
     <div className="min-h-screen text-zinc-900 dark:text-zinc-100">
@@ -59,18 +107,19 @@ export default function App() {
 
       <main className="max-w-5xl mx-auto px-6 py-10">
         <h1 className="text-3xl font-semibold tracking-tight mb-2">
-          连接 GitLab，30 秒后看见三条洞察
+          连接 GitLab,30 秒后看见三条洞察
         </h1>
         <p className="text-zinc-500 mb-8 max-w-2xl">
-          只读 token 即可。我们不会写入你的仓库，也不会保存你的代码。
-          这只是一次只读扫描 + AI 解读，跑完就忘。
+          只读 token 即可。我们不会写入你的仓库,也不会保存你的代码。
+          这只是一次只读扫描 + AI 解读,跑完就忘。
         </p>
 
         <Form
           form={form}
           setForm={setForm}
-          loading={loading}
-          onSubmit={submit}
+          running={running}
+          onSubmit={(e) => run("real", e)}
+          onSample={() => run("sample")}
         />
 
         {error && (
@@ -80,56 +129,72 @@ export default function App() {
           </div>
         )}
 
-        <section className="mt-10 grid grid-cols-1 lg:grid-cols-3 gap-5">
-          {loading && (
-            <>
-              <CardSkeleton title="CI 失败诊断" />
-              <CardSkeleton title="阻塞 PR 拆解" />
-              <CardSkeleton title="风险文件提醒" />
-            </>
-          )}
-          {data && (
-            <>
-              <CardCIFailure card={data.ci_failure} />
-              <CardBlockedPR card={data.blocked_pr} />
-              <CardRiskFiles card={data.risk_files} />
-            </>
-          )}
-        </section>
+        {showCards && (
+          <section className="mt-10 grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <SlotOrSkeleton title="CI 失败诊断" data={slots.ci_failure}>
+              {(d) => <CardCIFailure card={d} />}
+            </SlotOrSkeleton>
+            <SlotOrSkeleton title="阻塞 PR 拆解" data={slots.blocked_pr}>
+              {(d) => <CardBlockedPR card={d} />}
+            </SlotOrSkeleton>
+            <SlotOrSkeleton title="风险文件提醒" data={slots.risk_files}>
+              {(d) => <CardRiskFiles card={d} />}
+            </SlotOrSkeleton>
+          </section>
+        )}
 
-        {data?.project && (
+        {project && (
           <div className="mt-8 text-xs text-zinc-500">
             扫描了仓库{" "}
             <a
               className="underline underline-offset-2 hover:text-zinc-700 dark:hover:text-zinc-300"
-              href={data.project.web_url}
+              href={project.web_url}
               target="_blank"
               rel="noreferrer"
             >
-              {data.project.path_with_ns}
-            </a>{" "}
-            · 生成于 {new Date(data.generated_at).toLocaleString("zh-CN")}
+              {project.path_with_ns}
+            </a>
+            {generatedAt && (
+              <>
+                {" "}· 完成于 {new Date(generatedAt).toLocaleString("zh-CN")}
+              </>
+            )}
           </div>
         )}
       </main>
 
       <footer className="max-w-5xl mx-auto px-6 py-10 text-xs text-zinc-400">
-        AI 默认开启 · 想长期用？1 小时迁移你们整个 GitLab 到我们这边。
+        AI 默认开启 · 想长期用?1 小时迁移你们整个 GitLab 到我们这边。
       </footer>
     </div>
   );
 }
 
+function SlotOrSkeleton<T>({
+  title,
+  data,
+  children,
+}: {
+  title: string;
+  data: T | null;
+  children: (d: T) => React.ReactNode;
+}) {
+  if (data === null) return <CardSkeleton title={title} />;
+  return <>{children(data)}</>;
+}
+
 function Form({
   form,
   setForm,
-  loading,
+  running,
   onSubmit,
+  onSample,
 }: {
   form: FormState;
   setForm: (f: FormState) => void;
-  loading: boolean;
+  running: boolean;
   onSubmit: (e: React.FormEvent) => void;
+  onSample: () => void;
 }) {
   return (
     <form
@@ -160,18 +225,28 @@ function Form({
         type="password"
         required
       />
-      <button
-        disabled={loading}
-        className="sm:col-span-12 mt-1 inline-flex items-center justify-center gap-2 rounded-lg bg-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 text-white px-4 py-2.5 text-sm font-medium hover:opacity-90 disabled:opacity-60 transition"
-      >
-        {loading ? (
-          <>
-            <Spinner /> 正在扫描…
-          </>
-        ) : (
-          <>开始 30 秒扫描 →</>
-        )}
-      </button>
+      <div className="sm:col-span-12 mt-1 flex items-center gap-3">
+        <button
+          disabled={running}
+          className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 text-white px-4 py-2.5 text-sm font-medium hover:opacity-90 disabled:opacity-60 transition"
+        >
+          {running ? (
+            <>
+              <Spinner /> 正在扫描…
+            </>
+          ) : (
+            <>开始 30 秒扫描 →</>
+          )}
+        </button>
+        <button
+          type="button"
+          disabled={running}
+          onClick={onSample}
+          className="text-[12.5px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 underline underline-offset-2 decoration-zinc-300 dark:decoration-zinc-700 disabled:opacity-50"
+        >
+          没 token?用样例数据看看
+        </button>
+      </div>
     </form>
   );
 }

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,14 +26,26 @@ func NewClient(baseURL string) *Client {
 	}
 }
 
+// HTTPError is returned when the AI service responds with a non-2xx status.
+// It's a typed error so retry logic can inspect the status code.
+type HTTPError struct {
+	Status int
+	Body   string
+	Path   string
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("ai service %s status %d: %s", e.Path, e.Status, e.Body)
+}
+
 // --- request / response shapes ---------------------------------------------
 
 type CIFailureRequest struct {
-	LookbackDays    int               `json:"lookback_days"`
-	TotalFailures   int               `json:"total_failures"`
-	JobNameCounts   map[string]int    `json:"job_name_counts"`
-	LatestFailure   LatestFailureCtx  `json:"latest_failure"`
-	ProjectPath     string            `json:"project_path"`
+	LookbackDays  int              `json:"lookback_days"`
+	TotalFailures int              `json:"total_failures"`
+	JobNameCounts map[string]int   `json:"job_name_counts"`
+	LatestFailure LatestFailureCtx `json:"latest_failure"`
+	ProjectPath   string           `json:"project_path"`
 }
 
 type LatestFailureCtx struct {
@@ -93,14 +106,22 @@ type RiskFileItem struct {
 }
 
 type RiskFilesResponse struct {
-	Headline string             `json:"headline"`
-	Picks    []RiskFileVerdict  `json:"picks"`
+	Headline string            `json:"headline"`
+	Picks    []RiskFileVerdict `json:"picks"`
 }
 
 type RiskFileVerdict struct {
-	Path                string `json:"path"`
-	WhyRisky            string `json:"why_risky"`
-	RefactorSuggestion  string `json:"refactor_suggestion"`
+	Path               string `json:"path"`
+	WhyRisky           string `json:"why_risky"`
+	RefactorSuggestion string `json:"refactor_suggestion"`
+}
+
+// HealthInfo mirrors the AI service's GET /health response.
+type HealthInfo struct {
+	Status        string `json:"status"`
+	Model         string `json:"model"`
+	BaseURL       string `json:"base_url"`
+	KeyConfigured bool   `json:"key_configured"`
 }
 
 // --- transport --------------------------------------------------------------
@@ -120,7 +141,58 @@ func (c *Client) AssessRiskFiles(ctx context.Context, in RiskFilesRequest) (*Ris
 	return out, c.post(ctx, "/v1/risk-files", in, out)
 }
 
+// Health pings the AI service. No retry — /api/health is allowed to report
+// "degraded" cleanly without burning extra round-trips.
+func (c *Client) Health(ctx context.Context) (*HealthInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/health", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("ai service /health: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 400 {
+		return nil, &HTTPError{Status: resp.StatusCode, Body: string(raw), Path: "/health"}
+	}
+	var hi HealthInfo
+	if err := json.Unmarshal(raw, &hi); err != nil {
+		return nil, fmt.Errorf("decode /health: %w", err)
+	}
+	return &hi, nil
+}
+
+// post sends a request and retries once on transient failure (network error
+// or 5xx). LLM endpoints are slow; one well-timed retry is the right
+// reliability/latency tradeoff for a demo. Don't retry 4xx — those are bugs.
 func (c *Client) post(ctx context.Context, path string, in, out any) error {
+	const maxAttempts = 2
+	const backoff = 1 * time.Second
+
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(backoff):
+			}
+		}
+		err := c.postOnce(ctx, path, in, out)
+		if err == nil {
+			return nil
+		}
+		if !isTransient(err) {
+			return err
+		}
+		lastErr = err
+	}
+	return fmt.Errorf("ai service %s: gave up after %d attempts: %w", path, maxAttempts, lastErr)
+}
+
+func (c *Client) postOnce(ctx context.Context, path string, in, out any) error {
 	body, err := json.Marshal(in)
 	if err != nil {
 		return fmt.Errorf("marshal %s: %w", path, err)
@@ -137,10 +209,24 @@ func (c *Client) post(ctx context.Context, path string, in, out any) error {
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("ai service %s status %d: %s", path, resp.StatusCode, string(raw))
+		return &HTTPError{Status: resp.StatusCode, Body: string(raw), Path: path}
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("decode %s: %w (body=%s)", path, err, string(raw))
 	}
 	return nil
+}
+
+// isTransient says whether an error is worth retrying. We retry network /
+// timeout errors and 502/503/504 (gateway-side flakes). 500 is more often a
+// code bug than a transient hiccup, so we don't retry it.
+func isTransient(err error) bool {
+	if err == nil {
+		return false
+	}
+	var herr *HTTPError
+	if errors.As(err, &herr) {
+		return herr.Status == 502 || herr.Status == 503 || herr.Status == 504
+	}
+	return true
 }

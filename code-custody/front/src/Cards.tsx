@@ -1,4 +1,6 @@
 import type { CIFailureCard, BlockedPRCard, RiskFilesCard } from "./api";
+import { Md } from "./Md";
+import { CopyButton } from "./Copy";
 
 function Shell({
   title,
@@ -32,22 +34,25 @@ function Headline({ children }: { children: React.ReactNode }) {
   );
 }
 
-function Section({ label, children }: { label: string; children: React.ReactNode }) {
+function Section({
+  label,
+  copy,
+  children,
+}: {
+  label: string;
+  copy?: string;
+  children: React.ReactNode;
+}) {
   return (
     <div className="mt-3">
-      <div className="text-[10px] uppercase tracking-widest text-zinc-500 font-medium mb-1">
-        {label}
+      <div className="flex items-center justify-between mb-1">
+        <div className="text-[10px] uppercase tracking-widest text-zinc-500 font-medium">
+          {label}
+        </div>
+        {copy && <CopyButton text={copy} />}
       </div>
       <div className="text-zinc-700 dark:text-zinc-300 text-[13px]">{children}</div>
     </div>
-  );
-}
-
-function Code({ children }: { children: React.ReactNode }) {
-  return (
-    <pre className="bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800 rounded-md p-3 text-[11.5px] font-mono text-zinc-800 dark:text-zinc-200 overflow-x-auto whitespace-pre-wrap">
-      {children}
-    </pre>
   );
 }
 
@@ -83,11 +88,18 @@ export function CardCIFailure({ card }: { card: CIFailureCard }) {
 
   const ai = card.ai;
   const top = (card.job_histogram ?? []).slice(0, 3);
+  const pr = ai?.fix_pr_draft;
 
   return (
     <Shell title="CI 失败诊断" badge={ai?.dominant_signal}>
       <Headline>{ai?.headline ?? `过去 ${card.lookback_days} 天 CI 失败 ${card.total_failures} 次`}</Headline>
-      {ai?.root_cause && <Section label="根因">{ai.root_cause}</Section>}
+
+      {ai?.root_cause && (
+        <Section label="根因">
+          <Md>{ai.root_cause}</Md>
+        </Section>
+      )}
+
       {top.length > 0 && (
         <Section label="高频失败 Job">
           <ul className="space-y-1">
@@ -100,26 +112,40 @@ export function CardCIFailure({ card }: { card: CIFailureCard }) {
           </ul>
         </Section>
       )}
-      {ai?.fix_pr_draft?.title && (
+
+      {pr?.title && (
         <Section label="修复 PR 草稿">
-          <div className="font-medium text-[13px]">{ai.fix_pr_draft.title}</div>
-          {ai.fix_pr_draft.branch && (
-            <div className="text-[11px] font-mono text-zinc-500 mt-0.5">
-              ⌥ {ai.fix_pr_draft.branch}
+          <div className="flex items-start justify-between gap-2 mb-1">
+            <div className="font-medium text-[13px] flex-1">{pr.title}</div>
+            <CopyButton text={pr.title} label="复制标题" />
+          </div>
+          {pr.branch && (
+            <div className="flex items-center gap-2 text-[11px] font-mono text-zinc-500 mb-2">
+              <span>⌥ {pr.branch}</span>
+              <CopyButton text={pr.branch} label="branch" />
             </div>
           )}
-          {ai.fix_pr_draft.description && (
-            <div className="mt-2 whitespace-pre-wrap text-[12.5px] text-zinc-700 dark:text-zinc-300">
-              {ai.fix_pr_draft.description}
-            </div>
-          )}
-          {ai.fix_pr_draft.diff && (
+          {pr.description && (
             <div className="mt-2">
-              <Code>{ai.fix_pr_draft.diff}</Code>
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[10px] uppercase tracking-widest text-zinc-500">描述</span>
+                <CopyButton text={pr.description} label="复制描述" />
+              </div>
+              <Md>{pr.description}</Md>
+            </div>
+          )}
+          {pr.diff && (
+            <div className="mt-2">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[10px] uppercase tracking-widest text-zinc-500">Diff</span>
+                <CopyButton text={pr.diff} label="复制 diff" />
+              </div>
+              <Md>{"```diff\n" + pr.diff + "\n```"}</Md>
             </div>
           )}
         </Section>
       )}
+
       {card.latest?.web_url && (
         <a
           href={card.latest.web_url}
@@ -170,18 +196,21 @@ export function CardBlockedPR({ card }: { card: BlockedPRCard }) {
           · {mr.changes_summary}
         </div>
       </div>
+
       {ai?.review_comment && (
-        <Section label="AI Review 评论">
-          <div className="whitespace-pre-wrap text-[12.5px] text-zinc-700 dark:text-zinc-300">
-            {ai.review_comment}
-          </div>
+        <Section label="AI Review 评论" copy={ai.review_comment}>
+          <Md>{ai.review_comment}</Md>
         </Section>
       )}
+
       {ai?.dingtalk_draft && (
-        <Section label="钉钉催办草稿">
-          <Code>{ai.dingtalk_draft}</Code>
+        <Section label="钉钉催办草稿" copy={ai.dingtalk_draft}>
+          <pre className="bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800 rounded-md p-3 text-[11.5px] font-mono text-zinc-800 dark:text-zinc-200 overflow-x-auto whitespace-pre-wrap leading-relaxed">
+            {ai.dingtalk_draft}
+          </pre>
         </Section>
       )}
+
       {ai?.next_action_hint && (
         <div className="mt-3 text-[11.5px] text-zinc-500 italic">
           ⏵ {ai.next_action_hint}
@@ -222,17 +251,24 @@ export function CardRiskFiles({ card }: { card: RiskFilesCard }) {
               key={p.path}
               className="rounded-md border border-zinc-200/70 dark:border-zinc-800 p-3"
             >
-              <div className="font-mono text-[12px] text-zinc-900 dark:text-zinc-100 break-all">
-                {p.path}
+              <div className="flex items-start justify-between gap-2 mb-1">
+                <div className="font-mono text-[12px] text-zinc-900 dark:text-zinc-100 break-all flex-1">
+                  {p.path}
+                </div>
+                <CopyButton text={p.path} label="path" />
               </div>
               {p.why_risky && (
-                <div className="mt-1 text-[12.5px] text-zinc-700 dark:text-zinc-300">
-                  {p.why_risky}
+                <div className="mt-1">
+                  <Md>{p.why_risky}</Md>
                 </div>
               )}
               {p.refactor_suggestion && (
-                <div className="mt-1 text-[12.5px] text-zinc-600 dark:text-zinc-400">
-                  ↳ {p.refactor_suggestion}
+                <div className="mt-1 pl-3 border-l-2 border-zinc-200 dark:border-zinc-700">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[10px] uppercase tracking-widest text-zinc-500">建议</span>
+                    <CopyButton text={p.refactor_suggestion} label="复制建议" />
+                  </div>
+                  <Md>{p.refactor_suggestion}</Md>
                 </div>
               )}
             </div>

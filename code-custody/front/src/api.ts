@@ -71,23 +71,30 @@ export type RiskFilesCard = {
   };
 };
 
-export type InsightsResponse = {
-  project?: Project;
-  generated_at: string;
-  ci_failure: CIFailureCard;
-  blocked_pr: BlockedPRCard;
-  risk_files: RiskFilesCard;
+// --- streaming ------------------------------------------------------------
+
+export type CardEvent =
+  | { kind: "ci_failure"; data: CIFailureCard }
+  | { kind: "blocked_pr"; data: BlockedPRCard }
+  | { kind: "risk_files"; data: RiskFilesCard };
+
+export type Stream = {
+  onProject?: (p: Project) => void;
+  onCard?: (e: CardEvent) => void;
+  onDone?: (info: { generated_at: string }) => void;
+  onError?: (msg: string) => void;
 };
 
-export async function fetchInsights(input: {
-  gitlab_url: string;
-  token: string;
-  project: string;
-}): Promise<InsightsResponse> {
-  const res = await fetch("/api/insights", {
+export async function streamInsights(
+  input: { gitlab_url: string; token: string; project: string },
+  s: Stream,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch("/api/insights/stream", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
+    signal,
   });
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
@@ -99,5 +106,69 @@ export async function fetchInsights(input: {
     }
     throw new Error(detail);
   }
-  return (await res.json()) as InsightsResponse;
+  await consumeNDJSON(res.body!, s);
+}
+
+export async function streamSample(s: Stream, signal?: AbortSignal): Promise<void> {
+  const res = await fetch("/api/insights/sample", { signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  await consumeNDJSON(res.body!, s);
+}
+
+async function consumeNDJSON(
+  body: ReadableStream<Uint8Array>,
+  s: Stream,
+): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      try {
+        const evt = JSON.parse(line);
+        dispatchEvent(evt, s);
+      } catch (e) {
+        s.onError?.(`malformed stream event: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+  }
+  const tail = buf.trim();
+  if (tail) {
+    try {
+      dispatchEvent(JSON.parse(tail), s);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+type RawEvent = { event: string; data: unknown };
+
+function dispatchEvent(evt: RawEvent, s: Stream): void {
+  switch (evt.event) {
+    case "project":
+      s.onProject?.(evt.data as Project);
+      break;
+    case "card": {
+      const d = evt.data as { kind: CardEvent["kind"]; data: unknown };
+      s.onCard?.({ kind: d.kind, data: d.data } as CardEvent);
+      break;
+    }
+    case "done":
+      s.onDone?.(evt.data as { generated_at: string });
+      break;
+    case "error":
+      s.onError?.((evt.data as { error: string }).error ?? "unknown");
+      break;
+    default:
+      break;
+  }
 }
