@@ -1,3 +1,25 @@
-.DS_Store
+# go
+/bin/
+/forge-demo
+*.test
+*.out
+
+# env
+.env
+.env.local
+
+# python
+ai-service/.venv/
+__pycache__/
+*.pyc
+
+# node / frontend
+node_modules/
+web/dist/
+web/.vite/
+*.tsbuildinfo
+
+# IDE / OS
 .idea/
 .vscode/
+.DS_Store
