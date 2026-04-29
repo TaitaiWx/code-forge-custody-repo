@@ -7,26 +7,30 @@ docs all live here.
 ## Layout
 
 ```
-claude.md                  product宪法 — read this first
-goal.md                    near-term must-builds (代码托管 / 流水线 / 系统管理界面)
+claude.md                      product宪法 — read this first
+goal.md                        near-term must-builds (代码托管 / 流水线 / 系统管理界面)
+.env.example                   single .env shared by backend + ai-service
 
-cmd/forge-demo/            Go binary entrypoint
-internal/gitlab/           thin wrapper over gitlab-org/api/client-go (MIT)
-internal/ai/               HTTP client → ai-service
-internal/insights/         3 demo pipelines: ci_failure, blocked_pr, risk_files
-internal/server/           HTTP handlers + static file serving
+code-custody/                  the platform proper (will grow over time)
+├── backend/                   Go orchestrator
+│   ├── cmd/forge-demo/        binary entrypoint
+│   └── internal/
+│       ├── gitlab/            wrapper over gitlab-org/api/client-go (MIT)
+│       ├── ai/                HTTP client → ai-service
+│       ├── insights/          3 demo pipelines: ci_failure, blocked_pr, risk_files
+│       └── server/            HTTP handlers + static file serving
+└── front/                     Vite + React + Tailwind frontend
 
-ai-service/                standalone Python FastAPI process (DeepSeek default)
-                           runs separately per claude.md §6.2 (license + iter
-                           isolation), even though the source is co-located here
-
-web/                       Vite + React + Tailwind frontend
+ai-service/                    standalone Python FastAPI process (DeepSeek default)
+                               kept at top-level on purpose — claude.md §6.2 says
+                               this runs as its own process with its own license
+                               posture, distinct from the platform's `code-custody/`.
 ```
 
-The AI service is structurally independent (own process, own venv, can ship
-under its own license) — only the source tree is shared. claude.md §6.2 is
-satisfied because deployment, build artifacts, and license can stay
-separate; one repo just makes a single founder's git workflow simpler.
+The `code-custody/` namespace is for the platform itself (today: demo
+backend + frontend; tomorrow: git server, CI runner, admin console). The
+AI service stays outside that namespace because its iteration speed,
+license, and deploy boundary are independent of the platform.
 
 ## Read these first (in order)
 
@@ -56,9 +60,9 @@ uvicorn main:app --port 8081 --reload
 ### 2. Frontend
 
 ```bash
-cd web
+cd code-custody/front
 npm install
-npm run build           # produces web/dist/, served by the Go backend at /
+npm run build           # produces code-custody/front/dist/
 # or for dev mode with hot reload:
 # npm run dev           # http://localhost:5173, /api proxied to :8080
 ```
@@ -66,12 +70,14 @@ npm run build           # produces web/dist/, served by the Go backend at /
 ### 3. Backend
 
 ```bash
+cd code-custody/backend
 go run ./cmd/forge-demo
 # http://localhost:8080
 ```
 
-The Go server serves `./web/dist` at `/` when present. Once `npm run build`
-has run, you only need the AI service + Go backend.
+The Go server serves `FORGE_WEB_DIST` at `/` (default `../front/dist`,
+which resolves to `code-custody/front/dist` when run from
+`code-custody/backend/`).
 
 ## API
 
@@ -89,31 +95,32 @@ does not block the other two.
 Single `.env` at repo root, used by both backend and AI service. See
 `.env.example`.
 
-| var                            | default                     | consumer |
-| ------------------------------ | --------------------------- | -------- |
-| `FORGE_LISTEN_ADDR`            | `:8080`                     | backend  |
-| `FORGE_AI_URL`                 | `http://localhost:8081`     | backend  |
-| `FORGE_WEB_DIST`               | `./web/dist`                | backend  |
-| `FORGE_INSIGHT_LOOKBACK_DAYS`  | `90`                        | backend  |
-| `AI_LOG_LEVEL`                 | `INFO`                      | ai       |
-| `DEEPSEEK_API_KEY`             | (required)                  | ai       |
-| `DEEPSEEK_BASE_URL`            | `https://api.deepseek.com`  | ai       |
-| `DEEPSEEK_MODEL`               | `deepseek-chat`             | ai       |
+| var                            | default                    | consumer |
+| ------------------------------ | -------------------------- | -------- |
+| `FORGE_LISTEN_ADDR`            | `:8080`                    | backend  |
+| `FORGE_AI_URL`                 | `http://localhost:8081`    | backend  |
+| `FORGE_WEB_DIST`               | `../front/dist`            | backend  |
+| `FORGE_INSIGHT_LOOKBACK_DAYS`  | `90`                       | backend  |
+| `AI_LOG_LEVEL`                 | `INFO`                     | ai       |
+| `DEEPSEEK_API_KEY`             | (required)                 | ai       |
+| `DEEPSEEK_BASE_URL`            | `https://api.deepseek.com` | ai       |
+| `DEEPSEEK_MODEL`               | `deepseek-chat`            | ai       |
 
 ## License hygiene (claude.md §7)
 
-| dependency                                         | license       |
-| -------------------------------------------------- | ------------- |
-| `gitlab.com/gitlab-org/api/client-go`              | MIT           |
-| `fastapi`, `uvicorn`, `httpx`, `openai`, `pydantic`| MIT/BSD/Apache-2.0 |
-| `react`, `vite`, `tailwindcss`                     | MIT           |
+| dependency                                         | license              |
+| -------------------------------------------------- | -------------------- |
+| `gitlab.com/gitlab-org/api/client-go`              | MIT                  |
+| `fastapi`, `uvicorn`, `httpx`, `openai`, `pydantic`| MIT/BSD/Apache-2.0   |
+| `react`, `vite`, `tailwindcss`                     | MIT                  |
 
 No GPL / AGPL anywhere. Even though the AI service shares this repo, it
-ships as its own process with its own license posture (claude.md §7-8).
+ships as its own process with its own license posture.
 
 ## What this repo is NOT
 
-- **Not the production platform.** No git server (no `go-git` integration),
-  no CI runner (no BuildKit), no DB. Those are M3+ work; claude.md §8.2.
+- **Not the production platform.** No git server, no CI runner, no DB.
+  `code-custody/backend/` is the demo wedge today; the platform proper
+  (claude.md §6) lands later.
 - **Not GitHub-compatible.** The demo wedge targets GitLab read-only tokens
   per claude.md §5.

@@ -2,10 +2,10 @@
 // It reads config from env, starts the HTTP server, and proxies insight
 // requests to the standalone Python AI service.
 //
-// Run order:
+// Run order from repo root:
 //
 //	cd ai-service && uvicorn main:app --port 8081 &
-//	go run ./cmd/forge-demo
+//	cd code-custody/backend && go run ./cmd/forge-demo
 package main
 
 import (
@@ -16,14 +16,14 @@ import (
 	"strconv"
 	"syscall"
 
-	"github.com/fengwenxuan/code-forge-demo/internal/server"
+	"github.com/fengwenxuan/code-forge-demo/code-custody/backend/internal/server"
 )
 
 func main() {
 	cfg := server.Config{
 		ListenAddr:   envOr("FORGE_LISTEN_ADDR", ":8080"),
 		AIBaseURL:    envOr("FORGE_AI_URL", "http://localhost:8081"),
-		WebDist:      envOr("FORGE_WEB_DIST", "./web/dist"),
+		WebDist:      envOr("FORGE_WEB_DIST", "../front/dist"),
 		LookbackDays: envInt("FORGE_INSIGHT_LOOKBACK_DAYS", 90),
 	}
 	srv := server.New(cfg)

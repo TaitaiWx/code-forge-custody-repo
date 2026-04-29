@@ -1,4 +1,4 @@
-module github.com/fengwenxuan/code-forge-demo
+module github.com/fengwenxuan/code-forge-demo/code-custody/backend
 
 go 1.25.0
 

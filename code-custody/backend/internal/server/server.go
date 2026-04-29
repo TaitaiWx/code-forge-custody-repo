@@ -18,9 +18,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fengwenxuan/code-forge-demo/internal/ai"
-	"github.com/fengwenxuan/code-forge-demo/internal/gitlab"
-	"github.com/fengwenxuan/code-forge-demo/internal/insights"
+	"github.com/fengwenxuan/code-forge-demo/code-custody/backend/internal/ai"
+	"github.com/fengwenxuan/code-forge-demo/code-custody/backend/internal/gitlab"
+	"github.com/fengwenxuan/code-forge-demo/code-custody/backend/internal/insights"
 )
 
 type Config struct {

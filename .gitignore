@@ -1,6 +1,6 @@
 # go
 /bin/
-/forge-demo
+code-custody/backend/forge-demo
 *.test
 *.out
 
@@ -15,8 +15,8 @@ __pycache__/
 
 # node / frontend
 node_modules/
-web/dist/
-web/.vite/
+code-custody/front/dist/
+code-custody/front/.vite/
 *.tsbuildinfo
 
 # IDE / OS

@@ -13,8 +13,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/fengwenxuan/code-forge-demo/internal/ai"
-	"github.com/fengwenxuan/code-forge-demo/internal/gitlab"
+	"github.com/fengwenxuan/code-forge-demo/code-custody/backend/internal/ai"
+	"github.com/fengwenxuan/code-forge-demo/code-custody/backend/internal/gitlab"
 )
 
 type Deps struct {
