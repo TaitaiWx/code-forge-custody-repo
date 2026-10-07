@@ -17,6 +17,7 @@ import (
 	"github.com/fengwenxuan/forged/internal/http/githttp"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/http/issue"
+	"github.com/fengwenxuan/forged/internal/http/packages"
 	"github.com/fengwenxuan/forged/internal/http/pipeline"
 	"github.com/fengwenxuan/forged/internal/http/pull"
 	"github.com/fengwenxuan/forged/internal/http/repo"
@@ -112,6 +113,7 @@ type Handler struct {
 
 	// Domain handlers; each embeds the same *httpx.Server.
 	gitHTTP   *githttp.Handler
+	packages  *packages.Handler
 	pipelines *pipeline.Handler
 	issues    *issue.Handler
 	pulls     *pull.Handler
@@ -167,6 +169,7 @@ func NewHandler(d Deps) *Handler {
 		rateLimitRPS:   rps,
 		rateLimitBurst: burst,
 		gitHTTP:        githttp.New(srv),
+		packages:       packages.New(srv),
 		pipelines:      pipeline.New(srv),
 		issues:         issue.New(srv),
 		pulls:          pull.New(srv),
@@ -244,7 +247,7 @@ func (h *Handler) routes() http.Handler {
 	r.Get("/api/activity/global", h.handleGlobalActivity)
 	// Round 23: package registries (mounted at root because docker hard-codes /v2)
 	if h.Registry != nil {
-		h.WireRoutes(r, h.Registry)
+		h.packages.WireRoutes(r, h.Registry)
 	}
 	// MCP server endpoint (auth optional; enforced per-tool by checking canRead)
 	r.Post("/api/mcp/v1", h.handleMCP)
@@ -578,13 +581,13 @@ func (h *Handler) routes() http.Handler {
 			r.Get("/account/quota", h.handleGetMyQuota)
 
 			// Registry token management (per-user)
-			r.Get("/registry/tokens", h.handleListRegistryTokens)
-			r.Post("/registry/tokens", h.handleCreateRegistryToken)
-			r.Delete("/registry/tokens/{id}", h.handleDeleteRegistryToken)
+			r.Get("/registry/tokens", h.packages.ListRegistryTokens)
+			r.Post("/registry/tokens", h.packages.CreateRegistryToken)
+			r.Delete("/registry/tokens/{id}", h.packages.DeleteRegistryToken)
 			// Package read API (web UI)
-			r.Get("/packages", h.handleListPackages)
-			r.Get("/packages/{owner}", h.handleListPackages)
-			r.Get("/packages/{owner}/{registry}/{name}", h.handleGetPackage)
+			r.Get("/packages", h.packages.ListPackages)
+			r.Get("/packages/{owner}", h.packages.ListPackages)
+			r.Get("/packages/{owner}/{registry}/{name}", h.packages.GetPackage)
 			r.Post("/repos/{owner}/{name}/init", h.repos.InitRepoREADME)
 
 			r.Get("/admin/system/backups", h.handleSystemBackupList)

@@ -1,4 +1,4 @@
-package http
+package packages
 
 import (
 	"encoding/base64"
@@ -24,7 +24,7 @@ type createRegistryTokenReq struct {
 	Scope string `json:"scope"`
 }
 
-func (h *Handler) handleListRegistryTokens(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListRegistryTokens(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
@@ -45,7 +45,7 @@ func (h *Handler) handleListRegistryTokens(w http.ResponseWriter, r *http.Reques
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) handleCreateRegistryToken(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateRegistryToken(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
@@ -72,7 +72,7 @@ func (h *Handler) handleCreateRegistryToken(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-func (h *Handler) handleDeleteRegistryToken(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DeleteRegistryToken(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
@@ -149,7 +149,7 @@ func (h *Handler) registryAuth(r *http.Request) (*store.User, bool) {
 // User-facing package list (web UI)
 // =============================================================================
 
-func (h *Handler) handleListPackages(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListPackages(w http.ResponseWriter, r *http.Request) {
 	owner := chi.URLParam(r, "owner")
 	if owner == "" {
 		u := auth.FromContext(r.Context())
@@ -183,7 +183,7 @@ func (h *Handler) handleListPackages(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) handleGetPackage(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetPackage(w http.ResponseWriter, r *http.Request) {
 	owner := chi.URLParam(r, "owner")
 	registryName := chi.URLParam(r, "registry")
 	scope := r.URL.Query().Get("scope")
