@@ -6,6 +6,7 @@ import (
 )
 
 func TestTriggerManualJob_HappyPath(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -30,6 +31,7 @@ func TestTriggerManualJob_HappyPath(t *testing.T) {
 }
 
 func TestTriggerManualJob_RejectsNonManualPending(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -56,6 +58,7 @@ func TestTriggerManualJob_RejectsNonManualPending(t *testing.T) {
 }
 
 func TestSetJobStatus_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)

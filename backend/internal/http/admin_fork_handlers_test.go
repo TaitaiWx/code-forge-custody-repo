@@ -13,6 +13,7 @@ import (
 // ---------------- ADMIN AUDIT ----------------
 
 func TestListAuditEvents_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/admin/audit", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -21,6 +22,7 @@ func TestListAuditEvents_AnonRefused(t *testing.T) {
 }
 
 func TestListAuditEvents_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -31,6 +33,7 @@ func TestListAuditEvents_NonAdminRefused(t *testing.T) {
 }
 
 func TestListAuditEvents_AdminSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -46,6 +49,7 @@ func TestListAuditEvents_AdminSucceeds(t *testing.T) {
 // ---------------- ADMIN REPOS / ACTIVITY ----------------
 
 func TestAdminRepos_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/admin/repos", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -54,6 +58,7 @@ func TestAdminRepos_AnonRefused(t *testing.T) {
 }
 
 func TestAdminRepos_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -64,6 +69,7 @@ func TestAdminRepos_NonAdminRefused(t *testing.T) {
 }
 
 func TestAdminRepos_AdminSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -74,6 +80,7 @@ func TestAdminRepos_AdminSucceeds(t *testing.T) {
 }
 
 func TestAdminActivity_RequiresAdmin(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("rootadm", "adminpass1234", true)
@@ -90,6 +97,7 @@ func TestAdminActivity_RequiresAdmin(t *testing.T) {
 // ---------------- AUDIT CSV EXPORT ----------------
 
 func TestAuditCSV_RequiresAdmin(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("rootadm", "adminpass1234", true)
@@ -112,6 +120,7 @@ func TestAuditCSV_RequiresAdmin(t *testing.T) {
 // ---------------- FORK ----------------
 
 func TestFork_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -125,6 +134,7 @@ func TestFork_AnonRefused(t *testing.T) {
 }
 
 func TestFork_PrivateRepoNonOwnerRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("bob", "bobpass12345", false)
@@ -143,6 +153,7 @@ func TestFork_PrivateRepoNonOwnerRefused(t *testing.T) {
 // ---------------- FORK SOURCES ----------------
 
 func TestListForkSources_AnonOnPublic(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -161,6 +172,7 @@ func TestListForkSources_AnonOnPublic(t *testing.T) {
 // /api/admin/users returns a list — assert shape stability. Customer
 // tooling parsing the response would break on a field-name regression.
 func TestAdminUsers_ResponseShapeStable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	th.createUser("alice", "alicepass1234", false)

@@ -17,6 +17,7 @@ import (
 // It must return 200 with an empty body (or 401 with WWW-Authenticate
 // header if auth is required). NEVER 404.
 func TestRegistryV2_BaseEndpoint(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithRegistry(t)
 	status, body := th.req("GET", "/v2/", nil, nil)
 	// Docker registry spec: 200 or 401. Both are accepted by clients.
@@ -26,6 +27,7 @@ func TestRegistryV2_BaseEndpoint(t *testing.T) {
 }
 
 func TestRegistryV2_BaseNoTrailingSlash(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithRegistry(t)
 	status, _ := th.req("GET", "/v2", nil, nil)
 	// Also acceptable: 200/401, or a redirect to /v2/. Just not 404.
@@ -39,6 +41,7 @@ func TestRegistryV2_BaseNoTrailingSlash(t *testing.T) {
 // HEAD /v2/<name>/blobs/<digest> for an unknown digest: returns 404
 // (NOT_FOUND error code per OCI spec).
 func TestRegistryV2_BlobHEADUnknownReturns404(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithRegistry(t)
 	status, _ := th.req("HEAD", "/v2/alice/myrepo/blobs/sha256:deadbeef"+strings.Repeat("0", 56), nil, nil)
 	// 404 or 401 (auth required first) — both acceptable. Not 500.
@@ -49,6 +52,7 @@ func TestRegistryV2_BlobHEADUnknownReturns404(t *testing.T) {
 
 // HEAD on a malformed digest should also not 500.
 func TestRegistryV2_BlobHEADMalformedDigest(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithRegistry(t)
 	status, _ := th.req("HEAD", "/v2/alice/r/blobs/not-a-digest", nil, nil)
 	if status == http.StatusInternalServerError {
@@ -60,6 +64,7 @@ func TestRegistryV2_BlobHEADMalformedDigest(t *testing.T) {
 
 // GET /v2/<name>/manifests/<tag> on a nonexistent tag: 404 (not 500).
 func TestRegistryV2_ManifestUnknownTag(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithRegistry(t)
 	status, _ := th.req("GET", "/v2/alice/myrepo/manifests/v1.0.0", nil, nil)
 	if status == http.StatusInternalServerError {
@@ -72,6 +77,7 @@ func TestRegistryV2_ManifestUnknownTag(t *testing.T) {
 // GET /api/registry/npm/<pkg> on a nonexistent package: 404 (npm
 // CLI handles this gracefully). Must not 500.
 func TestRegistryNpm_UnknownPackage(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithRegistry(t)
 	status, _ := th.req("GET", "/api/registry/npm/@scope/lib", nil, nil)
 	if status == http.StatusInternalServerError {
@@ -81,6 +87,7 @@ func TestRegistryNpm_UnknownPackage(t *testing.T) {
 
 // PUT /api/registry/npm/... (publish): without auth, must be refused.
 func TestRegistryNpm_PublishAnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithRegistry(t)
 	status, _ := th.req("PUT", "/api/registry/npm/@scope/lib", nil, map[string]any{
 		"name": "@scope/lib",
@@ -96,6 +103,7 @@ func TestRegistryNpm_PublishAnonRefused(t *testing.T) {
 // ---------------- maven registry ----------------
 
 func TestRegistryMaven_UnknownArtifact(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithRegistry(t)
 	status, _ := th.req("GET",
 		"/api/registry/maven/com/example/lib/1.0.0/lib-1.0.0.jar", nil, nil)
@@ -107,6 +115,7 @@ func TestRegistryMaven_UnknownArtifact(t *testing.T) {
 // ---------------- pypi registry ----------------
 
 func TestRegistryPyPI_UnknownPackage(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithRegistry(t)
 	status, _ := th.req("GET", "/api/registry/pypi/simple/no-such-pkg/", nil, nil)
 	if status == http.StatusInternalServerError {
@@ -119,6 +128,7 @@ func TestRegistryPyPI_UnknownPackage(t *testing.T) {
 // Even with Registry wired, the /api/registry/tokens endpoint is
 // per-user (not anon). Pin that.
 func TestRegistryTokens_AnonRefused_WithRegistry(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithRegistry(t)
 	status, _ := th.req("GET", "/api/registry/tokens", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -127,6 +137,7 @@ func TestRegistryTokens_AnonRefused_WithRegistry(t *testing.T) {
 }
 
 func TestRegistryTokens_AuthedCreate(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithRegistry(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -147,6 +158,7 @@ func TestRegistryTokens_AuthedCreate(t *testing.T) {
 // Already tested without registry; with registry wired, the path should
 // still return list (possibly different shape with active blobstore).
 func TestListPackages_WithRegistryWired(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithRegistry(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -160,6 +172,7 @@ func TestListPackages_WithRegistryWired(t *testing.T) {
 
 // Unknown package: must 404, not 500.
 func TestGetPackage_Unknown(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithRegistry(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

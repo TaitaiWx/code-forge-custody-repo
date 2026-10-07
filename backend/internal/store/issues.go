@@ -74,7 +74,7 @@ func (s *Store) ListIssues(ctx context.Context, repoID int64, state string) ([]*
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Issue
+	out := []*Issue{}
 	for rows.Next() {
 		issue, err := scanIssueRow(rows)
 		if err != nil {
@@ -133,7 +133,7 @@ func (s *Store) ListIssueComments(ctx context.Context, issueID int64) ([]*IssueC
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*IssueComment
+	out := []*IssueComment{}
 	for rows.Next() {
 		var c IssueComment
 		var created string

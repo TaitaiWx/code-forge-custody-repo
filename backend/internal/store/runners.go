@@ -142,7 +142,7 @@ func (s *Store) ListRunners(ctx context.Context, repoID *int64) ([]*Runner, erro
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Runner
+	out := []*Runner{}
 	for rows.Next() {
 		r, err := scanRunner(rows)
 		if err != nil {

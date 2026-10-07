@@ -61,7 +61,7 @@ func (s *Store) ListSSHKeysForUser(ctx context.Context, userID int64) ([]*SSHKey
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*SSHKey
+	out := []*SSHKey{}
 	for rows.Next() {
 		k, err := scanSSHKey(rows)
 		if err != nil {
@@ -85,7 +85,9 @@ func (s *Store) FindUserByFingerprint(ctx context.Context, fingerprint string) (
 	if err != nil {
 		return nil, nil, err
 	}
-	u, err := s.GetUserByID(ctx, k.UserID)
+	// A trashed user's keys stay on file (restore brings them back) but
+	// must not authenticate in the meantime.
+	u, err := s.GetActiveUserByID(ctx, k.UserID)
 	if err != nil {
 		return nil, nil, err
 	}

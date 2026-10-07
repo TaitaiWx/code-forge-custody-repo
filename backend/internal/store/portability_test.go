@@ -19,6 +19,7 @@ import (
 // accepted by Postgres too. Assertions are deliberately light: the point is
 // "the statement parses, binds and scans on this engine".
 func TestPortability_Smoke(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	must := func(what string, err error) {
@@ -329,6 +330,7 @@ func TestPortability_Smoke(t *testing.T) {
 // concurrently: per-repo issue numbers and per-job log sequence numbers must
 // stay unique under contention on both engines.
 func TestPortability_ConcurrentAllocation(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)

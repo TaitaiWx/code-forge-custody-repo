@@ -284,7 +284,7 @@ export function TreeView() {
             className="input py-1 text-xs w-auto"
           >
             {branches.map((b) => (
-              <option key={b.Name} value={b.Name}>{b.Name}{b.Name === defaultBranch ? ' (default)' : ''}</option>
+              <option key={b.name} value={b.name}>{b.name}{b.name === defaultBranch ? ' (default)' : ''}</option>
             ))}
           </select>
           <CloneURLBox owner={owner} name={name} />

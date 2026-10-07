@@ -36,6 +36,7 @@ func (h *testHarness) rawReq(method, path, user, pass, contentType string, body 
 // repos staying clonable / pushable / downloadable over HTTP while they sit
 // in the trash (SSH already rejects them).
 func TestTrashedRepo_HiddenFromGitHTTPAndDownloads(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

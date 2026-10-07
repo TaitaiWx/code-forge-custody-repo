@@ -14,6 +14,7 @@ import (
 // ---------------- OrgPolicy CRUD ----------------
 
 func TestGetOrgPolicy_DefaultsForFreshOrg(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -30,6 +31,7 @@ func TestGetOrgPolicy_DefaultsForFreshOrg(t *testing.T) {
 }
 
 func TestGetOrgPolicy_UnknownOrg(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	_, err := st.GetOrgPolicy(context.Background(), 999999)
 	if !errors.Is(err, ErrNotFound) {
@@ -38,6 +40,7 @@ func TestGetOrgPolicy_UnknownOrg(t *testing.T) {
 }
 
 func TestUpdateOrgPolicy_Roundtrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -79,6 +82,7 @@ func TestUpdateOrgPolicy_Roundtrip(t *testing.T) {
 // Invalid DefaultRepoVisibility values get coerced to "private" (the
 // safer default). Pins the input-sanitization contract.
 func TestUpdateOrgPolicy_InvalidVisibilityCoercedToPrivate(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -97,6 +101,7 @@ func TestUpdateOrgPolicy_InvalidVisibilityCoercedToPrivate(t *testing.T) {
 // ---------------- EffectivePoliciesForUser ----------------
 
 func TestEffectivePoliciesForUser_NoMembershipReturnsNil(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -110,6 +115,7 @@ func TestEffectivePoliciesForUser_NoMembershipReturnsNil(t *testing.T) {
 }
 
 func TestEffectivePoliciesForUser_StrictestWins(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -141,6 +147,7 @@ func TestEffectivePoliciesForUser_StrictestWins(t *testing.T) {
 // ---------------- Require2FA global ----------------
 
 func TestSetGetRequire2FAGlobal_Roundtrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	on, err := st.GetRequire2FAGlobal(ctx)
@@ -167,6 +174,7 @@ func TestSetGetRequire2FAGlobal_Roundtrip(t *testing.T) {
 // ---------------- RevokeSession / RevokeOtherSessions ----------------
 
 func TestRevokeSession_DeletesOwnSession(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -181,6 +189,7 @@ func TestRevokeSession_DeletesOwnSession(t *testing.T) {
 }
 
 func TestRevokeSession_WrongUserErrors(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	aliceID, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -196,6 +205,7 @@ func TestRevokeSession_WrongUserErrors(t *testing.T) {
 }
 
 func TestRevokeOtherSessions_KeepsTokenDeletesOthers(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -225,6 +235,7 @@ func TestRevokeOtherSessions_KeepsTokenDeletesOthers(t *testing.T) {
 // ---------------- TouchSessionMeta ----------------
 
 func TestTouchSessionMeta_UpdatesIPAndUA(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -245,6 +256,7 @@ func TestTouchSessionMeta_UpdatesIPAndUA(t *testing.T) {
 
 // Empty ip/ua values preserve the existing fields (COALESCE NULLIF).
 func TestTouchSessionMeta_EmptyValuesPreserveExisting(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -261,6 +273,7 @@ func TestTouchSessionMeta_EmptyValuesPreserveExisting(t *testing.T) {
 }
 
 func TestTouchSessionMeta_EmptyTokenNoOp(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	st.TouchSessionMeta(context.Background(), "", "1.2.3.4", "ua")
 	// No assertion needed — if it doesn't panic / error, we're good.
@@ -269,6 +282,7 @@ func TestTouchSessionMeta_EmptyTokenNoOp(t *testing.T) {
 // ---------------- RecordLogin / ListLoginHistory ----------------
 
 func TestRecordLogin_SuccessAndFailureAppear(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -294,6 +308,7 @@ func TestRecordLogin_SuccessAndFailureAppear(t *testing.T) {
 
 // Unknown user + failure: silently ignored to keep the table clean.
 func TestRecordLogin_UnknownUserFailureNotRecorded(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -307,6 +322,7 @@ func TestRecordLogin_UnknownUserFailureNotRecorded(t *testing.T) {
 }
 
 func TestListLoginHistory_LimitCappedAt200(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -326,6 +342,7 @@ func TestListLoginHistory_LimitCappedAt200(t *testing.T) {
 // ---------------- Audit sinks CRUD ----------------
 
 func TestAuditSink_CRUDRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 
@@ -387,6 +404,7 @@ func TestAuditSink_CRUDRoundTrip(t *testing.T) {
 // ---------------- AuditSinkMatches (pure helper) ----------------
 
 func TestAuditSinkMatches_EmptyFilterPassesAll(t *testing.T) {
+	t.Parallel()
 	if !AuditSinkMatches("", "anything") {
 		t.Error("empty filter should pass all")
 	}
@@ -396,6 +414,7 @@ func TestAuditSinkMatches_EmptyFilterPassesAll(t *testing.T) {
 }
 
 func TestAuditSinkMatches_PrefixMatch(t *testing.T) {
+	t.Parallel()
 	if !AuditSinkMatches("user.", "user.login") {
 		t.Error("user.login should match user.")
 	}
@@ -405,12 +424,14 @@ func TestAuditSinkMatches_PrefixMatch(t *testing.T) {
 }
 
 func TestAuditSinkMatches_NoMatch(t *testing.T) {
+	t.Parallel()
 	if AuditSinkMatches("user.,repo.delete", "package.publish") {
 		t.Error("package.publish should not match")
 	}
 }
 
 func TestAuditSinkMatches_IgnoresEmptyEntries(t *testing.T) {
+	t.Parallel()
 	// "user.,," (trailing empty) — should still match user.x.
 	if !AuditSinkMatches("user.,,", "user.x") {
 		t.Error("trailing empty entries shouldn't break matching")

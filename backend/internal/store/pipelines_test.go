@@ -13,6 +13,7 @@ import (
 // tests happened to pass.
 
 func TestCreatePipeline_DefaultsAndShape(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	// Seed user + repo as FK targets.
@@ -49,6 +50,7 @@ func TestCreatePipeline_DefaultsAndShape(t *testing.T) {
 }
 
 func TestCreatePipeline_NonDefaultWorkflow(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@a", "alicepass1234", false)
@@ -61,6 +63,7 @@ func TestCreatePipeline_NonDefaultWorkflow(t *testing.T) {
 }
 
 func TestGetPipeline_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "a", "a@a", "alicepass1234", false)
@@ -78,6 +81,7 @@ func TestGetPipeline_RoundTrip(t *testing.T) {
 }
 
 func TestGetPipeline_UnknownReturnsError(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	_, err := st.GetPipeline(context.Background(), 99999)
 	if err == nil {
@@ -86,6 +90,7 @@ func TestGetPipeline_UnknownReturnsError(t *testing.T) {
 }
 
 func TestUpdatePipelineStatus_PersistsAndRetrievable(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "a", "a@a", "alicepass1234", false)
@@ -103,6 +108,7 @@ func TestUpdatePipelineStatus_PersistsAndRetrievable(t *testing.T) {
 }
 
 func TestListPipelines_RecentFirst(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "a", "a@a", "alicepass1234", false)
@@ -129,6 +135,7 @@ func TestListPipelines_RecentFirst(t *testing.T) {
 }
 
 func TestListPipelines_LimitRespected(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "a", "a@a", "alicepass1234", false)
@@ -144,6 +151,7 @@ func TestListPipelines_LimitRespected(t *testing.T) {
 }
 
 func TestListPipelinesForCommit_FiltersBySHA(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "a", "a@a", "alicepass1234", false)
@@ -170,6 +178,7 @@ func TestListPipelinesForCommit_FiltersBySHA(t *testing.T) {
 // --- Job CRUD ---
 
 func TestCreateJobFull_Defaults(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "a", "a@a", "alicepass1234", false)
@@ -191,6 +200,7 @@ func TestCreateJobFull_Defaults(t *testing.T) {
 }
 
 func TestListJobs_OrderedAndScoped(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "a", "a@a", "alicepass1234", false)
@@ -216,6 +226,7 @@ func TestListJobs_OrderedAndScoped(t *testing.T) {
 }
 
 func TestSetJobStatus_AndUpdateJobStatus(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "a", "a@a", "alicepass1234", false)
@@ -245,6 +256,7 @@ func TestSetJobStatus_AndUpdateJobStatus(t *testing.T) {
 }
 
 func TestCountJobsByStatus_GroupsCorrectly(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "a", "a@a", "alicepass1234", false)
@@ -273,6 +285,7 @@ func TestCountJobsByStatus_GroupsCorrectly(t *testing.T) {
 // --- Job logs ---
 
 func TestAppendAndListJobLogs(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "a", "a@a", "alicepass1234", false)
@@ -301,6 +314,7 @@ func TestAppendAndListJobLogs(t *testing.T) {
 }
 
 func TestAppendJobLogAutoSeq_AssignsMonotonicSeq(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "a", "a@a", "alicepass1234", false)
@@ -328,6 +342,7 @@ func TestAppendJobLogAutoSeq_AssignsMonotonicSeq(t *testing.T) {
 // --- Artifacts ---
 
 func TestAddAndListArtifacts(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "a", "a@a", "alicepass1234", false)

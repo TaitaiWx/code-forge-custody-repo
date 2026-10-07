@@ -31,6 +31,7 @@ func seedJobWithLabels(t *testing.T, st *Store, ctx context.Context, labels stri
 }
 
 func TestClaimNextJobForRunner_MatchingLabelsWins(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	_, _ = seedJobWithLabels(t, st, ctx, "self-hosted,linux,x64")
@@ -64,6 +65,7 @@ func TestClaimNextJobForRunner_MatchingLabelsWins(t *testing.T) {
 }
 
 func TestClaimNextJobForRunner_RejectsMissingLabel(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	_, _ = seedJobWithLabels(t, st, ctx, "self-hosted,linux,arm64")
@@ -80,6 +82,7 @@ func TestClaimNextJobForRunner_RejectsMissingLabel(t *testing.T) {
 }
 
 func TestClaimNextJobForRunner_OnlyOneRunnerWinsRace(t *testing.T) {
+	t.Parallel()
 	// Two runners with identical labels race for the same job. Exactly one
 	// should win; the other should get nil (no error).
 	st := newTestStore(t)
@@ -108,6 +111,7 @@ func TestClaimNextJobForRunner_OnlyOneRunnerWinsRace(t *testing.T) {
 }
 
 func TestCompleteExternalJob(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	jid, _ := seedJobWithLabels(t, st, ctx, "self-hosted")
@@ -131,6 +135,7 @@ func TestCompleteExternalJob(t *testing.T) {
 }
 
 func TestCompleteExternalJob_RejectsInvalidStatus(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	jid, _ := seedJobWithLabels(t, st, ctx, "self-hosted")
@@ -143,6 +148,7 @@ func TestCompleteExternalJob_RejectsInvalidStatus(t *testing.T) {
 }
 
 func TestQueueJobForExternalRunner_OnlyFromPending(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	jid, _ := seedJobWithLabels(t, st, ctx, "self-hosted")

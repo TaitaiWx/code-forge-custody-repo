@@ -17,6 +17,7 @@ import (
 // ---------------- Releases ----------------
 
 func TestRelease_CRUDLifecycle(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -80,6 +81,7 @@ func TestRelease_CRUDLifecycle(t *testing.T) {
 }
 
 func TestRelease_GetMissingReturns404(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -93,6 +95,7 @@ func TestRelease_GetMissingReturns404(t *testing.T) {
 }
 
 func TestRelease_DeleteNonOwnerRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	aliceSess := th.loginAs("alice", "alicepass1234")
@@ -112,6 +115,7 @@ func TestRelease_DeleteNonOwnerRefused(t *testing.T) {
 }
 
 func TestRelease_UploadAsset_OwnerCanUploadAndDownload(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -133,6 +137,7 @@ func TestRelease_UploadAsset_OwnerCanUploadAndDownload(t *testing.T) {
 }
 
 func TestRelease_UploadAsset_RejectsFilenameWithSlash(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -153,6 +158,7 @@ func TestRelease_UploadAsset_RejectsFilenameWithSlash(t *testing.T) {
 }
 
 func TestRelease_DownloadAsset_MissingReturns404(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -172,6 +178,7 @@ func TestRelease_DownloadAsset_MissingReturns404(t *testing.T) {
 // ---------------- Org members ----------------
 
 func TestOrgMember_AddAndRemove(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	aliceSess := th.loginAs("alice", "alicepass1234")
@@ -197,6 +204,7 @@ func TestOrgMember_AddAndRemove(t *testing.T) {
 }
 
 func TestOrgMember_AddNonExistentUser404(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -212,6 +220,7 @@ func TestOrgMember_AddNonExistentUser404(t *testing.T) {
 }
 
 func TestOrgMember_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	aliceSess := th.loginAs("alice", "alicepass1234")
@@ -231,6 +240,7 @@ func TestOrgMember_NonAdminRefused(t *testing.T) {
 // ---------------- Org update ----------------
 
 func TestUpdateOrg_OwnerCan(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -246,6 +256,7 @@ func TestUpdateOrg_OwnerCan(t *testing.T) {
 }
 
 func TestUpdateOrg_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	aliceSess := th.loginAs("alice", "alicepass1234")
@@ -265,6 +276,7 @@ func TestUpdateOrg_NonAdminRefused(t *testing.T) {
 // ---------------- Saved replies ----------------
 
 func TestSavedReply_CRUDLifecycle(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -291,6 +303,7 @@ func TestSavedReply_CRUDLifecycle(t *testing.T) {
 }
 
 func TestSavedReply_DeleteUnknown404(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -303,6 +316,7 @@ func TestSavedReply_DeleteUnknown404(t *testing.T) {
 // ---------------- Repo transfer ----------------
 
 func TestTransferRepo_UnknownNamespace(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -318,6 +332,7 @@ func TestTransferRepo_UnknownNamespace(t *testing.T) {
 }
 
 func TestTransferRepo_NameCollision(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	aliceSess := th.loginAs("alice", "alicepass1234")
@@ -338,6 +353,7 @@ func TestTransferRepo_NameCollision(t *testing.T) {
 }
 
 func TestTransferRepo_NonOwnerRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	aliceSess := th.loginAs("alice", "alicepass1234")
@@ -357,6 +373,7 @@ func TestTransferRepo_NonOwnerRefused(t *testing.T) {
 // ---------------- Archive helper functions ----------------
 
 func TestParseGithubArchiveSpec_TarGz(t *testing.T) {
+	t.Parallel()
 	ref, format, ok := parseGithubArchiveSpec("main.tar.gz")
 	if !ok || ref != "main" || format != gitsvc.ArchiveTarGz {
 		t.Errorf("main.tar.gz: ref=%q format=%v ok=%v", ref, format, ok)
@@ -364,6 +381,7 @@ func TestParseGithubArchiveSpec_TarGz(t *testing.T) {
 }
 
 func TestParseGithubArchiveSpec_Tgz(t *testing.T) {
+	t.Parallel()
 	ref, format, ok := parseGithubArchiveSpec("v1.tgz")
 	if !ok || ref != "v1" || format != gitsvc.ArchiveTarGz {
 		t.Errorf("v1.tgz: ref=%q format=%v ok=%v", ref, format, ok)
@@ -371,6 +389,7 @@ func TestParseGithubArchiveSpec_Tgz(t *testing.T) {
 }
 
 func TestParseGithubArchiveSpec_Zip(t *testing.T) {
+	t.Parallel()
 	ref, format, ok := parseGithubArchiveSpec("feature-branch.zip")
 	if !ok || ref != "feature-branch" || format != gitsvc.ArchiveZip {
 		t.Errorf("zip: ref=%q format=%v ok=%v", ref, format, ok)
@@ -378,6 +397,7 @@ func TestParseGithubArchiveSpec_Zip(t *testing.T) {
 }
 
 func TestParseGithubArchiveSpec_DotInRef(t *testing.T) {
+	t.Parallel()
 	// "v1.2.3.tar.gz" → ref="v1.2.3", format=tar.gz
 	ref, format, ok := parseGithubArchiveSpec("v1.2.3.tar.gz")
 	if !ok || ref != "v1.2.3" || format != gitsvc.ArchiveTarGz {
@@ -386,6 +406,7 @@ func TestParseGithubArchiveSpec_DotInRef(t *testing.T) {
 }
 
 func TestParseGithubArchiveSpec_Unknown(t *testing.T) {
+	t.Parallel()
 	_, _, ok := parseGithubArchiveSpec("main.bz2")
 	if ok {
 		t.Error("bz2 should not be recognized")
@@ -393,6 +414,7 @@ func TestParseGithubArchiveSpec_Unknown(t *testing.T) {
 }
 
 func TestSanitizeFilenameRef_StripsSlashes(t *testing.T) {
+	t.Parallel()
 	got := sanitizeFilenameRef("refs/heads/main")
 	if got != "refs-heads-main" {
 		t.Errorf("got %q", got)
@@ -400,6 +422,7 @@ func TestSanitizeFilenameRef_StripsSlashes(t *testing.T) {
 }
 
 func TestSanitizeFilenameRef_StripsNewlines(t *testing.T) {
+	t.Parallel()
 	got := sanitizeFilenameRef("a\r\nb")
 	if got != "ab" {
 		t.Errorf("CRLF: got %q", got)
@@ -407,6 +430,7 @@ func TestSanitizeFilenameRef_StripsNewlines(t *testing.T) {
 }
 
 func TestSanitizeFilenameRef_StripsQuotes(t *testing.T) {
+	t.Parallel()
 	got := sanitizeFilenameRef(`v"1`)
 	if got != "v1" {
 		t.Errorf("got %q", got)
@@ -414,6 +438,7 @@ func TestSanitizeFilenameRef_StripsQuotes(t *testing.T) {
 }
 
 func TestSanitizeFilenameRef_StripsNullBytes(t *testing.T) {
+	t.Parallel()
 	got := sanitizeFilenameRef("a\x00b")
 	if got != "ab" {
 		t.Errorf("null byte: got %q", got)
@@ -425,6 +450,7 @@ func TestSanitizeFilenameRef_StripsNullBytes(t *testing.T) {
 // Anon archive of empty bare repo: 404 (ref not found) or 400 (bad spec),
 // NOT 500. Pins that the streaming path doesn't panic on empty repos.
 func TestArchiveGithubStyle_EmptyRepo_NoCrash(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -438,6 +464,7 @@ func TestArchiveGithubStyle_EmptyRepo_NoCrash(t *testing.T) {
 }
 
 func TestArchiveGithubStyle_BadSpec_400(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -451,6 +478,7 @@ func TestArchiveGithubStyle_BadSpec_400(t *testing.T) {
 }
 
 func TestArchiveCodeload_TarGzAndZipballRoutes(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -477,6 +505,7 @@ func TestArchiveCodeload_TarGzAndZipballRoutes(t *testing.T) {
 // ---------------- PR template frontmatter parser ----------------
 
 func TestParseTemplateFrontmatter_NoFrontmatter(t *testing.T) {
+	t.Parallel()
 	name, title := parseTemplateFrontmatter([]byte("just markdown body"))
 	if name != "" || title != "" {
 		t.Errorf("no frontmatter: name=%q title=%q", name, title)
@@ -484,6 +513,7 @@ func TestParseTemplateFrontmatter_NoFrontmatter(t *testing.T) {
 }
 
 func TestParseTemplateFrontmatter_NameAndTitle(t *testing.T) {
+	t.Parallel()
 	body := []byte("---\nname: Bug Report\ntitle: \"[BUG]\"\n---\nBody here")
 	name, title := parseTemplateFrontmatter(body)
 	if name != "Bug Report" {
@@ -495,6 +525,7 @@ func TestParseTemplateFrontmatter_NameAndTitle(t *testing.T) {
 }
 
 func TestParseTemplateFrontmatter_NoClosingDashes(t *testing.T) {
+	t.Parallel()
 	body := []byte("---\nname: never closed\n")
 	name, title := parseTemplateFrontmatter(body)
 	if name != "" || title != "" {
@@ -503,6 +534,7 @@ func TestParseTemplateFrontmatter_NoClosingDashes(t *testing.T) {
 }
 
 func TestParseTemplateFrontmatter_QuotedValues(t *testing.T) {
+	t.Parallel()
 	body := []byte("---\nname: 'Single Quoted'\ntitle: \"Double Quoted\"\n---\n")
 	name, title := parseTemplateFrontmatter(body)
 	if name != "Single Quoted" {
@@ -516,6 +548,7 @@ func TestParseTemplateFrontmatter_QuotedValues(t *testing.T) {
 // ---------------- PR / Issue templates HTTP endpoints ----------------
 
 func TestListIssueTemplates_AnonOnPublicRepo(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -533,6 +566,7 @@ func TestListIssueTemplates_AnonOnPublicRepo(t *testing.T) {
 }
 
 func TestGetPRTemplate_NoTemplateReturnsNull(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

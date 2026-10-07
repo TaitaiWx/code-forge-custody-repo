@@ -45,7 +45,7 @@ func (s *Store) ListCollaborators(ctx context.Context, repoID int64) ([]*Collabo
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Collaborator
+	out := []*Collaborator{}
 	for rows.Next() {
 		var c Collaborator
 		if err := rows.Scan(&c.UserID, &c.Username, &c.Perm); err != nil {

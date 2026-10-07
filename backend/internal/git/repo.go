@@ -142,8 +142,8 @@ func (s *Service) Exists(owner, name string) bool {
 
 // Branch describes a single branch tip.
 type Branch struct {
-	Name   string
-	Commit string
+	Name   string `json:"name"`
+	Commit string `json:"commit"`
 }
 
 func (s *Service) Branches(owner, name string) ([]Branch, error) {

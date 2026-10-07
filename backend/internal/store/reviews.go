@@ -65,7 +65,7 @@ func (s *Store) ListReviewComments(ctx context.Context, prID int64) ([]*ReviewCo
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*ReviewComment
+	out := []*ReviewComment{}
 	for rows.Next() {
 		var c ReviewComment
 		var created, resolvedAt string

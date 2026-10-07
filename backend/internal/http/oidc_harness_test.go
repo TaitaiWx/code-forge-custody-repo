@@ -21,6 +21,7 @@ import (
 	"github.com/fengwenxuan/forged/internal/events"
 	"github.com/fengwenxuan/forged/internal/oidc"
 	"github.com/fengwenxuan/forged/internal/store"
+	"github.com/fengwenxuan/forged/internal/store/storetest"
 )
 
 // mockOIDCServer is a tiny httptest.Server that implements just enough
@@ -211,7 +212,9 @@ func newTestHarnessWithOIDC(t *testing.T) *oidcHarness {
 	t.Cleanup(mock.Close)
 
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "test.db"))
+	dbPath := filepath.Join(dir, "test.db")
+	storetest.WriteMigrated(t, dbPath)
+	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}
@@ -241,8 +244,6 @@ func newTestHarnessWithOIDC(t *testing.T) *oidcHarness {
 	}
 	reg := oidc.NewRegistry()
 	reg.Register(prov)
-
-	t.Setenv("FORGED_DISABLE_RATE_LIMIT", "1")
 
 	h := NewHandler(Deps{
 		Store:          st,

@@ -59,7 +59,7 @@ func (s *Store) ListTokens(ctx context.Context, userID int64) ([]*Token, error) 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Token
+	out := []*Token{}
 	for rows.Next() {
 		t, err := scanToken(rows)
 		if err != nil {
@@ -89,7 +89,8 @@ func (s *Store) FindUserByToken(ctx context.Context, plaintext string) (*User, e
 	}
 	hash := hashToken(plaintext)
 	row := s.db.QueryRowContext(ctx,
-		`SELECT user_id FROM tokens WHERE token_hash = ?`, hash)
+		`SELECT t.user_id FROM tokens t JOIN users u ON u.id = t.user_id
+		 WHERE t.token_hash = ? AND u.deleted_at = ''`, hash)
 	var uid int64
 	if err := row.Scan(&uid); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -101,7 +102,7 @@ func (s *Store) FindUserByToken(ctx context.Context, plaintext string) (*User, e
 		_, _ = s.db.ExecContext(context.Background(),
 			`UPDATE tokens SET last_used_at = ? WHERE token_hash = ?`, nowUTC(), hash)
 	}()
-	return s.GetUserByID(ctx, uid)
+	return s.GetActiveUserByID(ctx, uid)
 }
 
 func hashToken(plaintext string) string {

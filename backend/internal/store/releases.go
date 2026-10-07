@@ -88,7 +88,7 @@ func (s *Store) ListReleases(ctx context.Context, repoID int64) ([]*Release, err
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Release
+	out := []*Release{}
 	for rows.Next() {
 		r, err := scanReleaseRow(rows)
 		if err != nil {
@@ -118,7 +118,7 @@ func (s *Store) ListReleaseAssets(ctx context.Context, releaseID int64) ([]*Rele
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*ReleaseAsset
+	out := []*ReleaseAsset{}
 	for rows.Next() {
 		var a ReleaseAsset
 		var created string

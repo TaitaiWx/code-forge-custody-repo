@@ -14,6 +14,7 @@ import (
 // ---------------- Environments CRUD ----------------
 
 func TestListEnvironments_OwnerEmptyOKShapeCheck(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -32,6 +33,7 @@ func TestListEnvironments_OwnerEmptyOKShapeCheck(t *testing.T) {
 }
 
 func TestCreateOrUpdateEnvironment_Roundtrip(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -61,6 +63,7 @@ func TestCreateOrUpdateEnvironment_Roundtrip(t *testing.T) {
 }
 
 func TestCreateEnvironment_EmptyNameRejected(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -76,6 +79,7 @@ func TestCreateEnvironment_EmptyNameRejected(t *testing.T) {
 }
 
 func TestCreateEnvironment_BadJSON(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -89,6 +93,7 @@ func TestCreateEnvironment_BadJSON(t *testing.T) {
 }
 
 func TestCreateEnvironment_NonOwnerRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	aliceSess := th.loginAs("alice", "alicepass1234")
@@ -106,6 +111,7 @@ func TestCreateEnvironment_NonOwnerRefused(t *testing.T) {
 }
 
 func TestDeleteEnvironment_Roundtrip(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -122,6 +128,7 @@ func TestDeleteEnvironment_Roundtrip(t *testing.T) {
 }
 
 func TestDeleteEnvironment_UnknownReturns404(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -137,6 +144,7 @@ func TestDeleteEnvironment_UnknownReturns404(t *testing.T) {
 // ---------------- Deployments ----------------
 
 func TestCreateDeployment_Roundtrip(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -161,6 +169,7 @@ func TestCreateDeployment_Roundtrip(t *testing.T) {
 }
 
 func TestCreateDeployment_MissingCommitSHA(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -181,6 +190,7 @@ func TestCreateDeployment_MissingCommitSHA(t *testing.T) {
 }
 
 func TestCreateDeployment_UnknownEnv(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -196,6 +206,7 @@ func TestCreateDeployment_UnknownEnv(t *testing.T) {
 }
 
 func TestCreateDeployment_BadJSON(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -213,6 +224,7 @@ func TestCreateDeployment_BadJSON(t *testing.T) {
 }
 
 func TestListDeployments_OwnerEmptyShapeOK(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -226,6 +238,7 @@ func TestListDeployments_OwnerEmptyShapeOK(t *testing.T) {
 }
 
 func TestUpdateDeployment_UnknownIDDoesNotCrash(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -243,6 +256,7 @@ func TestUpdateDeployment_UnknownIDDoesNotCrash(t *testing.T) {
 }
 
 func TestApproveDeployment_RequiresApprovalGate(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -271,6 +285,7 @@ func TestApproveDeployment_RequiresApprovalGate(t *testing.T) {
 }
 
 func TestRejectDeployment_UnknownIDDoesNotCrash(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -286,6 +301,7 @@ func TestRejectDeployment_UnknownIDDoesNotCrash(t *testing.T) {
 // ---------------- User PAT tokens ----------------
 
 func TestListTokens_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/user/tokens", nil, nil)
 	if status == http.StatusOK {
@@ -294,6 +310,7 @@ func TestListTokens_AnonRefused(t *testing.T) {
 }
 
 func TestListTokens_AuthedFreshUserEmpty(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -307,6 +324,7 @@ func TestListTokens_AuthedFreshUserEmpty(t *testing.T) {
 }
 
 func TestCreateToken_RoundTripPlainOnceVisible(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -333,6 +351,7 @@ func TestCreateToken_RoundTripPlainOnceVisible(t *testing.T) {
 }
 
 func TestCreateToken_BadJSON(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -343,6 +362,7 @@ func TestCreateToken_BadJSON(t *testing.T) {
 }
 
 func TestDeleteToken_Roundtrip(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -366,6 +386,7 @@ func TestDeleteToken_Roundtrip(t *testing.T) {
 }
 
 func TestDeleteToken_UnknownID(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -376,6 +397,7 @@ func TestDeleteToken_UnknownID(t *testing.T) {
 }
 
 func TestDeleteToken_BadID(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -386,6 +408,7 @@ func TestDeleteToken_BadID(t *testing.T) {
 }
 
 func TestDeleteToken_CrossUserRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	aliceSess := th.loginAs("alice", "alicepass1234")

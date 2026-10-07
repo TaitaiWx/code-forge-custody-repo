@@ -64,9 +64,19 @@ func (s *Store) HardDeletePackage(ctx context.Context, id int64) error {
 	return err
 }
 
-// SoftDeleteUser does NOT delete login credentials — it just hides the user
-// from listings + blocks new logins. Restore re-enables them. The user's
-// repos are also soft-deleted as a cascade.
+// SoftDeleteUser moves a user to the trash and locks them out. In one
+// transaction it:
+//   - sets users.deleted_at (every credential lookup — sessions, PATs, SSH
+//     keys, registry tokens, SSO identities — filters on it, and the auth
+//     service rejects trashed users on the password/LDAP/SSO paths);
+//   - revokes bearer credentials outright: sessions, personal access
+//     tokens, registry tokens and pending password-reset / email-verify
+//     links. These are not restored by RestoreUser — the user signs in
+//     again and mints fresh tokens;
+//   - cascades the soft delete to the user's repos and packages.
+//
+// Long-lived identity material (password hash, SSH/GPG keys, SSO links,
+// 2FA) is kept so RestoreUser brings the account back intact.
 func (s *Store) SoftDeleteUser(ctx context.Context, id int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -77,6 +87,17 @@ func (s *Store) SoftDeleteUser(ctx context.Context, id int64) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE users SET deleted_at = ? WHERE id = ? AND deleted_at = ''`, now, id); err != nil {
 		return err
 	}
+	for _, q := range []string{
+		`DELETE FROM sessions WHERE user_id = ?`,
+		`DELETE FROM tokens WHERE user_id = ?`,
+		`DELETE FROM registry_tokens WHERE user_id = ?`,
+		`DELETE FROM password_resets WHERE user_id = ?`,
+		`DELETE FROM email_verifications WHERE user_id = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, id); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE repos SET deleted_at = ? WHERE owner_id = ? AND deleted_at = ''`, now, id); err != nil {
 		return err
 	}
@@ -85,17 +106,35 @@ func (s *Store) SoftDeleteUser(ctx context.Context, id int64) error {
 	}
 	return tx.Commit()
 }
+
+// RestoreUser takes a user out of the trash. Repos and packages that were
+// trashed by the same SoftDeleteUser cascade (identical deleted_at stamp)
+// come back with them; ones the user had trashed individually beforehand
+// stay in the trash. Revoked sessions/tokens are not resurrected.
 func (s *Store) RestoreUser(ctx context.Context, id int64) error {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE users SET deleted_at = '' WHERE id = ? AND deleted_at <> ''`, id)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	defer tx.Rollback()
+	var deletedAt string
+	err = tx.QueryRowContext(ctx, `SELECT deleted_at FROM users WHERE id = ?`, id).Scan(&deletedAt)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && deletedAt == "") {
 		return ErrNotFound
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET deleted_at = '' WHERE id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE repos SET deleted_at = '' WHERE owner_id = ? AND deleted_at = ?`, id, deletedAt); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE packages SET deleted_at = '' WHERE owner_id = ? AND deleted_at = ?`, id, deletedAt); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // TrashItem represents one entry shown in the admin's "Trash" view.
@@ -329,7 +368,7 @@ func (s *Store) ListStorageJobs(ctx context.Context, limit int) ([]StorageJob, e
 		return nil, err
 	}
 	defer rows.Close()
-	var out []StorageJob
+	out := []StorageJob{}
 	for rows.Next() {
 		var j StorageJob
 		var st, fin string
@@ -444,7 +483,7 @@ func (s *Store) FindOrphanedBlobs(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []string
+	out := []string{}
 	for rows.Next() {
 		var d string
 		if err := rows.Scan(&d); err != nil {

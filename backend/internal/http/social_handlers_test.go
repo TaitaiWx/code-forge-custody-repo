@@ -13,6 +13,7 @@ import (
 // ---------------- STARS ----------------
 
 func TestStarStatus_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -27,6 +28,7 @@ func TestStarStatus_AnonymousRefused(t *testing.T) {
 }
 
 func TestStar_RoundTrip(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -54,6 +56,7 @@ func TestStar_RoundTrip(t *testing.T) {
 
 // Star isolation: alice stars; bob's view must NOT show starred=true.
 func TestStar_PerUserIsolation(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("bob", "bobpass12345", false)
@@ -74,6 +77,7 @@ func TestStar_PerUserIsolation(t *testing.T) {
 // ---------------- WATCHES ----------------
 
 func TestWatchStatus_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -87,6 +91,7 @@ func TestWatchStatus_AnonymousRefused(t *testing.T) {
 }
 
 func TestWatch_RoundTrip(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -112,6 +117,7 @@ func TestWatch_RoundTrip(t *testing.T) {
 // ---------------- NOTIFICATIONS ----------------
 
 func TestListNotifications_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/notifications", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -120,6 +126,7 @@ func TestListNotifications_AnonymousRefused(t *testing.T) {
 }
 
 func TestUnreadCount_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/notifications/unread-count", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -128,6 +135,7 @@ func TestUnreadCount_AnonymousRefused(t *testing.T) {
 }
 
 func TestListNotifications_AuthedReturnsEmpty(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -143,6 +151,7 @@ func TestListNotifications_AuthedReturnsEmpty(t *testing.T) {
 }
 
 func TestUnreadCount_AuthedReturnsZeroForFreshUser(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -167,6 +176,7 @@ func TestUnreadCount_AuthedReturnsZeroForFreshUser(t *testing.T) {
 }
 
 func TestMarkAllRead_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/notifications/read-all", nil, nil)
 	// 401 (no auth) or 403 (CSRF check fires first) both mean "anon refused."

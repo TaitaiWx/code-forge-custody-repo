@@ -34,6 +34,8 @@ var seedUsers = []string{"alice", "bob", "carol", "dave"}
 var seedDir string
 
 func TestMain(m *testing.M) {
+	// Seeding hashes passwords; production argon2id params are slow under -race.
+	store.UseFastPasswordHashingForTests()
 	dir, err := os.MkdirTemp("", "forged-ssh-seed-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -274,6 +276,32 @@ func TestAuth_UnknownKeyRejected(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unable to authenticate") {
 		t.Fatalf("unknown key must fail the handshake, got %v", err)
 	}
+}
+
+// A soft-deleted (trashed) user's registered key must stop authenticating,
+// and work again once the account is restored.
+func TestAuth_SoftDeletedUserKeyRejected(t *testing.T) {
+	e := startServer(t)
+	ctx := context.Background()
+	dave, err := e.st.GetUserByUsername(ctx, "dave")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SoftDeleteUser(ctx, dave.ID); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := e.dial(t, "dave"); err == nil {
+		_ = c.Close()
+		t.Fatal("soft-deleted user's SSH key still authenticates")
+	}
+	if err := e.st.RestoreUser(ctx, dave.ID); err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.dial(t, "dave")
+	if err != nil {
+		t.Fatalf("restored user's SSH key rejected: %v", err)
+	}
+	_ = c.Close()
 }
 
 func TestAuth_PasswordAndNoneRejected(t *testing.T) {

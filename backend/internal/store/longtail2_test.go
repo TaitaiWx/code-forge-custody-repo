@@ -24,6 +24,7 @@ func seedUser(t *testing.T, st *Store, name string) int64 {
 // ---------------- SSO providers (encrypted config) ----------------
 
 func TestCreateSSOProvider_RoundTripWithEncryptedConfig(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	key := []byte("12345678901234567890123456789012") // 32-byte AES key
@@ -59,6 +60,7 @@ func TestCreateSSOProvider_RoundTripWithEncryptedConfig(t *testing.T) {
 }
 
 func TestListSSOProviders_FiltersByKind(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	key := []byte("12345678901234567890123456789012")
@@ -76,6 +78,7 @@ func TestListSSOProviders_FiltersByKind(t *testing.T) {
 }
 
 func TestDeleteSSOProvider_Removes(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	key := []byte("12345678901234567890123456789012")
@@ -92,6 +95,7 @@ func TestDeleteSSOProvider_Removes(t *testing.T) {
 // ---------------- Topics ----------------
 
 func TestPopularTopics_OrdersByCount(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid := seedUser(t, st, "alice")
@@ -125,6 +129,7 @@ func TestPopularTopics_OrdersByCount(t *testing.T) {
 }
 
 func TestListReposByTopic_FiltersCorrectly(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid := seedUser(t, st, "alice")
@@ -147,6 +152,7 @@ func TestListReposByTopic_FiltersCorrectly(t *testing.T) {
 }
 
 func TestListRepoTopics_PerRepoIsolation(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid := seedUser(t, st, "alice")
@@ -168,6 +174,7 @@ func TestListRepoTopics_PerRepoIsolation(t *testing.T) {
 // ---------------- Contributors ----------------
 
 func TestReplaceContributors_AtomicReplace(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid := seedUser(t, st, "alice")
@@ -199,6 +206,7 @@ func TestReplaceContributors_AtomicReplace(t *testing.T) {
 // ---------------- License ----------------
 
 func TestSetAndGetRepoLicense_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid := seedUser(t, st, "alice")
@@ -217,6 +225,7 @@ func TestSetAndGetRepoLicense_RoundTrip(t *testing.T) {
 }
 
 func TestSetRepoLicense_EmptyClears(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid := seedUser(t, st, "alice")
@@ -234,6 +243,7 @@ func TestSetRepoLicense_EmptyClears(t *testing.T) {
 // ---------------- SetArchived ----------------
 
 func TestSetArchived_ReflectsInRepoRow(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid := seedUser(t, st, "alice")
@@ -257,6 +267,7 @@ func TestSetArchived_ReflectsInRepoRow(t *testing.T) {
 // ---------------- Forks ----------------
 
 func TestSetPRSourceRepo_AndListForksOfRepo(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid := seedUser(t, st, "alice")
@@ -285,6 +296,7 @@ func TestSetPRSourceRepo_AndListForksOfRepo(t *testing.T) {
 // ---------------- Session purge ----------------
 
 func TestPurgeExpiredSessions_NoErrorOnEmpty(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	// Empty DB — purge must complete without crashing.
 	if err := st.PurgeExpiredSessions(context.Background()); err != nil {
@@ -295,6 +307,7 @@ func TestPurgeExpiredSessions_NoErrorOnEmpty(t *testing.T) {
 // ---------------- Login history ----------------
 
 func TestRecordUserLogin_UpdatesLastLoginAt(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid := seedUser(t, st, "alice")
@@ -311,6 +324,7 @@ func TestRecordUserLogin_UpdatesLastLoginAt(t *testing.T) {
 // ---------------- Webhook delivery record ----------------
 
 func TestRecordWebhookDelivery_NoCrash(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid := seedUser(t, st, "alice")
@@ -327,6 +341,7 @@ func TestRecordWebhookDelivery_NoCrash(t *testing.T) {
 // ---------------- IssueCommentExists / PRCommentExists ----------------
 
 func TestPRCommentExists_FalseForMissing(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	if st.PRCommentExists(context.Background(), 9999) {
 		t.Error("PRCommentExists returned true for nonexistent ID")
@@ -334,6 +349,7 @@ func TestPRCommentExists_FalseForMissing(t *testing.T) {
 }
 
 func TestIssueCommentExists_TrueForReal(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid := seedUser(t, st, "alice")
@@ -351,6 +367,7 @@ func TestIssueCommentExists_TrueForReal(t *testing.T) {
 // ---------------- ListGlobalActivity ----------------
 
 func TestListGlobalActivity_NoErrorOnEmpty(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	got, err := st.ListGlobalActivity(context.Background(), 10)
 	if err != nil {
@@ -364,6 +381,7 @@ func TestListGlobalActivity_NoErrorOnEmpty(t *testing.T) {
 // ---------------- Search entity index ----------------
 
 func TestIndexEntity_AndSearchEntities(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	if err := st.IndexEntity(ctx, "user", 1, "alice", "the boss"); err != nil {
@@ -395,6 +413,7 @@ func TestIndexEntity_AndSearchEntities(t *testing.T) {
 // ---------------- Mark all notifications read ----------------
 
 func TestMarkAllNotificationsRead_DropsUnreadCount(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid := seedUser(t, st, "alice")
@@ -415,6 +434,7 @@ func TestMarkAllNotificationsRead_DropsUnreadCount(t *testing.T) {
 // ---------------- Milestone delete ----------------
 
 func TestDeleteMilestone_Removes(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid := seedUser(t, st, "alice")

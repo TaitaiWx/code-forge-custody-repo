@@ -23,6 +23,7 @@ import (
 // key so the fix is obvious.
 
 func TestWireStructs_AreSnakeCase(t *testing.T) {
+	t.Parallel()
 	// Build one populated instance of each struct that gets returned from
 	// an HTTP handler. Zero-value fields would marshal away under
 	// omitempty, hiding the test target — populate everything.
@@ -71,6 +72,7 @@ func TestWireStructs_AreSnakeCase(t *testing.T) {
 // this test holds the line: changes to wire keys are intentional renames,
 // not silent breaking changes.
 func TestWireStructs_HaveExpectedKeys(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		val   any

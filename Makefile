@@ -26,9 +26,12 @@ backend:
 # Full build: web + backend.
 build: web backend
 
-# Run the full Go test suite.
+# Run the full Go test suite, same flags as CI. -timeout is per package
+# binary; the slowest packages finish in well under a minute under -race
+# on a laptop (store tests copy a pre-migrated template DB and hash
+# passwords with cheap test-only argon2 params), so 8m is generous headroom.
 test:
-	cd backend && go test ./...
+	cd backend && go test -race -timeout 8m ./...
 
 # Smoke test: spin the binary up against a temp dir and ping /api/health.
 self-test: backend
@@ -113,7 +116,7 @@ cli-smoke-cover:
 # Run migration safety tests only (faster feedback during schema work).
 # Covers: clean apply, idempotent re-apply, canary data survival, step-by-step apply.
 migration-test:
-	cd backend && go test -race -timeout 60s -run 'TestMigration' ./internal/store/...
+	cd backend && go test -race -timeout 5m -run 'TestMigration' ./internal/store/...
 
 # Run golangci-lint with the project config. Fail fast on any new warning.
 #   make lint                         # full backend

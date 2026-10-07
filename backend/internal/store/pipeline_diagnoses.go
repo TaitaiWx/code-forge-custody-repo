@@ -51,7 +51,7 @@ func (s *Store) ListPipelineDiagnoses(ctx context.Context, pipelineID int64) ([]
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*PipelineDiagnosis
+	out := []*PipelineDiagnosis{}
 	for rows.Next() {
 		var d PipelineDiagnosis
 		var jobID int64

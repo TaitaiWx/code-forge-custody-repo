@@ -44,7 +44,7 @@ func (s *Store) ListWebhooks(ctx context.Context, repoID int64) ([]*Webhook, err
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Webhook
+	out := []*Webhook{}
 	for rows.Next() {
 		w, err := scanWebhook(rows)
 		if err != nil {

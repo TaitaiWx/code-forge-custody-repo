@@ -15,6 +15,7 @@ import (
 // not 4xx-validate-fail and not 5xx-panic. We don't try to read SSE
 // content (would need streaming client).
 func TestAIAskStream_AuthedWithMock_NoCrash(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithAI(t, "answer")
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -30,6 +31,7 @@ func TestAIAskStream_AuthedWithMock_NoCrash(t *testing.T) {
 
 // /api/repos/.../pipelines/X/ai-diagnose/stream
 func TestAIDiagnoseStream_AuthedWithMock_NoCrash(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithAI(t, "diagnosis")
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -47,6 +49,7 @@ func TestAIDiagnoseStream_AuthedWithMock_NoCrash(t *testing.T) {
 
 // With Registry wired: create token → list shows it.
 func TestRegistryTokens_CreateListLifecycle(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithRegistry(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -71,6 +74,7 @@ func TestRegistryTokens_CreateListLifecycle(t *testing.T) {
 
 // Delete token via handler.
 func TestRegistryTokens_DeleteRemoves(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithRegistry(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -101,6 +105,7 @@ func TestRegistryTokens_DeleteRemoves(t *testing.T) {
 // ---------------- OIDC providers list shape ----------------
 
 func TestOIDCProviders_ResponseHasNameAndDisplayName(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithOIDC(t)
 	var out []map[string]any
 	status := th.reqJSON("GET", "/api/auth/oidc/providers", nil, nil, &out)
@@ -123,6 +128,7 @@ func TestOIDCProviders_ResponseHasNameAndDisplayName(t *testing.T) {
 
 // /api/discover should return a list shape (even when empty).
 func TestDiscover_ReturnsListShape(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	_, body := th.req("GET", "/api/discover", nil, nil)
 	// Body starts with `[` (array) or `{` (wrapped).
@@ -133,6 +139,7 @@ func TestDiscover_ReturnsListShape(t *testing.T) {
 
 // /api/topics/popular should be JSON array or wrapped.
 func TestPopularTopics_ReturnsJSON(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	_, body := th.req("GET", "/api/topics/popular", nil, nil)
 	if len(body) == 0 || (body[0] != '[' && body[0] != '{') {
@@ -143,6 +150,7 @@ func TestPopularTopics_ReturnsJSON(t *testing.T) {
 // ---------------- Repo updates ----------------
 
 func TestUpdateRepo_OwnerCanRename(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -159,6 +167,7 @@ func TestUpdateRepo_OwnerCanRename(t *testing.T) {
 }
 
 func TestUpdateRepo_NonOwnerRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("bob", "bobpass12345", false)
@@ -179,6 +188,7 @@ func TestUpdateRepo_NonOwnerRefused(t *testing.T) {
 
 // On a fresh repo, wiki is enabled by default. List should 200.
 func TestWikiList_FreshRepoOK(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -194,6 +204,7 @@ func TestWikiList_FreshRepoOK(t *testing.T) {
 // ---------------- Init-workflow (creates a default CI workflow) ----------------
 
 func TestInitWorkflow_OwnerSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -211,6 +222,7 @@ func TestInitWorkflow_OwnerSucceeds(t *testing.T) {
 // ---------------- Cross-fork PR with seeded forks ----------------
 
 func TestCrossForkPR_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -229,6 +241,7 @@ func TestCrossForkPR_AnonRefused(t *testing.T) {
 // ---------------- Repo settings: visibility flip ----------------
 
 func TestUpdateRepo_VisibilityChange_OwnerCan(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

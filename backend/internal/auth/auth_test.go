@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/fengwenxuan/forged/internal/store"
+	"github.com/fengwenxuan/forged/internal/store/storetest"
 )
 
 // Auth handler-glue + middleware UT. These cover the contract that every
@@ -19,7 +20,9 @@ import (
 
 func newTestStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "auth_test.db"))
+	dbPath := filepath.Join(t.TempDir(), "auth_test.db")
+	storetest.WriteMigrated(t, dbPath)
+	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

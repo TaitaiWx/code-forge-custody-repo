@@ -32,9 +32,9 @@ export default function Branches() {
           {branches.length === 0 ? (
             <div className="p-6 text-center text-sm text-fg-muted">No branches.</div>
           ) : branches.map((b) => (
-            <Link key={b.Name} to={`/${owner}/${name}/tree/${b.Name}`} className="block p-3 row-hover flex items-center justify-between">
-              <span className="font-mono text-sm text-accent">{b.Name}</span>
-              <span className="font-mono text-xs text-fg-subtle">{b.Commit.slice(0, 7)}</span>
+            <Link key={b.name} to={`/${owner}/${name}/tree/${b.name}`} className="block p-3 row-hover flex items-center justify-between">
+              <span className="font-mono text-sm text-accent">{b.name}</span>
+              <span className="font-mono text-xs text-fg-subtle">{b.commit.slice(0, 7)}</span>
             </Link>
           ))}
         </div>

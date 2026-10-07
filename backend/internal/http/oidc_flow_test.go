@@ -34,6 +34,7 @@ func noFollowClient(t *testing.T) *http.Client {
 // ---------------- Provider list ----------------
 
 func TestOIDC_ProviderListIncludesMockProvider(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithOIDC(t)
 	status, body := th.req("GET", "/api/auth/oidc/providers", nil, nil)
 	if status != http.StatusOK {
@@ -47,6 +48,7 @@ func TestOIDC_ProviderListIncludesMockProvider(t *testing.T) {
 // ---------------- Start path: 302 to IdP's /authorize ----------------
 
 func TestOIDC_StartRedirectsToIdP(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithOIDC(t)
 	client := noFollowClient(t)
 
@@ -83,6 +85,7 @@ func TestOIDC_StartRedirectsToIdP(t *testing.T) {
 
 // Start for unknown provider: 404.
 func TestOIDC_StartUnknownProvider(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithOIDC(t)
 	status, _ := th.req("GET", "/api/auth/oidc/no-such/start", nil, nil)
 	if status != http.StatusNotFound {
@@ -95,6 +98,7 @@ func TestOIDC_StartUnknownProvider(t *testing.T) {
 // The integration: start → IdP /authorize 302 with redirect to callback
 // → callback completes login → store has a new user with the userinfo.
 func TestOIDC_FullFlow_AutoProvisionsNewUser(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithOIDC(t)
 	client := noFollowClient(t)
 
@@ -182,6 +186,7 @@ func TestOIDC_FullFlow_AutoProvisionsNewUser(t *testing.T) {
 
 // Callback with missing state cookie: must refuse (CSRF protection).
 func TestOIDC_CallbackWithoutStateCookieRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithOIDC(t)
 	// Hand-craft a callback URL with code+state but NO state cookie.
 	status, _ := th.req("GET",
@@ -194,6 +199,7 @@ func TestOIDC_CallbackWithoutStateCookieRefused(t *testing.T) {
 
 // Callback with provider-side error: must surface error cleanly.
 func TestOIDC_CallbackProviderError(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithOIDC(t)
 	status, body := th.req("GET",
 		"/api/auth/oidc/mockidp/callback?error=access_denied&error_description=user+canceled",
@@ -209,6 +215,7 @@ func TestOIDC_CallbackProviderError(t *testing.T) {
 // Callback with bogus code: token exchange fails at the IdP, we get a
 // clean 4xx error.
 func TestOIDC_CallbackWithBogusCode(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithOIDC(t)
 	// First get a state cookie by going through start.
 	client := noFollowClient(t)
@@ -245,6 +252,7 @@ func TestOIDC_CallbackWithBogusCode(t *testing.T) {
 // After a successful auto-provision, a second flow with the same IdP
 // `sub` should reuse the same user — not create a duplicate.
 func TestOIDC_RepeatLoginReusesUser(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithOIDC(t)
 	client := noFollowClient(t)
 
@@ -281,6 +289,7 @@ func TestOIDC_RepeatLoginReusesUser(t *testing.T) {
 // ---------------- Different IdP user → different forged user ----------------
 
 func TestOIDC_DifferentSubMakesDifferentUser(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithOIDC(t)
 	client := noFollowClient(t)
 

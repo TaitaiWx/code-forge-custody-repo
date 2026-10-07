@@ -12,6 +12,7 @@ import (
 // ---------------- External identities ----------------
 
 func TestFindUserByIdentity_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -28,6 +29,7 @@ func TestFindUserByIdentity_RoundTrip(t *testing.T) {
 }
 
 func TestFindUserByIdentity_UnknownErrors(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	_, err := st.FindUserByIdentity(context.Background(), "ghost", "sub")
 	if err == nil {
@@ -36,6 +38,7 @@ func TestFindUserByIdentity_UnknownErrors(t *testing.T) {
 }
 
 func TestLinkIdentity_Idempotent(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -49,6 +52,7 @@ func TestLinkIdentity_Idempotent(t *testing.T) {
 }
 
 func TestCreateExternalUser_AutoSelectsUsername(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, username, err := st.CreateExternalUser(ctx, "alice", "alice@x.com", "google")
@@ -66,6 +70,7 @@ func TestCreateExternalUser_AutoSelectsUsername(t *testing.T) {
 // Duplicate username handling: if "alice" already exists,
 // CreateExternalUser should pick a different one (suffix).
 func TestCreateExternalUser_DedupesUsernameClash(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	st.CreateUser(ctx, "alice", "real@x", "alicepass1234", false)
@@ -81,6 +86,7 @@ func TestCreateExternalUser_DedupesUsernameClash(t *testing.T) {
 // ---------------- Site settings setters ----------------
 
 func TestSetMaintenance_FlipsAndMessagePersists(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	if err := st.SetMaintenance(ctx, true, "Maintenance window 1-2pm UTC"); err != nil {
@@ -102,6 +108,7 @@ func TestSetMaintenance_FlipsAndMessagePersists(t *testing.T) {
 }
 
 func TestSetSiteName_Persists(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	if err := st.SetSiteName(ctx, "Acme Forge"); err != nil {
@@ -114,6 +121,7 @@ func TestSetSiteName_Persists(t *testing.T) {
 }
 
 func TestSetDefaultRepoPrivate_Flips(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	st.SetDefaultRepoPrivate(ctx, true)
@@ -131,6 +139,7 @@ func TestSetDefaultRepoPrivate_Flips(t *testing.T) {
 // ---------------- TOTP store layer ----------------
 
 func TestGetTOTP_FreshUserDisabled(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -145,6 +154,7 @@ func TestGetTOTP_FreshUserDisabled(t *testing.T) {
 }
 
 func TestDisableTOTP_NoErrorOnAlreadyDisabled(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -157,6 +167,7 @@ func TestDisableTOTP_NoErrorOnAlreadyDisabled(t *testing.T) {
 // ---------------- Search ----------------
 
 func TestIndexFile_AndSearchFilesInRepo(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -191,6 +202,7 @@ func TestIndexFile_AndSearchFilesInRepo(t *testing.T) {
 }
 
 func TestPurgeIndex_RemovesEntries(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -207,6 +219,7 @@ func TestPurgeIndex_RemovesEntries(t *testing.T) {
 }
 
 func TestRemoveEntityFromIndex_RemovesFromSearch(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	st.IndexEntity(ctx, "user", 1, "alice", "the boss")
@@ -225,6 +238,7 @@ func TestRemoveEntityFromIndex_RemovesFromSearch(t *testing.T) {
 }
 
 func TestReindexAllEntities_NoErrorOnEmpty(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	if err := st.ReindexAllEntities(context.Background()); err != nil {
 		t.Errorf("reindex empty: %v", err)
@@ -234,6 +248,7 @@ func TestReindexAllEntities_NoErrorOnEmpty(t *testing.T) {
 // ---------------- GetUserByEmail ----------------
 
 func TestGetUserByEmail_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	st.CreateUser(ctx, "alice", "alice@x.com", "alicepass1234", false)
@@ -247,6 +262,7 @@ func TestGetUserByEmail_RoundTrip(t *testing.T) {
 }
 
 func TestGetUserByEmail_UnknownErrors(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	_, err := st.GetUserByEmail(context.Background(), "ghost@nowhere")
 	if err == nil {
@@ -257,6 +273,7 @@ func TestGetUserByEmail_UnknownErrors(t *testing.T) {
 // ---------------- LastLoginAt empty for never-logged-in ----------------
 
 func TestLastLoginAt_NeverLoggedIn(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)

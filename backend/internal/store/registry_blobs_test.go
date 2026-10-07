@@ -13,6 +13,7 @@ import (
 // ---------------- HasBlob / UpsertBlob ----------------
 
 func TestUpsertBlob_FirstInsertCreatesRow(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	digest := "sha256:" + strings.Repeat("a", 64)
@@ -33,6 +34,7 @@ func TestUpsertBlob_FirstInsertCreatesRow(t *testing.T) {
 
 // Upsert again with same digest must bump refcount, not duplicate.
 func TestUpsertBlob_BumpsRefcountOnConflict(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	digest := "sha256:" + strings.Repeat("b", 64)
@@ -50,6 +52,7 @@ func TestUpsertBlob_BumpsRefcountOnConflict(t *testing.T) {
 }
 
 func TestHasBlob_MissingDigestReturnsFalse(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	_, ok, err := st.HasBlob(context.Background(), "sha256:"+strings.Repeat("z", 64))
 	if err != nil {
@@ -63,6 +66,7 @@ func TestHasBlob_MissingDigestReturnsFalse(t *testing.T) {
 // ---------------- StartUpload / AppendUpload / FinishUpload ----------------
 
 func TestStartUpload_ReturnsUUID(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -81,6 +85,7 @@ func TestStartUpload_ReturnsUUID(t *testing.T) {
 }
 
 func TestAppendUpload_DoesNotErrorOnUnknownUUID(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	// AppendUpload on a nonexistent UUID is a no-op SQL UPDATE — must
 	// not crash, must not error. The caller is the chunked-PUT handler;
@@ -91,6 +96,7 @@ func TestAppendUpload_DoesNotErrorOnUnknownUUID(t *testing.T) {
 }
 
 func TestFinishUpload_RemovesRow(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -105,6 +111,7 @@ func TestFinishUpload_RemovesRow(t *testing.T) {
 }
 
 func TestAppendUpload_AccumulatesBytes(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -124,6 +131,7 @@ func TestAppendUpload_AccumulatesBytes(t *testing.T) {
 // ---------------- Package versions ----------------
 
 func TestUpsertPackageVersion_AndGetByVersion(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -147,6 +155,7 @@ func TestUpsertPackageVersion_AndGetByVersion(t *testing.T) {
 }
 
 func TestListPackageVersions_OrderedAndScoped(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -168,6 +177,7 @@ func TestListPackageVersions_OrderedAndScoped(t *testing.T) {
 }
 
 func TestDeletePackageVersion_Removes(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -184,6 +194,7 @@ func TestDeletePackageVersion_Removes(t *testing.T) {
 
 // Cross-package isolation: deleting v1 on pkgA must NOT touch pkgB.
 func TestDeletePackageVersion_PerPackageIsolation(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -204,6 +215,7 @@ func TestDeletePackageVersion_PerPackageIsolation(t *testing.T) {
 // ---------------- FindUserByRegistryToken ----------------
 
 func TestFindUserByRegistryToken_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -225,6 +237,7 @@ func TestFindUserByRegistryToken_RoundTrip(t *testing.T) {
 }
 
 func TestFindUserByRegistryToken_GarbageReturnsError(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	_, _, err := st.FindUserByRegistryToken(context.Background(), "totally-not-real")
 	if err == nil {

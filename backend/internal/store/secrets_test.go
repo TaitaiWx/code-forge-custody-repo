@@ -6,6 +6,7 @@ import (
 )
 
 func TestSecretRoundtrip(t *testing.T) {
+	t.Parallel()
 	key := DeriveSecretKey("super-secret-internal-token-123")
 	enc, err := EncryptSecret(key, "my-api-key-value")
 	if err != nil {
@@ -24,6 +25,7 @@ func TestSecretRoundtrip(t *testing.T) {
 }
 
 func TestSecretWrongKey(t *testing.T) {
+	t.Parallel()
 	enc, _ := EncryptSecret(DeriveSecretKey("token-A"), "secret")
 	if _, err := DecryptSecret(DeriveSecretKey("token-B"), enc); err == nil {
 		t.Error("expected decrypt to fail with wrong key")
@@ -31,6 +33,7 @@ func TestSecretWrongKey(t *testing.T) {
 }
 
 func TestSecretsCRUD(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -63,6 +66,7 @@ func TestSecretsCRUD(t *testing.T) {
 }
 
 func TestLabelsCRUD(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -91,6 +95,7 @@ func TestLabelsCRUD(t *testing.T) {
 }
 
 func TestNotificationsAndWatch(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	owner, _ := st.CreateUser(ctx, "owner", "o@x.com", "password1234", false)

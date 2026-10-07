@@ -2,26 +2,42 @@ package store
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 )
 
-// newTestStore returns an open Store with all migrations applied, backed by a
-// fresh sqlite db in a per-test temp dir (or a fresh Postgres schema when
-// FORGED_TEST_POSTGRES_URL is set; see testdb_test.go).
+// newTestStore returns an open Store with all migrations applied: a copy of
+// a once-per-process migrated SQLite template in a per-test temp dir, or a
+// fresh, migrated Postgres schema when FORGED_TEST_POSTGRES_URL is set (see
+// testdb_test.go).
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
+	if testPostgresURL() == "" {
+		path := filepath.Join(t.TempDir(), "test.db")
+		writeMigratedSQLite(t, path)
+		st, err := Open(path)
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		t.Cleanup(func() { st.Close() })
+		return st
+	}
 	st, err := Open(testDSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	if err := st.Migrate(context.Background()); err != nil {
+	t.Cleanup(func() { st.Close() })
+	pgDDLMu.Lock()
+	err = st.Migrate(context.Background())
+	pgDDLMu.Unlock()
+	if err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	t.Cleanup(func() { st.Close() })
 	return st
 }
 
 func TestUserCRUD(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 
@@ -48,6 +64,7 @@ func TestUserCRUD(t *testing.T) {
 }
 
 func TestRepoCRUDAndPermissions(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	owner, _ := st.CreateUser(ctx, "owner", "o@x.com", "password1234", false)
@@ -88,6 +105,7 @@ func TestRepoCRUDAndPermissions(t *testing.T) {
 }
 
 func TestPRAndIssueCounters(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -111,6 +129,7 @@ func TestPRAndIssueCounters(t *testing.T) {
 }
 
 func TestTokenAuth(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -135,6 +154,7 @@ func TestTokenAuth(t *testing.T) {
 }
 
 func TestBranchProtectionMatch(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -166,6 +186,7 @@ func TestBranchProtectionMatch(t *testing.T) {
 }
 
 func TestSearchIndex(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", true)
@@ -197,6 +218,7 @@ func TestSearchIndex(t *testing.T) {
 }
 
 func TestStarsAndActivity(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)

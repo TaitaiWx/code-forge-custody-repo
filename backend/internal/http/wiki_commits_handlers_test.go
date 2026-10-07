@@ -17,6 +17,7 @@ import (
 // so anon hits 401 currently. We pin THAT behavior — if it's later moved
 // to public, the test fails and we re-evaluate.
 func TestListWikiPages_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -30,6 +31,7 @@ func TestListWikiPages_AnonymousRefused(t *testing.T) {
 }
 
 func TestListWikiPages_AuthedReturnsList(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -50,6 +52,7 @@ func TestListWikiPages_AuthedReturnsList(t *testing.T) {
 // Writing a wiki page: anon refused; non-owner refused (the wiki write
 // path is owner-gated by default).
 func TestWriteWikiPage_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -65,6 +68,7 @@ func TestWriteWikiPage_AnonymousRefused(t *testing.T) {
 }
 
 func TestGetWikiPage_NotFoundIsClean(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -84,6 +88,7 @@ func TestGetWikiPage_NotFoundIsClean(t *testing.T) {
 // repo — NOT 500, NOT 401.
 
 func TestListCommits_PublicAnonReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -103,6 +108,7 @@ func TestListCommits_PublicAnonReadable(t *testing.T) {
 }
 
 func TestListCommits_PrivateAnonDenied(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -116,6 +122,7 @@ func TestListCommits_PrivateAnonDenied(t *testing.T) {
 }
 
 func TestTree_PublicAnonReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -132,6 +139,7 @@ func TestTree_PublicAnonReadable(t *testing.T) {
 }
 
 func TestCompare_AnonOnPublicReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -155,6 +163,7 @@ func TestCompare_AnonOnPublicReadable(t *testing.T) {
 // contract.
 
 func TestLanguages_AnonOnPublicReturnsSingleJSON(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -179,6 +188,7 @@ func TestLanguages_AnonOnPublicReturnsSingleJSON(t *testing.T) {
 }
 
 func TestLicense_AnonOnPublicReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -192,6 +202,7 @@ func TestLicense_AnonOnPublicReadable(t *testing.T) {
 }
 
 func TestTopics_AnonOnPublicReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -205,6 +216,7 @@ func TestTopics_AnonOnPublicReadable(t *testing.T) {
 }
 
 func TestContributors_AnonOnPublicReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -219,6 +231,7 @@ func TestContributors_AnonOnPublicReadable(t *testing.T) {
 
 // Activity feed: anon access on public repo.
 func TestActivity_AnonOnPublicReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -233,6 +246,7 @@ func TestActivity_AnonOnPublicReadable(t *testing.T) {
 
 // Set repo topics (write) — anon refused, non-owner refused.
 func TestSetTopics_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -248,6 +262,7 @@ func TestSetTopics_AnonRefused(t *testing.T) {
 }
 
 func TestSetTopics_OwnerSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

@@ -198,7 +198,7 @@ func (s *Store) ListOrgMembers(ctx context.Context, orgID int64) ([]*OrgMember, 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*OrgMember
+	out := []*OrgMember{}
 	for rows.Next() {
 		var m OrgMember
 		var joined string
@@ -230,7 +230,7 @@ func (s *Store) ListOrgsForUser(ctx context.Context, userID int64) ([]*Org, erro
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Org
+	out := []*Org{}
 	for rows.Next() {
 		var o Org
 		var created, updated string
@@ -257,7 +257,7 @@ func (s *Store) ListReposByOrg(ctx context.Context, orgID int64) ([]*Repo, error
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Repo
+	out := []*Repo{}
 	for rows.Next() {
 		r, err := scanRepo(rows)
 		if err != nil {

@@ -83,7 +83,7 @@ func (s *Store) ListReposByOwner(ctx context.Context, ownerID int64) ([]*Repo, e
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Repo
+	out := []*Repo{}
 	for rows.Next() {
 		r, err := scanRepo(rows)
 		if err != nil {
@@ -125,7 +125,7 @@ func (s *Store) ListAccessibleRepos(ctx context.Context, viewerID int64, viewerI
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Repo
+	out := []*Repo{}
 	for rows.Next() {
 		r, err := scanRepo(rows)
 		if err != nil {

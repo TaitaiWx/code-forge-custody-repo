@@ -9,6 +9,7 @@ import (
 
 	"github.com/fengwenxuan/forged/internal/email"
 	"github.com/fengwenxuan/forged/internal/store"
+	"github.com/fengwenxuan/forged/internal/store/storetest"
 )
 
 // Service-level UT for the notify package. The existing test only covered
@@ -23,7 +24,9 @@ import (
 // so notify code paths that hit the store layer work as production would.
 func realStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "notify_test.db"))
+	dbPath := filepath.Join(t.TempDir(), "notify_test.db")
+	storetest.WriteMigrated(t, dbPath)
+	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

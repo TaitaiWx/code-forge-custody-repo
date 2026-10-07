@@ -20,6 +20,10 @@ var ErrInvalidCredentials = errors.New("invalid credentials")
 var ErrTOTPRequired = errors.New("two-factor authentication required")
 var ErrTOTPInvalid = errors.New("invalid 2FA code")
 
+// ErrAccountDisabled is returned by the SSO login paths when the external
+// identity (or its email) belongs to a soft-deleted account.
+var ErrAccountDisabled = errors.New("this account has been disabled; contact an administrator")
+
 type ctxKey int
 
 const userCtxKey ctxKey = 1
@@ -46,6 +50,11 @@ func (s *Service) LDAPEnabled() bool       { return s.ldap.Enabled() }
 // totp_token: stagingToken} and prompt for the second factor.
 func (s *Service) Login(ctx context.Context, username, password, ip, userAgent string) (sess *store.Session, u *store.User, stagingToken string, err error) {
 	u, _ = s.st.GetUserByUsername(ctx, username)
+	if u != nil && u.Deleted {
+		// Trashed accounts can't sign in — not with the local password and
+		// not via the LDAP fallback below either.
+		return nil, nil, "", ErrInvalidCredentials
+	}
 	if u != nil && store.VerifyPassword(password, u.PasswordHash) {
 		// Local password OK.
 	} else if s.LDAPEnabled() {
@@ -60,7 +69,10 @@ func (s *Service) Login(ctx context.Context, username, password, ip, userAgent s
 			if err != nil {
 				return nil, nil, "", err
 			}
-			u, _ = s.st.GetUserByID(ctx, uid)
+			u, err = s.st.GetActiveUserByID(ctx, uid)
+			if err != nil {
+				return nil, nil, "", ErrInvalidCredentials
+			}
 		}
 		_ = s.st.LinkIdentity(ctx, u.ID, "ldap", ldapUser.DN, ldapUser.Email)
 	} else {
@@ -110,12 +122,21 @@ func (s *Service) loginExternal(ctx context.Context, provider, sub, email string
 	u, err := s.st.FindUserByIdentity(ctx, provider, sub)
 	if err == nil {
 		// Already linked.
+	} else if s.st.IdentityOwnerDeleted(ctx, provider, sub) {
+		// Linked to a trashed account: refuse rather than fall through to
+		// email-linking / auto-provisioning a fresh account.
+		return nil, nil, ErrAccountDisabled
 	} else {
 		// Try by email (so an existing local user gets linked, not duplicated).
 		// The users.email column is COLLATE NOCASE, so this match is
 		// case-insensitive.
 		if email != "" {
 			if existing, err2 := s.st.GetUserByEmail(ctx, email); err2 == nil {
+				if existing.Deleted {
+					// Never link to (and thereby revive) a trashed account,
+					// and don't silently mint a duplicate for its email.
+					return nil, nil, ErrAccountDisabled
+				}
 				if !linkByEmail {
 					return nil, nil, ErrExternalEmailInUse
 				}
@@ -128,7 +149,10 @@ func (s *Service) loginExternal(ctx context.Context, provider, sub, email string
 			if perr != nil {
 				return nil, nil, perr
 			}
-			u, _ = s.st.GetUserByID(ctx, uid)
+			u, err = s.st.GetActiveUserByID(ctx, uid)
+			if err != nil {
+				return nil, nil, ErrAccountDisabled
+			}
 			_ = s.st.LinkIdentity(ctx, u.ID, provider, sub, email)
 		}
 	}
@@ -147,7 +171,7 @@ func (s *Service) CompleteTOTPLogin(ctx context.Context, stagingToken, code stri
 	if !ok {
 		return nil, nil, ErrTOTPInvalid
 	}
-	u, err := s.st.GetUserByID(ctx, pending.userID)
+	u, err := s.st.GetActiveUserByID(ctx, pending.userID)
 	if err != nil {
 		return nil, nil, ErrInvalidCredentials
 	}
@@ -210,7 +234,7 @@ func (s *Service) VerifyBasic(ctx context.Context, username, password string) (*
 		return u, nil
 	}
 	u, err := s.st.GetUserByUsername(ctx, username)
-	if err != nil {
+	if err != nil || u.Deleted {
 		return nil, ErrInvalidCredentials
 	}
 	if !store.VerifyPassword(password, u.PasswordHash) {
@@ -304,7 +328,7 @@ func (s *Service) LoadUser(next http.Handler) http.Handler {
 		if time.Since(sess.LastSeenAt) > 5*time.Minute {
 			s.st.TouchSession(r.Context(), c.Value)
 		}
-		u, err := s.st.GetUserByID(r.Context(), sess.UserID)
+		u, err := s.st.GetActiveUserByID(r.Context(), sess.UserID)
 		if err != nil {
 			next.ServeHTTP(w, r)
 			return

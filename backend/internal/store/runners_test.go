@@ -8,6 +8,7 @@ import (
 )
 
 func TestCreateAndFindRunnerByToken(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 
@@ -35,6 +36,7 @@ func TestCreateAndFindRunnerByToken(t *testing.T) {
 }
 
 func TestFindRunnerByToken_RejectsGarbage(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	_, err := st.FindRunnerByToken(context.Background(), "forged_runner_GARBAGE")
 	if err != ErrNotFound {
@@ -47,6 +49,7 @@ func TestFindRunnerByToken_RejectsGarbage(t *testing.T) {
 }
 
 func TestRunnerHeartbeat_OnlineStatus(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	r, _, _ := st.CreateRunner(ctx, RunnerScope{}, "r1", nil)
@@ -75,6 +78,7 @@ func TestRunnerHeartbeat_OnlineStatus(t *testing.T) {
 }
 
 func TestRunnerScopeFilter(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 
@@ -105,6 +109,7 @@ func TestRunnerScopeFilter(t *testing.T) {
 }
 
 func TestCICache_CreateLookupAndLRU(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -163,6 +168,7 @@ func TestCICache_CreateLookupAndLRU(t *testing.T) {
 }
 
 func TestCacheVersionHash_Deterministic(t *testing.T) {
+	t.Parallel()
 	a := CacheVersionHash("linux", "amd64", "v1")
 	b := CacheVersionHash("linux", "amd64", "v1")
 	if a != b {

@@ -10,6 +10,7 @@ import (
 // These tests verify the round-trip plus the ranking semantics.
 
 func TestEmbeddings_RoundTripAndSearch(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -52,6 +53,7 @@ func TestEmbeddings_RoundTripAndSearch(t *testing.T) {
 }
 
 func TestEmbeddings_UpsertReplacesExisting(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -79,6 +81,7 @@ func TestEmbeddings_UpsertReplacesExisting(t *testing.T) {
 }
 
 func TestEmbeddings_SkipsDifferentDim(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -99,6 +102,7 @@ func TestEmbeddings_SkipsDifferentDim(t *testing.T) {
 }
 
 func TestPipelineDiagnoses_AddAndList(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)

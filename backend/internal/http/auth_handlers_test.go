@@ -13,6 +13,7 @@ import (
 // guarantee in the system is theatre. These tests pin the contract.
 
 func TestLogin_RejectsUnknownUser(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, body := th.req("POST", "/api/auth/login", nil, map[string]string{
 		"username": "ghost", "password": "whatever12345",
@@ -28,6 +29,7 @@ func TestLogin_RejectsUnknownUser(t *testing.T) {
 }
 
 func TestLogin_RejectsWrongPassword(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "correctpass123", false)
 	status, body := th.req("POST", "/api/auth/login", nil, map[string]string{
@@ -39,6 +41,7 @@ func TestLogin_RejectsWrongPassword(t *testing.T) {
 }
 
 func TestLogin_AcceptsCorrectPassword(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "correctpass123", false)
 	status, body := th.req("POST", "/api/auth/login", nil, map[string]string{
@@ -53,6 +56,7 @@ func TestLogin_AcceptsCorrectPassword(t *testing.T) {
 // indistinguishable from the client. Otherwise an attacker can probe
 // usernames cheaply.
 func TestLogin_NoUsernameEnumeration(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "correctpass123", false)
 	unknownStatus, unknownBody := th.req("POST", "/api/auth/login", nil, map[string]string{
@@ -77,6 +81,7 @@ func TestLogin_NoUsernameEnumeration(t *testing.T) {
 // nil-user crash: handlers that dereferenced `u.ID` without first checking
 // whether the request was authenticated.
 func TestMe_AnonymousReturns401(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, body := th.req("GET", "/api/auth/me", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -85,6 +90,7 @@ func TestMe_AnonymousReturns401(t *testing.T) {
 }
 
 func TestMe_AuthenticatedReturnsCurrentUser(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "correctpass123", false)
 	sess := th.loginAs("alice", "correctpass123")
@@ -109,6 +115,7 @@ func TestMe_AuthenticatedReturnsCurrentUser(t *testing.T) {
 
 // Logout invalidates the session — a subsequent /api/auth/me must be 401.
 func TestLogout_InvalidatesSession(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "correctpass123", false)
 	sess := th.loginAs("alice", "correctpass123")
@@ -135,6 +142,7 @@ func TestLogout_InvalidatesSession(t *testing.T) {
 // user clicking a malicious link can be tricked into creating a repo /
 // changing settings cross-origin.
 func TestCSRF_MutationWithoutTokenIsRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "correctpass123", false)
 	sess := th.loginAs("alice", "correctpass123")

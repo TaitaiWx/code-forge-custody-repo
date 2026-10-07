@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/fengwenxuan/forged/internal/store"
+	"github.com/fengwenxuan/forged/internal/store/storetest"
 )
 
 // Dispatcher / deliverOnce integration tests. The webhook delivery
@@ -20,7 +21,9 @@ import (
 
 func newStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "events_test.db"))
+	dbPath := filepath.Join(t.TempDir(), "events_test.db")
+	storetest.WriteMigrated(t, dbPath)
+	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

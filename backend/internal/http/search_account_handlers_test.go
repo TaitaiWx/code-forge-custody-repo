@@ -16,6 +16,7 @@ import (
 // no user is attached. (Pre-Phase-8, it was assumed to be protected; the
 // route table actually has it in the anon block, mirroring GH/GL.)
 func TestSearch_AnonReturnsPublicOnly(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, body := th.req("GET", "/api/search?q=foo", nil, nil)
 	if status != http.StatusOK {
@@ -24,6 +25,7 @@ func TestSearch_AnonReturnsPublicOnly(t *testing.T) {
 }
 
 func TestSearch_AuthedEmptyResult(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -41,6 +43,7 @@ func TestSearch_AuthedEmptyResult(t *testing.T) {
 // User search: a logged-in user can search for other users. Anon must be
 // refused (the endpoint is in the protected group).
 func TestUserSearch_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/users/search?q=al", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -49,6 +52,7 @@ func TestUserSearch_AnonRefused(t *testing.T) {
 }
 
 func TestUserSearch_FindsSeededUser(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("alfredo", "alfredopass12", false)
@@ -68,6 +72,7 @@ func TestUserSearch_FindsSeededUser(t *testing.T) {
 // /api/packages is in the protected group (auth required). Listing on a
 // fresh install must return 200 + parseable JSON (possibly empty list).
 func TestListPackages_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/packages", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -76,6 +81,7 @@ func TestListPackages_AnonRefused(t *testing.T) {
 }
 
 func TestListPackages_AuthedEmptyOK(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -88,6 +94,7 @@ func TestListPackages_AuthedEmptyOK(t *testing.T) {
 // ---------------- TOTP STATUS / ENROLL ----------------
 
 func TestTOTPStatus_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/account/totp", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -96,6 +103,7 @@ func TestTOTPStatus_AnonRefused(t *testing.T) {
 }
 
 func TestTOTPStatus_AuthedFreshUserIsDisabled(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -118,6 +126,7 @@ func TestTOTPStatus_AuthedFreshUserIsDisabled(t *testing.T) {
 
 // TOTP enroll: anon refused.
 func TestTOTPEnroll_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/account/totp/enroll", nil, nil)
 	if status == http.StatusOK {
@@ -128,6 +137,7 @@ func TestTOTPEnroll_AnonRefused(t *testing.T) {
 // ---------------- SESSIONS ----------------
 
 func TestListSessions_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/account/sessions", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -136,6 +146,7 @@ func TestListSessions_AnonRefused(t *testing.T) {
 }
 
 func TestListSessions_AuthedSeesOwnSession(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -149,6 +160,7 @@ func TestListSessions_AuthedSeesOwnSession(t *testing.T) {
 }
 
 func TestRevokeOtherSessions_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/account/sessions/revoke-others", nil, nil)
 	if status == http.StatusOK {
@@ -159,6 +171,7 @@ func TestRevokeOtherSessions_AnonRefused(t *testing.T) {
 // ---------------- GPG KEYS ----------------
 
 func TestListGPGKeys_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/account/gpg-keys", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -167,6 +180,7 @@ func TestListGPGKeys_AnonRefused(t *testing.T) {
 }
 
 func TestListGPGKeys_AuthedFreshUserEmpty(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -182,6 +196,7 @@ func TestListGPGKeys_AuthedFreshUserEmpty(t *testing.T) {
 // ---------------- SAVED REPLIES ----------------
 
 func TestListSavedReplies_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/account/saved-replies", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -190,6 +205,7 @@ func TestListSavedReplies_AnonRefused(t *testing.T) {
 }
 
 func TestCreateAndListSavedReplies(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -212,6 +228,7 @@ func TestCreateAndListSavedReplies(t *testing.T) {
 // ---------------- LABELS / MILESTONES (READ paths) ----------------
 
 func TestListLabels_PublicAnonReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -225,6 +242,7 @@ func TestListLabels_PublicAnonReadable(t *testing.T) {
 }
 
 func TestListMilestones_PublicAnonReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -239,6 +257,7 @@ func TestListMilestones_PublicAnonReadable(t *testing.T) {
 
 // Label write: anon refused, owner succeeds.
 func TestCreateLabel_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -254,6 +273,7 @@ func TestCreateLabel_AnonRefused(t *testing.T) {
 }
 
 func TestCreateLabel_OwnerSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -269,6 +289,7 @@ func TestCreateLabel_OwnerSucceeds(t *testing.T) {
 }
 
 func TestCreateMilestone_OwnerSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

@@ -207,7 +207,7 @@ export type Artifact = {
   url: string
 }
 
-export type Branch = { Name: string; Commit: string }
+export type Branch = { name: string; commit: string }
 
 export type Commit = {
   Hash: string

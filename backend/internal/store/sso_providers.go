@@ -79,7 +79,7 @@ func (s *Store) ListSSOProviders(ctx context.Context, kind string, key []byte) (
 		return nil, err
 	}
 	defer rows.Close()
-	var out []SSOProvider
+	out := []SSOProvider{}
 	for rows.Next() {
 		p, err := scanSSOProviderRow(rows, key)
 		if err != nil {

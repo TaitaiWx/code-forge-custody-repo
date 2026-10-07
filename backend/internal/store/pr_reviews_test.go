@@ -26,6 +26,7 @@ func setupPRForReview(t *testing.T) (st *Store, ctx context.Context, prID int64,
 }
 
 func TestSubmitPRReview_ApproveMovesReviewerState(t *testing.T) {
+	t.Parallel()
 	st, ctx, prID, _, reviewerID := setupPRForReview(t)
 
 	review, comments, err := st.SubmitPRReview(ctx, prID, reviewerID,
@@ -54,6 +55,7 @@ func TestSubmitPRReview_ApproveMovesReviewerState(t *testing.T) {
 }
 
 func TestSubmitPRReview_RequestChangesMovesReviewerState(t *testing.T) {
+	t.Parallel()
 	st, ctx, prID, _, reviewerID := setupPRForReview(t)
 
 	_, _, err := st.SubmitPRReview(ctx, prID, reviewerID,
@@ -68,6 +70,7 @@ func TestSubmitPRReview_RequestChangesMovesReviewerState(t *testing.T) {
 }
 
 func TestSubmitPRReview_CommentVerdictDoesNotChangeReviewerState(t *testing.T) {
+	t.Parallel()
 	st, ctx, prID, _, reviewerID := setupPRForReview(t)
 
 	_, _, err := st.SubmitPRReview(ctx, prID, reviewerID,
@@ -87,6 +90,7 @@ func TestSubmitPRReview_CommentVerdictDoesNotChangeReviewerState(t *testing.T) {
 }
 
 func TestSubmitPRReview_InvalidVerdict(t *testing.T) {
+	t.Parallel()
 	st, ctx, prID, _, reviewerID := setupPRForReview(t)
 	if _, _, err := st.SubmitPRReview(ctx, prID, reviewerID, "lgtm", "", "", nil); err == nil {
 		t.Error("expected error for invalid verdict")
@@ -94,6 +98,7 @@ func TestSubmitPRReview_InvalidVerdict(t *testing.T) {
 }
 
 func TestSubmitPRReview_RollsBackOnInvalidComment(t *testing.T) {
+	t.Parallel()
 	// A failing comment insert (e.g., a constraint violation) must NOT leave
 	// a half-committed pr_reviews row. This is the entire reason we wrap
 	// SubmitPRReview in a transaction.
@@ -120,6 +125,7 @@ func TestSubmitPRReview_RollsBackOnInvalidComment(t *testing.T) {
 }
 
 func TestResolveAndUnresolveThread(t *testing.T) {
+	t.Parallel()
 	st, ctx, prID, _, reviewerID := setupPRForReview(t)
 	// Seed two comments on the SAME thread (file=main.go, line=42) and one
 	// on a different thread.
@@ -162,6 +168,7 @@ func TestResolveAndUnresolveThread(t *testing.T) {
 }
 
 func TestDismissStaleApprovals(t *testing.T) {
+	t.Parallel()
 	st, ctx, prID, _, reviewerID := setupPRForReview(t)
 	// Approve at head abc123.
 	if _, _, err := st.SubmitPRReview(ctx, prID, reviewerID, "approve", "", "abc123", nil); err != nil {
@@ -199,6 +206,7 @@ func TestDismissStaleApprovals(t *testing.T) {
 }
 
 func TestDismissStaleApprovals_RequiresHeadSHA(t *testing.T) {
+	t.Parallel()
 	st, ctx, prID, _, _ := setupPRForReview(t)
 	if _, err := st.DismissStaleApprovals(ctx, prID, "", 0); err == nil {
 		t.Error("expected error when currentHeadSHA empty")
@@ -206,6 +214,7 @@ func TestDismissStaleApprovals_RequiresHeadSHA(t *testing.T) {
 }
 
 func TestDismissReview(t *testing.T) {
+	t.Parallel()
 	st, ctx, prID, authorID, reviewerID := setupPRForReview(t)
 	_, _, _ = st.SubmitPRReview(ctx, prID, reviewerID, "request_changes", "no", "abc", nil)
 
@@ -229,6 +238,7 @@ func TestDismissReview(t *testing.T) {
 }
 
 func TestDismissReview_NotFoundWhenNoSuchReviewer(t *testing.T) {
+	t.Parallel()
 	st, ctx, prID, authorID, _ := setupPRForReview(t)
 	err := st.DismissReview(ctx, prID, 99999, authorID, "")
 	if err != ErrNotFound {
@@ -237,6 +247,7 @@ func TestDismissReview_NotFoundWhenNoSuchReviewer(t *testing.T) {
 }
 
 func TestMarkReviewerAsCodeowner(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	author, _ := st.CreateUser(ctx, "alice", "a@x.com", "password1234", false)
@@ -273,6 +284,7 @@ func TestMarkReviewerAsCodeowner(t *testing.T) {
 }
 
 func TestProtectionExtendedFields_PersistAndLoad(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)

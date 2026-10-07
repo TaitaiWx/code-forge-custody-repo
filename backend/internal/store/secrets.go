@@ -94,7 +94,7 @@ func (s *Store) ListSecrets(ctx context.Context, repoID int64) ([]*CISecret, err
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*CISecret
+	out := []*CISecret{}
 	for rows.Next() {
 		var c CISecret
 		var created, updated string

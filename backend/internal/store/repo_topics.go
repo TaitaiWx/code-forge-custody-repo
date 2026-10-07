@@ -62,7 +62,7 @@ func (s *Store) ListRepoTopics(ctx context.Context, repoID int64) ([]string, err
 		return nil, err
 	}
 	defer rows.Close()
-	var out []string
+	out := []string{}
 	for rows.Next() {
 		var t string
 		if err := rows.Scan(&t); err != nil {
@@ -93,7 +93,7 @@ func (s *Store) ListReposByTopic(ctx context.Context, topic string, limit int) (
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Repo
+	out := []*Repo{}
 	for rows.Next() {
 		r, err := scanRepo(rows)
 		if err != nil {
@@ -121,7 +121,7 @@ func (s *Store) PopularTopics(ctx context.Context, limit int) ([]TopicCount, err
 		return nil, err
 	}
 	defer rows.Close()
-	var out []TopicCount
+	out := []TopicCount{}
 	for rows.Next() {
 		var tc TopicCount
 		if err := rows.Scan(&tc.Topic, &tc.Count); err != nil {
@@ -222,7 +222,7 @@ func (s *Store) ListContributors(ctx context.Context, repoID int64, limit int) (
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Contributor
+	out := []Contributor{}
 	for rows.Next() {
 		var c Contributor
 		var ts string
@@ -323,7 +323,7 @@ func (s *Store) ListAuditEvents(ctx context.Context, f AuditFilter) ([]AuditEven
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AuditEvent
+	out := []AuditEvent{}
 	for rows.Next() {
 		var ev AuditEvent
 		var ts string
@@ -386,7 +386,7 @@ func (s *Store) ListGlobalActivity(ctx context.Context, limit int) ([]GlobalActi
 		return nil, err
 	}
 	defer rows.Close()
-	var out []GlobalActivityRow
+	out := []GlobalActivityRow{}
 	for rows.Next() {
 		var g GlobalActivityRow
 		var ts string
@@ -444,7 +444,7 @@ func (s *Store) ListForksOfRepo(ctx context.Context, parentID int64) ([]*Repo, e
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Repo
+	out := []*Repo{}
 	for rows.Next() {
 		r, err := scanRepo(rows)
 		if err != nil {
@@ -530,7 +530,7 @@ func (s *Store) ListPackagesByOwner(ctx context.Context, ownerLogin string) ([]*
 }
 
 func scanPackages(rows *sql.Rows) ([]*Package, error) {
-	var out []*Package
+	out := []*Package{}
 	for rows.Next() {
 		var p Package
 		var created, updated string
@@ -592,7 +592,7 @@ func (s *Store) ListPackageVersions(ctx context.Context, pkgID int64) ([]*Packag
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*PackageVersion
+	out := []*PackageVersion{}
 	for rows.Next() {
 		var v PackageVersion
 		var ts string
@@ -708,7 +708,7 @@ func (s *Store) FindUserByRegistryToken(ctx context.Context, plaintext string) (
 			return nil, nil, errors.New("registry token expired")
 		}
 	}
-	u, err := s.GetUserByID(ctx, rt.UserID)
+	u, err := s.GetActiveUserByID(ctx, rt.UserID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -725,7 +725,7 @@ func (s *Store) ListRegistryTokens(ctx context.Context, userID int64) ([]Registr
 		return nil, err
 	}
 	defer rows.Close()
-	var out []RegistryToken
+	out := []RegistryToken{}
 	for rows.Next() {
 		var rt RegistryToken
 		if err := rows.Scan(&rt.ID, &rt.UserID, &rt.TokenHash, &rt.Name, &rt.Scope, &rt.LastUsedAt, &rt.CreatedAt, &rt.ExpiresAt); err != nil {

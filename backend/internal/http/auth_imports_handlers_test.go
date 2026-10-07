@@ -13,6 +13,7 @@ import (
 // ---------------- /api/auth/oidc/providers (public) ----------------
 
 func TestOIDCProviders_AnonAccessible(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	// The login page calls this anon to know which OIDC providers to render.
 	status, body := th.req("GET", "/api/auth/oidc/providers", nil, nil)
@@ -22,6 +23,7 @@ func TestOIDCProviders_AnonAccessible(t *testing.T) {
 }
 
 func TestSAMLProviders_AnonAccessible(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, body := th.req("GET", "/api/auth/saml/providers", nil, nil)
 	if status != http.StatusOK {
@@ -35,6 +37,7 @@ func TestSAMLProviders_AnonAccessible(t *testing.T) {
 // machine-readable, and not a panic. What we MUST NOT see is a 500 with
 // no body / empty connection / panic.
 func TestOIDCStart_UnknownProviderNoCrash(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, body := th.req("GET", "/api/auth/oidc/no-such-provider/start", nil, nil)
 	if status == http.StatusInternalServerError {
@@ -46,6 +49,7 @@ func TestOIDCStart_UnknownProviderNoCrash(t *testing.T) {
 }
 
 func TestSAMLStart_UnknownProviderNoCrash(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, body := th.req("GET", "/api/auth/saml/no-such-provider/start", nil, nil)
 	if status == http.StatusInternalServerError {
@@ -57,6 +61,7 @@ func TestSAMLStart_UnknownProviderNoCrash(t *testing.T) {
 }
 
 func TestSAMLMetadata_UnknownProviderNoCrash(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, body := th.req("GET", "/api/auth/saml/ghost/metadata", nil, nil)
 	if status == http.StatusInternalServerError {
@@ -67,6 +72,7 @@ func TestSAMLMetadata_UnknownProviderNoCrash(t *testing.T) {
 // SAML ACS (POST) with no payload: clean 4xx or service-unavailable,
 // never a 500 panic.
 func TestSAMLACS_EmptyPayloadClean(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/auth/saml/ghost/acs", nil, nil)
 	if status == http.StatusInternalServerError {
@@ -78,6 +84,7 @@ func TestSAMLACS_EmptyPayloadClean(t *testing.T) {
 
 // Default install: AllowRegistration is false. Register should be refused.
 func TestRegister_DefaultClosed(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/auth/register", nil, map[string]any{
 		"username": "new1", "password": "newpass1234", "email": "n@e.com",
@@ -90,6 +97,7 @@ func TestRegister_DefaultClosed(t *testing.T) {
 
 // Admin opens registration → anon can register.
 func TestRegister_AfterAdminOpens(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -110,6 +118,7 @@ func TestRegister_AfterAdminOpens(t *testing.T) {
 
 // Forgot-password is anon-accessible (silently no-ops without SMTP).
 func TestForgotPassword_AnonAccessible(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/auth/forgot-password", nil, map[string]any{
 		"username_or_email": "nobody@x.com",
@@ -122,6 +131,7 @@ func TestForgotPassword_AnonAccessible(t *testing.T) {
 // ---------------- /api/admin/system/* family ----------------
 
 func TestSystemStats_RequiresAdmin(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("rootadm", "adminpass1234", true)
@@ -136,6 +146,7 @@ func TestSystemStats_RequiresAdmin(t *testing.T) {
 }
 
 func TestSystemStorage_RequiresAdmin(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -145,6 +156,7 @@ func TestSystemStorage_RequiresAdmin(t *testing.T) {
 }
 
 func TestSystemServices_RequiresAdmin(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -154,6 +166,7 @@ func TestSystemServices_RequiresAdmin(t *testing.T) {
 }
 
 func TestSystemConfig_RequiresAdmin(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -163,6 +176,7 @@ func TestSystemConfig_RequiresAdmin(t *testing.T) {
 }
 
 func TestSystemLogs_RequiresAdmin(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -174,6 +188,7 @@ func TestSystemLogs_RequiresAdmin(t *testing.T) {
 // ---------------- backups admin ----------------
 
 func TestBackupList_RequiresAdmin(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -183,6 +198,7 @@ func TestBackupList_RequiresAdmin(t *testing.T) {
 }
 
 func TestBackupList_AdminEmpty(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -195,6 +211,7 @@ func TestBackupList_AdminEmpty(t *testing.T) {
 // ---------------- imports ----------------
 
 func TestImportStart_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/import", nil, map[string]any{
 		"url": "https://github.com/x/y.git",
@@ -205,6 +222,7 @@ func TestImportStart_AnonRefused(t *testing.T) {
 }
 
 func TestImportList_AuthedEmpty(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -217,6 +235,7 @@ func TestImportList_AuthedEmpty(t *testing.T) {
 // ---------------- /api/registry/tokens (per-user CRUD) ----------------
 
 func TestRegistryTokens_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/registry/tokens", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -225,6 +244,7 @@ func TestRegistryTokens_AnonRefused(t *testing.T) {
 }
 
 func TestRegistryTokens_AuthedEmpty(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -238,6 +258,7 @@ func TestRegistryTokens_AuthedEmpty(t *testing.T) {
 //     re-verify that response contains is_admin field). ----------------
 
 func TestMe_ResponseHasIsAdminField(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -251,6 +272,7 @@ func TestMe_ResponseHasIsAdminField(t *testing.T) {
 // ---------------- import-from-github ----------------
 
 func TestImportFromGitHub_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/import-from-github", nil, map[string]any{
 		"username": "alice",

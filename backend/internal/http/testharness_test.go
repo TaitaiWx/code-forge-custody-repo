@@ -19,6 +19,7 @@ import (
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
 	"github.com/fengwenxuan/forged/internal/registry"
 	"github.com/fengwenxuan/forged/internal/store"
+	"github.com/fengwenxuan/forged/internal/store/storetest"
 )
 
 // Why this file exists: as of Phase 8, internal/http coverage was 0.8%
@@ -100,13 +101,16 @@ func (g *harnessFakeGit) addWorkflow(owner, name, ref, filename, body string) {
 }
 
 // newTestHarness boots a fresh forged Handler ready for handler-level UT.
-// Sets FORGED_DISABLE_RATE_LIMIT for the duration of the test — UT loops
-// fire many requests, and rate-limiter false-positives would mask real bugs.
+// Rate limiting is disabled package-wide (FORGED_DISABLE_RATE_LIMIT, set in
+// TestMain) — UT loops fire many requests, and rate-limiter false-positives
+// would mask real bugs.
 func newTestHarness(t *testing.T) *testHarness {
 	t.Helper()
 
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "test.db"))
+	dbPath := filepath.Join(dir, "test.db")
+	storetest.WriteMigrated(t, dbPath)
+	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -119,8 +123,6 @@ func newTestHarness(t *testing.T) *testHarness {
 	reposDir := filepath.Join(dir, "repos")
 	artifactsDir := filepath.Join(dir, "artifacts")
 	assetsDir := filepath.Join(dir, "assets")
-
-	t.Setenv("FORGED_DISABLE_RATE_LIMIT", "1")
 
 	h := NewHandler(Deps{
 		Store:          st,
@@ -166,7 +168,9 @@ func newTestHarnessWithCI(t *testing.T) *testHarness {
 	t.Helper()
 
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "test.db"))
+	dbPath := filepath.Join(dir, "test.db")
+	storetest.WriteMigrated(t, dbPath)
+	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -192,8 +196,6 @@ func newTestHarnessWithCI(t *testing.T) *testHarness {
 	reposDir := filepath.Join(dir, "repos")
 	artifactsDir := filepath.Join(dir, "artifacts")
 	assetsDir := filepath.Join(dir, "assets")
-
-	t.Setenv("FORGED_DISABLE_RATE_LIMIT", "1")
 
 	h := NewHandler(Deps{
 		Store:          st,
@@ -240,7 +242,9 @@ func newTestHarnessWithRegistry(t *testing.T) *testHarness {
 	t.Helper()
 
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "test.db"))
+	dbPath := filepath.Join(dir, "test.db")
+	storetest.WriteMigrated(t, dbPath)
+	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -261,8 +265,6 @@ func newTestHarnessWithRegistry(t *testing.T) *testHarness {
 	if err != nil {
 		t.Fatalf("registry.New: %v", err)
 	}
-
-	t.Setenv("FORGED_DISABLE_RATE_LIMIT", "1")
 
 	h := NewHandler(Deps{
 		Store:          st,

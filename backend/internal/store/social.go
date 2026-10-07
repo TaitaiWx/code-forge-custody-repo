@@ -51,7 +51,7 @@ func (s *Store) ListStarredRepos(ctx context.Context, userID int64) ([]*Repo, er
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Repo
+	out := []*Repo{}
 	for rows.Next() {
 		r, err := scanRepo(rows)
 		if err != nil {
@@ -126,7 +126,7 @@ func scanActivityRows(rows interface {
 	Scan(...any) error
 	Err() error
 }) ([]*Activity, error) {
-	var out []*Activity
+	out := []*Activity{}
 	for rows.Next() {
 		var a Activity
 		var rid, aid sql.NullInt64

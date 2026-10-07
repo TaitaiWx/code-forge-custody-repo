@@ -70,7 +70,7 @@ func (s *Store) ListEnvironments(ctx context.Context, repoID int64) ([]Environme
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Environment
+	out := []Environment{}
 	for rows.Next() {
 		var e Environment
 		var ra int
@@ -198,7 +198,7 @@ func (s *Store) ListDeployments(ctx context.Context, repoID int64, envName strin
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Deployment
+	out := []Deployment{}
 	for rows.Next() {
 		d, err := scanDeploymentRow(rows)
 		if err != nil {
@@ -224,7 +224,7 @@ func (s *Store) ListDeploymentsByPipeline(ctx context.Context, pipelineID int64)
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Deployment
+	out := []*Deployment{}
 	for rows.Next() {
 		d, err := scanDeploymentRow(rows)
 		if err != nil {

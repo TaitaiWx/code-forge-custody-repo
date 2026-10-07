@@ -123,7 +123,7 @@ func (s *Store) ListArmedPRsForBranch(ctx context.Context, repoID int64, sourceB
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*PullRequest
+	out := []*PullRequest{}
 	for rows.Next() {
 		var p PullRequest
 		var (

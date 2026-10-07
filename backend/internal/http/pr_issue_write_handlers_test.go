@@ -19,6 +19,7 @@ import (
 // ---------------- PR comments ----------------
 
 func TestAddPRComment_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -34,6 +35,7 @@ func TestAddPRComment_AnonRefused(t *testing.T) {
 }
 
 func TestAddPRComment_NonExistentPRReturnsCleanError(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -51,6 +53,7 @@ func TestAddPRComment_NonExistentPRReturnsCleanError(t *testing.T) {
 
 // PR action (close/reopen/merge): anon refused.
 func TestPRAction_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -67,6 +70,7 @@ func TestPRAction_AnonRefused(t *testing.T) {
 
 // PR draft toggle.
 func TestPRSetDraft_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -84,6 +88,7 @@ func TestPRSetDraft_AnonRefused(t *testing.T) {
 // ---------------- PR review write paths ----------------
 
 func TestAddReviewComment_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -99,6 +104,7 @@ func TestAddReviewComment_AnonRefused(t *testing.T) {
 }
 
 func TestSubmitReview_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -114,6 +120,7 @@ func TestSubmitReview_AnonRefused(t *testing.T) {
 }
 
 func TestResolveThread_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -130,6 +137,7 @@ func TestResolveThread_AnonRefused(t *testing.T) {
 // endpoint for private. Note: the route is in the public group per
 // earlier batch finding — pin that.
 func TestListReviewComments_PublicAnonReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -150,6 +158,7 @@ func TestListReviewComments_PublicAnonReadable(t *testing.T) {
 // ---------------- PR reviewers ----------------
 
 func TestRequestReviewer_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -167,6 +176,7 @@ func TestRequestReviewer_AnonRefused(t *testing.T) {
 // ---------------- PR labels ----------------
 
 func TestSetPRLabels_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -184,6 +194,7 @@ func TestSetPRLabels_AnonRefused(t *testing.T) {
 // ---------------- Auto-merge ----------------
 
 func TestEnableAutoMerge_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -201,6 +212,7 @@ func TestEnableAutoMerge_AnonRefused(t *testing.T) {
 // ---------------- Issue write paths ----------------
 
 func TestSetIssueLabels_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -217,6 +229,7 @@ func TestSetIssueLabels_AnonRefused(t *testing.T) {
 
 // Issue close/reopen via action endpoint.
 func TestIssueAction_OwnerCanClose(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -245,6 +258,7 @@ func TestIssueAction_OwnerCanClose(t *testing.T) {
 }
 
 func TestIssueAction_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -262,6 +276,7 @@ func TestIssueAction_AnonRefused(t *testing.T) {
 // ---------------- Reactions ----------------
 
 func TestPRReactions_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -277,6 +292,7 @@ func TestPRReactions_AnonRefused(t *testing.T) {
 }
 
 func TestIssueReactions_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -294,6 +310,7 @@ func TestIssueReactions_AnonRefused(t *testing.T) {
 // ---------------- AI review (write) ----------------
 
 func TestAIReviewPR_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

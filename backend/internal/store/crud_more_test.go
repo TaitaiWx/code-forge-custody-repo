@@ -24,6 +24,7 @@ func seedRepo(t *testing.T, st *Store) (int64, int64) {
 // ----------------- Webhooks -----------------
 
 func TestCreateAndListWebhooks(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	_, repoID := seedRepo(t, st)
 	ctx := context.Background()
@@ -46,6 +47,7 @@ func TestCreateAndListWebhooks(t *testing.T) {
 }
 
 func TestDeleteWebhook_RemovesFromList(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	_, repoID := seedRepo(t, st)
 	ctx := context.Background()
@@ -61,6 +63,7 @@ func TestDeleteWebhook_RemovesFromList(t *testing.T) {
 
 // Cross-repo isolation: deleting from repo A must not affect repo B.
 func TestDeleteWebhook_RepoIsolation(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "a", "a@a", "alicepass1234", false)
@@ -83,6 +86,7 @@ func TestDeleteWebhook_RepoIsolation(t *testing.T) {
 // ----------------- Issues -----------------
 
 func TestCreateAndGetIssue(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, repoID := seedRepo(t, st)
 	ctx := context.Background()
@@ -105,6 +109,7 @@ func TestCreateAndGetIssue(t *testing.T) {
 }
 
 func TestIssueNumbering_PerRepoSequence(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, repoID := seedRepo(t, st)
 	ctx := context.Background()
@@ -120,6 +125,7 @@ func TestIssueNumbering_PerRepoSequence(t *testing.T) {
 }
 
 func TestListIssues_FiltersByState(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, repoID := seedRepo(t, st)
 	ctx := context.Background()
@@ -141,6 +147,7 @@ func TestListIssues_FiltersByState(t *testing.T) {
 }
 
 func TestCountOpenIssues(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, repoID := seedRepo(t, st)
 	ctx := context.Background()
@@ -160,6 +167,7 @@ func TestCountOpenIssues(t *testing.T) {
 }
 
 func TestAddAndListIssueComments(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, repoID := seedRepo(t, st)
 	ctx := context.Background()
@@ -182,6 +190,7 @@ func TestAddAndListIssueComments(t *testing.T) {
 // ----------------- Releases -----------------
 
 func TestCreateAndListReleases(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, repoID := seedRepo(t, st)
 	ctx := context.Background()
@@ -204,6 +213,7 @@ func TestCreateAndListReleases(t *testing.T) {
 }
 
 func TestCreateRelease_DraftFlag(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, repoID := seedRepo(t, st)
 	ctx := context.Background()
@@ -216,6 +226,7 @@ func TestCreateRelease_DraftFlag(t *testing.T) {
 // ----------------- Audit -----------------
 
 func TestRecordAudit_VisibleInList(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, _ := st.CreateUser(context.Background(), "alice", "a@a", "alicepass1234", false)
 	ctx := context.Background()
@@ -247,6 +258,7 @@ func TestRecordAudit_VisibleInList(t *testing.T) {
 }
 
 func TestListAuditEvents_ActionFilter(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, _ := st.CreateUser(context.Background(), "alice", "a@a", "alicepass1234", false)
 	ctx := context.Background()
@@ -269,6 +281,7 @@ func TestListAuditEvents_ActionFilter(t *testing.T) {
 // ----------------- User list / count -----------------
 
 func TestListUsers_ReturnsAll(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	st.CreateUser(ctx, "alice", "a@a", "alicepass1234", false)
@@ -283,6 +296,7 @@ func TestListUsers_ReturnsAll(t *testing.T) {
 }
 
 func TestCountUsers_MatchesListLength(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	for i, name := range []string{"a", "b", "c"} {
@@ -301,6 +315,7 @@ func TestCountUsers_MatchesListLength(t *testing.T) {
 // ----------------- Site settings -----------------
 
 func TestGetSiteSettings_DefaultsAreSane(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ss, err := st.GetSiteSettings(context.Background())
 	if err != nil {
@@ -313,6 +328,7 @@ func TestGetSiteSettings_DefaultsAreSane(t *testing.T) {
 }
 
 func TestSetAllowRegistration_Toggles(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	if err := st.SetAllowRegistration(ctx, true); err != nil {

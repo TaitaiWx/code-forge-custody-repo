@@ -70,7 +70,7 @@ func (s *Store) ListIssueBoards(ctx context.Context, repoID int64) ([]*IssueBoar
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*IssueBoard
+	out := []*IssueBoard{}
 	for rows.Next() {
 		b, err := scanIssueBoard(rows)
 		if err != nil {
@@ -130,7 +130,7 @@ func (s *Store) ListBoardColumns(ctx context.Context, boardID int64) ([]*IssueBo
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*IssueBoardColumn
+	out := []*IssueBoardColumn{}
 	for rows.Next() {
 		var c IssueBoardColumn
 		var labelID sql.NullInt64
@@ -201,7 +201,7 @@ func (s *Store) ListCardsForColumn(ctx context.Context, columnID int64) ([]*Issu
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*IssueBoardCard
+	out := []*IssueBoardCard{}
 	for rows.Next() {
 		var c IssueBoardCard
 		var updated string
@@ -232,7 +232,7 @@ func (s *Store) ListIssuesByLabel(ctx context.Context, repoID, labelID int64) ([
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Issue
+	out := []*Issue{}
 	for rows.Next() {
 		var i Issue
 		var created, updated string

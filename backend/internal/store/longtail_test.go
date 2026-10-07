@@ -14,6 +14,7 @@ import (
 // ---------------- Registry tokens ----------------
 
 func TestCreateRegistryToken_ReturnsSecretAndRow(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -35,6 +36,7 @@ func TestCreateRegistryToken_ReturnsSecretAndRow(t *testing.T) {
 }
 
 func TestListRegistryTokens_OmitsHashesNotIdentities(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -57,6 +59,7 @@ func TestListRegistryTokens_OmitsHashesNotIdentities(t *testing.T) {
 }
 
 func TestDeleteRegistryToken_OnlyOwnerCanDelete(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	aid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -83,6 +86,7 @@ func TestDeleteRegistryToken_OnlyOwnerCanDelete(t *testing.T) {
 // ---------------- Alerts ----------------
 
 func TestUpsertAlert_InsertsAndListsBack(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	id, err := st.UpsertAlert(ctx, Alert{
@@ -109,6 +113,7 @@ func TestUpsertAlert_InsertsAndListsBack(t *testing.T) {
 }
 
 func TestUpsertAlert_UpdatesExisting(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	id, err := st.UpsertAlert(ctx, Alert{
@@ -136,6 +141,7 @@ func TestUpsertAlert_UpdatesExisting(t *testing.T) {
 }
 
 func TestDeleteAlert_Removes(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	id, err := st.UpsertAlert(ctx, Alert{
@@ -157,6 +163,7 @@ func TestDeleteAlert_Removes(t *testing.T) {
 // ---------------- Packages ----------------
 
 func TestUpsertPackage_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -176,6 +183,7 @@ func TestUpsertPackage_RoundTrip(t *testing.T) {
 }
 
 func TestUpsertPackage_Idempotent(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -187,6 +195,7 @@ func TestUpsertPackage_Idempotent(t *testing.T) {
 }
 
 func TestListPackagesByOwner_PerOwnerIsolation(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	aid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -207,6 +216,7 @@ func TestListPackagesByOwner_PerOwnerIsolation(t *testing.T) {
 // ---------------- Orgs ----------------
 
 func TestCreateOrg_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -227,6 +237,7 @@ func TestCreateOrg_RoundTrip(t *testing.T) {
 }
 
 func TestCreateOrg_DuplicateRefused(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -238,6 +249,7 @@ func TestCreateOrg_DuplicateRefused(t *testing.T) {
 }
 
 func TestAddOrgMember_AndListOrgsForUser(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	aid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -257,6 +269,7 @@ func TestAddOrgMember_AndListOrgsForUser(t *testing.T) {
 }
 
 func TestUpdateOrg_PersistsDescription(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -273,6 +286,7 @@ func TestUpdateOrg_PersistsDescription(t *testing.T) {
 // ---------------- GPG keys ----------------
 
 func TestAddGPGKey_AndList(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -293,6 +307,7 @@ func TestAddGPGKey_AndList(t *testing.T) {
 }
 
 func TestDeleteGPGKey_Removes(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -307,6 +322,7 @@ func TestDeleteGPGKey_Removes(t *testing.T) {
 }
 
 func TestDeleteGPGKey_OnlyOwnerCanDelete(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	aid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
