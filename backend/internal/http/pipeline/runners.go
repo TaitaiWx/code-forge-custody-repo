@@ -1,4 +1,4 @@
-package http
+package pipeline
 
 import (
 	"encoding/json"
@@ -42,9 +42,9 @@ type createRunnerReq struct {
 	OrgID  *int64 `json:"org_id"`
 }
 
-// handleCreateRunner is admin-only when scope=instance, and repo-write-only
+// CreateRunner is admin-only when scope=instance, and repo-write-only
 // when scope=repo. Returns the plaintext token exactly once.
-func (h *Handler) handleCreateRunner(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateRunner(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req createRunnerReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -104,9 +104,9 @@ func (h *Handler) handleCreateRunner(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleListRunners returns visible runners. Admin → all; repo writer → their
+// ListRunners returns visible runners. Admin → all; repo writer → their
 // repo + instance runners.
-func (h *Handler) handleListRunners(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListRunners(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var scope *int64
 	if rid := r.URL.Query().Get("repo_id"); rid != "" {
@@ -140,8 +140,8 @@ func (h *Handler) handleListRunners(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-// handleDeleteRunner: admin or scope owner only.
-func (h *Handler) handleDeleteRunner(w http.ResponseWriter, r *http.Request) {
+// DeleteRunner: admin or scope owner only.
+func (h *Handler) DeleteRunner(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	idStr := chi.URLParam(r, "id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
@@ -184,13 +184,13 @@ func (h *Handler) handleDeleteRunner(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleRunnerHeartbeat is the runner protocol's keep-alive. The runner POSTs
+// RunnerHeartbeat is the runner protocol's keep-alive. The runner POSTs
 // with its Bearer token; we record last_seen = now and return the runner's id
 // + labels so it can verify its own configuration on the server side.
 //
 // This endpoint is intentionally CSRF-exempt because runner clients are not
 // browsers (csrf.go's bearer-token clause already handles this).
-func (h *Handler) handleRunnerHeartbeat(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) RunnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !strings.HasPrefix(tok, "forged_runner_") {
 		httpx.WriteError(w, http.StatusUnauthorized, "runner token required")
@@ -214,13 +214,13 @@ func (h *Handler) handleRunnerHeartbeat(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// handleRunnerClaim picks the first queued-external job whose label set is a
+// RunnerClaim picks the first queued-external job whose label set is a
 // subset of the runner's labels, atomically claims it, and returns the
 // metadata the runner needs to clone + execute it.
 //
 // Returns 204 when no claimable job exists — runners are expected to poll
 // every few seconds (or use long-polling, future).
-func (h *Handler) handleRunnerClaim(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) RunnerClaim(w http.ResponseWriter, r *http.Request) {
 	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	runner, err := h.Store.FindRunnerByToken(r.Context(), tok)
 	if err != nil {
@@ -334,7 +334,7 @@ type runnerLogLine struct {
 	Line   string `json:"line"`
 }
 
-func (h *Handler) handleRunnerJobLog(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) RunnerJobLog(w http.ResponseWriter, r *http.Request) {
 	_, jobID, ok := h.authenticateRunnerJob(w, r)
 	if !ok {
 		return
@@ -370,7 +370,7 @@ type runnerJobStatusReq struct {
 	ExitCode int    `json:"exit_code"`
 }
 
-func (h *Handler) handleRunnerJobStatus(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) RunnerJobStatus(w http.ResponseWriter, r *http.Request) {
 	_, jobID, ok := h.authenticateRunnerJob(w, r)
 	if !ok {
 		return

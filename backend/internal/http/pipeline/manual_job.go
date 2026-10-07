@@ -1,4 +1,4 @@
-package http
+package pipeline
 
 import (
 	"context"
@@ -21,7 +21,7 @@ import (
 //
 // Permission: repo write. Manual jobs are typically used for "deploy to prod"
 // where you DON'T want every CI viewer to be able to fire them.
-func (h *Handler) handleTriggerManualJob(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) TriggerManualJob(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return

@@ -3,7 +3,6 @@ package http
 
 import (
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -18,6 +17,7 @@ import (
 	"github.com/fengwenxuan/forged/internal/http/githttp"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/http/issue"
+	"github.com/fengwenxuan/forged/internal/http/pipeline"
 	"github.com/fengwenxuan/forged/internal/http/pull"
 	"github.com/fengwenxuan/forged/internal/http/repo"
 	"github.com/fengwenxuan/forged/internal/mcp"
@@ -111,17 +111,11 @@ type Handler struct {
 	mux            http.Handler
 
 	// Domain handlers; each embeds the same *httpx.Server.
-	gitHTTP *githttp.Handler
-	issues  *issue.Handler
-	pulls   *pull.Handler
-	repos   *repo.Handler
-
-	// runnerJobTokens maps jobID → one-shot token issued at POST /claim and
-	// required by POST /jobs/{id}/log + /status. In-memory only — on forged
-	// restart, runners holding live jobs MUST re-claim. That's intentional:
-	// a runner orphaned by a crash can't keep pushing stale logs after the
-	// server has lost track of its claim.
-	runnerJobTokens sync.Map // map[int64]string
+	gitHTTP   *githttp.Handler
+	pipelines *pipeline.Handler
+	issues    *issue.Handler
+	pulls     *pull.Handler
+	repos     *repo.Handler
 }
 
 func NewHandler(d Deps) *Handler {
@@ -173,6 +167,7 @@ func NewHandler(d Deps) *Handler {
 		rateLimitRPS:   rps,
 		rateLimitBurst: burst,
 		gitHTTP:        githttp.New(srv),
+		pipelines:      pipeline.New(srv),
 		issues:         issue.New(srv),
 		pulls:          pull.New(srv),
 		repos:          repo.New(srv),
@@ -255,22 +250,22 @@ func (h *Handler) routes() http.Handler {
 	r.Post("/api/mcp/v1", h.handleMCP)
 
 	// CI artifact upload (job token auth, called by running jobs).
-	r.Put("/api/ci/artifacts/{name}", h.handleCIArtifactUpload)
-	r.Get("/api/ci/artifacts/download/{id}", h.handleArtifactDownload)
+	r.Put("/api/ci/artifacts/{name}", h.pipelines.CIArtifactUpload)
+	r.Get("/api/ci/artifacts/download/{id}", h.pipelines.ArtifactDownload)
 
 	// CI cache download is a capability URL — the ID is obtained from an
 	// authenticated /ci/cache/lookup response. Treating it as public lets
 	// runners stream blobs without re-authenticating mid-step.
-	r.Get("/api/ci/cache/download/{id}", h.handleCacheDownload)
+	r.Get("/api/ci/cache/download/{id}", h.pipelines.CacheDownload)
 
 	// Runner protocol. All endpoints authenticate via the Bearer "forged_runner_*"
 	// token (csrf.go already exempts Bearer requests). Mounted on the public
 	// router so runner agents don't need a session cookie. The log + status
 	// callbacks additionally require the per-job token issued at /claim time.
-	r.Post("/api/runners/heartbeat", h.handleRunnerHeartbeat)
-	r.Post("/api/runners/claim", h.handleRunnerClaim)
-	r.Post("/api/runners/jobs/{id}/log", h.handleRunnerJobLog)
-	r.Post("/api/runners/jobs/{id}/status", h.handleRunnerJobStatus)
+	r.Post("/api/runners/heartbeat", h.pipelines.RunnerHeartbeat)
+	r.Post("/api/runners/claim", h.pipelines.RunnerClaim)
+	r.Post("/api/runners/jobs/{id}/log", h.pipelines.RunnerJobLog)
+	r.Post("/api/runners/jobs/{id}/status", h.pipelines.RunnerJobStatus)
 
 	// Asset download (public-ish; respects repo perms inline)
 	r.Get("/{owner}/{name}/releases/download/{tag}/{filename}", h.repos.DownloadAsset)
@@ -379,13 +374,13 @@ func (h *Handler) routes() http.Handler {
 			r.Delete("/repos/{owner}/{name}/hooks/{id}", h.repos.DeleteWebhook)
 
 			// CI
-			r.Get("/repos/{owner}/{name}/pipelines", h.handleListPipelines)
-			r.Get("/repos/{owner}/{name}/pipelines/{id}", h.handleGetPipeline)
-			r.Post("/repos/{owner}/{name}/pipelines/{id}/cancel", h.handleCancelPipeline)
-			r.Post("/repos/{owner}/{name}/pipelines/{id}/retry", h.handleRetryPipeline)
-			r.Get("/repos/{owner}/{name}/pipelines/{id}/artifacts", h.handleListArtifacts)
-			r.Get("/repos/{owner}/{name}/jobs/{job_id}/logs", h.handleJobLogs)
-			r.Get("/repos/{owner}/{name}/jobs/{job_id}/logs/stream", h.handleJobLogsStream)
+			r.Get("/repos/{owner}/{name}/pipelines", h.pipelines.ListPipelines)
+			r.Get("/repos/{owner}/{name}/pipelines/{id}", h.pipelines.GetPipeline)
+			r.Post("/repos/{owner}/{name}/pipelines/{id}/cancel", h.pipelines.CancelPipeline)
+			r.Post("/repos/{owner}/{name}/pipelines/{id}/retry", h.pipelines.RetryPipeline)
+			r.Get("/repos/{owner}/{name}/pipelines/{id}/artifacts", h.pipelines.ListArtifacts)
+			r.Get("/repos/{owner}/{name}/jobs/{job_id}/logs", h.pipelines.JobLogs)
+			r.Get("/repos/{owner}/{name}/jobs/{job_id}/logs/stream", h.pipelines.JobLogsStream)
 
 			// branch protection
 			r.Get("/repos/{owner}/{name}/protections", h.repos.ListProtections)
@@ -435,7 +430,7 @@ func (h *Handler) routes() http.Handler {
 			r.Delete("/repos/{owner}/{name}/wiki/pages/{page}", h.repos.DeleteWikiPage)
 
 			// workflow_dispatch
-			r.Post("/repos/{owner}/{name}/pipelines/dispatch", h.handleWorkflowDispatch)
+			r.Post("/repos/{owner}/{name}/pipelines/dispatch", h.pipelines.WorkflowDispatch)
 
 			// admin
 			r.Get("/admin/users", h.handleAdminUsers)
@@ -527,26 +522,26 @@ func (h *Handler) routes() http.Handler {
 			r.Get("/repos/{owner}/{name}/insights", h.repos.RepoInsights)
 
 			// Round 29: Environments + Deployments
-			r.Get("/repos/{owner}/{name}/environments", h.handleListEnvironments)
-			r.Post("/repos/{owner}/{name}/environments", h.handleCreateOrUpdateEnvironment)
-			r.Delete("/repos/{owner}/{name}/environments/{env}", h.handleDeleteEnvironment)
-			r.Post("/repos/{owner}/{name}/environments/{env}/deployments", h.handleCreateDeployment)
-			r.Get("/repos/{owner}/{name}/deployments", h.handleListDeployments)
-			r.Patch("/repos/{owner}/{name}/deployments/{id}", h.handleUpdateDeployment)
-			r.Post("/repos/{owner}/{name}/deployments/{id}/approve", h.handleApproveDeployment)
-			r.Post("/repos/{owner}/{name}/deployments/{id}/reject", h.handleRejectDeployment)
+			r.Get("/repos/{owner}/{name}/environments", h.pipelines.ListEnvironments)
+			r.Post("/repos/{owner}/{name}/environments", h.pipelines.CreateOrUpdateEnvironment)
+			r.Delete("/repos/{owner}/{name}/environments/{env}", h.pipelines.DeleteEnvironment)
+			r.Post("/repos/{owner}/{name}/environments/{env}/deployments", h.pipelines.CreateDeployment)
+			r.Get("/repos/{owner}/{name}/deployments", h.pipelines.ListDeployments)
+			r.Patch("/repos/{owner}/{name}/deployments/{id}", h.pipelines.UpdateDeployment)
+			r.Post("/repos/{owner}/{name}/deployments/{id}/approve", h.pipelines.ApproveDeployment)
+			r.Post("/repos/{owner}/{name}/deployments/{id}/reject", h.pipelines.RejectDeployment)
 
 			// Runner registration / listing / deletion. Permission checks live
 			// in each handler. The heartbeat + claim endpoints are on the
 			// public router above (Bearer auth, no session cookie).
-			r.Post("/runners", h.handleCreateRunner)
-			r.Get("/runners", h.handleListRunners)
-			r.Delete("/runners/{id}", h.handleDeleteRunner)
+			r.Post("/runners", h.pipelines.CreateRunner)
+			r.Get("/runners", h.pipelines.ListRunners)
+			r.Delete("/runners/{id}", h.pipelines.DeleteRunner)
 
 			// CI cache: lookup + upload are authenticated repo writers; the
 			// download endpoint is on the public router (capability URL).
-			r.Post("/repos/{owner}/{name}/ci/cache/lookup", h.handleCacheLookup)
-			r.Post("/repos/{owner}/{name}/ci/cache/upload", h.handleCacheUpload)
+			r.Post("/repos/{owner}/{name}/ci/cache/lookup", h.pipelines.CacheLookup)
+			r.Post("/repos/{owner}/{name}/ci/cache/upload", h.pipelines.CacheUpload)
 
 			// AI-native endpoints (migration 0022).
 			//   commit-msg-from-diff: takes base+head refs and computes the
@@ -686,7 +681,7 @@ func (h *Handler) routes() http.Handler {
 			// Manual job trigger (workflow YAML `when: manual`): flip a job
 			// out of manual_pending so the engine runs it. Used for gated
 			// deploys.
-			r.Post("/repos/{owner}/{name}/pipelines/{pipeline_id}/jobs/{job_id}/trigger", h.handleTriggerManualJob)
+			r.Post("/repos/{owner}/{name}/pipelines/{pipeline_id}/jobs/{job_id}/trigger", h.pipelines.TriggerManualJob)
 
 			// Subgroups (migration 0027) — nested groups. chi can't handle
 			// wildcards in the middle of a path (the slashes in
@@ -709,9 +704,9 @@ func (h *Handler) routes() http.Handler {
 			r.Delete("/repos/{owner}/{name}/boards/{board_id}/cards/{issue_id}", h.issues.RemoveCard)
 
 			// CI secrets
-			r.Get("/repos/{owner}/{name}/secrets", h.handleListSecrets)
-			r.Put("/repos/{owner}/{name}/secrets", h.handlePutSecret)
-			r.Delete("/repos/{owner}/{name}/secrets/{secret_name}", h.handleDeleteSecret)
+			r.Get("/repos/{owner}/{name}/secrets", h.pipelines.ListSecrets)
+			r.Put("/repos/{owner}/{name}/secrets", h.pipelines.PutSecret)
+			r.Delete("/repos/{owner}/{name}/secrets/{secret_name}", h.pipelines.DeleteSecret)
 
 			// Watch + Notifications
 			r.Get("/repos/{owner}/{name}/watch", h.handleWatchStatus)

@@ -1,4 +1,4 @@
-package http
+package pipeline
 
 import (
 	"encoding/json"
@@ -24,7 +24,7 @@ type envReq struct {
 	BranchPattern   string `json:"branch_pattern"`
 }
 
-func (h *Handler) handleListEnvironments(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListEnvironments(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -50,7 +50,7 @@ func (h *Handler) handleListEnvironments(w http.ResponseWriter, r *http.Request)
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) handleCreateOrUpdateEnvironment(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateOrUpdateEnvironment(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -77,7 +77,7 @@ func (h *Handler) handleCreateOrUpdateEnvironment(w http.ResponseWriter, r *http
 	httpx.WriteJSON(w, http.StatusOK, env)
 }
 
-func (h *Handler) handleDeleteEnvironment(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DeleteEnvironment(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -110,7 +110,7 @@ type deployReq struct {
 // POST /repos/x/y/environments/{env}/deployments — manually trigger a deployment.
 // If the environment requires approval, the row starts in 'pending'. Otherwise
 // 'in_progress' (caller's CD job will POST status updates).
-func (h *Handler) handleCreateDeployment(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateDeployment(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -167,7 +167,7 @@ type deployUpdateReq struct {
 	LogURL string `json:"log_url"`
 }
 
-func (h *Handler) handleUpdateDeployment(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) UpdateDeployment(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -201,7 +201,7 @@ func (h *Handler) handleUpdateDeployment(w http.ResponseWriter, r *http.Request)
 }
 
 // POST /repos/x/y/deployments/{id}/approve — manual gate approval.
-func (h *Handler) handleApproveDeployment(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ApproveDeployment(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -227,7 +227,7 @@ func (h *Handler) handleApproveDeployment(w http.ResponseWriter, r *http.Request
 }
 
 // POST /repos/x/y/deployments/{id}/reject
-func (h *Handler) handleRejectDeployment(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) RejectDeployment(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -248,7 +248,7 @@ func (h *Handler) handleRejectDeployment(w http.ResponseWriter, r *http.Request)
 	httpx.WriteJSON(w, http.StatusOK, d)
 }
 
-func (h *Handler) handleListDeployments(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListDeployments(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return

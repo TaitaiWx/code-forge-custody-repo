@@ -1,4 +1,4 @@
-package http
+package pipeline
 
 import (
 	"encoding/json"
@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/fengwenxuan/forged/internal/auth"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
@@ -70,7 +71,7 @@ func toJobDTO(j *store.Job) jobDTO {
 	return d
 }
 
-func (h *Handler) handleListPipelines(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListPipelines(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -88,7 +89,7 @@ func (h *Handler) handleListPipelines(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) handleGetPipeline(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetPipeline(w http.ResponseWriter, r *http.Request) {
 	_, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -114,7 +115,7 @@ func (h *Handler) handleGetPipeline(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) handleJobLogs(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) JobLogs(w http.ResponseWriter, r *http.Request) {
 	_, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -144,7 +145,7 @@ func (h *Handler) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 
 // SSE endpoint: streams new log events as they happen, then closes when the job finishes.
 // Replays existing logs first (so a fresh subscriber sees the whole history).
-func (h *Handler) handleJobLogsStream(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) JobLogsStream(w http.ResponseWriter, r *http.Request) {
 	_, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -209,4 +210,48 @@ func (h *Handler) handleJobLogsStream(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+// --- CI controls (cancel + retry + artifacts) ---
+
+func (h *Handler) CancelPipeline(w http.ResponseWriter, r *http.Request) {
+	repo, ok := h.LoadRepo(w, r, true)
+	if !ok {
+		return
+	}
+	u := auth.FromContext(r.Context())
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
+		return
+	}
+	pid, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	h.CI.Cancel(pid)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) RetryPipeline(w http.ResponseWriter, r *http.Request) {
+	repo, ok := h.LoadRepo(w, r, true)
+	if !ok {
+		return
+	}
+	u := auth.FromContext(r.Context())
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
+		return
+	}
+	pid, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	newID, err := h.CI.Retry(r.Context(), pid)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"new_pipeline_id": newID})
 }

@@ -1,4 +1,4 @@
-package http
+package pipeline
 
 import (
 	"crypto/sha256"
@@ -52,11 +52,11 @@ type cacheLookupReq struct {
 	Extra       string   `json:"extra"`
 }
 
-// handleCacheLookup is the "do you have a cached blob for me?" probe. It
+// CacheLookup is the "do you have a cached blob for me?" probe. It
 // matches exact key first, then walks restore_keys in order. Restore-key
 // matches are returned with hit=true but a flag the caller can read to
 // decide whether to refresh.
-func (h *Handler) handleCacheLookup(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CacheLookup(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -108,8 +108,8 @@ func (h *Handler) handleCacheLookup(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"hit": false})
 }
 
-// handleCacheUpload writes the body to disk and records the row.
-func (h *Handler) handleCacheUpload(w http.ResponseWriter, r *http.Request) {
+// CacheUpload writes the body to disk and records the row.
+func (h *Handler) CacheUpload(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -203,14 +203,14 @@ func (h *Handler) handleCacheUpload(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleCacheDownload streams the blob back. No auth — the row id is
+// CacheDownload streams the blob back. No auth — the row id is
 // effectively a per-repo capability, and only repo readers can have learned
 // it via /lookup. (This mirrors how actions/cache's download URLs are
 // time-limited capability URLs.)
 //
 // Future: time-sign the URL via a server secret so leaked IDs don't grant
 // indefinite access. Phase 2.
-func (h *Handler) handleCacheDownload(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CacheDownload(w http.ResponseWriter, r *http.Request) {
 	idStr := chi.URLParam(r, "id")
 	var id int64
 	_, err := fmt.Sscanf(idStr, "%d", &id)
