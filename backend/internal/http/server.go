@@ -653,6 +653,8 @@ func (h *Handler) routes() http.Handler {
 			// AI
 			r.Get("/ai/status", h.handleAIStatus)
 			r.Post("/repos/{owner}/{name}/prs/{number}/ai-review", h.handleAIReviewPR)
+			r.Post("/repos/{owner}/{name}/prs/{number}/ai-nudge", h.handleAINudgePR)
+			r.Post("/repos/{owner}/{name}/ai/risk-files", h.handleAIRiskFiles)
 			// R19 streaming AI variants
 			r.Post("/ai/commit-msg/stream", h.handleAICommitMsgStream)
 			r.Post("/ai/explain/stream", h.handleAIExplainStream)

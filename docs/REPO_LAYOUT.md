@@ -9,7 +9,6 @@
 .
 ├── backend/             Go 服务端 — 编译产出 ./forged 二进制
 ├── web/                 React + Vite 前端 — 构建后内嵌进 forged
-├── ai-service/          独立 Python AI 服务(可选 sidecar)
 ├── deploy/              生产部署模板(systemd / nginx / Caddy / Grafana)
 ├── docs/                操作文档(部署 / 运维 / API / 故障排查)
 ├── e2e/                 Playwright 端到端浏览器测试
@@ -86,7 +85,7 @@ backend/
 | `auditsink/` | 审计事件分流(file / syslog / webhook 三种 sink) |
 | `importer/` | 外部仓库导入(任意 HTTPS git URL,30min 超时) |
 | `mcp/` | Model Context Protocol server(JSON-RPC 2.0,给 AI 客户端调用) |
-| `ai/` | OpenAI 兼容 LLM 客户端(默认 DeepSeek);PR review、commit msg、流水线诊断 |
+| `ai/` | OpenAI 兼容 LLM 客户端(默认 DeepSeek);PR review、commit msg、流水线诊断、卡住 PR 催办、风险文件分析。AI 全部内置在 forged 单二进制里,无独立 AI 服务 |
 
 #### 运维 + 可观测性
 | 包 | 一句话 |
@@ -135,21 +134,6 @@ web/
 
 构建产物路径:`web/dist/` → 被 `make web` 拷到 `backend/internal/web/dist/`,
 然后 `go:embed` 把它编进二进制。**所以前端改了不重新 `make build`,后端跑的还是旧 UI**。
-
----
-
-## ai-service/ — 独立 Python AI 服务
-
-```
-ai-service/
-├── main.py              FastAPI 服务,3 个 POST 端点
-├── requirements.txt     依赖锁定
-└── README.md            部署说明
-```
-
-**为什么独立**:license 隔离(LLM SDK 可能 GPL/商业)+ 可独立迭代 + 资源隔离
-(Go 主进程不应被 Python GIL / 大模型 OOM 拖死)。当前是一个早期版本,生产部署时
-通常用 vLLM / Ollama 替代。
 
 ---
 

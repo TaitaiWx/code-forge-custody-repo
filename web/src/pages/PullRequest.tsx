@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { AI, ApiError, AutoMerge, csrfHeader, Labels, PRDrafts, PRs as PRApi, Reviewers, Reviews as ReviewApi, type BatchReview, type Comment, type CompareDetail, type FileDiff, type Label, type MergeStyle, type PR, type Reviewer, type ReviewComment } from '../api'
+import { AI, ApiError, type AIPRNudge, AutoMerge, csrfHeader, Labels, PRDrafts, PRs as PRApi, Reviewers, Reviews as ReviewApi, type BatchReview, type Comment, type CompareDetail, type FileDiff, type Label, type MergeStyle, type PR, type Reviewer, type ReviewComment } from '../api'
 import StatusBadge from '../components/StatusBadge'
 import RelativeTime from '../components/RelativeTime'
 import Markdown from '../components/Markdown'
@@ -9,6 +9,7 @@ import ReactionsPicker from '../components/ReactionsPicker'
 import SavedReplyMenu from '../components/SavedReplyMenu'
 import { toast } from '../components/Toast'
 import UserPicker from '../components/UserPicker'
+import { useLang } from '../i18n'
 
 export default function PullRequest() {
   const { owner = '', name = '', number = '' } = useParams<{ owner: string; name: string; number: string }>()
@@ -23,6 +24,9 @@ export default function PullRequest() {
   const [allLabels, setAllLabels] = useState<Label[]>([])
   const [aiBusy, setAIBusy] = useState(false)
   const [aiEnabled, setAIEnabled] = useState(false)
+  const [nudgeBusy, setNudgeBusy] = useState(false)
+  const [nudge, setNudge] = useState<AIPRNudge | null>(null)
+  const [lang] = useLang()
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<'conversation' | 'commits' | 'diff'>('conversation')
   const [body, setBody] = useState('')
@@ -139,6 +143,28 @@ export default function PullRequest() {
       setAIBusy(false)
     }
   }
+
+  async function runAINudge() {
+    setNudgeBusy(true)
+    try {
+      setNudge(await AI.nudgePR(owner, name, num, lang))
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : 'AI nudge failed')
+    } finally {
+      setNudgeBusy(false)
+    }
+  }
+
+  async function postNudgeComment(text: string) {
+    try {
+      await PRApi.addComment(owner, name, num, text)
+      setNudge(null)
+      await refresh()
+      toast.success('Comment posted')
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : 'Comment failed')
+    }
+  }
   useEffect(() => {
     if (!isNaN(num)) refresh()
   }, [owner, name, num])
@@ -236,8 +262,26 @@ export default function PullRequest() {
               {aiBusy ? 'Reviewing…' : '✨ AI review'}
             </button>
           )}
+          {aiEnabled && pr.state === 'open' && (
+            <button
+              onClick={runAINudge}
+              disabled={nudgeBusy}
+              className="btn-secondary text-xs"
+              title="Ask AI why this PR is stuck and draft a nudge for the blocker"
+            >
+              {nudgeBusy ? 'Analyzing…' : '✨ Unblock'}
+            </button>
+          )}
         </div>
       </nav>
+
+      {nudge && (
+        <NudgePanel
+          nudge={nudge}
+          onPost={() => postNudgeComment(nudge.review_comment)}
+          onClose={() => setNudge(null)}
+        />
+      )}
 
       <ReviewersPanel owner={owner} name={name} num={num} reviewers={reviewers} onChange={refresh} />
       <LabelsPanel owner={owner} name={name} num={num} kind="pr" labels={labels} all={allLabels} onChange={refresh} />
@@ -953,5 +997,53 @@ function AutoMergeButton({
     >
       {busy ? '…' : armed ? 'Cancel auto-merge' : '⚡ Auto-merge when ready'}
     </button>
+  )
+}
+
+// NudgePanel shows the AI stale-PR analysis: why it is stuck, a review
+// comment the user can post, and a chat message to paste into IM.
+function NudgePanel({ nudge, onPost, onClose }: { nudge: AIPRNudge; onPost: () => void; onClose: () => void }) {
+  const s = nudge.stats
+  function copy(text: string) {
+    navigator.clipboard.writeText(text).then(
+      () => toast.success('Copied'),
+      () => toast.error('Copy failed'),
+    )
+  }
+  return (
+    <div className="panel p-4 space-y-3">
+      <div className="flex items-start gap-3">
+        <div className="space-y-1">
+          <div className="text-sm font-semibold">{nudge.headline}</div>
+          <div className="text-xs text-fg-subtle">
+            open {s.days_open}d · idle {s.days_idle}d · blocked on <span className="text-fg">{nudge.blocked_on}</span>
+            {' '}· {s.files_changed} files (+{s.additions} −{s.deletions})
+            {s.pipeline_state && <> · CI {s.pipeline_state}</>}
+            {' '}· {nudge.model}
+          </div>
+        </div>
+        <button onClick={onClose} className="btn-ghost text-xs ml-auto">Dismiss</button>
+      </div>
+      {nudge.next_action && <div className="text-sm text-fg-muted">→ {nudge.next_action}</div>}
+      {nudge.review_comment && (
+        <div className="rounded-md border border-line bg-bg-subtle p-3 space-y-2">
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-fg-subtle uppercase tracking-wider">Suggested review comment</span>
+            <button onClick={() => copy(nudge.review_comment)} className="btn-ghost text-xs ml-auto">copy</button>
+            <button onClick={onPost} className="btn-secondary text-xs">Post as comment</button>
+          </div>
+          <Markdown>{nudge.review_comment}</Markdown>
+        </div>
+      )}
+      {nudge.nudge_message && (
+        <div className="rounded-md border border-line bg-bg-subtle p-3 space-y-2">
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-fg-subtle uppercase tracking-wider">Chat nudge (DingTalk / Feishu / Slack)</span>
+            <button onClick={() => copy(nudge.nudge_message)} className="btn-ghost text-xs ml-auto">copy</button>
+          </div>
+          <div className="text-sm whitespace-pre-wrap">{nudge.nudge_message}</div>
+        </div>
+      )}
+    </div>
   )
 }

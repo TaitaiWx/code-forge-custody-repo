@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ApiError, RepoInsightsAPI, type RepoInsights } from '../api'
-import { useT } from '../i18n'
+import { AI, ApiError, RepoInsightsAPI, type AIRiskReport, type RepoInsights } from '../api'
+import { useLang, useT } from '../i18n'
 
 // Repo insights tab — "is this repo alive?" view at a glance.
 export default function InsightsView() {
@@ -85,6 +85,8 @@ export default function InsightsView() {
         </div>
       )}
 
+      {owner && name && <RiskFilesPanel owner={owner} name={name} branch={d.default_branch} />}
+
       {/* Top contributors */}
       {topContributors.length > 0 && (
         <div className="panel p-4">
@@ -101,6 +103,88 @@ export default function InsightsView() {
               </div>
             ))}
           </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// AI risk files: high-churn files on the default branch, flagged by the
+// model when they lack a test counterpart. Hidden when AI is not configured.
+function RiskFilesPanel({ owner, name, branch }: { owner: string; name: string; branch: string }) {
+  const t = useT()
+  const [lang] = useLang()
+  const [enabled, setEnabled] = useState(false)
+  const [days, setDays] = useState(90)
+  const [busy, setBusy] = useState(false)
+  const [report, setReport] = useState<AIRiskReport | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    AI.status().then((s) => setEnabled(s.enabled)).catch(() => setEnabled(false))
+  }, [])
+
+  async function run() {
+    setBusy(true)
+    setError(null)
+    try {
+      setReport(await AI.riskFiles(owner, name, { days, lang }))
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'AI request failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!enabled) return null
+  const picked = new Set((report?.picks ?? []).map((p) => p.path))
+
+  return (
+    <div className="panel p-4 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="text-sm font-semibold">{t('insights.riskFiles')}</div>
+        <select
+          value={days}
+          onChange={(e) => setDays(parseInt(e.target.value, 10))}
+          className="input py-1 text-xs w-auto ml-auto"
+        >
+          {[30, 90, 180, 365].map((d) => (
+            <option key={d} value={d}>{t('insights.riskWindow', { n: d })}</option>
+          ))}
+        </select>
+        <button onClick={run} disabled={busy} className="btn-secondary text-xs">
+          {busy ? t('insights.riskRunning') : '✨ ' + t('insights.riskRun')}
+        </button>
+      </div>
+      {!report && !error && <div className="text-xs text-fg-subtle">{t('insights.riskHint')}</div>}
+      {error && <div className="text-xs text-red-400">{error}</div>}
+      {report && (
+        <div className="space-y-3">
+          <div className="text-sm">{report.headline}</div>
+          {report.picks.length > 0 && (
+            <div className="space-y-2">
+              {report.picks.map((p) => (
+                <div key={p.path} className="rounded-md border border-line bg-bg-subtle p-3 space-y-1">
+                  <Link to={`/${owner}/${name}/blob/${branch}/${p.path}`} className="font-mono text-sm text-accent hover:underline">{p.path}</Link>
+                  <div className="text-xs text-fg-muted">{p.why_risky}</div>
+                  <div className="text-xs"><span className="text-fg-subtle">{t('insights.riskSuggestion')}:</span> {p.refactor_suggestion}</div>
+                </div>
+              ))}
+            </div>
+          )}
+          {report.files.length > 0 && (
+            <div className="rows-inset text-xs">
+              {report.files.map((f) => (
+                <div key={f.path} className="py-1.5 flex items-center gap-3">
+                  <span className={'font-mono ' + (picked.has(f.path) ? 'text-amber-400' : 'text-fg-muted')}>{f.path}</span>
+                  <span className="ml-auto text-fg-subtle">
+                    {f.commits} commits · {f.authors} authors · {f.has_test_pair ? t('insights.riskHasTest') : t('insights.riskNoTest')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="text-[10px] text-fg-subtle">{report.model} · {report.lookback_days}d</div>
         </div>
       )}
     </div>
