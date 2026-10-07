@@ -1,4 +1,12 @@
 // Package http exposes the REST API + smart-http git endpoints + static web embed.
+//
+// This package is the composition root: it builds the shared dependency
+// bundle (httpx.Server), the middleware chain, health/metrics endpoints and
+// the single route table below. Handlers live in domain sub-packages
+// (githttp, repo, pull, issue, pipeline, packages, admin, account, org,
+// aiapi, notification, explore, migrate, apidocs), each of which embeds
+// *httpx.Server and imports nothing but httpx from this tree. Keeping the
+// route table in one place makes the public vs. RequireUser split auditable.
 package http
 
 import (
@@ -39,14 +47,6 @@ import (
 	"github.com/fengwenxuan/forged/internal/sysinfo"
 	"github.com/fengwenxuan/forged/internal/web"
 )
-
-func stringsToSet(s []string) map[string]bool {
-	out := map[string]bool{}
-	for _, v := range s {
-		out[v] = true
-	}
-	return out
-}
 
 type Deps struct {
 	Store    *store.Store
@@ -119,18 +119,18 @@ type Handler struct {
 
 	// Domain handlers; each embeds the same *httpx.Server.
 	gitHTTP       *githttp.Handler
-	migrate       *migrate.Handler
-	explore       *explore.Handler
+	repos         *repo.Handler
+	pulls         *pull.Handler
+	issues        *issue.Handler
+	pipelines     *pipeline.Handler
+	packages      *packages.Handler
+	admin         *admin.Handler
+	account       *account.Handler
+	orgs          *org.Handler
 	aiAPI         *aiapi.Handler
 	notifications *notification.Handler
-	orgs          *org.Handler
-	account       *account.Handler
-	admin         *admin.Handler
-	packages      *packages.Handler
-	pipelines     *pipeline.Handler
-	issues        *issue.Handler
-	pulls         *pull.Handler
-	repos         *repo.Handler
+	explore       *explore.Handler
+	migrate       *migrate.Handler
 }
 
 func NewHandler(d Deps) *Handler {
@@ -183,18 +183,18 @@ func NewHandler(d Deps) *Handler {
 	h := &Handler{
 		Server:        srv,
 		gitHTTP:       githttp.New(srv),
-		migrate:       migrate.New(srv),
-		explore:       explore.New(srv),
+		repos:         repo.New(srv),
+		pulls:         pull.New(srv),
+		issues:        issue.New(srv),
+		pipelines:     pipeline.New(srv),
+		packages:      packages.New(srv),
+		admin:         admin.New(srv),
+		account:       account.New(srv),
+		orgs:          org.New(srv),
 		aiAPI:         aiapi.New(srv),
 		notifications: notification.New(srv),
-		orgs:          org.New(srv),
-		account:       account.New(srv),
-		admin:         admin.New(srv),
-		packages:      packages.New(srv),
-		pipelines:     pipeline.New(srv),
-		issues:        issue.New(srv),
-		pulls:         pull.New(srv),
-		repos:         repo.New(srv),
+		explore:       explore.New(srv),
+		migrate:       migrate.New(srv),
 	}
 	h.mux = h.routes()
 	// Fail-fast: scan the route table for duplicate (method, path) pairs.
@@ -207,6 +207,14 @@ func NewHandler(d Deps) *Handler {
 		panic("forged: route table corrupted at boot: " + err.Error())
 	}
 	return h
+}
+
+func stringsToSet(s []string) map[string]bool {
+	out := map[string]bool{}
+	for _, v := range s {
+		out[v] = true
+	}
+	return out
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -316,7 +324,7 @@ func (h *Handler) routes() http.Handler {
 
 		// PUBLIC-REPO READS — these endpoints serve public repos to anonymous
 		// callers (matches GitHub/GitLab; a public repo's web page must not
-		// require login). Each handler calls h.loadRepo, which checks
+		// require login). Each handler calls h.LoadRepo (httpx), which checks
 		// repo.IsPrivate and returns 401 only when the repo is private + the
 		// caller is anonymous. Private repos stay fully protected.
 		//
@@ -639,7 +647,7 @@ func (h *Handler) routes() http.Handler {
 
 			// Bulk: enumerate every repo in a GitHub org / user account and
 			// kick off N concurrent single-repo imports. Body schema +
-			// per-item filtering documented in api_import_org.go.
+			// per-item filtering documented in migrate/import_org.go.
 			r.Post("/import-from-github", h.migrate.ImportFromGitHub)
 
 			// Orgs

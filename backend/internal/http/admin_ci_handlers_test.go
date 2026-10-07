@@ -110,7 +110,7 @@ func TestRetryPipeline_AnonRefused(t *testing.T) {
 	}
 }
 
-// Not testable in the harness as written: the handler calls h.ci.Retry
+// Not testable in the harness as written: the handler calls h.CI.Retry
 // directly on the engine. The test harness doesn't wire a CI engine
 // (intentional — engine needs a git service that isn't appropriate in UT).
 // In production NewHandler always gets a non-nil engine. A nil-safety check

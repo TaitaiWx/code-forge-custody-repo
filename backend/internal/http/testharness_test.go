@@ -161,7 +161,7 @@ func newTestHarness(t *testing.T) *testHarness {
 // newTestHarnessWithCI is newTestHarness + a working *ci.Engine wired
 // with the real store and a fake git. The engine is NOT Started — no
 // worker goroutines, so enqueued pipelines don't actually execute. That's
-// exactly what we want: handlers that call h.ci.{Retry,Cancel,Enqueue,
+// exactly what we want: handlers that call h.CI.{Retry,Cancel,Enqueue,
 // TriggerManual,VerifyJobToken,Stats} can be tested for the state-machine
 // effects without any subprocess invocation.
 func newTestHarnessWithCI(t *testing.T) *testHarness {
@@ -237,7 +237,7 @@ func newTestHarnessWithCI(t *testing.T) *testHarness {
 // newTestHarnessWithRegistry is newTestHarnessWithCI plus a real
 // `registry.BlobStore` (rooted at a temp dir). Unlocks `/v2/*` Docker
 // registry and `/api/registry/npm|maven|pypi/*` endpoints — handlers
-// branch on `h.registry != nil`.
+// branch on `h.Registry != nil`.
 func newTestHarnessWithRegistry(t *testing.T) *testHarness {
 	t.Helper()
 

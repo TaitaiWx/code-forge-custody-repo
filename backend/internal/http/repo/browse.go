@@ -58,7 +58,7 @@ func (h *Handler) LanguageStats(w http.ResponseWriter, r *http.Request) {
 	stats, total, err := h.Git.LanguageStats(repo.OwnerUsername, repo.Name, repo.DefaultBranch)
 	if err != nil {
 		// Soft fail: callers (badges, charts) want an empty result, not a 5xx.
-		// Previously we wrote `writeError` THEN `writeJSON`, producing two JSON
+		// Previously we wrote `httpx.WriteError` THEN `httpx.WriteJSON`, producing two JSON
 		// documents concatenated in the body — invalid wire format that broke
 		// strict JSON parsers downstream.
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"languages": map[string]int64{}, "total": 0})

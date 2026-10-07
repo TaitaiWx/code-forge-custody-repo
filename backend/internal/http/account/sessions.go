@@ -108,9 +108,9 @@ func min(a, b int) int {
 // Sessions: list current user's, revoke single, revoke-all-others
 // =============================================================================
 
-// Sessions: handlers live in api_round11.go (handleListSessions / handleRevokeSession
-// / handleRevokeOtherSessions). R25 added audit logging to all three by chaining
-// through h.audit().
+// Sessions: handlers live in this file (ListSessions / RevokeSession
+// / RevokeOtherSessions). R25 added audit logging to all three by chaining
+// through h.Audit().
 
 // =============================================================================
 // Login history

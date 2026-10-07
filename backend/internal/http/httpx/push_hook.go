@@ -45,7 +45,7 @@ func (h *Server) RefreshContributorsForRepo(r *http.Request, repo *store.Repo) e
 
 // =============================================================================
 // Push-hook refresh: re-detect license + recompute contributors after each
-// push. Called by the existing push hook chain (see git.go / ssh server).
+// push. Called by the existing push hook chain (see githttp/smart_http.go / ssh server).
 // =============================================================================
 
 // RefreshAfterPush is exported so the push-hook closures in cmd/forged/servers.go

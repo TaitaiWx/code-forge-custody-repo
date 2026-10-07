@@ -161,7 +161,7 @@ func (h *Handler) OnPipelineComplete(ctx context.Context, pipelineID int64, stat
 //
 // Used in two places:
 //
-//  1. handleEnableAutoMerge (just after arming, in case CI is already green).
+//  1. EnableAutoMerge (just after arming, in case CI is already green).
 //  2. The CI engine's OnPipelineComplete hook for the source branch.
 func (h *Handler) tryFireAutoMerge(repo *store.Repo, pr *store.PullRequest) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60_000_000_000) // 60s
@@ -227,7 +227,7 @@ func (h *Handler) tryFireAutoMerge(repo *store.Repo, pr *store.PullRequest) {
 		}
 	}
 
-	// 5. Do the merge. Same path as handlePRAction → manual merge.
+	// 5. Do the merge. Same path as PRAction → manual merge.
 	style := gitsvc.MergeStyle(arm.Style)
 	if style == "" {
 		style = gitsvc.MergeFFOnly

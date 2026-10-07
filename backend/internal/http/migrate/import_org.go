@@ -14,7 +14,7 @@ import (
 )
 
 // Bulk import from a GitHub org/user. Wraps the existing single-repo import
-// flow (handleImportStart / runImport) with an enumeration pass + a bounded
+// flow (ImportStart / runImport) with an enumeration pass + a bounded
 // worker pool so a 50-repo org doesn't blow up either the GH rate limit or
 // the local disk.
 //

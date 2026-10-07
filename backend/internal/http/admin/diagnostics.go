@@ -64,7 +64,7 @@ func (h *Handler) TestAI(w http.ResponseWriter, r *http.Request) {
 
 // ---------- Login last_seen tracking ----------
 //
-// We don't add a new endpoint — handleLogin already calls auth.Login and we
+// We don't add a new endpoint — account.Login already calls auth.Login and we
 // just record the timestamp on the user row after a successful session.
 // (Last-login timestamp tracking lives in auth.Service.Login + the TOTP
 // step-2 handler — we don't need a separate helper here.)

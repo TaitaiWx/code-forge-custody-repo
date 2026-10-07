@@ -252,7 +252,7 @@ func (h *Handler) ResolveThread(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"affected": n, "resolved": true})
 }
 
-// UnresolveThread is the inverse of handleResolveThread.
+// UnresolveThread is the inverse of ResolveThread.
 func (h *Handler) UnresolveThread(w http.ResponseWriter, r *http.Request) {
 	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
@@ -285,13 +285,13 @@ func (h *Handler) UnresolveThread(w http.ResponseWriter, r *http.Request) {
 // ListReviews returns the chronological batch-review log for a PR.
 // Each entry collects one reviewer's submission: verdict, body, head_sha,
 // and submission timestamp. Inline comments are reachable via
-// /repos/.../prs/{n}/reviews (the existing handleListReviewComments).
+// /repos/.../prs/{n}/reviews (the existing ListReviewComments).
 func (h *Handler) ListReviews(w http.ResponseWriter, r *http.Request) {
 	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
-	// loadPR enforces visibility (anon on private → 401). The CanRead
+	// LoadPR enforces visibility (anon on private → 401). The CanRead
 	// recheck must tolerate u == nil for public-repo anonymous calls;
 	// dereferencing u.ID without the nil guard panics the goroutine + the
 	// recover middleware drops the request mid-flight (empty reply on the

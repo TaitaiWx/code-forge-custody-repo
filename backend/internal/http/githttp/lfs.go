@@ -130,7 +130,7 @@ func (h *Handler) LFSBatch(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-// handleLFSUpload streams body → temp file → atomic rename to the content-
+// LFSUpload streams body → temp file → atomic rename to the content-
 // addressed path. Verifies SHA-256 inline; mismatched bytes return 422 and
 // the temp file is deleted.
 //

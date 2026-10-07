@@ -14,7 +14,7 @@ import (
 )
 
 // =============================================================================
-// SAML 2.0 SP endpoints. Mirror the OIDC handlers in api_oidc.go.
+// SAML 2.0 SP endpoints. Mirror the OIDC handlers in oidc.go.
 //
 //   GET  /api/auth/saml/providers       — public list for the login page
 //   GET  /api/auth/saml/{name}/metadata — SP metadata XML for the IdP to import
@@ -94,7 +94,7 @@ func (h *Handler) SAMLACS(w http.ResponseWriter, r *http.Request) {
 	// Map asserted identity to a forged user (creates one on first sight).
 	//
 	// Account linking: unlike OIDC (which only auto-links by email when the
-	// provider reports email_verified=true, see handleOIDCCallback), SAML
+	// provider reports email_verified=true, see OIDCCallback), SAML
 	// assertions are trusted to auto-link to an existing local account by
 	// email. SAML IdPs are enterprise directories registered by an instance
 	// admin, the assertion is signature-checked against that admin-pinned

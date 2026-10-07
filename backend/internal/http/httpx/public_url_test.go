@@ -10,7 +10,7 @@ func TestPublicBaseURL_ResolutionOrder(t *testing.T) {
 	t.Parallel()
 	type tc struct {
 		name    string
-		base    string // h.publicBase
+		base    string // h.PublicBase
 		scheme  string // X-Forwarded-Proto
 		fwdHost string // X-Forwarded-Host
 		host    string // r.Host

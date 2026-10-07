@@ -7,7 +7,7 @@ import (
 
 // CI-aware write-path UT. Uses newTestHarnessWithCI, which wires a real
 // *ci.Engine (un-Started, so no worker pool) backed by the real store +
-// fake git. This lets handlers that actually call h.ci.{Retry,Cancel,
+// fake git. This lets handlers that actually call h.CI.{Retry,Cancel,
 // Stats,VerifyJobToken,TriggerManual,Enqueue} run their full state-
 // machine paths.
 
@@ -41,7 +41,7 @@ func TestRetryPipeline_NonExistentReturns4xxNotHang(t *testing.T) {
 	th.reqJSON("POST", "/api/repos", sess, map[string]any{
 		"name": "r", "is_private": false,
 	}, nil)
-	// This was the test that hung in round 4 because h.ci was nil.
+	// This was the test that hung in round 4 because h.CI was nil.
 	// With CI wired, retry of nonexistent pipeline returns 5xx (engine
 	// reports "pipeline not found"). What we MUST NOT see is a hang or
 	// nil-deref panic.
@@ -175,7 +175,7 @@ func TestAdminSystemQueues_RequiresAdmin(t *testing.T) {
 	if s != http.StatusOK {
 		t.Fatalf("admin /api/admin/system/queues: %d %s", s, body)
 	}
-	// Body should include CI stats (the handler does out["ci"] = h.ci.Stats()).
+	// Body should include CI stats (the handler does out["ci"] = h.CI.Stats()).
 	var out map[string]any
 	th.reqJSON("GET", "/api/admin/system/queues", rootSess, nil, &out)
 	if _, ok := out["ci"]; !ok {

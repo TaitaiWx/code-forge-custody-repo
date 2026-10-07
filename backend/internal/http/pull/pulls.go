@@ -32,7 +32,7 @@ type prDTO struct {
 	UpdatedAt    string  `json:"updated_at"`
 	ClosedAt     *string `json:"closed_at,omitempty"`
 
-	// Auto-merge (migration 0024). Populated only by handleGetPR — list
+	// Auto-merge (migration 0024). Populated only by GetPR — list
 	// endpoints leave this nil to keep payloads small.
 	AutoMerge *autoMergeDTO `json:"auto_merge,omitempty"`
 }
