@@ -211,7 +211,7 @@ func (h *Handler) handleGetPackage(w http.ResponseWriter, r *http.Request) {
 // Wiring (called from server.go to mount registry routes)
 // =============================================================================
 
-func (h *Handler) wireRegistryRoutes(r chi.Router, bs *registry.BlobStore) {
+func (h *Handler) WireRoutes(r chi.Router, bs *registry.BlobStore) {
 	docker := registry.NewDockerHandler(bs, h.Store, h.registryAuth)
 	npm := registry.NewNpmHandler(bs, h.Store, h.registryAuth)
 	mvn := registry.NewMavenHandler(bs, h.Store, h.registryAuth)

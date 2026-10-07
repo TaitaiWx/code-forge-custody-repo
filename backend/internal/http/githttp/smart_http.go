@@ -1,4 +1,4 @@
-package http
+package githttp
 
 import (
 	"bytes"
@@ -72,10 +72,10 @@ func (h *Handler) authorizeGit(w http.ResponseWriter, r *http.Request, requireWr
 	return user, repo, true
 }
 
-// handleGitInfoRefs serves GET /<owner>/<name>.git/info/refs?service=...
+// GitInfoRefs serves GET /<owner>/<name>.git/info/refs?service=...
 // Implementation: shell out to `git <verb> --stateless-rpc --advertise-refs <path>`
 // (identical to git-http-backend's behavior). Uses go-git only for browsing.
-func (h *Handler) handleGitInfoRefs(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GitInfoRefs(w http.ResponseWriter, r *http.Request) {
 	service := r.URL.Query().Get("service")
 	if service != "git-upload-pack" && service != "git-receive-pack" {
 		http.Error(w, "unsupported service", http.StatusBadRequest)
@@ -109,7 +109,7 @@ func (h *Handler) handleGitInfoRefs(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(stdout.Bytes())
 }
 
-func (h *Handler) handleGitUploadPack(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GitUploadPack(w http.ResponseWriter, r *http.Request) {
 	_, repo, ok := h.authorizeGit(w, r, false)
 	if !ok {
 		return
@@ -131,7 +131,7 @@ func (h *Handler) handleGitUploadPack(w http.ResponseWriter, r *http.Request) {
 	_ = cmd.Run()
 }
 
-func (h *Handler) handleGitReceivePack(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GitReceivePack(w http.ResponseWriter, r *http.Request) {
 	pusher, repo, ok := h.authorizeGit(w, r, true)
 	if !ok {
 		return

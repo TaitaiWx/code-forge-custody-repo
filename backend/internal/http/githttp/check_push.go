@@ -1,4 +1,4 @@
-package http
+package githttp
 
 import (
 	"encoding/json"
@@ -26,7 +26,7 @@ type checkPushReq struct {
 
 const zeroSHA = "0000000000000000000000000000000000000000"
 
-func (h *Handler) handleCheckPush(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CheckPush(w http.ResponseWriter, r *http.Request) {
 	if h.InternalToken == "" || r.Header.Get("X-Forged-Internal-Token") != h.InternalToken {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return

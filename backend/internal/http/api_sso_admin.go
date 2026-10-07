@@ -253,14 +253,6 @@ func (h *Handler) envProviderNames() (map[string]bool, map[string]bool) {
 	return h.EnvOIDCNames, h.EnvSAMLNames
 }
 
-func stringsToSet(s []string) map[string]bool {
-	out := map[string]bool{}
-	for _, v := range s {
-		out[v] = true
-	}
-	return out
-}
-
 // LoadDBSSOProviders is called at boot AFTER env-defined providers are
 // registered. It loads any DB-stored providers and registers them too. Errors
 // on individual providers are logged but don't fail boot — a single malformed

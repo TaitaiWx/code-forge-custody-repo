@@ -1,4 +1,4 @@
-package http
+package githttp
 
 import (
 	"errors"
@@ -40,10 +40,10 @@ func (h *Handler) archiveAuth(w http.ResponseWriter, r *http.Request) (*store.Re
 	return repo, ok
 }
 
-// handleArchiveGithubStyle handles /:owner/:name/archive/:ref.tar.gz and .zip.
+// ArchiveGithubStyle handles /:owner/:name/archive/:ref.tar.gz and .zip.
 // The `:ref.tar.gz` form means chi routes us with the suffix INCLUDED in the
 // param — we strip it and detect the format.
-func (h *Handler) handleArchiveGithubStyle(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ArchiveGithubStyle(w http.ResponseWriter, r *http.Request) {
 	raw := chi.URLParam(r, "spec")
 	ref, format, ok := parseGithubArchiveSpec(raw)
 	if !ok {
@@ -57,10 +57,10 @@ func (h *Handler) handleArchiveGithubStyle(w http.ResponseWriter, r *http.Reques
 	h.streamArchive(w, r, repo, ref, format)
 }
 
-// handleArchiveCodeloadStyle handles /:owner/:name/{tar.gz,zipball,tarball}/:ref.
+// ArchiveCodeloadStyle handles /:owner/:name/{tar.gz,zipball,tarball}/:ref.
 // The format is implied by the URL path segment, which chi captures as a
 // separate `:type` param at route registration.
-func (h *Handler) handleArchiveCodeloadStyle(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ArchiveCodeloadStyle(w http.ResponseWriter, r *http.Request) {
 	typ := chi.URLParam(r, "type")
 	ref := chi.URLParam(r, "ref")
 	if ref == "" {

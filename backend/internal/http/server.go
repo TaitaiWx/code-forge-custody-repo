@@ -15,6 +15,7 @@ import (
 	"github.com/fengwenxuan/forged/internal/ci"
 	"github.com/fengwenxuan/forged/internal/events"
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
+	"github.com/fengwenxuan/forged/internal/http/githttp"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/mcp"
 	"github.com/fengwenxuan/forged/internal/notify"
@@ -26,6 +27,14 @@ import (
 	"github.com/fengwenxuan/forged/internal/sysinfo"
 	"github.com/fengwenxuan/forged/internal/web"
 )
+
+func stringsToSet(s []string) map[string]bool {
+	out := map[string]bool{}
+	for _, v := range s {
+		out[v] = true
+	}
+	return out
+}
 
 type Deps struct {
 	Store    *store.Store
@@ -98,6 +107,9 @@ type Handler struct {
 	rateLimitBurst float64
 	mux            http.Handler
 
+	// Domain handlers; each embeds the same *httpx.Server.
+	gitHTTP *githttp.Handler
+
 	// runnerJobTokens maps jobID → one-shot token issued at POST /claim and
 	// required by POST /jobs/{id}/log + /status. In-memory only — on forged
 	// restart, runners holding live jobs MUST re-claim. That's intentional:
@@ -154,6 +166,7 @@ func NewHandler(d Deps) *Handler {
 		Server:         srv,
 		rateLimitRPS:   rps,
 		rateLimitBurst: burst,
+		gitHTTP:        githttp.New(srv),
 	}
 	h.mux = h.routes()
 	// Fail-fast: scan the route table for duplicate (method, path) pairs.
@@ -187,7 +200,7 @@ func (h *Handler) routes() http.Handler {
 	r.Use(h.csrfMiddleware)
 
 	// Internal endpoints (token-auth, called by per-repo pre-receive hook).
-	r.Post("/internal/check-push", h.handleCheckPush)
+	r.Post("/internal/check-push", h.gitHTTP.CheckPush)
 
 	// Health (no auth)
 	r.Get("/api/health", h.handleHealth)
@@ -227,7 +240,7 @@ func (h *Handler) routes() http.Handler {
 	r.Get("/api/activity/global", h.handleGlobalActivity)
 	// Round 23: package registries (mounted at root because docker hard-codes /v2)
 	if h.Registry != nil {
-		h.wireRegistryRoutes(r, h.Registry)
+		h.WireRoutes(r, h.Registry)
 	}
 	// MCP server endpoint (auth optional; enforced per-tool by checking canRead)
 	r.Post("/api/mcp/v1", h.handleMCP)
@@ -258,8 +271,8 @@ func (h *Handler) routes() http.Handler {
 	// package.json. GitHub's `/archive/<ref>.<ext>` AND codeload.github.com's
 	// `/tar.gz/<ref>` shapes are both routed here so a drop-in migration from
 	// GH only needs to change the host portion of the URL.
-	r.Get("/{owner}/{name}/archive/{spec}", h.handleArchiveGithubStyle)
-	r.Get(`/{owner}/{name}/{type:tar\.gz|tarball|zipball}/{ref}`, h.handleArchiveCodeloadStyle)
+	r.Get("/{owner}/{name}/archive/{spec}", h.gitHTTP.ArchiveGithubStyle)
+	r.Get(`/{owner}/{name}/{type:tar\.gz|tarball|zipball}/{ref}`, h.gitHTTP.ArchiveCodeloadStyle)
 
 	r.Route("/api", func(r chi.Router) {
 		// public
@@ -712,16 +725,16 @@ func (h *Handler) routes() http.Handler {
 	})
 
 	// Smart-HTTP git protocol
-	r.Get("/{owner}/{name}.git/info/refs", h.handleGitInfoRefs)
-	r.Post("/{owner}/{name}.git/git-upload-pack", h.handleGitUploadPack)
-	r.Post("/{owner}/{name}.git/git-receive-pack", h.handleGitReceivePack)
+	r.Get("/{owner}/{name}.git/info/refs", h.gitHTTP.GitInfoRefs)
+	r.Post("/{owner}/{name}.git/git-upload-pack", h.gitHTTP.GitUploadPack)
+	r.Post("/{owner}/{name}.git/git-receive-pack", h.gitHTTP.GitReceivePack)
 
 	// Git LFS (migration 0025). All three routes auth via Basic (PAT) like
 	// the rest of smart-http; csrf.go's smart-http path-prefix already
 	// exempts /<owner>/<name>.git/.
-	r.Post("/{owner}/{name}.git/info/lfs/objects/batch", h.handleLFSBatch)
-	r.Put("/{owner}/{name}.git/info/lfs/objects/{oid}", h.handleLFSUpload)
-	r.Get("/{owner}/{name}.git/info/lfs/objects/{oid}", h.handleLFSDownload)
+	r.Post("/{owner}/{name}.git/info/lfs/objects/batch", h.gitHTTP.LFSBatch)
+	r.Put("/{owner}/{name}.git/info/lfs/objects/{oid}", h.gitHTTP.LFSUpload)
+	r.Get("/{owner}/{name}.git/info/lfs/objects/{oid}", h.gitHTTP.LFSDownload)
 
 	// Static frontend (SPA)
 	r.Get("/*", web.Handler())

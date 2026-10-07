@@ -1,4 +1,4 @@
-package http
+package githttp
 
 import (
 	"crypto/sha256"
@@ -67,7 +67,7 @@ type lfsActionError struct {
 	Message string `json:"message"`
 }
 
-func (h *Handler) handleLFSBatch(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) LFSBatch(w http.ResponseWriter, r *http.Request) {
 	var req lfsBatchReq
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
@@ -138,7 +138,7 @@ func (h *Handler) handleLFSBatch(w http.ResponseWriter, r *http.Request) {
 // chunk transfers internally so this is per-request, not per-overall-push.
 const maxLFSObjectBytes = 5 << 30
 
-func (h *Handler) handleLFSUpload(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) LFSUpload(w http.ResponseWriter, r *http.Request) {
 	_, repo, ok := h.authorizeGit(w, r, true)
 	if !ok {
 		return
@@ -196,7 +196,7 @@ func (h *Handler) handleLFSUpload(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-func (h *Handler) handleLFSDownload(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) LFSDownload(w http.ResponseWriter, r *http.Request) {
 	_, repo, ok := h.authorizeGit(w, r, false)
 	if !ok {
 		return
