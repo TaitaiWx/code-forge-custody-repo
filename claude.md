@@ -27,7 +27,10 @@
 
 还没实现 / 限制
 
-1. **SAML ACS 完整往返**：metadata 阶段已测，登录回调流没跑通端到端
-2. **Litestream HA**：只测了 `file://` backend，S3/SFTP 没验证
-3. **Postgres 支持**：`store/dialect` 脚手架已落地，但 31 个 store 文件还硬编码 SQLite 语法（这是规划的 Phase 2 — 30-200 人团队 SQLite WAL 完全够用）
-4. **代码内还有 1.6% 的 cmd/forged 覆盖率**（subprocess fork，通过 -cover 工具能测到 33.4%）
+1. **远程 Runner 客户端**：服务端 runner 注册/领取/心跳/日志 API 已有，但没有独立 runner 程序，CI 只能在 forged 本机执行
+2. **受保护 Tag、推送镜像（push mirror）、Merge Queue、按路径/组的审批规则、WebAuthn/Passkey** 未实现
+3. **安全扫描**：Secret 扫描、依赖漏洞扫描、SAST 未实现
+4. **SSO 账号绑定入口**：OIDC 未验证邮箱冲突时提示"去账户设置绑定"，但账户设置里还没有绑定外部身份的入口
+5. **Postgres 模式的限制**：`forged replicate`（Litestream）只支持 SQLite；无 SQLite → Postgres 自动迁移工具；`internal/http` 测试只在 SQLite 上跑
+6. **Litestream**：S3/SFTP 只用 fake server 验证过，未在真实 AWS S3 / NAS 上验证；生成的配置要求 Litestream ≥ 0.5
+7. **SAML 防重放状态在内存**：重启会让进行中的登录失效（单实例部署可接受）
