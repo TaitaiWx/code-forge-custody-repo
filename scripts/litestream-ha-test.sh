@@ -22,7 +22,7 @@
 #      PRAGMA integrity_check and has identical per-table row counts.
 #   4. `forged serve` boots on the restored db, the admin can log in and the
 #      repo + issues come back over the API.
-#   5. (s3) the bare-URL restore form shown in docs/HA.md works too, and
+#   5. (s3) the bare-URL restore form shown in docs/DEPLOY.md works too, and
 #      litestream's Prometheus metrics used in deploy/prometheus-alerts.yml exist.
 #
 # Requires: go, litestream (>= 0.5), sqlite3, curl, jq, python3, ssh-keygen,
@@ -278,7 +278,7 @@ run_backend() {
   echo "    ✓ integrity ok, $(wc -l <"$dir/counts.primary" | tr -d ' ') tables with identical row counts"
 
   if [[ "$kind" == "s3" ]]; then
-    # Bare-URL form from docs/HA.md (no config file; creds from env).
+    # Bare-URL form from docs/DEPLOY.md (no config file; creds from env).
     local q="endpoint=$S3_ENDPOINT&region=us-east-1&forcePathStyle=true"
     litestream restore -o "$dir/url-restore.db" "s3://$BUCKET/forged?$q" >"$dir/url-restore.log" 2>&1 \
       || { cat "$dir/url-restore.log"; die "[$kind] URL-form restore"; }

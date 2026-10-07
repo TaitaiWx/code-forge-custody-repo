@@ -5,7 +5,7 @@
 // Open. SQL is written once with `?` placeholders and ANSI upsert syntax;
 // the few engine-specific pieces live in the `dialect` subpackage,
 // postgres.go (placeholder rebinding connection wrapper) and the per-dialect
-// migration sets. See docs/POSTGRES_MIGRATION.md.
+// migration sets. See docs/DEPLOY.md (PostgreSQL section).
 package store
 
 import (

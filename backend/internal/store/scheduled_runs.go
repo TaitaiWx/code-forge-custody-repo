@@ -45,8 +45,8 @@ func (s *Store) GetScheduledRunLastAt(ctx context.Context, repoID int64, schedul
 // (repo, schedule) pair, creating the row if needed.
 //
 // The SQL is emitted through Store.Dialect().UpsertSQL so this works
-// against both SQLite (`?` placeholders) and Postgres (`$N`). See
-// docs/POSTGRES_MIGRATION.md for the full conversion playbook.
+// against both SQLite (`?` placeholders) and Postgres (`$N`). See the
+// package doc in store.go for how the two engines share one copy of the SQL.
 func (s *Store) UpsertScheduledRunLastAt(ctx context.Context, repoID int64, schedule string, t time.Time) error {
 	q := s.Dialect().UpsertSQL("scheduled_runs",
 		[]string{"repo_id", "schedule", "last_at"},

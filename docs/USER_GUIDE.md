@@ -1,29 +1,27 @@
-# forged 用户指南 / User Guide
+# forged 用户指南
 
 针对**第一次用 forged 的开发者**,5 分钟内能 push 第一个 commit,30 分钟能完成 PR review + 合并。
-
-For developers using forged for the first time. Push your first commit in 5 minutes; complete a PR review-and-merge cycle in 30.
+部署与运维见 [DEPLOY.md](DEPLOY.md) / [OPERATE.md](OPERATE.md),API 与 MCP 见 [API.md](API.md)。
 
 ---
 
 ## 0. 一句话理解 forged
 
-它是 **GitHub / GitLab / Gitea 的下位替代**:把代码托管 + PR + Issue + CI + 包仓库塞进**一个 16 MB 二进制**,SQLite 单文件存所有元数据,跟原生 git CLI 100% 兼容。
-
-It's a self-hosted **github/gitlab/gitea alternative**: code hosting + PRs + issues + CI + package registries in a **single 16 MB binary**, with SQLite for metadata.
+它是 **GitHub / GitLab 的自托管替代**:代码托管 + PR + Issue + CI + 包仓库 + 内置 AI 放在**一个二进制**里,
+默认 SQLite 单文件存元数据,跟原生 git CLI 完全兼容。
 
 ---
 
 ## 1. 创建账号
 
-如果实例开放了注册,直接打开 `https://your-forge.example.com/register`。
+如果实例开放了注册,直接打开 `https://your-forge.example.com/register`;配置了 SSO 的实例在登录页直接点 SSO 按钮。
 
-否则联系管理员让他们用 `forged user add <你的用户名>` 给你建一个,然后让他们用 `forged user passwd <用户名>` 设密码并发给你。
+否则(默认关闭自助注册)请管理员建号:
 
 ```bash
-# Admin builds your account:
-sudo forged user add alice --email alice@company.com
-sudo forged user passwd alice
+# 管理员在服务器上执行
+sudo -u forged forged user add alice -email alice@company.com --data-dir /var/lib/forged
+sudo -u forged forged user passwd alice --data-dir /var/lib/forged
 ```
 
 ---
@@ -43,6 +41,7 @@ cat ~/.ssh/id_ed25519.pub
 ```
 
 第一次 ssh push 会问你信不信主机指纹。在 forge **首页**或 `/api/setup/ssh-fingerprint` 拿到正确指纹核对。
+SSH 默认端口是 2222(以仓库页「克隆」框显示的地址为准);HTTPS 方式用户名 + PAT(「设置 → 密钥」创建)作密码。
 
 ---
 
@@ -62,7 +61,7 @@ cat ~/.ssh/id_ed25519.pub
 
 ```bash
 cd ~/code/my-project
-git remote add origin git@your-forge.example.com:alice/my-project.git
+git remote add origin ssh://git@your-forge.example.com:2222/alice/my-project.git
 # 或 HTTPS:
 # git remote add origin https://your-forge.example.com/alice/my-project.git
 git push -u origin main
@@ -71,7 +70,7 @@ git push -u origin main
 ### C. 克隆空仓库再推送
 
 ```bash
-git clone git@your-forge.example.com:alice/my-project.git
+git clone ssh://git@your-forge.example.com:2222/alice/my-project.git
 cd my-project
 echo "# my-project" > README.md
 git add . && git commit -m "init"
@@ -103,19 +102,22 @@ PR 页面会显示:
 
 PR 作者可以点「**Request review**」邀请其他 reviewer。
 被邀请的人在 review 时可以:
-- 行级评论(在 Files tab 里点行号)
-- 整体 review:Approve / Request changes / Comment
+- 行级评论(在 Files tab 里点行号);用 ```` ```suggestion ```` 代码块给出可直接采纳的修改建议
+- 点「开始 review」批量写评论,最后一次性提交 Approve / Request changes / Comment
+- 讨论串可「解决 / 重新打开」
 - 看到 CODEOWNERS 自动指派的 reviewer
+- 配置了 AI 时可一键 AI review;卡住的 PR 可用「Unblock」生成催办草稿
+
+分支保护可要求:必须走 PR、N 个 approve、CODEOWNERS 批准、所有讨论已解决;新 push 会使旧 approve 失效(可配)。
 
 ### 合并
 
 可选合并方式:
 - **Fast-forward** — 默认。要求线性历史。
-- **Merge commit** — 创建合并 commit。
 - **Squash** — 把所有 commit 压缩成一个。
 - **Rebase** — 重写到 target 分支顶上。
 
-合并按钮旁有下拉切换。
+合并按钮旁有下拉切换。也可以开启「流水线通过后自动合并」,源分支有新 push 时自动取消。
 
 ---
 
@@ -127,7 +129,7 @@ PR 作者可以点「**Request review**」邀请其他 reviewer。
 2. 在你自己的账号下出现 `<你>/项目名`
 3. 把 fork clone 到本地:
    ```bash
-   git clone git@your-forge.example.com:你/项目名.git
+   git clone ssh://git@your-forge.example.com:2222/你/项目名.git
    git checkout -b my-fix
    # ...改...
    git push -u origin my-fix
@@ -183,6 +185,14 @@ strategy:
 ```
 
 CI Secrets 在仓库 **Settings → CI secrets** 页配置,在 yaml 里 `${{ secrets.X }}` 引用。
+
+其它常用能力:
+
+- 原生路径 `.forge/workflow.yaml` 优先于 `.github/workflows/*.yml`。
+- job 级 `timeout-minutes:`(默认 60,上限 24h)、`needs:` 依赖、`services:` sidecar 容器(Docker 模式)。
+- `when: manual` 的 job 会暂停,在流水线页点「触发」后继续;`environment:` 会生成部署记录并支持审批门。
+- `runs-on: [self-hosted, linux]` 的 job 派发给已注册的外部 runner。
+- 失败的 job 可一键 AI 诊断(管理员开启 `FORGED_AI_AUTO_DIAGNOSE_FAILURES` 后自动诊断)。
 
 ---
 
@@ -273,7 +283,7 @@ twine upload \
 A: 后端没设 `FORGED_PUBLIC_URL`。让管理员在 `/etc/default/forged` 加上:`FORGED_PUBLIC_URL=https://your-forge.example.com`。
 
 **Q: 推送报「disk quota exceeded」?**
-A: 联系管理员涨配额:`sudo forged user quota alice 50GB`。或先删大文件再 push。
+A: 联系管理员涨配额(`forged user quota alice 50GB`),或先删大文件再 push。大二进制文件建议用 Git LFS(内置支持,`git lfs push/pull` 零配置)。
 
 **Q: 启用了 2FA 之后想换手机?**
 A: 用恢复码登录 → 账户 → 关 TOTP → 重新启用 → 扫新二维码。10 个恢复码用完一个就少一个,记得在 「重新生成 10 个新的恢复码」 处刷新。

@@ -1,149 +1,312 @@
-# 日常运维 / Day-2 operations
+# forged 日常运维
 
-## 创建用户(初始无 SMTP 时)
+部署与配置见 [DEPLOY.md](DEPLOY.md)。下文路径默认数据目录为 `/var/lib/forged`,
+管理后台入口为 `/admin`(标签页:概览 / 系统 / 用户 / 仓库 / 动态),另有 `/admin/storage`、
+`/admin/audit`、`/admin/sso`、`/admin/alerts`。
+
+- [1. 用户与账号](#1-用户与账号)
+- [2. 备份与恢复](#2-备份与恢复)
+- [3. 监控与告警](#3-监控与告警)
+- [4. 性能基线与调优](#4-性能基线与调优)
+- [5. CI、Webhook 与存储维护](#5-ciwebhook-与存储维护)
+- [6. 故障排查](#6-故障排查)
+- [7. 安全](#7-安全)
+
+---
+
+## 1. 用户与账号
+
+### CLI 速查(`forged help` 查看全部)
 
 ```bash
-# 通过 CLI(交互式输入密码)
-forged user add alice -email alice@example.com
+forged user add alice -email alice@example.com [-admin]   # 交互输入密码
+forged user list
+forged user passwd alice                # 重置密码(没配 SMTP 时用这个)
+forged user disable alice               # 软删除,级联到其仓库,可从回收站恢复
+forged user enable alice
+forged user quota alice 50GB            # 0 = 不限
+forged user delete alice
+forged repo list | archive <o>/<n> | unarchive <o>/<n> | transfer <o>/<n> <new-owner> | delete <o>/<n>
+forged audit tail -n=50 [-since=2026-10-01T00:00:00Z] [-action=repo.delete]
+forged doctor                           # 检查 DB、目录、端口、依赖
 ```
 
-加 `-admin` 创建管理员。
+user / repo / audit / doctor / replicate 接受 `--data-dir`;**`backup` / `restore` 只读 `FORGED_DATA_DIR`**
+(会忽略 `--data-dir`,未设置时作用于当前目录),见第 2 节。
 
-## 重置某个用户的密码(用户忘记密码 + 没配 SMTP)
+### 自助注册(`allow_registration`)
 
-```bash
-forged user passwd alice
-```
-
-## 用户配了 SMTP 时的自助流程
-
-1. 用户在登录页点 **「忘记密码?」**
-2. 输入用户名或邮箱
-3. 收到 reset 邮件,点击链接
-4. 设置新密码,所有旧 session 自动失效
-
-## TOTP 锁死(用户丢手机)
-
-用户启用 2FA 时会拿到 10 个一次性恢复码(只显示一次)。
-丢手机后,登录时输入恢复码即可。
-如果连恢复码都丢了 → admin 帮忙在 `/admin/users` 直接关掉用户的 2FA。
-
-## 看谁登录在哪
-
-普通用户:`/account → Active sessions` 看自己的所有设备,可以单独吊销。
-管理员:在 `/admin/system` 看 active_sessions 总数。
-
-## 查看实时日志
-
-不需要 `journalctl -f`,管理员直接进 `/admin/system` 看 **Recent logs (live tail)**。
-所有 HTTP 请求(method/path/status/duration/actor/ip)都会打 INFO,
-4xx 是 WARN,5xx 是 ERROR,可以直接定位异常。
-
-## 备份恢复(灾难恢复)
+新实例**默认关闭**自助注册,由管理员建号。开启方式:`/admin` → 系统 → 站点设置 → 勾选「允许自助注册」,
+或 API:
 
 ```bash
-# 拷贝最新的 tarball
-scp server:/var/lib/forged/backups/forged-2026-04-30-*.tar.gz .
-
-# 在新机器上
-sudo systemctl stop forged   # 或者 docker compose down
-forged restore forged-2026-04-30-*.tar.gz --force
-sudo systemctl start forged
-```
-
-> tar.gz 包含 `.internal_token`,这是解密 CI secrets 的密钥派生源。
-> **千万不要**分别备份(漏掉 token 会让所有 CI secrets 永久不可用)。
-
-## CI 任务卡死
-
-每个 CI job 默认 60 分钟硬超时(`timeout-minutes:` 在 workflow 里可改,上限 24h)。
-卡死的 worker 会自动 kill。
-手动取消:`/repos/<owner>/<name>/pipelines/<id>` 上点 **Cancel**。
-
-## Webhook 失败
-
-每个 webhook 投递都会进 `webhook_deliveries` 表,失败按指数退避重试 5 次:
-5s → 30s → 2m → 10m → 1h。
-全部失败后状态改为 `failed`,在 repo settings 的 webhook 详情页可见。
-最大失败计数:`/metrics → forged_webhook_deliveries_failed_total`。
-
-## 改密码 / 旋转 admin
-
-```bash
-forged user passwd admin
-```
-
-## 换 SSH host key
-
-`<data-dir>/ssh_host_ed25519` 是 SSH 服务器的 host key。
-**不要随意删除**——所有用户的 known_hosts 都信任这个 key,删了之后用户每次推送都会被警告。
-真要换 key:
-```bash
-sudo systemctl stop forged
-mv /var/lib/forged/ssh_host_ed25519 /var/lib/forged/ssh_host_ed25519.bak
-sudo systemctl start forged   # 自动生成新 key
-# 通知所有用户重新接受 host key
-```
-
-## 观察哪些仓库占磁盘
-
-`/admin/system → Top repositories by disk size` 显示 25 个最大仓库,缓存 30s。
-也可以 SSH 上去:
-```bash
-du -sh /var/lib/forged/repos/*/*.git | sort -h | tail -20
-```
-
-## 性能调优
-
-SQLite 默认配置已经是 WAL + NORMAL + 64MiB 缓存 + 256MiB mmap,
-对小团队(<200 人)足够。如果遇到瓶颈:
-1. 看 `/metrics` 里 `forged_http_duration_ms_bucket` 分布
-2. 看 `forged_ci_queue_depth` 是不是经常顶满 → 加 worker (`FORGED_CI_WORKERS=4`)
-3. 看 goroutine 数(`forged_go_goroutines`)是不是涨着不下来 → 可能有 leak,联系开发
-
-## 开放/关闭自助注册 (`allow_registration`)
-
-新 forged 实例**默认关闭**自助注册:登录页只显示「登录」,不显示「注册」按钮。
-这是对内部 / 公司用户场景的默认安全姿势 —— admin 主动创建账号,避免外部人意外拿到入口。
-
-打开自助注册的两种方式:
-
-**1. 通过管理面板 (推荐)**
-
-`/admin/system → Site settings → Allow user self-registration` 勾上,Save。
-即时生效,登录页立刻出现「注册」入口。
-
-**2. 通过 API (适合脚本化部署)**
-
-```bash
-curl -X PATCH http://forged.example.com/api/admin/site-settings \
-  -H "Cookie: forged_session=..." \
-  -H "X-CSRF-Token: ..." \
-  -H "Content-Type: application/json" \
+curl -X PATCH https://forge.example.com/api/admin/site-settings \
+  -H "Authorization: Bearer forged_pat_xxx" -H "Content-Type: application/json" \
   -d '{"allow_registration": true}'
 ```
 
-关闭时把 `true` 改成 `false` 即可。已经注册的用户不受影响,只是新人无法自助加入。
+自助注册要求邮箱验证 —— **没配 SMTP 时保持关闭**,否则新用户会卡在「待验证」。
 
-**当 SMTP 没配时的注意事项:** 自助注册会要求 email 验证,但 SMTP 没配的话验证邮件发不出去,
-注册的用户会卡在「待验证」。建议:
-- 不配 SMTP → 保持 `allow_registration=false`,admin 用 `forged user add` 手工建账号。
-- 配了 SMTP → 自助注册才有意义,可以开。
+### 密码找回 / 2FA
 
-**SaaS 场景 (未来):** 如果未来对外开放 SaaS,除了 `allow_registration=true`,还需要:
-- 配 SMTP (邮箱验证 + 密码找回)
-- 开 rate limit (`FORGED_DISABLE_RATE_LIMIT` 千万别设 — 那是测试模式开关)
-- 考虑加 CAPTCHA 反爬,后台支持已经接入了 hCaptcha 配置项 (`/admin/system → Captcha`)
-
-## 恢复管理员
+- 配了 SMTP:用户在登录页点「忘记密码」自助重置,重置后旧 session 全部失效。
+- 没配 SMTP:管理员 `forged user passwd alice`。
+- 用户启用 TOTP 时拿到 10 个一次性恢复码;丢手机用恢复码登录。恢复码也丢了:管理员在
+  `/admin` → 用户 里关闭其 2FA(API `POST /api/admin/users/{username}/disable-totp`)。
+- 开启「全站强制 2FA」后把所有人锁在外面:`PUT /api/admin/site/require-2fa` 关掉;管理员自己也进不去时:
 
 ```bash
-# 1. 确认数据库里 admin 还在
-sqlite3 /var/lib/forged/forged.db "SELECT username, is_admin FROM users WHERE is_admin = 1"
+sqlite3 /var/lib/forged/forged.db "UPDATE site_settings SET require_2fa_global=0;"
+sqlite3 /var/lib/forged/forged.db "UPDATE users SET totp_enabled=0 WHERE username='admin';"
+```
 
-# 2. 没有 admin?把第一个用户提成 admin
-sqlite3 /var/lib/forged/forged.db "UPDATE users SET is_admin = 1 WHERE id = 1"
+### 恢复管理员
 
-# 3. 重启 forged 让新会话生效
+```bash
+sqlite3 /var/lib/forged/forged.db "SELECT id, username FROM users WHERE is_admin = 1"
+# 没有管理员时把某个用户提权:
+sqlite3 /var/lib/forged/forged.db "UPDATE users SET is_admin = 1 WHERE username = 'alice'"
 sudo systemctl restart forged
 ```
+
+### 会话与日志
+
+- 用户在「账户 → 活跃会话」查看/吊销自己的设备;管理员在 系统 标签看活跃会话总数。
+- 系统 标签有实时日志(live tail):每个 HTTP 请求记 method/path/status/耗时/actor/ip,4xx 为 WARN,5xx 为 ERROR。
+- 审计日志在 `/admin/audit`(可导出 CSV),也可配置 audit sink 推送到 file / syslog / webhook(见 API.md)。
+
+### SSH host key
+
+`<data-dir>/ssh_host_ed25519` 被所有用户的 known_hosts 信任,**不要随意删除**。确需更换:
+
+```bash
+sudo systemctl stop forged
+mv /var/lib/forged/ssh_host_ed25519 /var/lib/forged/ssh_host_ed25519.bak
+sudo systemctl start forged     # 自动生成新 key,然后通知用户 ssh-keygen -R 并重新确认指纹
+```
+
+用户可在首页或 `/api/setup/ssh-fingerprint` 核对指纹。
+
+---
+
+## 2. 备份与恢复
+
+### 自动备份
+
+- 每 `FORGED_BACKUP_SCHEDULE_HOURS`(默认 24)小时把整个数据目录(DB、repos、LFS、artifacts、
+  `.internal_token`、SSH host key)打包到 `<data-dir>/backups/forged-<时间>.tar.gz`,保留最近
+  `FORGED_BACKUP_RETAIN`(默认 7)份。
+- `/admin` → 系统 → 备份:立即创建、列表、下载、清理、SHA-256 完整性校验。
+- `FORGED_BACKUP_TARGETS` 配置后,每小时把最新一份推送到 rsync / S3 目标;状态和 `last_err_msg`
+  在 `/admin/storage` 的「备份镜像同步」。
+- Postgres 模式下 tarball 不含数据库,数据库需用 `pg_dump` / PITR 另行备份。
+- 秒级 RPO 用 Litestream,见 DEPLOY.md 第 6 节。
+
+### 手工备份与恢复
+
+```bash
+# 不依赖运行中的实例。backup/restore 只认 FORGED_DATA_DIR,务必显式设置
+sudo -u forged env FORGED_DATA_DIR=/var/lib/forged forged backup /backup/forged-$(date +%F).tar.gz
+
+sudo systemctl stop forged                           # 或 docker compose down
+sudo -u forged env FORGED_DATA_DIR=/var/lib/forged forged restore /backup/forged-2026-10-01.tar.gz --force   # 非空目录需 --force
+sudo systemctl start forged
+```
+
+> `.internal_token` 是 CI secrets 加密的密钥来源,必须和数据库一起恢复。丢失 = 所有 CI secrets
+> 永久无法解密,只能重新录入。不要把 token 和数据库分开备份。
+
+### 加密备份(`FORGED_BACKUP_PASSPHRASE`)
+
+设置后自动备份会以 AES-GCM(Argon2id 派生密钥)加密为 `.tar.gz.enc`,文件头 8 字节为 `FORGEDB1`。
+**口令丢失 = 备份永久不可读**,请存入密码管理器。
+
+**限制**:`forged restore` 目前只接受未加密的 `.tar.gz`,CLI 没有解密子命令(解密函数
+`backup.DecryptFile` 已存在但未暴露)。启用加密前请确认你的恢复流程,或同时保留未加密的
+`forged backup` 手工备份存放在受控位置。
+
+---
+
+## 3. 监控与告警
+
+### 健康检查
+
+- `/api/health`:存活 + 版本信息。
+- `/healthz`:进程存活。
+- `/readyz`:能否服务流量,JSON 列出 `db`、`git_cli`、`data_dir_writable`,任一失败返回 503。
+
+### Prometheus 指标(`/metrics`)
+
+forged 自身不做 IP 过滤,务必在反向代理上限制为内网(nginx 样板已含)。导出的指标:
+
+```
+forged_build_info  forged_uptime_seconds
+forged_http_requests_total{class="2xx|4xx|5xx"}  forged_http_duration_ms_bucket/_sum/_count
+forged_ci_workers  forged_ci_queue_depth  forged_ci_active_jobs
+forged_users  forged_repos  forged_active_sessions
+forged_webhook_deliveries_failed_total
+forged_go_goroutines  forged_go_gc_count_total  forged_go_memstats_heap_alloc_bytes  forged_go_memstats_heap_inuse_bytes
+```
+
+```yaml
+- job_name: forged
+  metrics_path: /metrics
+  static_configs:
+    - targets: ['127.0.0.1:8080']
+```
+
+Grafana 大盘:`deploy/grafana-dashboard.json`(Grafana → Import)。
+
+### 告警规则
+
+`deploy/prometheus-alerts.yml` 包含 forged 存活/readyz/错误率/延迟/CI 队列/磁盘、Litestream 等规则。
+注意其中 `BackupNotProducing`、`BackupMirrorRepeatedlyFailed`、`BurstOfFailedLogins`、`AuditSinkFailing`
+引用的指标(`forged_last_backup_seconds` 等)forged 目前**未导出**,这几条不会触发;备份和镜像状态请看
+`/admin/storage`。
+
+Litestream 告警(需 `forged replicate --metrics-addr=:9090` 并抓取该端口;0.5 没有「上次同步时间」指标):
+
+```yaml
+- alert: LitestreamReplicationStalled      # 库在写,但 15 分钟没有 PUT 到副本
+  expr: |
+    (increase(litestream_txid[15m]) > 0)
+      and on() (sum(increase(litestream_replica_operation_total{operation="PUT"}[15m])) == 0)
+  for: 5m
+- alert: LitestreamReplicaErrors
+  expr: |
+    sum(increase(litestream_replica_operation_errors_total[10m])) > 0
+      or sum(increase(litestream_sync_error_count[10m])) > 0
+  for: 10m
+- alert: LitestreamDown
+  expr: absent(litestream_db_size)
+  for: 5m
+```
+
+另外建议:用 blackbox exporter 探测 `/readyz`,用 node exporter 监控数据目录剩余空间(<10% 告警)。
+
+---
+
+## 4. 性能基线与调优
+
+实测(单台 M 系列 macOS 笔记本,默认配置,SQLite WAL):
+
+| 场景 | 结果 |
+|---|---|
+| API 读(k6,25 VU) | 中位数 0.55 ms,P95 6.9 ms,157 req/s,检查 100% 通过 |
+| 并发 push(10 worker × 5 commit,50 个分支) | 1 秒完成,0 失败,无 `database is locked` |
+| 空闲资源 | 二进制 16 MB,启动 RSS 20 MB,空库 72 KB |
+
+复测(须先起好实例):
+
+```bash
+make benchmark BASE_URL=http://localhost:8080 FORGED_PAT=forged_pat_xxx    # k6,scripts/loadtest/api.js
+make stress-git REPO_URL='http://admin:forged_pat_xxx@localhost:8080/admin/loadtest.git'
+```
+
+调优顺序:
+
+1. SQLite 默认已是 WAL + synchronous=NORMAL + 64 MiB cache + 256 MiB mmap,<200 人通常无需改动。务必用 SSD。
+2. 看 `forged_http_duration_ms_bucket` 分布定位慢请求;反向代理的同步 access log 也可能拖慢。
+3. `forged_ci_queue_depth` 经常顶满 → 调大 `FORGED_CI_WORKERS`(或注册外部 runner)。
+4. `forged_go_goroutines` 持续上涨不回落 → 可能泄漏,收集 `/admin` 日志后找开发。
+5. 真实硬件上 P95 > 500 ms 或频繁 `database is locked` → 考虑 Postgres 后端(DEPLOY.md 第 5 节)。
+
+---
+
+## 5. CI、Webhook 与存储维护
+
+- **CI 超时**:每个 job 默认 60 分钟硬超时,workflow 里 `timeout-minutes:` 可改,上限 24h。
+  手动取消:流水线详情页点「取消」。
+- **Webhook**:每次投递记入 `webhook_deliveries`,失败按 5s → 30s → 2m → 10m → 1h 退避重试,
+  最终失败标记为 `failed`,在仓库设置的 webhook 详情可见;累计数看 `forged_webhook_deliveries_failed_total`。
+  投递记录保留 30 天。
+- **后台存储任务**(`/admin/storage`):回收站(软删除的仓库/用户在 `FORGED_TRASH_RETAIN_DAYS` 天内可
+  Restore)、CI 日志与 artifact 过期清理、孤儿 blob GC、每周完整性 scrub(每次最多校验 5 GiB)、git fsck 队列、
+  备份镜像状态。
+- **磁盘大户**:系统 标签列出最大的 25 个仓库(缓存 30s),或
+  `du -sh /var/lib/forged/repos/*/*.git | sort -h | tail -20`。
+
+---
+
+## 6. 故障排查
+
+先看:`journalctl -u forged -n 100`、`/admin` 系统 标签实时日志、`curl -s localhost:8080/readyz | jq`、`forged doctor`。
+
+### 启动 / 部署
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| `bind: address already in use` | 端口被占 | `lsof -i :8080`,或改 `FORGED_HTTP_ADDR` |
+| `permission denied: forged.db` | 数据目录属主错误 | `chown -R forged:forged /var/lib/forged` |
+| `disk I/O error` | 磁盘满 / 坏盘 | `df -h`;`smartctl -a` |
+| `migrate: ...` | 迁移失败 | 先备份,`forged doctor`;最坏从备份恢复 |
+| 启动即报配置错误 | 启动校验失败 | 按报错修正 env(所有错误会一次列出) |
+| `/readyz` 中 `git_cli: fail` | PATH 缺 git | 装 git;systemd unit 补 `Environment=PATH=...` |
+| clone URL / 邮件链接是 `127.0.0.1:8080` | 未设公开 URL | 设 `FORGED_PUBLIC_URL` 后重启 |
+
+### git push / clone
+
+- **`Permission denied (publickey)`**:`ssh -vT -p 2222 git@forge.example.com` 看握手;确认上传的是 `.pub`;
+  `ssh-add -L` 检查 agent;host key 变了则 `ssh-keygen -R`。
+- **`branch is protected`**:走 PR 合并,或让管理员调整分支保护。
+- **`disk quota exceeded`**:`forged user quota alice 100GB`。
+- **push 卡住 / 超时**:检查仓库体积;大二进制文件改用 Git LFS(内置);反向代理调大
+  `client_max_body_size` 与 `proxy_read_timeout`。
+
+### Web UI
+
+- **白屏**:看浏览器控制台;资源 404 多为代理缓存了旧版 `/assets/`,强制刷新或清代理缓存。
+- **反复跳登录 / 401**:Cookie 被隐私插件拦截,或代理没透传 `Cookie` 头。
+
+### CI
+
+- **流水线一直 pending**:检查 `forged_ci_workers` / `forged_ci_queue_depth`;取消卡住的 job;
+  Docker 没起则 `systemctl start docker`,或 `FORGED_CI_DOCKER=false`。
+- **`Cannot connect to the Docker daemon`**:`usermod -aG docker forged` 后重启 forged;或改用 exec 模式(注意宿主安全)。
+- **job 永远 running**(超过硬超时仍未结束,UI 取消无效时):
+
+```bash
+sqlite3 /var/lib/forged/forged.db \
+  "UPDATE jobs SET status='canceled', exit_code=-1 WHERE status='running'
+     AND started_at < strftime('%Y-%m-%dT%H:%M:%S','now','-2 hours');"
+```
+
+- **`uses:` 某 action 失败**:只支持 `actions/checkout`、`setup-node/go/python/java`、`cache`、
+  `upload-artifact`、`download-artifact`;第三方 action 改写成等价 `run:`。
+
+### 包仓库
+
+- **`docker push` 401**:重新 `docker login forge.example.com -u alice -p fpr_xxx`;检查 registry token 未过期;
+  tag 必须是全路径 `forge.example.com/alice/image:v1`。
+- **`npm publish` 403**:包名需在你的命名空间下(`@alice/foo`)。
+- **pull 报 manifest unknown**:`curl -u alice:fpr_xxx https://forge.example.com/v2/alice/image/tags/list` 确认 tag 存在,否则重新 push。
+
+### 备份 / 恢复
+
+- **自动备份没产生**:`/admin/storage` 看最近一次运行;确认 `FORGED_BACKUP_SCHEDULE_HOURS` 不为 0。
+- **恢复后 CI secrets 全部解密失败**:`.internal_token` 没随备份恢复(见第 2 节)。
+- **镜像同步失败**:`aws CLI not found` → 安装 awscli;rsync `Permission denied (publickey)` → 给 forged 用户配好 SSH key。
+
+### 认证 / SSO
+
+- **OIDC 回调错误 / 循环跳回 IdP**:设 `FORGED_PUBLIC_URL`,IdP 回调配
+  `https://forge.example.com/api/auth/oidc/<name>/callback`。
+- **OIDC 登录报 409**:IdP 未返回 `email_verified=true`,而该邮箱已被本地账号占用 —— 在 IdP 侧验证邮箱,或管理员处理账号冲突。
+- **LDAP StartTLS / ldaps 证书错误**:私有 CA 用 `FORGED_LDAP_CA_FILE` 指定 PEM。
+
+### 性能
+
+- **日志出现 `database is locked`**:`ls -la /var/lib/forged/forged.db*`,WAL 文件 >100 MB 属异常;降低并发
+  (CI worker 数、代理限速)、换 SSD;长期考虑 Postgres。
+
+---
+
+## 7. 安全
+
+- **漏洞上报**:内部项目,请直接私下联系平台负责人(不要在公开 issue / 群里贴细节),附复现步骤、影响版本与影响面。
+  处理目标:2 个工作日内确认,高危 30 天内修复上线。
+- **重点关注范围**:未授权读写数据、普通用户提权为管理员、服务端代码/命令执行(含 CI workflow 处理)、
+  绕过分支保护 / 部署审批 / 审计日志、session / cookie 缺陷。
+- **运维侧基线**:生产必须 HTTPS(反向代理);`/metrics` 仅内网;不设置 `FORGED_DISABLE_RATE_LIMIT`;
+  `FORGED_CI_DOCKER=false` 时 CI 直接在宿主执行,只给可信仓库使用;MCP / 自动化各用独立 PAT,泄漏立即在
+  「设置 → 密钥」吊销;`.internal_token`、备份口令、SAML 私钥按密钥管理。
