@@ -1,4 +1,4 @@
-package http
+package issue
 
 import (
 	"encoding/json"
@@ -36,7 +36,7 @@ type createBoardReq struct {
 	SeedDefault bool `json:"seed_default"`
 }
 
-func (h *Handler) handleCreateIssueBoard(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateIssueBoard(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -68,7 +68,7 @@ func (h *Handler) handleCreateIssueBoard(w http.ResponseWriter, r *http.Request)
 	httpx.WriteJSON(w, http.StatusCreated, b)
 }
 
-func (h *Handler) handleListIssueBoards(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListIssueBoards(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -86,11 +86,11 @@ func (h *Handler) handleListIssueBoards(w http.ResponseWriter, r *http.Request) 
 	httpx.WriteJSON(w, http.StatusOK, boards)
 }
 
-// handleGetIssueBoard returns the board + all columns + all issues that
+// GetIssueBoard returns the board + all columns + all issues that
 // belong in each column. Resolves auto-membership columns (label / state)
 // against the live issue list so the API consumer has everything it needs
 // to render the board in one round-trip.
-func (h *Handler) handleGetIssueBoard(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetIssueBoard(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -180,7 +180,7 @@ func (h *Handler) resolveBoardColumnIssues(r *http.Request, repoID, boardID int6
 	return out, nil
 }
 
-func (h *Handler) handleDeleteIssueBoard(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DeleteIssueBoard(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -212,7 +212,7 @@ type addColumnReq struct {
 	Position int    `json:"position"`
 }
 
-func (h *Handler) handleAddBoardColumn(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AddBoardColumn(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -243,7 +243,7 @@ func (h *Handler) handleAddBoardColumn(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, col)
 }
 
-func (h *Handler) handleDeleteBoardColumn(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DeleteBoardColumn(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -276,7 +276,7 @@ type placeCardReq struct {
 	Position float64 `json:"position"`
 }
 
-func (h *Handler) handlePlaceCard(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) PlaceCard(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -307,7 +307,7 @@ func (h *Handler) handlePlaceCard(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *Handler) handleRemoveCard(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) RemoveCard(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return

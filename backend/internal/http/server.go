@@ -17,6 +17,7 @@ import (
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
 	"github.com/fengwenxuan/forged/internal/http/githttp"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
+	"github.com/fengwenxuan/forged/internal/http/issue"
 	"github.com/fengwenxuan/forged/internal/http/pull"
 	"github.com/fengwenxuan/forged/internal/http/repo"
 	"github.com/fengwenxuan/forged/internal/mcp"
@@ -111,6 +112,7 @@ type Handler struct {
 
 	// Domain handlers; each embeds the same *httpx.Server.
 	gitHTTP *githttp.Handler
+	issues  *issue.Handler
 	pulls   *pull.Handler
 	repos   *repo.Handler
 
@@ -171,6 +173,7 @@ func NewHandler(d Deps) *Handler {
 		rateLimitRPS:   rps,
 		rateLimitBurst: burst,
 		gitHTTP:        githttp.New(srv),
+		issues:         issue.New(srv),
 		pulls:          pull.New(srv),
 		repos:          repo.New(srv),
 	}
@@ -330,11 +333,11 @@ func (h *Handler) routes() http.Handler {
 		r.Get("/repos/{owner}/{name}/pulls/{number}", h.pulls.GetPR)
 		r.Get("/repos/{owner}/{name}/pulls/{number}/diff", h.pulls.GetPRDiff)
 		r.Get("/repos/{owner}/{name}/pulls/{number}/comments", h.pulls.ListPRComments)
-		r.Get("/repos/{owner}/{name}/issues", h.handleListIssues)
-		r.Get("/repos/{owner}/{name}/issues/{number}", h.handleGetIssue)
-		r.Get("/repos/{owner}/{name}/issues/{number}/comments", h.handleListIssueComments)
-		r.Get("/repos/{owner}/{name}/labels", h.handleListLabels)
-		r.Get("/repos/{owner}/{name}/milestones", h.handleListMilestones)
+		r.Get("/repos/{owner}/{name}/issues", h.issues.ListIssues)
+		r.Get("/repos/{owner}/{name}/issues/{number}", h.issues.GetIssue)
+		r.Get("/repos/{owner}/{name}/issues/{number}/comments", h.issues.ListIssueComments)
+		r.Get("/repos/{owner}/{name}/labels", h.issues.ListLabels)
+		r.Get("/repos/{owner}/{name}/milestones", h.issues.ListMilestones)
 		r.Get("/repos/{owner}/{name}/prs/{number}/reviews", h.pulls.ListReviewComments)
 		r.Get("/repos/{owner}/{name}/pulls/{number}/reviews", h.pulls.ListReviewComments)
 		r.Get("/repos/{owner}/{name}/prs/{number}/reviews/list", h.pulls.ListReviews)
@@ -363,9 +366,9 @@ func (h *Handler) routes() http.Handler {
 			r.Post("/repos/{owner}/{name}/pulls/{number}/action", h.pulls.PRAction)
 
 			// issues (writes; reads are public)
-			r.Post("/repos/{owner}/{name}/issues", h.handleCreateIssue)
-			r.Post("/repos/{owner}/{name}/issues/{number}/comments", h.handleAddIssueComment)
-			r.Post("/repos/{owner}/{name}/issues/{number}/action", h.handleIssueAction)
+			r.Post("/repos/{owner}/{name}/issues", h.issues.CreateIssue)
+			r.Post("/repos/{owner}/{name}/issues/{number}/comments", h.issues.AddIssueComment)
+			r.Post("/repos/{owner}/{name}/issues/{number}/action", h.issues.IssueAction)
 
 			// webhooks. Both /webhooks and /hooks (GitHub-compat) are accepted.
 			r.Get("/repos/{owner}/{name}/webhooks", h.repos.ListWebhooks)
@@ -600,15 +603,15 @@ func (h *Handler) routes() http.Handler {
 			r.Delete("/repos/{owner}/{name}/files", h.repos.FileDelete)
 
 			// Reactions (polymorphic on comment kind)
-			r.Get("/comments/pr/{id}/reactions", h.reactionRoute(store.ReactionPRComment))
-			r.Post("/comments/pr/{id}/reactions", h.reactionRoute(store.ReactionPRComment))
-			r.Delete("/comments/pr/{id}/reactions", h.reactionRoute(store.ReactionPRComment))
-			r.Get("/comments/issue/{id}/reactions", h.reactionRoute(store.ReactionIssueComment))
-			r.Post("/comments/issue/{id}/reactions", h.reactionRoute(store.ReactionIssueComment))
-			r.Delete("/comments/issue/{id}/reactions", h.reactionRoute(store.ReactionIssueComment))
-			r.Get("/comments/review/{id}/reactions", h.reactionRoute(store.ReactionReviewComment))
-			r.Post("/comments/review/{id}/reactions", h.reactionRoute(store.ReactionReviewComment))
-			r.Delete("/comments/review/{id}/reactions", h.reactionRoute(store.ReactionReviewComment))
+			r.Get("/comments/pr/{id}/reactions", h.issues.ReactionRoute(store.ReactionPRComment))
+			r.Post("/comments/pr/{id}/reactions", h.issues.ReactionRoute(store.ReactionPRComment))
+			r.Delete("/comments/pr/{id}/reactions", h.issues.ReactionRoute(store.ReactionPRComment))
+			r.Get("/comments/issue/{id}/reactions", h.issues.ReactionRoute(store.ReactionIssueComment))
+			r.Post("/comments/issue/{id}/reactions", h.issues.ReactionRoute(store.ReactionIssueComment))
+			r.Delete("/comments/issue/{id}/reactions", h.issues.ReactionRoute(store.ReactionIssueComment))
+			r.Get("/comments/review/{id}/reactions", h.issues.ReactionRoute(store.ReactionReviewComment))
+			r.Post("/comments/review/{id}/reactions", h.issues.ReactionRoute(store.ReactionReviewComment))
+			r.Delete("/comments/review/{id}/reactions", h.issues.ReactionRoute(store.ReactionReviewComment))
 
 			// GitHub / generic git URL import
 			r.Post("/import", h.handleImportStart)
@@ -632,12 +635,12 @@ func (h *Handler) routes() http.Handler {
 			r.Post("/repos/{owner}/{name}/transfer", h.repos.TransferRepo)
 
 			// Body reactions
-			r.Get("/repos/{owner}/{name}/prs/{number}/reactions", h.bodyReactionRoute("pr"))
-			r.Post("/repos/{owner}/{name}/prs/{number}/reactions", h.bodyReactionRoute("pr"))
-			r.Delete("/repos/{owner}/{name}/prs/{number}/reactions", h.bodyReactionRoute("pr"))
-			r.Get("/repos/{owner}/{name}/issues/{number}/reactions", h.bodyReactionRoute("issue"))
-			r.Post("/repos/{owner}/{name}/issues/{number}/reactions", h.bodyReactionRoute("issue"))
-			r.Delete("/repos/{owner}/{name}/issues/{number}/reactions", h.bodyReactionRoute("issue"))
+			r.Get("/repos/{owner}/{name}/prs/{number}/reactions", h.issues.BodyReactionRoute("pr"))
+			r.Post("/repos/{owner}/{name}/prs/{number}/reactions", h.issues.BodyReactionRoute("pr"))
+			r.Delete("/repos/{owner}/{name}/prs/{number}/reactions", h.issues.BodyReactionRoute("pr"))
+			r.Get("/repos/{owner}/{name}/issues/{number}/reactions", h.issues.BodyReactionRoute("issue"))
+			r.Post("/repos/{owner}/{name}/issues/{number}/reactions", h.issues.BodyReactionRoute("issue"))
+			r.Delete("/repos/{owner}/{name}/issues/{number}/reactions", h.issues.BodyReactionRoute("issue"))
 
 			// Saved replies
 			r.Get("/account/saved-replies", h.handleListSavedReplies)
@@ -658,13 +661,13 @@ func (h *Handler) routes() http.Handler {
 			r.Post("/repos/{owner}/{name}/pipelines/{id}/ai-diagnose", h.handleAIDiagnosePipeline)
 
 			// Labels (writes; list moved to the public top-level block)
-			r.Post("/repos/{owner}/{name}/labels", h.handleCreateLabel)
-			r.Delete("/repos/{owner}/{name}/labels/{id}", h.handleDeleteLabel)
-			r.Put("/repos/{owner}/{name}/issues/{number}/labels", h.handleSetIssueLabels)
-			r.Put("/repos/{owner}/{name}/prs/{number}/labels", h.handleSetPRLabels)
+			r.Post("/repos/{owner}/{name}/labels", h.issues.CreateLabel)
+			r.Delete("/repos/{owner}/{name}/labels/{id}", h.issues.DeleteLabel)
+			r.Put("/repos/{owner}/{name}/issues/{number}/labels", h.issues.SetIssueLabels)
+			r.Put("/repos/{owner}/{name}/prs/{number}/labels", h.issues.SetPRLabels)
 
 			// Milestones (writes; list moved to public)
-			r.Post("/repos/{owner}/{name}/milestones", h.handleCreateMilestone)
+			r.Post("/repos/{owner}/{name}/milestones", h.issues.CreateMilestone)
 
 			// Reviewers
 			r.Get("/repos/{owner}/{name}/prs/{number}/reviewers", h.pulls.ListReviewers)
@@ -696,14 +699,14 @@ func (h *Handler) routes() http.Handler {
 
 			// Issue boards (migration 0026) — repo-scoped kanban on top of
 			// existing issues + labels.
-			r.Get("/repos/{owner}/{name}/boards", h.handleListIssueBoards)
-			r.Post("/repos/{owner}/{name}/boards", h.handleCreateIssueBoard)
-			r.Get("/repos/{owner}/{name}/boards/{board_id}", h.handleGetIssueBoard)
-			r.Delete("/repos/{owner}/{name}/boards/{board_id}", h.handleDeleteIssueBoard)
-			r.Post("/repos/{owner}/{name}/boards/{board_id}/columns", h.handleAddBoardColumn)
-			r.Delete("/repos/{owner}/{name}/boards/{board_id}/columns/{col_id}", h.handleDeleteBoardColumn)
-			r.Post("/repos/{owner}/{name}/boards/{board_id}/cards", h.handlePlaceCard)
-			r.Delete("/repos/{owner}/{name}/boards/{board_id}/cards/{issue_id}", h.handleRemoveCard)
+			r.Get("/repos/{owner}/{name}/boards", h.issues.ListIssueBoards)
+			r.Post("/repos/{owner}/{name}/boards", h.issues.CreateIssueBoard)
+			r.Get("/repos/{owner}/{name}/boards/{board_id}", h.issues.GetIssueBoard)
+			r.Delete("/repos/{owner}/{name}/boards/{board_id}", h.issues.DeleteIssueBoard)
+			r.Post("/repos/{owner}/{name}/boards/{board_id}/columns", h.issues.AddBoardColumn)
+			r.Delete("/repos/{owner}/{name}/boards/{board_id}/columns/{col_id}", h.issues.DeleteBoardColumn)
+			r.Post("/repos/{owner}/{name}/boards/{board_id}/cards", h.issues.PlaceCard)
+			r.Delete("/repos/{owner}/{name}/boards/{board_id}/cards/{issue_id}", h.issues.RemoveCard)
 
 			// CI secrets
 			r.Get("/repos/{owner}/{name}/secrets", h.handleListSecrets)

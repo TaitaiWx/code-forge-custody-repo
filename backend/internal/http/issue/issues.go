@@ -1,4 +1,4 @@
-package http
+package issue
 
 import (
 	"context"
@@ -39,7 +39,7 @@ func toIssueDTO(i *store.Issue) issueDTO {
 	return d
 }
 
-func (h *Handler) handleListIssues(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -65,7 +65,7 @@ type createIssueReq struct {
 	Description string `json:"description"`
 }
 
-func (h *Handler) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -88,7 +88,7 @@ func (h *Handler) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, toIssueDTO(issue))
 }
 
-func (h *Handler) handleGetIssue(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	issue, _, ok := h.LoadIssue(w, r)
 	if !ok {
 		return
@@ -96,7 +96,7 @@ func (h *Handler) handleGetIssue(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, toIssueDTO(issue))
 }
 
-func (h *Handler) handleListIssueComments(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListIssueComments(w http.ResponseWriter, r *http.Request) {
 	issue, _, ok := h.LoadIssue(w, r)
 	if !ok {
 		return
@@ -116,7 +116,7 @@ func (h *Handler) handleListIssueComments(w http.ResponseWriter, r *http.Request
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AddIssueComment(w http.ResponseWriter, r *http.Request) {
 	issue, _, ok := h.LoadIssue(w, r)
 	if !ok {
 		return
@@ -148,7 +148,7 @@ type issueActionReq struct {
 	Action string `json:"action"` // "close" | "reopen"
 }
 
-func (h *Handler) handleIssueAction(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) IssueAction(w http.ResponseWriter, r *http.Request) {
 	issue, repo, ok := h.LoadIssue(w, r)
 	if !ok {
 		return
