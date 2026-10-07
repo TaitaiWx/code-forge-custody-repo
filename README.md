@@ -26,7 +26,8 @@ person teams that want a GitLab/Gitee alternative they can `apt install`.
   邮箱验证、SSH key、PAT、GPG key、CSRF (double-submit)、body size cap、
   HTTP timeouts、SQLite WAL+NORMAL+mmap。
 - **AI(差异化)**:OpenAI-compatible 客户端 (默认 DeepSeek)、PR review、
-  代码解释、commit message 生成、流水线诊断、JSON-RPC 2.0 MCP server。
+  代码解释、commit message 生成、流水线诊断、卡住 PR 催办草稿、风险文件
+  分析、JSON-RPC 2.0 MCP server。全部内置在单二进制里,无需额外 AI 服务。
 - **前端**:React 18 + Vite + Tailwind、深色 / 浅色主题、中文 / English
   双语 (默认中文)、移动端响应式、Toast 通知。
 
@@ -71,7 +72,6 @@ cd backend && go run ./cmd/forged serve --data-dir=/tmp/forged-dev
 | `docs/` | 部署 + 运维文档 |
 | `e2e/` | Playwright 端到端测试 |
 | `scripts/` | 构建 + 发布脚本 |
-| `ai-service/` | 独立 Python AI 服务(可选) |
 
 每个目录的详细说明 + 各 Go 包的职责 → [`docs/REPO_LAYOUT.md`](docs/REPO_LAYOUT.md)
 

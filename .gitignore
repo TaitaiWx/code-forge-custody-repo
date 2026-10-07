@@ -17,11 +17,6 @@ backend/internal/web/dist/*
 *.db-shm
 _data/
 
-# --- AI service ---
-ai-service/__pycache__/
-ai-service/.venv/
-ai-service/*.pyc
-
 # --- e2e ---
 e2e/node_modules/
 e2e/playwright-report/

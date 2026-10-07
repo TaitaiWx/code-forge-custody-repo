@@ -687,6 +687,43 @@ export const AI = {
   // refs; server runs the diff. Saves uploading megabytes of patch text.
   commitMessageFromDiff: (o: string, n: string, body: { base: string; head: string }) =>
     api.post<{ message: string; model: string }>(`${repoBase(o, n)}/ai/commit-msg-from-diff`, body),
+
+  // Stale-PR nudge: server gathers age/idle/reviewers/CI and asks the model
+  // what the PR is blocked on. Drafts only — nothing is posted.
+  nudgePR: (o: string, n: string, num: number, lang?: 'zh' | 'en') =>
+    api.post<AIPRNudge>(`${repoBase(o, n)}/prs/${num}/ai-nudge`, { lang }),
+
+  // Risk files: churn over the default branch + test-pair heuristic, then
+  // the model picks the riskiest files and suggests refactors.
+  riskFiles: (o: string, n: string, body: { days?: number; lang?: 'zh' | 'en' }) =>
+    api.post<AIRiskReport>(`${repoBase(o, n)}/ai/risk-files`, body),
+}
+
+export type AIPRNudge = {
+  headline: string
+  blocked_on: 'author' | 'reviewer' | 'ci' | 'scope' | 'unknown'
+  review_comment: string
+  nudge_message: string
+  next_action: string
+  stats: {
+    days_open: number
+    days_idle: number
+    reviewers: { username: string; state: string }[]
+    comment_count: number
+    files_changed: number
+    additions: number
+    deletions: number
+    pipeline_state?: string
+  }
+  model: string
+}
+
+export type AIRiskReport = {
+  headline: string
+  picks: { path: string; why_risky: string; refactor_suggestion: string }[]
+  files: { path: string; commits: number; authors: number; has_test_pair: boolean; last_modified: string }[]
+  lookback_days: number
+  model: string
 }
 
 export const Labels = {

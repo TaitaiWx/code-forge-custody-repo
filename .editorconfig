@@ -16,10 +16,6 @@ indent_size = 2
 [*.go]
 indent_style = tab
 
-# Python (ai-service/) uses 4-space PEP-8.
-[*.py]
-indent_size = 4
-
 # Makefiles MUST use tabs (make spec, not preference).
 [Makefile]
 indent_style = tab
