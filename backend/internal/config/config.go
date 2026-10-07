@@ -4,6 +4,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"math"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -107,13 +111,18 @@ func FromEnv() *Config {
 	if v := os.Getenv("FORGED_CI_DOCKER"); v == "false" || v == "0" || v == "no" {
 		c.CIDocker = false
 	}
+	if v := os.Getenv("FORGED_CI_WORKERS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			c.CIWorkers = n
+		}
+	}
 	c.AIBaseURL = os.Getenv("FORGED_AI_BASE_URL")
 	c.AIAPIKey = os.Getenv("FORGED_AI_API_KEY")
 	c.AIModel = os.Getenv("FORGED_AI_MODEL")
 
 	c.SMTPHost = os.Getenv("FORGED_SMTP_HOST")
 	if v := os.Getenv("FORGED_SMTP_PORT"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 65535 {
 			c.SMTPPort = n
 		}
 	}
@@ -127,13 +136,16 @@ func FromEnv() *Config {
 		c.SMTPUseTLS = true
 	}
 
+	// ParseFloat happily accepts "NaN" / "Inf"; a NaN limit slips past the
+	// HTTP layer's `<= 0` fallback and breaks rate limiting, so only accept
+	// positive finite values.
 	if v := os.Getenv("FORGED_RATE_LIMIT_RPS"); v != "" {
-		if f, err := strconv.ParseFloat(v, 64); err == nil {
+		if f, err := strconv.ParseFloat(v, 64); err == nil && validRate(f) {
 			c.RateLimitRPS = f
 		}
 	}
 	if v := os.Getenv("FORGED_RATE_LIMIT_BURST"); v != "" {
-		if f, err := strconv.ParseFloat(v, 64); err == nil {
+		if f, err := strconv.ParseFloat(v, 64); err == nil && validRate(f) {
 			c.RateLimitBurst = f
 		}
 	}
@@ -211,6 +223,70 @@ func FromEnv() *Config {
 	return c
 }
 
+func validRate(f float64) bool {
+	return f > 0 && !math.IsNaN(f) && !math.IsInf(f, 0)
+}
+
+// Validate reports configuration that would make the server misbehave at
+// runtime (unparseable listen addresses, out-of-range ports, malformed public
+// URL, unknown backup target schemes). All problems are joined into one error
+// so an operator sees every mistake in a single run.
+func (c *Config) Validate() error {
+	var errs []error
+	if strings.TrimSpace(c.DataDir) == "" {
+		errs = append(errs, errors.New("data dir must not be empty"))
+	}
+	for _, a := range []struct{ name, addr string }{{"http addr", c.HTTPAddr}, {"ssh addr", c.SSHAddr}} {
+		if err := validListenAddr(a.addr); err != nil {
+			errs = append(errs, fmt.Errorf("%s %q: %w", a.name, a.addr, err))
+		}
+	}
+	if c.CIWorkers < 1 {
+		errs = append(errs, fmt.Errorf("ci workers must be >= 1, got %d", c.CIWorkers))
+	}
+	if c.SMTPHost != "" && (c.SMTPPort < 1 || c.SMTPPort > 65535) {
+		errs = append(errs, fmt.Errorf("smtp port out of range: %d", c.SMTPPort))
+	}
+	if !validRate(c.RateLimitRPS) {
+		errs = append(errs, fmt.Errorf("rate limit rps must be a positive finite number, got %v", c.RateLimitRPS))
+	}
+	if !validRate(c.RateLimitBurst) {
+		errs = append(errs, fmt.Errorf("rate limit burst must be a positive finite number, got %v", c.RateLimitBurst))
+	}
+	if c.BackupScheduleHours < 0 || c.BackupRetainCount < 0 ||
+		c.TrashRetainDays < 0 || c.LogRetainDays < 0 || c.ArtifactRetainDays < 0 {
+		errs = append(errs, errors.New("backup/retention values must not be negative"))
+	}
+	if c.PublicURL != "" {
+		u, err := url.Parse(c.PublicURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			errs = append(errs, fmt.Errorf("public url %q must be an absolute http(s) URL", c.PublicURL))
+		}
+	}
+	for _, t := range c.BackupTargets {
+		rest, ok := strings.CutPrefix(t, "rsync:")
+		if !ok {
+			rest, ok = strings.CutPrefix(t, "s3:")
+		}
+		// A leading "-" would be parsed by rsync / aws as an option.
+		if !ok || rest == "" || strings.HasPrefix(rest, "-") {
+			errs = append(errs, fmt.Errorf("backup target %q: expected rsync:<dest> or s3:<bucket/prefix>", t))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func validListenAddr(addr string) error {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 0 || n > 65535 {
+		return fmt.Errorf("invalid port %q", port)
+	}
+	return nil
+}
+
 // OIDCProviderEnv reads the per-provider env vars for one OIDC provider.
 // Returns issuer/clientID/clientSecret/displayName.
 func (c *Config) OIDCProviderEnv(name string) (issuer, clientID, clientSecret, displayName string) {
@@ -251,6 +327,9 @@ func (c *Config) LoadOrCreateInternalToken() (string, error) {
 	if data, err := os.ReadFile(p); err == nil {
 		s := strings.TrimSpace(string(data))
 		if len(s) >= 32 {
+			// The token authorises the pre-receive hook endpoint; never leave
+			// it group/world readable even if an older build created it so.
+			_ = os.Chmod(p, 0o600)
 			return s, nil
 		}
 	}
@@ -260,6 +339,10 @@ func (c *Config) LoadOrCreateInternalToken() (string, error) {
 	}
 	tok := hex.EncodeToString(buf)
 	if err := os.WriteFile(p, []byte(tok+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	// WriteFile keeps the mode of a pre-existing file; force 0600.
+	if err := os.Chmod(p, 0o600); err != nil {
 		return "", err
 	}
 	return tok, nil

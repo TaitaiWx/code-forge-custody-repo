@@ -362,6 +362,11 @@ func (h *Handler) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if resp == nil {
+		// JSON-RPC notification: no response body (MCP Streamable HTTP → 202).
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(resp)
 }

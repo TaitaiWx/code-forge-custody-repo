@@ -206,7 +206,15 @@ func (s *Server) Handle(ctx context.Context, viewer *store.User, body []byte) ([
 	if req.JSONRPC != "2.0" {
 		return jsonRPCError(req.ID, -32600, "invalid request: jsonrpc must be 2.0")
 	}
+	// Notifications (e.g. "notifications/initialized", sent by every MCP
+	// client right after the handshake) must not be answered. Returning an
+	// error object here made strict clients abort the session.
+	if strings.HasPrefix(req.Method, "notifications/") {
+		return nil, nil
+	}
 	switch req.Method {
+	case "ping":
+		return jsonRPCResult(req.ID, map[string]any{})
 	case "initialize":
 		return jsonRPCResult(req.ID, map[string]any{
 			"protocolVersion": "2024-11-05",
@@ -225,6 +233,10 @@ func (s *Server) Handle(ctx context.Context, viewer *store.User, body []byte) ([
 		}
 		out, err := s.callTool(ctx, viewer, p.Name, p.Arguments)
 		if err != nil {
+			var ip *invalidParamsError
+			if errors.As(err, &ip) {
+				return jsonRPCError(req.ID, -32602, "invalid params: "+ip.msg)
+			}
 			return jsonRPCError(req.ID, -32000, err.Error())
 		}
 		return jsonRPCResult(req.ID, map[string]any{
@@ -244,7 +256,7 @@ func (s *Server) callTool(ctx context.Context, viewer *store.User, name string, 
 	}
 	switch name {
 	case "list_repos":
-		repos, err := s.st.ListAccessibleRepos(ctx, uid, isAdmin)
+		repos, err := s.st.ListAccessibleReposActive(ctx, uid, isAdmin)
 		if err != nil {
 			return "", err
 		}
@@ -257,7 +269,7 @@ func (s *Server) callTool(ctx context.Context, viewer *store.User, name string, 
 	case "list_files":
 		var p struct{ Owner, Name, Ref, Path string }
 		if err := json.Unmarshal(args, &p); err != nil {
-			return "", err
+			return "", invalidParams("arguments: " + err.Error())
 		}
 		repo, err := s.checkRead(ctx, p.Owner, p.Name, uid, isAdmin)
 		if err != nil {
@@ -267,7 +279,7 @@ func (s *Server) callTool(ctx context.Context, viewer *store.User, name string, 
 		if ref == "" {
 			ref = repo.DefaultBranch
 		}
-		entries, err := s.git.Tree(p.Owner, p.Name, ref, p.Path)
+		entries, err := s.git.Tree(repo.OwnerUsername, repo.Name, ref, p.Path)
 		if err != nil {
 			return "", err
 		}
@@ -284,7 +296,7 @@ func (s *Server) callTool(ctx context.Context, viewer *store.User, name string, 
 	case "read_file":
 		var p struct{ Owner, Name, Ref, Path string }
 		if err := json.Unmarshal(args, &p); err != nil {
-			return "", err
+			return "", invalidParams("arguments: " + err.Error())
 		}
 		repo, err := s.checkRead(ctx, p.Owner, p.Name, uid, isAdmin)
 		if err != nil {
@@ -294,7 +306,7 @@ func (s *Server) callTool(ctx context.Context, viewer *store.User, name string, 
 		if ref == "" {
 			ref = repo.DefaultBranch
 		}
-		data, err := s.git.Blob(p.Owner, p.Name, ref, p.Path)
+		data, err := s.git.Blob(repo.OwnerUsername, repo.Name, ref, p.Path)
 		if err != nil {
 			return "", err
 		}
@@ -307,7 +319,7 @@ func (s *Server) callTool(ctx context.Context, viewer *store.User, name string, 
 	case "search_code":
 		var p struct{ Query string }
 		if err := json.Unmarshal(args, &p); err != nil {
-			return "", err
+			return "", invalidParams("arguments: " + err.Error())
 		}
 		hits, err := s.st.SearchFiles(ctx, p.Query, uid, isAdmin, 30)
 		if err != nil {
@@ -326,7 +338,7 @@ func (s *Server) callTool(ctx context.Context, viewer *store.User, name string, 
 	case "list_prs":
 		var p struct{ Owner, Name, State string }
 		if err := json.Unmarshal(args, &p); err != nil {
-			return "", err
+			return "", invalidParams("arguments: " + err.Error())
 		}
 		repo, err := s.checkRead(ctx, p.Owner, p.Name, uid, isAdmin)
 		if err != nil {
@@ -353,7 +365,7 @@ func (s *Server) callTool(ctx context.Context, viewer *store.User, name string, 
 	case "list_issues":
 		var p struct{ Owner, Name, State string }
 		if err := json.Unmarshal(args, &p); err != nil {
-			return "", err
+			return "", invalidParams("arguments: " + err.Error())
 		}
 		repo, err := s.checkRead(ctx, p.Owner, p.Name, uid, isAdmin)
 		if err != nil {
@@ -383,7 +395,7 @@ func (s *Server) callTool(ctx context.Context, viewer *store.User, name string, 
 		}
 		var p struct{ Owner, Name, Title, Description string }
 		if err := json.Unmarshal(args, &p); err != nil {
-			return "", err
+			return "", invalidParams("arguments: " + err.Error())
 		}
 		repo, err := s.checkRead(ctx, p.Owner, p.Name, uid, isAdmin)
 		if err != nil {
@@ -405,7 +417,7 @@ func (s *Server) callTool(ctx context.Context, viewer *store.User, name string, 
 			Body        string
 		}
 		if err := json.Unmarshal(args, &p); err != nil {
-			return "", err
+			return "", invalidParams("arguments: " + err.Error())
 		}
 		repo, err := s.checkRead(ctx, p.Owner, p.Name, uid, isAdmin)
 		if err != nil {
@@ -425,16 +437,28 @@ func (s *Server) callTool(ctx context.Context, viewer *store.User, name string, 
 		if viewer == nil {
 			return "", errors.New("authentication required for write tools")
 		}
+		// Explicit tags: encoding/json's case-insensitive matching does not
+		// map "source_branch" onto SourceBranch, so without them every
+		// open_pr call failed with "source and target branches required".
 		var p struct {
-			Owner, Name, Title, Description string
-			SourceBranch, TargetBranch      string
+			Owner        string `json:"owner"`
+			Name         string `json:"name"`
+			Title        string `json:"title"`
+			Description  string `json:"description"`
+			SourceBranch string `json:"source_branch"`
+			TargetBranch string `json:"target_branch"`
 		}
 		if err := json.Unmarshal(args, &p); err != nil {
-			return "", err
+			return "", invalidParams("arguments: " + err.Error())
 		}
 		repo, err := s.checkRead(ctx, p.Owner, p.Name, uid, isAdmin)
 		if err != nil {
 			return "", err
+		}
+		// Same guard as the REST handler: both branches must exist, otherwise
+		// the agent leaves a dangling PR that can never be merged.
+		if _, err := s.git.Compare(repo.OwnerUsername, repo.Name, p.TargetBranch, p.SourceBranch); err != nil {
+			return "", fmt.Errorf("branch error: %w", err)
 		}
 		pr, err := s.st.CreatePR(ctx, repo.ID, viewer.ID, p.Title, p.Description, p.SourceBranch, p.TargetBranch)
 		if err != nil {
@@ -452,7 +476,7 @@ func (s *Server) callTool(ctx context.Context, viewer *store.User, name string, 
 			Body        string
 		}
 		if err := json.Unmarshal(args, &p); err != nil {
-			return "", err
+			return "", invalidParams("arguments: " + err.Error())
 		}
 		repo, err := s.checkRead(ctx, p.Owner, p.Name, uid, isAdmin)
 		if err != nil {
@@ -468,12 +492,14 @@ func (s *Server) callTool(ctx context.Context, viewer *store.User, name string, 
 		}
 		return fmt.Sprintf("Comment posted on PR #%d (id=%d)", pr.Number, c.ID), nil
 	}
-	return "", errors.New("unknown tool: " + name)
+	return "", invalidParams("unknown tool: " + name)
 }
 
 func (s *Server) checkRead(ctx context.Context, owner, name string, uid int64, isAdmin bool) (*store.Repo, error) {
 	repo, err := s.st.GetRepo(ctx, owner, name)
-	if err != nil {
+	// Soft-deleted repos are 404 everywhere else (see http loadRepo); don't
+	// let an agent keep reading or writing to something sitting in the trash.
+	if err != nil || s.st.IsRepoDeleted(ctx, repo.ID) {
 		return nil, errors.New("repo not found")
 	}
 	if !s.st.CanRead(ctx, repo, uid, isAdmin) {
@@ -481,6 +507,14 @@ func (s *Server) checkRead(ctx context.Context, owner, name string, uid int64, i
 	}
 	return repo, nil
 }
+
+// invalidParamsError marks failures caused by the caller's arguments so
+// Handle can map them to JSON-RPC -32602 instead of a generic -32000.
+type invalidParamsError struct{ msg string }
+
+func (e *invalidParamsError) Error() string { return e.msg }
+
+func invalidParams(msg string) error { return &invalidParamsError{msg: msg} }
 
 func jsonRPCResult(id any, result any) ([]byte, error) {
 	return json.Marshal(rpcResponse{JSONRPC: "2.0", ID: id, Result: result})

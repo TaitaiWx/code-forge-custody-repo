@@ -225,6 +225,9 @@ func runServe(args []string) error {
 	if *dataDir != "" {
 		cfg.DataDir = *dataDir
 	}
+	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("invalid config: %w", err)
+	}
 
 	if err := cfg.EnsureDirs(); err != nil {
 		return fmt.Errorf("ensure dirs: %w", err)
