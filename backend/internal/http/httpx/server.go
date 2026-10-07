@@ -64,4 +64,9 @@ type Server struct {
 	TrashRetain   int
 	AuditSink     *auditsink.Emitter
 	BackupPass    string
+
+	// Effective per-IP rate limit (defaults applied); enforced by the root
+	// middleware and surfaced read-only in the admin system config.
+	RateLimitRPS   float64
+	RateLimitBurst float64
 }

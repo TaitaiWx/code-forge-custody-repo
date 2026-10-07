@@ -1,4 +1,4 @@
-package http
+package admin
 
 import (
 	"context"
@@ -10,30 +10,7 @@ import (
 	"github.com/fengwenxuan/forged/internal/ai"
 	"github.com/fengwenxuan/forged/internal/auth"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
-	forgedssh "github.com/fengwenxuan/forged/internal/ssh"
 )
-
-// ---------- SSH host fingerprint (public) ----------
-//
-// Lets the empty-repo onboarding panel display the host key so users can
-// pre-trust it (no scary "host key changed" warning on first push).
-
-func (h *Handler) handleSSHFingerprint(w http.ResponseWriter, r *http.Request) {
-	if h.HostKeyPath == "" {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"fingerprint": "", "public_key": ""})
-		return
-	}
-	fp, pub, err := forgedssh.HostFingerprint(h.HostKeyPath)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"fingerprint": fp,
-		"public_key":  strings.TrimSpace(pub),
-		"host":        h.SSHAddr,
-	})
-}
 
 // ---------- Admin: test SMTP + test AI ----------
 
@@ -41,7 +18,7 @@ type testSMTPReq struct {
 	To string `json:"to"`
 }
 
-func (h *Handler) handleTestSMTP(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) TestSMTP(w http.ResponseWriter, r *http.Request) {
 	if !h.RequireAdmin(w, r) {
 		return
 	}
@@ -65,7 +42,7 @@ func (h *Handler) handleTestSMTP(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"sent": true, "to": to})
 }
 
-func (h *Handler) handleTestAI(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) TestAI(w http.ResponseWriter, r *http.Request) {
 	if !h.RequireAdmin(w, r) {
 		return
 	}

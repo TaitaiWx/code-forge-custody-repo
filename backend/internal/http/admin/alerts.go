@@ -1,4 +1,4 @@
-package http
+package admin
 
 import (
 	"bytes"
@@ -44,7 +44,7 @@ type alertReq struct {
 	Enabled     *bool   `json:"enabled"`
 }
 
-func (h *Handler) handleListAlerts(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListAlerts(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil || !u.IsAdmin {
 		httpx.WriteError(w, http.StatusForbidden, "admin only")
@@ -58,7 +58,7 @@ func (h *Handler) handleListAlerts(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) handleUpsertAlert(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) UpsertAlert(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil || !u.IsAdmin {
 		httpx.WriteError(w, http.StatusForbidden, "admin only")
@@ -90,7 +90,7 @@ func (h *Handler) handleUpsertAlert(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"id": id})
 }
 
-func (h *Handler) handleDeleteAlert(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DeleteAlert(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil || !u.IsAdmin {
 		httpx.WriteError(w, http.StatusForbidden, "admin only")
@@ -113,7 +113,7 @@ func (h *Handler) handleDeleteAlert(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *Handler) handleTestAlert(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) TestAlert(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil || !u.IsAdmin {
 		httpx.WriteError(w, http.StatusForbidden, "admin only")

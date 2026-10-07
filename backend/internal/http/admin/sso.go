@@ -1,4 +1,4 @@
-package http
+package admin
 
 import (
 	"context"
@@ -43,7 +43,7 @@ type ssoProviderDTO struct {
 	Config      map[string]any `json:"config,omitempty"`
 }
 
-func (h *Handler) handleListSSOProviders(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListSSOProviders(w http.ResponseWriter, r *http.Request) {
 	out := []ssoProviderDTO{}
 	envOIDC, envSAML := h.envProviderNames()
 	if h.OIDC != nil {
@@ -74,7 +74,7 @@ type createSSOProviderReq struct {
 	Config      map[string]any `json:"config"`
 }
 
-func (h *Handler) handleCreateSSOProvider(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateSSOProvider(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil || !u.IsAdmin {
 		httpx.WriteError(w, http.StatusForbidden, "admin only")
@@ -124,7 +124,7 @@ func (h *Handler) handleCreateSSOProvider(w http.ResponseWriter, r *http.Request
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": id, "kind": req.Kind, "name": req.Name})
 }
 
-func (h *Handler) handleDeleteSSOProvider(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DeleteSSOProvider(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil || !u.IsAdmin {
 		httpx.WriteError(w, http.StatusForbidden, "admin only")

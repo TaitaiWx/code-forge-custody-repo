@@ -1,4 +1,4 @@
-package http
+package admin
 
 import (
 	"net/http"
@@ -17,7 +17,7 @@ import (
 
 // All /api/admin/system/* routes are admin-only. Public stats live on /api/health.
 
-func (h *Handler) handleSystemStats(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SystemStats(w http.ResponseWriter, r *http.Request) {
 	if !h.RequireAdmin(w, r) {
 		return
 	}
@@ -25,7 +25,7 @@ func (h *Handler) handleSystemStats(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) handleSystemStorage(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SystemStorage(w http.ResponseWriter, r *http.Request) {
 	if !h.RequireAdmin(w, r) {
 		return
 	}
@@ -37,7 +37,7 @@ func (h *Handler) handleSystemStorage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) handleSystemQueues(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SystemQueues(w http.ResponseWriter, r *http.Request) {
 	if !h.RequireAdmin(w, r) {
 		return
 	}
@@ -59,7 +59,7 @@ func (h *Handler) handleSystemQueues(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) handleSystemServices(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SystemServices(w http.ResponseWriter, r *http.Request) {
 	if !h.RequireAdmin(w, r) {
 		return
 	}
@@ -87,7 +87,7 @@ func (h *Handler) handleSystemServices(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) handleSystemLogs(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SystemLogs(w http.ResponseWriter, r *http.Request) {
 	if !h.RequireAdmin(w, r) {
 		return
 	}
@@ -107,7 +107,7 @@ func (h *Handler) handleSystemLogs(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, h.LogBuf.Tail(limit))
 }
 
-func (h *Handler) handleSystemConfig(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SystemConfig(w http.ResponseWriter, r *http.Request) {
 	if !h.RequireAdmin(w, r) {
 		return
 	}
@@ -121,8 +121,8 @@ func (h *Handler) handleSystemConfig(w http.ResponseWriter, r *http.Request) {
 		"backups_dir":      h.BackupsDir,
 		"http_addr":        h.HTTPAddr,
 		"ssh_addr":         h.SSHAddr,
-		"rate_limit_rps":   h.rateLimitRPS,
-		"rate_limit_burst": h.rateLimitBurst,
+		"rate_limit_rps":   h.RateLimitRPS,
+		"rate_limit_burst": h.RateLimitBurst,
 		"internal_url":     h.InternalURL,
 		// secrets — boolean presence only
 		"internal_token_set": h.InternalToken != "",
@@ -134,7 +134,7 @@ func (h *Handler) handleSystemConfig(w http.ResponseWriter, r *http.Request) {
 
 // Backup endpoints — all admin-only.
 
-func (h *Handler) handleSystemBackupList(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SystemBackupList(w http.ResponseWriter, r *http.Request) {
 	if !h.RequireAdmin(w, r) {
 		return
 	}
@@ -150,7 +150,7 @@ func (h *Handler) handleSystemBackupList(w http.ResponseWriter, r *http.Request)
 	httpx.WriteJSON(w, http.StatusOK, files)
 }
 
-func (h *Handler) handleSystemBackupCreate(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SystemBackupCreate(w http.ResponseWriter, r *http.Request) {
 	if !h.RequireAdmin(w, r) {
 		return
 	}
@@ -178,7 +178,7 @@ func (h *Handler) handleSystemBackupCreate(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-func (h *Handler) handleSystemBackupDelete(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SystemBackupDelete(w http.ResponseWriter, r *http.Request) {
 	if !h.RequireAdmin(w, r) {
 		return
 	}
@@ -199,9 +199,9 @@ func (h *Handler) handleSystemBackupDelete(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleSystemBackupDownload streams a backup archive to the admin so they
+// SystemBackupDownload streams a backup archive to the admin so they
 // can pull it off the server without needing shell access.
-func (h *Handler) handleSystemBackupDownload(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SystemBackupDownload(w http.ResponseWriter, r *http.Request) {
 	if !h.RequireAdmin(w, r) {
 		return
 	}
@@ -222,8 +222,8 @@ func (h *Handler) handleSystemBackupDownload(w http.ResponseWriter, r *http.Requ
 	http.ServeFile(w, r, path)
 }
 
-// handleSystemBackupPrune lets the admin trigger retention cleanup on demand.
-func (h *Handler) handleSystemBackupPrune(w http.ResponseWriter, r *http.Request) {
+// SystemBackupPrune lets the admin trigger retention cleanup on demand.
+func (h *Handler) SystemBackupPrune(w http.ResponseWriter, r *http.Request) {
 	if !h.RequireAdmin(w, r) {
 		return
 	}

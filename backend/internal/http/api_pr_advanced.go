@@ -2,7 +2,6 @@ package http
 
 import (
 	"net/http"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -56,44 +55,6 @@ func (h *Handler) handleGlobalActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	if rows == nil {
 		rows = []store.GlobalActivityRow{}
-	}
-	httpx.WriteJSON(w, http.StatusOK, rows)
-}
-
-// =============================================================================
-// Audit log (admin-only viewer)
-// =============================================================================
-
-func (h *Handler) handleListAuditEvents(w http.ResponseWriter, r *http.Request) {
-	if !h.RequireAdmin(w, r) {
-		return
-	}
-	q := r.URL.Query()
-	f := store.AuditFilter{
-		Action:     q.Get("action"),
-		ActorID:    int64(httpx.AtoiDefault(q.Get("actor_id"), 0)),
-		TargetType: q.Get("target_type"),
-		TargetID:   int64(httpx.AtoiDefault(q.Get("target_id"), 0)),
-		Limit:      httpx.AtoiDefault(q.Get("limit"), 100),
-		Cursor:     int64(httpx.AtoiDefault(q.Get("cursor"), 0)),
-	}
-	if v := q.Get("since"); v != "" {
-		if t, err := time.Parse(time.RFC3339, v); err == nil {
-			f.Since = t
-		}
-	}
-	if v := q.Get("until"); v != "" {
-		if t, err := time.Parse(time.RFC3339, v); err == nil {
-			f.Until = t
-		}
-	}
-	rows, err := h.Store.ListAuditEvents(r.Context(), f)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if rows == nil {
-		rows = []store.AuditEvent{}
 	}
 	httpx.WriteJSON(w, http.StatusOK, rows)
 }

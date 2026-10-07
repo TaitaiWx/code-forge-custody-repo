@@ -14,6 +14,7 @@ import (
 	"github.com/fengwenxuan/forged/internal/ci"
 	"github.com/fengwenxuan/forged/internal/events"
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
+	"github.com/fengwenxuan/forged/internal/http/admin"
 	"github.com/fengwenxuan/forged/internal/http/githttp"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/http/issue"
@@ -107,12 +108,11 @@ type Deps struct {
 type Handler struct {
 	*httpx.Server
 
-	rateLimitRPS   float64
-	rateLimitBurst float64
-	mux            http.Handler
+	mux http.Handler
 
 	// Domain handlers; each embeds the same *httpx.Server.
 	gitHTTP   *githttp.Handler
+	admin     *admin.Handler
 	packages  *packages.Handler
 	pipelines *pipeline.Handler
 	issues    *issue.Handler
@@ -163,17 +163,19 @@ func NewHandler(d Deps) *Handler {
 		TrashRetain:   d.TrashRetainDays,
 		AuditSink:     d.AuditSink,
 		BackupPass:    d.BackupPassphrase,
+
+		RateLimitRPS:   rps,
+		RateLimitBurst: burst,
 	}
 	h := &Handler{
-		Server:         srv,
-		rateLimitRPS:   rps,
-		rateLimitBurst: burst,
-		gitHTTP:        githttp.New(srv),
-		packages:       packages.New(srv),
-		pipelines:      pipeline.New(srv),
-		issues:         issue.New(srv),
-		pulls:          pull.New(srv),
-		repos:          repo.New(srv),
+		Server:    srv,
+		gitHTTP:   githttp.New(srv),
+		admin:     admin.New(srv),
+		packages:  packages.New(srv),
+		pipelines: pipeline.New(srv),
+		issues:    issue.New(srv),
+		pulls:     pull.New(srv),
+		repos:     repo.New(srv),
 	}
 	h.mux = h.routes()
 	// Fail-fast: scan the route table for duplicate (method, path) pairs.
@@ -203,7 +205,7 @@ func (h *Handler) routes() http.Handler {
 	r.Use(requestLogMiddleware)
 	r.Use(h.Auth.LoadUser)
 	r.Use(h.maintenanceMiddleware)
-	r.Use(h.rateLimitMiddleware(h.rateLimitRPS, h.rateLimitBurst))
+	r.Use(h.rateLimitMiddleware(h.RateLimitRPS, h.RateLimitBurst))
 	r.Use(h.csrfMiddleware)
 
 	// Internal endpoints (token-auth, called by per-repo pre-receive hook).
@@ -218,12 +220,12 @@ func (h *Handler) routes() http.Handler {
 	// Prometheus scrape (no auth — restrict via firewall/proxy)
 	r.Get("/metrics", h.handleMetrics)
 	// First-run setup wizard (no auth, locks itself after first user is created)
-	r.Get("/api/setup/status", h.handleSetupStatus)
-	r.Post("/api/setup/init", h.handleSetupInit)
+	r.Get("/api/setup/status", h.admin.SetupStatus)
+	r.Post("/api/setup/init", h.admin.SetupInit)
 	// SSH host fingerprint (public — required for first-time push trust)
-	r.Get("/api/setup/ssh-fingerprint", h.handleSSHFingerprint)
+	r.Get("/api/setup/ssh-fingerprint", h.admin.SSHFingerprint)
 	// Public site settings — login/register pages need to know if registration is open
-	r.Get("/api/site-settings", h.handlePublicSiteSettings)
+	r.Get("/api/site-settings", h.admin.PublicSiteSettings)
 	// Public registration (rejected with 403 unless site_settings.allow_registration)
 	r.Post("/api/auth/register", h.handleRegister)
 	// OIDC SSO (Casdoor / Keycloak / Authentik / Auth0 / Google)
@@ -436,32 +438,32 @@ func (h *Handler) routes() http.Handler {
 			r.Post("/repos/{owner}/{name}/pipelines/dispatch", h.pipelines.WorkflowDispatch)
 
 			// admin
-			r.Get("/admin/users", h.handleAdminUsers)
-			r.Post("/admin/users", h.handleAdminCreateUser)
-			r.Delete("/admin/users/{username}", h.handleAdminDeleteUser)
+			r.Get("/admin/users", h.admin.AdminUsers)
+			r.Post("/admin/users", h.admin.AdminCreateUser)
+			r.Delete("/admin/users/{username}", h.admin.AdminDeleteUser)
 			// R17: admin per-user ops
-			r.Post("/admin/users/{username}/reset-password", h.handleAdminResetPassword)
-			r.Post("/admin/users/{username}/admin", h.handleAdminToggleAdmin)
-			r.Post("/admin/users/{username}/disable-totp", h.handleAdminDisableTOTP)
+			r.Post("/admin/users/{username}/reset-password", h.admin.AdminResetPassword)
+			r.Post("/admin/users/{username}/admin", h.admin.AdminToggleAdmin)
+			r.Post("/admin/users/{username}/disable-totp", h.admin.AdminDisableTOTP)
 			// User autocomplete (any signed-in user)
 			r.Get("/users/search", h.handleUserSearch)
 			// AI codebase Q&A (read perms checked per-repo)
 			r.Post("/repos/{owner}/{name}/ai/ask", h.handleRepoAsk)
 			r.Post("/repos/{owner}/{name}/ai/ask/stream", h.handleRepoAskStream)
 			r.Post("/repos/{owner}/{name}/init-workflow", h.handleInitWorkflow)
-			r.Get("/admin/site-settings", h.handleAdminSiteSettings)
-			r.Patch("/admin/site-settings", h.handleAdminSiteSettings)
-			r.Get("/admin/repos", h.handleAdminRepos)
-			r.Get("/admin/activity", h.handleAdminActivity)
+			r.Get("/admin/site-settings", h.admin.AdminSiteSettings)
+			r.Patch("/admin/site-settings", h.admin.AdminSiteSettings)
+			r.Get("/admin/repos", h.admin.AdminRepos)
+			r.Get("/admin/activity", h.admin.AdminActivity)
 			// SSO admin (runtime CRUD of SAML/OIDC providers — no restart)
-			r.Get("/admin/sso/providers", h.handleListSSOProviders)
-			r.Post("/admin/sso/providers", h.handleCreateSSOProvider)
-			r.Delete("/admin/sso/providers/{kind}/{name}", h.handleDeleteSSOProvider)
+			r.Get("/admin/sso/providers", h.admin.ListSSOProviders)
+			r.Post("/admin/sso/providers", h.admin.CreateSSOProvider)
+			r.Delete("/admin/sso/providers/{kind}/{name}", h.admin.DeleteSSOProvider)
 			// Threshold alerts (queue jam, disk full, push failures, ...)
-			r.Get("/admin/alerts", h.handleListAlerts)
-			r.Post("/admin/alerts", h.handleUpsertAlert)
-			r.Delete("/admin/alerts/{id}", h.handleDeleteAlert)
-			r.Post("/admin/alerts/{id}/test", h.handleTestAlert)
+			r.Get("/admin/alerts", h.admin.ListAlerts)
+			r.Post("/admin/alerts", h.admin.UpsertAlert)
+			r.Delete("/admin/alerts/{id}", h.admin.DeleteAlert)
+			r.Post("/admin/alerts/{id}/test", h.admin.TestAlert)
 
 			// account settings
 			r.Patch("/account", h.handleUpdateAccount)
@@ -487,12 +489,12 @@ func (h *Handler) routes() http.Handler {
 			r.Get("/orgs/{name}/policy", h.handleGetOrgPolicy)
 			r.Put("/orgs/{name}/policy", h.handleUpdateOrgPolicy)
 			// Audit sinks (admin)
-			r.Get("/admin/audit-sinks", h.handleListAuditSinks)
-			r.Post("/admin/audit-sinks", h.handleCreateAuditSink)
-			r.Put("/admin/audit-sinks/{id}", h.handleUpdateAuditSink)
-			r.Delete("/admin/audit-sinks/{id}", h.handleDeleteAuditSink)
+			r.Get("/admin/audit-sinks", h.admin.ListAuditSinks)
+			r.Post("/admin/audit-sinks", h.admin.CreateAuditSink)
+			r.Put("/admin/audit-sinks/{id}", h.admin.UpdateAuditSink)
+			r.Delete("/admin/audit-sinks/{id}", h.admin.DeleteAuditSink)
 			// Site-wide 2FA
-			r.Put("/admin/site/require-2fa", h.handleSet2FAGlobal)
+			r.Put("/admin/site/require-2fa", h.admin.Set2FAGlobal)
 			r.Delete("/account/sessions/{prefix}", h.handleRevokeSession)
 			r.Post("/account/sessions/revoke-others", h.handleRevokeOtherSessions)
 
@@ -506,20 +508,20 @@ func (h *Handler) routes() http.Handler {
 			r.Get("/repos/{owner}/{name}/commits/{hash}/verify", h.repos.VerifyCommit)
 
 			// admin: maintenance mode (GET status, POST toggle)
-			r.Get("/admin/maintenance", h.handleMaintenance)
-			r.Post("/admin/maintenance", h.handleMaintenance)
-			r.Get("/admin/audit.csv", h.handleAuditExport)
+			r.Get("/admin/maintenance", h.admin.Maintenance)
+			r.Post("/admin/maintenance", h.admin.Maintenance)
+			r.Get("/admin/audit.csv", h.admin.AuditExport)
 
 			// admin: system console (Round 9)
-			r.Get("/admin/system/stats", h.handleSystemStats)
-			r.Get("/admin/system/storage", h.handleSystemStorage)
-			r.Get("/admin/system/queues", h.handleSystemQueues)
-			r.Get("/admin/system/services", h.handleSystemServices)
-			r.Get("/admin/system/logs", h.handleSystemLogs)
-			r.Get("/admin/system/config", h.handleSystemConfig)
+			r.Get("/admin/system/stats", h.admin.SystemStats)
+			r.Get("/admin/system/storage", h.admin.SystemStorage)
+			r.Get("/admin/system/queues", h.admin.SystemQueues)
+			r.Get("/admin/system/services", h.admin.SystemServices)
+			r.Get("/admin/system/logs", h.admin.SystemLogs)
+			r.Get("/admin/system/config", h.admin.SystemConfig)
 			// R16: admin sanity tests + empty-repo onboarding init
-			r.Post("/admin/test-smtp", h.handleTestSMTP)
-			r.Post("/admin/test-ai", h.handleTestAI)
+			r.Post("/admin/test-smtp", h.admin.TestSMTP)
+			r.Post("/admin/test-ai", h.admin.TestAI)
 			r.Get("/repos/{owner}/{name}/empty-state", h.repos.RepoEmptyState)
 			r.Get("/repos/{owner}/{name}/clone-urls", h.repos.GetCloneURLs)
 			r.Get("/repos/{owner}/{name}/insights", h.repos.RepoInsights)
@@ -570,14 +572,14 @@ func (h *Handler) routes() http.Handler {
 			r.Get("/repos/{owner}/{name}/fork-sources", h.pulls.ListForkSources)
 			r.Post("/repos/{owner}/{name}/cross-fork-prs", h.pulls.CreateCrossForkPR)
 			// Audit log (admin-only enforced inside the handler)
-			r.Get("/admin/audit", h.handleListAuditEvents)
+			r.Get("/admin/audit", h.admin.ListAuditEvents)
 
 			// Round 24: storage admin (trash + dashboard + quotas)
-			r.Get("/admin/storage", h.handleStorageOverview)
-			r.Get("/admin/trash", h.handleListTrash)
-			r.Post("/admin/trash/{kind}/{id}/restore", h.handleRestoreTrash)
-			r.Put("/admin/users/{id}/quota", h.handleSetUserQuota)
-			r.Post("/admin/repos/{id}/health/clear", h.handleClearRepoHealth)
+			r.Get("/admin/storage", h.admin.StorageOverview)
+			r.Get("/admin/trash", h.admin.ListTrash)
+			r.Post("/admin/trash/{kind}/{id}/restore", h.admin.RestoreTrash)
+			r.Put("/admin/users/{id}/quota", h.admin.SetUserQuota)
+			r.Post("/admin/repos/{id}/health/clear", h.admin.ClearRepoHealth)
 			r.Get("/account/quota", h.handleGetMyQuota)
 
 			// Registry token management (per-user)
@@ -590,11 +592,11 @@ func (h *Handler) routes() http.Handler {
 			r.Get("/packages/{owner}/{registry}/{name}", h.packages.GetPackage)
 			r.Post("/repos/{owner}/{name}/init", h.repos.InitRepoREADME)
 
-			r.Get("/admin/system/backups", h.handleSystemBackupList)
-			r.Post("/admin/system/backups", h.handleSystemBackupCreate)
-			r.Get("/admin/system/backups/{file}/download", h.handleSystemBackupDownload)
-			r.Post("/admin/system/backups/prune", h.handleSystemBackupPrune)
-			r.Delete("/admin/system/backups/{file}", h.handleSystemBackupDelete)
+			r.Get("/admin/system/backups", h.admin.SystemBackupList)
+			r.Post("/admin/system/backups", h.admin.SystemBackupCreate)
+			r.Get("/admin/system/backups/{file}/download", h.admin.SystemBackupDownload)
+			r.Post("/admin/system/backups/prune", h.admin.SystemBackupPrune)
+			r.Delete("/admin/system/backups/{file}", h.admin.SystemBackupDelete)
 
 			// File edit / delete via web UI
 			r.Put("/repos/{owner}/{name}/files", h.repos.FileEdit)
