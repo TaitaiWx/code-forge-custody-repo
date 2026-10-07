@@ -79,17 +79,46 @@ func (s *Service) Login(ctx context.Context, username, password, ip, userAgent s
 	return sess, u, "", nil
 }
 
-// LoginExternal completes a login via an OIDC userinfo result. If the
-// (provider, sub) is already linked, returns that user. Otherwise if email
-// matches an existing user, links + logs in. Otherwise auto-provisions.
+// ErrExternalEmailInUse is returned when an external identity whose email the
+// IdP has NOT verified claims an email that already belongs to a local
+// account. Auto-linking in that case would let anyone who can register an
+// unverified address at the IdP take over the matching forged account.
+var ErrExternalEmailInUse = errors.New("an account with this email already exists, " +
+	"but the identity provider did not verify the email address; " +
+	"sign in with your existing credentials and link this provider from account settings, " +
+	"or contact an administrator")
+
+// LoginExternal completes a login for an identity whose email is trusted
+// (SAML: the IdP is configured by an admin, so its asserted email is taken as
+// authoritative). If the (provider, sub) is already linked, returns that
+// user. Otherwise if email matches an existing user, links + logs in.
+// Otherwise auto-provisions.
 func (s *Service) LoginExternal(ctx context.Context, provider, sub, email, preferredUsername, ip, userAgent string) (*store.Session, *store.User, error) {
+	return s.loginExternal(ctx, provider, sub, email, true, preferredUsername, ip, userAgent)
+}
+
+// LoginExternalOIDC is LoginExternal for OIDC, where email_verified is
+// reported per-login by the provider. An existing local account is
+// auto-linked by email only when emailVerified is true. Otherwise a new
+// account is provisioned if the email is free, and the login is refused with
+// ErrExternalEmailInUse if it is taken.
+func (s *Service) LoginExternalOIDC(ctx context.Context, provider, sub, email string, emailVerified bool, preferredUsername, ip, userAgent string) (*store.Session, *store.User, error) {
+	return s.loginExternal(ctx, provider, sub, email, emailVerified, preferredUsername, ip, userAgent)
+}
+
+func (s *Service) loginExternal(ctx context.Context, provider, sub, email string, linkByEmail bool, preferredUsername, ip, userAgent string) (*store.Session, *store.User, error) {
 	u, err := s.st.FindUserByIdentity(ctx, provider, sub)
 	if err == nil {
 		// Already linked.
 	} else {
 		// Try by email (so an existing local user gets linked, not duplicated).
+		// The users.email column is COLLATE NOCASE, so this match is
+		// case-insensitive.
 		if email != "" {
 			if existing, err2 := s.st.GetUserByEmail(ctx, email); err2 == nil {
+				if !linkByEmail {
+					return nil, nil, ErrExternalEmailInUse
+				}
 				u = existing
 				_ = s.st.LinkIdentity(ctx, u.ID, provider, sub, email)
 			}

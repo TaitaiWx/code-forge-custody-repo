@@ -1,12 +1,20 @@
 package config
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"math"
+	"math/big"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // clearForgedEnv blanks every FORGED_* variable for the duration of the test
@@ -212,6 +220,85 @@ func TestValidate_ReportsAllErrors(t *testing.T) {
 		if !strings.Contains(err.Error(), sub) {
 			t.Errorf("joined error missing %q: %v", sub, err)
 		}
+	}
+}
+
+// writeTestCAPEM writes a freshly generated self-signed CA certificate as PEM.
+func writeTestCAPEM(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "forged test ldap ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(p, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestLDAPCAFile_FromEnvAndLoad(t *testing.T) {
+	clearForgedEnv(t)
+	caPath := writeTestCAPEM(t)
+	t.Setenv("FORGED_LDAP_CA_FILE", "  "+caPath+"  ")
+	c := FromEnv()
+	if c.LDAPCAFile != caPath {
+		t.Fatalf("LDAPCAFile = %q, want %q", c.LDAPCAFile, caPath)
+	}
+	pool, err := c.LDAPRootCAs()
+	if err != nil || pool == nil {
+		t.Fatalf("LDAPRootCAs: pool=%v err=%v", pool, err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("valid CA file failed validation: %v", err)
+	}
+}
+
+func TestLDAPCAFile_UnsetUsesSystemPool(t *testing.T) {
+	clearForgedEnv(t)
+	c := FromEnv()
+	pool, err := c.LDAPRootCAs()
+	if pool != nil || err != nil {
+		t.Fatalf("unset CA file: pool=%v err=%v, want nil/nil", pool, err)
+	}
+}
+
+func TestLDAPCAFile_ValidateRejectsBadFiles(t *testing.T) {
+	dir := t.TempDir()
+	notPEM := filepath.Join(dir, "garbage.pem")
+	if err := os.WriteFile(notPEM, []byte("not a certificate\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]struct{ path, wantSub string }{
+		"missing file": {filepath.Join(dir, "nope.pem"), "ldap ca file"},
+		"not pem":      {notPEM, "no PEM certificates"},
+		"directory":    {dir, "ldap ca file"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			c := Default()
+			c.LDAPCAFile = tc.path
+			if _, err := c.LDAPRootCAs(); err == nil {
+				t.Fatal("LDAPRootCAs accepted a bad file")
+			}
+			err := c.Validate()
+			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("Validate error %v does not mention %q", err, tc.wantSub)
+			}
+		})
 	}
 }
 

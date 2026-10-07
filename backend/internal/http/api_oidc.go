@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -130,7 +131,15 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 			username = ui.Email[:at]
 		}
 	}
-	sess, u, err := h.auth.LoginExternal(r.Context(), provKey, ui.Sub, ui.Email, username, clientIP(r), r.UserAgent())
+	// Auto-link to an existing local account by email only if the provider
+	// vouches for the address (email_verified=true); see LoginExternalOIDC.
+	sess, u, err := h.auth.LoginExternalOIDC(r.Context(), provKey, ui.Sub, ui.Email, ui.EmailVerified,
+		username, clientIP(r), r.UserAgent())
+	if errors.Is(err, auth.ErrExternalEmailInUse) {
+		slog.Warn("oidc: refused unverified-email link", "provider", name, "ip", clientIP(r))
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

@@ -25,7 +25,10 @@ func (h *Handler) authorizeGit(w http.ResponseWriter, r *http.Request, requireWr
 	owner := chi.URLParam(r, "owner")
 	name := chi.URLParam(r, "name")
 	repo, err := h.store.GetRepo(r.Context(), owner, name)
-	if err != nil {
+	// Soft-deleted repos 404 everywhere except the admin trash/restore flow.
+	// This gate covers smart-HTTP clone/fetch/push, LFS and source archives,
+	// all of which authorize through here (SSH mirrors it in internal/ssh).
+	if err != nil || h.store.IsRepoDeleted(r.Context(), repo.ID) {
 		http.Error(w, "repo not found", http.StatusNotFound)
 		return nil, nil, false
 	}

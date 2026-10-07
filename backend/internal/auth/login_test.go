@@ -183,6 +183,69 @@ func TestLoginExternal_DifferentProviderSameEmailLinks(t *testing.T) {
 	}
 }
 
+// ---------------- LoginExternalOIDC (email_verified gating) ----------------
+
+func TestLoginExternalOIDC_VerifiedEmailLinksExistingUser(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	localID, err := st.CreateUser(ctx, "alice", "alice@x.com", "alicepass1234", false)
+	if err != nil {
+		t.Fatalf("seed local: %v", err)
+	}
+	svc := New(st)
+	_, u, err := svc.LoginExternalOIDC(ctx, "oidc:g", "sub-1", "alice@x.com", true, "alice", "", "")
+	if err != nil {
+		t.Fatalf("LoginExternalOIDC: %v", err)
+	}
+	if u.ID != localID {
+		t.Errorf("verified email did not link: got %d, want %d", u.ID, localID)
+	}
+}
+
+// An IdP that lets users self-assert an unverified address must not be able
+// to take over an existing local account with that address.
+func TestLoginExternalOIDC_UnverifiedEmailTakenIsRejected(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if _, err := st.CreateUser(ctx, "alice", "alice@x.com", "alicepass1234", false); err != nil {
+		t.Fatalf("seed local: %v", err)
+	}
+	svc := New(st)
+	for _, email := range []string{"alice@x.com", "ALICE@X.COM"} {
+		sess, u, err := svc.LoginExternalOIDC(ctx, "oidc:g", "attacker", email, false, "mallory", "", "")
+		if !errors.Is(err, ErrExternalEmailInUse) {
+			t.Fatalf("%s: err = %v, want ErrExternalEmailInUse", email, err)
+		}
+		if sess != nil || u != nil {
+			t.Errorf("%s: rejected login still returned session/user", email)
+		}
+	}
+	if _, err := st.FindUserByIdentity(ctx, "oidc:g", "attacker"); err == nil {
+		t.Error("identity was linked despite unverified email")
+	}
+	if count, _ := st.CountUsers(ctx); count != 1 {
+		t.Errorf("user count = %d, want 1", count)
+	}
+}
+
+func TestLoginExternalOIDC_UnverifiedEmailFreeProvisions(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	svc := New(st)
+	_, u, err := svc.LoginExternalOIDC(ctx, "oidc:g", "sub-1", "new@x.com", false, "newbie", "", "")
+	if err != nil {
+		t.Fatalf("LoginExternalOIDC: %v", err)
+	}
+	if u.Email != "new@x.com" {
+		t.Errorf("email = %q", u.Email)
+	}
+	// The identity is now linked, so a repeat login (still unverified) reuses it.
+	_, u2, err := svc.LoginExternalOIDC(ctx, "oidc:g", "sub-1", "new@x.com", false, "newbie", "", "")
+	if err != nil || u2.ID != u.ID {
+		t.Errorf("repeat login: err=%v user=%v, want same user %d", err, u2, u.ID)
+	}
+}
+
 // ---------------- Logout ----------------
 
 func TestLogout_RemovesSession(t *testing.T) {

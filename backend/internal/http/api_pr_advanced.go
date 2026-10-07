@@ -391,7 +391,7 @@ func (h *Handler) handleCreateCrossForkPR(w http.ResponseWriter, r *http.Request
 		req.TargetBranch = target.DefaultBranch
 	}
 	source, err := h.store.GetRepo(r.Context(), req.SourceOwner, req.SourceName)
-	if err != nil {
+	if err != nil || h.store.IsRepoDeleted(r.Context(), source.ID) {
 		writeError(w, http.StatusNotFound, "source repo not found")
 		return
 	}

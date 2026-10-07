@@ -90,6 +90,15 @@ func (h *Handler) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Map asserted identity to a forged user (creates one on first sight).
+	//
+	// Account linking: unlike OIDC (which only auto-links by email when the
+	// provider reports email_verified=true, see handleOIDCCallback), SAML
+	// assertions are trusted to auto-link to an existing local account by
+	// email. SAML IdPs are enterprise directories registered by an instance
+	// admin, the assertion is signature-checked against that admin-pinned
+	// certificate, and SAML has no standard email-verification attribute — so
+	// the asserted email is treated as authoritative. Only configure SAML
+	// providers whose email attribute users cannot self-assert.
 	provider := "saml:" + name
 	preferred := preferredUsernameFromSAML(id)
 	sess, u, err := h.auth.LoginExternal(r.Context(), provider, id.NameID, id.Email, preferred,

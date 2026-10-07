@@ -2,6 +2,7 @@ package config
 
 import (
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -51,6 +52,10 @@ type Config struct {
 	LDAPUsernameAttr          string
 	LDAPStartTLS              bool
 	LDAPInsecureSkipTLSVerify bool
+	// LDAPCAFile is a PEM bundle (FORGED_LDAP_CA_FILE) used to verify the
+	// directory's certificate for ldaps:// and StartTLS when it is issued by
+	// a private CA. It replaces the system pool for LDAP; blank = system pool.
+	LDAPCAFile string
 
 	// OIDC providers — comma-separated names in FORGED_OIDC_PROVIDERS, e.g.
 	// "keycloak,casdoor". For each name we read FORGED_OIDC_<NAME>_ISSUER /
@@ -174,6 +179,7 @@ func FromEnv() *Config {
 	if v := os.Getenv("FORGED_LDAP_INSECURE_TLS"); v == "true" || v == "1" {
 		c.LDAPInsecureSkipTLSVerify = true
 	}
+	c.LDAPCAFile = strings.TrimSpace(os.Getenv("FORGED_LDAP_CA_FILE"))
 	// External URL the platform is reachable at. Optional — when unset we fall
 	// back to X-Forwarded-* headers and finally r.Host. See publicURL() in http.
 	c.PublicURL = strings.TrimSpace(os.Getenv("FORGED_PUBLIC_URL"))
@@ -263,6 +269,11 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("public url %q must be an absolute http(s) URL", c.PublicURL))
 		}
 	}
+	if c.LDAPCAFile != "" {
+		if _, err := c.LDAPRootCAs(); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	for _, t := range c.BackupTargets {
 		rest, ok := strings.CutPrefix(t, "rsync:")
 		if !ok {
@@ -274,6 +285,26 @@ func (c *Config) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// LDAPRootCAs loads LDAPCAFile into a cert pool for ldap.Config.RootCAs.
+// Returns (nil, nil) when no CA file is configured, meaning "use the system
+// pool". A configured file that is unreadable or contains no PEM
+// certificates is an error rather than a silent fallback, so a typo can't
+// quietly downgrade verification to the system roots.
+func (c *Config) LDAPRootCAs() (*x509.CertPool, error) {
+	if c.LDAPCAFile == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(c.LDAPCAFile)
+	if err != nil {
+		return nil, fmt.Errorf("ldap ca file %q: %w", c.LDAPCAFile, err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(data) {
+		return nil, fmt.Errorf("ldap ca file %q: no PEM certificates found", c.LDAPCAFile)
+	}
+	return pool, nil
 }
 
 func validListenAddr(addr string) error {

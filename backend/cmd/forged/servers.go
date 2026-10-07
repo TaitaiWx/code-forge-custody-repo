@@ -49,13 +49,19 @@ func runServers(ctx context.Context, cfg *config.Config, st *store.Store) error 
 	authSvc := auth.New(st)
 	// Optional LDAP fallback.
 	if cfg.LDAPURL != "" {
+		rootCAs, err := cfg.LDAPRootCAs()
+		if err != nil {
+			return err
+		}
 		authSvc.SetLDAP(ldap.Config{
 			URL: cfg.LDAPURL, BindDN: cfg.LDAPBindDN, BindPassword: cfg.LDAPBindPassword,
 			UserSearchBase: cfg.LDAPUserSearchBase, UserFilter: cfg.LDAPUserFilter,
 			EmailAttr: cfg.LDAPEmailAttr, NameAttr: cfg.LDAPNameAttr, UsernameAttr: cfg.LDAPUsernameAttr,
 			StartTLS: cfg.LDAPStartTLS, InsecureSkipTLSVerify: cfg.LDAPInsecureSkipTLSVerify,
+			RootCAs: rootCAs,
 		})
-		slog.Info("LDAP enabled", "url", cfg.LDAPURL, "search_base", cfg.LDAPUserSearchBase)
+		slog.Info("LDAP enabled", "url", cfg.LDAPURL, "search_base", cfg.LDAPUserSearchBase,
+			"ca_file", cfg.LDAPCAFile)
 	}
 
 	// Optional OIDC providers.

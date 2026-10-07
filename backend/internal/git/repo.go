@@ -87,37 +87,52 @@ func (s *Service) WritePreReceiveHook(repoPath string) error {
 		return err
 	}
 	hookPath := filepath.Join(hookDir, "pre-receive")
-	const script = `#!/bin/sh
+	return os.WriteFile(hookPath, []byte(PreReceiveHookScript), 0o755)
+}
+
+// PreReceiveHookScript is the body of the installed pre-receive hook.
+//
+// Security: the script never assembles JSON (or any other structured payload)
+// by string interpolation. Ref names are attacker-controlled — git allows
+// quotes, commas, braces and arbitrary UTF-8 in them — so splicing them into a
+// JSON literal let a pusher inject or override fields (e.g. a second "ref" or
+// "repo_id" key, last-one-wins in encoding/json). Instead each field is
+// written verbatim as a "key=value" line via printf '%s' (no format or escape
+// interpretation) and streamed to forged with --data-binary @- (no curl
+// @file/url-encoding semantics). forged parses and decodes the lines in Go
+// (see http.parseCheckPushLines). `read -r` keeps backslashes literal, and
+// mktemp avoids a predictable /tmp path.
+const PreReceiveHookScript = `#!/bin/sh
 # forged pre-receive hook — enforces branch protection.
 # Skips silently if the env vars aren't set (e.g. someone runs git locally).
 if [ -z "$FORGED_INTERNAL_URL" ] || [ -z "$FORGED_INTERNAL_TOKEN" ] || [ -z "$FORGED_REPO_ID" ]; then
   exit 0
 fi
 status=0
-while read old new ref; do
+while read -r old new ref; do
   # NOTE: use -sS (NOT -f) so curl writes the body even on HTTP 4xx — that's
   # how the rejection reason gets back to the user. -f would silently swallow it.
-  body_file="/tmp/forged-hook-$$.body"
-  http=$(curl -sS -o "$body_file" -w '%{http_code}' \
-    -H "X-Forged-Internal-Token: $FORGED_INTERNAL_TOKEN" \
-    -H "Content-Type: application/json" \
-    -d "{\"repo_id\":$FORGED_REPO_ID,\"old\":\"$old\",\"new\":\"$new\",\"ref\":\"$ref\",\"pusher\":\"${FORGED_PUSHER:-}\"}" \
-    "$FORGED_INTERNAL_URL/internal/check-push" 2>/dev/null)
+  body_file=$(mktemp "${TMPDIR:-/tmp}/forged-hook.XXXXXX") || exit 1
+  http=$(printf 'repo_id=%s\nold=%s\nnew=%s\nref=%s\npusher=%s\n' \
+      "$FORGED_REPO_ID" "$old" "$new" "$ref" "${FORGED_PUSHER:-}" |
+    curl -sS -o "$body_file" -w '%{http_code}' \
+      -H "X-Forged-Internal-Token: $FORGED_INTERNAL_TOKEN" \
+      -H "Content-Type: text/plain; charset=utf-8" \
+      --data-binary @- \
+      "$FORGED_INTERNAL_URL/internal/check-push" 2>/dev/null)
   if [ -z "$http" ]; then
-    echo "forged: $ref rejected: cannot reach forged at $FORGED_INTERNAL_URL" >&2
+    printf 'forged: %s rejected: cannot reach forged at %s\n' "$ref" "$FORGED_INTERNAL_URL" >&2
     status=1
   elif [ "$http" != "200" ] && [ "$http" != "204" ]; then
     msg=$(tr -d '\n' < "$body_file" 2>/dev/null)
     if [ -z "$msg" ]; then msg="HTTP $http"; fi
-    echo "forged: $ref rejected: $msg" >&2
+    printf 'forged: %s rejected: %s\n' "$ref" "$msg" >&2
     status=1
   fi
   rm -f "$body_file"
 done
 exit $status
 `
-	return os.WriteFile(hookPath, []byte(script), 0o755)
-}
 
 // Exists returns true if the on-disk repo exists.
 func (s *Service) Exists(owner, name string) bool {

@@ -236,7 +236,7 @@ func (h *Handler) handleDownloadAsset(w http.ResponseWriter, r *http.Request) {
 	filename := chi.URLParam(r, "filename")
 
 	repo, err := h.store.GetRepo(r.Context(), owner, name)
-	if err != nil {
+	if err != nil || h.store.IsRepoDeleted(r.Context(), repo.ID) {
 		http.Error(w, "repo not found", http.StatusNotFound)
 		return
 	}

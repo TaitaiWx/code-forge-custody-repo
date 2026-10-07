@@ -2,10 +2,16 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // /internal/check-push is called by the per-repo `pre-receive` hook.
@@ -25,9 +31,9 @@ func (h *Handler) handleCheckPush(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	var req checkPushReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	req, err := decodeCheckPushReq(w, r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	branch := strings.TrimPrefix(req.Ref, "refs/heads/")
@@ -91,6 +97,75 @@ func (h *Handler) handleCheckPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+}
+
+// maxCheckPushBody bounds the hook payload; a real one is well under 1 KiB.
+const maxCheckPushBody = 64 << 10
+
+// decodeCheckPushReq reads a check-push request. The pre-receive hook (see
+// git.PreReceiveHookScript) sends text/plain "key=value" lines so ref names
+// never pass through shell-side JSON construction; JSON bodies are still
+// accepted for programmatic callers that encode properly on their side.
+func decodeCheckPushReq(w http.ResponseWriter, r *http.Request) (checkPushReq, error) {
+	body := http.MaxBytesReader(w, r.Body, maxCheckPushBody)
+	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if mt == "text/plain" {
+		raw, err := io.ReadAll(body)
+		if err != nil {
+			return checkPushReq{}, fmt.Errorf("read body: %w", err)
+		}
+		return parseCheckPushLines(string(raw))
+	}
+	var req checkPushReq
+	if err := json.NewDecoder(body).Decode(&req); err != nil {
+		return checkPushReq{}, errors.New("invalid json")
+	}
+	return req, nil
+}
+
+// parseCheckPushLines decodes the hook's newline-delimited "key=value" body.
+// Values are taken verbatim (everything after the first '='), so quotes,
+// backslashes, braces and unicode in ref names round-trip exactly. Unknown
+// keys are ignored; duplicate or missing required keys are rejected so a
+// crafted value can never smuggle in or override another field.
+func parseCheckPushLines(body string) (checkPushReq, error) {
+	var req checkPushReq
+	if !utf8.ValidString(body) {
+		return req, errors.New("body is not valid utf-8")
+	}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSuffix(body, "\n"), "\n") {
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			return req, fmt.Errorf("malformed line %q", line)
+		}
+		if seen[key] {
+			return req, fmt.Errorf("duplicate field %q", key)
+		}
+		seen[key] = true
+		switch key {
+		case "repo_id":
+			id, err := strconv.ParseInt(val, 10, 64)
+			if err != nil {
+				return req, fmt.Errorf("invalid repo_id %q", val)
+			}
+			req.RepoID = id
+		case "old":
+			req.Old = val
+		case "new":
+			req.New = val
+		case "ref":
+			req.Ref = val
+		case "pusher":
+			req.Pusher = val
+		}
+	}
+	for _, k := range []string{"repo_id", "old", "new", "ref"} {
+		if !seen[k] {
+			return req, fmt.Errorf("missing field %q", k)
+		}
+	}
+	return req, nil
 }
 
 // dirSizeBytes walks a directory and sums file sizes. Bounded by walk speed;
