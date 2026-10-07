@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/fengwenxuan/forged/internal/auth"
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
@@ -43,6 +44,7 @@ type Deps struct {
 
 type Server struct {
 	srv           *gssh.Server
+	mu            sync.Mutex // guards listener (Serve and Close run on different goroutines)
 	listener      net.Listener
 	store         *store.Store
 	git           *gitsvc.Service
@@ -89,7 +91,14 @@ func (s *Server) ListenAndServe() error {
 	if err != nil {
 		return err
 	}
+	return s.Serve(ln)
+}
+
+// Serve accepts connections on an existing listener (tests bind 127.0.0.1:0).
+func (s *Server) Serve(ln net.Listener) error {
+	s.mu.Lock()
 	s.listener = ln
+	s.mu.Unlock()
 	return s.srv.Serve(ln)
 }
 
@@ -97,8 +106,11 @@ func (s *Server) Close() error {
 	if s.srv != nil {
 		_ = s.srv.Close()
 	}
-	if s.listener != nil {
-		return s.listener.Close()
+	s.mu.Lock()
+	ln := s.listener
+	s.mu.Unlock()
+	if ln != nil {
+		return ln.Close()
 	}
 	return nil
 }
@@ -136,7 +148,9 @@ func (s *Server) handle(sess gssh.Session) {
 	}
 
 	repo, err := s.store.GetRepo(sess.Context(), owner, name)
-	if err != nil {
+	// Soft-deleted repos 404 on the web/API; they must not stay clonable or
+	// pushable over SSH while sitting in the trash.
+	if err != nil || s.store.IsRepoDeleted(sess.Context(), repo.ID) {
 		writeStderr(sess, "forged: repo not found\n")
 		_ = sess.Exit(1)
 		return

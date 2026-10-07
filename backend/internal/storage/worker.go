@@ -8,7 +8,9 @@ package storage
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -125,7 +127,12 @@ func (w *Worker) runScheduler(ctx context.Context) {
 
 	// First-pass: kick GC + retention immediately on boot so a freshly-restarted
 	// instance with stale state cleans up quickly.
-	go w.runOnce(ctx)
+	// Tracked by wg so Stop() doesn't return while it still uses the store.
+	w.wg.Add(1)
+	go func() {
+		defer w.wg.Done()
+		w.runOnce(ctx)
+	}()
 
 	for {
 		select {
@@ -169,6 +176,14 @@ func (w *Worker) runOrphanGCIfDue(ctx context.Context) {
 	}
 	deleted := 0
 	for _, d := range digests {
+		// FindOrphanedBlobs only matches package_versions.digest, which for
+		// Docker is the manifest digest. Layer + config blobs are referenced
+		// only from the manifest JSON (metadata); without this check every
+		// image layer older than 24h was deleted and the image became
+		// unpullable.
+		if w.blobReferencedByManifest(ctx, d) {
+			continue
+		}
 		// Best-effort disk delete (BlobStore knows the on-disk layout).
 		if path, ok := w.bs.PathForDigest(d); ok {
 			_ = os.Remove(path)
@@ -228,7 +243,14 @@ func (w *Worker) runTrashPurgeIfDue(ctx context.Context) {
 	purgeTargets := []string{}
 	for _, t := range allTrash {
 		if t.Kind == "repo" && t.DeletedAt.Before(cutoff) {
-			purgeTargets = append(purgeTargets, filepath.Join(w.reposDir, t.Owner, t.Name+".git"))
+			// RemoveAll on a DB-sourced path: refuse anything that resolves
+			// outside reposDir (e.g. a name like "../../etc").
+			p, ok := repoDirUnder(w.reposDir, t.Owner, t.Name)
+			if !ok {
+				slog.Warn("trash purge: refusing out-of-tree repo path", "owner", t.Owner, "name", t.Name)
+				continue
+			}
+			purgeTargets = append(purgeTargets, p)
 		}
 	}
 	counts, err := w.st.PurgeTrash(ctx, cutoff)
@@ -444,6 +466,27 @@ func (w *Worker) fsckOne(ctx context.Context, repoID int64) {
 // =============================================================================
 // Helpers
 // =============================================================================
+
+// blobReferencedByManifest reports whether any package version's metadata
+// (e.g. a Docker manifest body) mentions the digest. Errors count as
+// "referenced": GC must never delete on uncertainty.
+func (w *Worker) blobReferencedByManifest(ctx context.Context, digest string) bool {
+	var one int
+	err := w.st.DB().QueryRowContext(ctx,
+		`SELECT 1 FROM package_versions WHERE instr(metadata, ?) > 0 LIMIT 1`, digest).Scan(&one)
+	return !errors.Is(err, sql.ErrNoRows)
+}
+
+// repoDirUnder returns <reposDir>/<owner>/<name>.git, or ok=false if the
+// owner/name (read back from the DB) would escape reposDir.
+func repoDirUnder(reposDir, owner, name string) (string, bool) {
+	for _, seg := range []string{owner, name} {
+		if seg == "" || seg == "." || seg == ".." || strings.ContainsAny(seg, `/\`) {
+			return "", false
+		}
+	}
+	return filepath.Join(reposDir, owner, name+".git"), true
+}
 
 // due returns true if there's no recent successful run of `kind` within `every`.
 func (w *Worker) due(ctx context.Context, kind string, every time.Duration) bool {
