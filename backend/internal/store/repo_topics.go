@@ -708,7 +708,7 @@ func (s *Store) FindUserByRegistryToken(ctx context.Context, plaintext string) (
 			return nil, nil, errors.New("registry token expired")
 		}
 	}
-	u, err := s.GetUserByID(ctx, rt.UserID)
+	u, err := s.GetActiveUserByID(ctx, rt.UserID)
 	if err != nil {
 		return nil, nil, err
 	}

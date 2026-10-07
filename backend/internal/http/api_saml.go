@@ -1,6 +1,7 @@
 package http
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -103,6 +104,10 @@ func (h *Handler) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 	preferred := preferredUsernameFromSAML(id)
 	sess, u, err := h.auth.LoginExternal(r.Context(), provider, id.NameID, id.Email, preferred,
 		clientIP(r), r.UserAgent())
+	if errors.Is(err, auth.ErrAccountDisabled) {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "saml: provision: "+err.Error())
 		return

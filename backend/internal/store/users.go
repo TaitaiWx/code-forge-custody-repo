@@ -20,6 +20,12 @@ type User struct {
 	IsAdmin      bool
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	// Deleted is true when the account sits in the trash (users.deleted_at
+	// set). Soft-deleted users must never authenticate: the credential
+	// lookups (sessions, PATs, SSH keys, registry tokens, external
+	// identities) filter them out, and auth.Service rejects them on the
+	// password / LDAP / SSO paths. Populated by GetUserBy*; not serialized.
+	Deleted bool `json:"-"`
 }
 
 // nowUTC returns a fixed-width UTC timestamp safe for lexicographic SQL
@@ -69,13 +75,27 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (*User, 
 	return s.scanUser(ctx, `WHERE username = ?`, username)
 }
 
+// GetActiveUserByID is GetUserByID for authentication paths: a soft-deleted
+// (trashed) user is reported as ErrNotFound so none of their credentials
+// resolve to an identity.
+func (s *Store) GetActiveUserByID(ctx context.Context, id int64) (*User, error) {
+	u, err := s.GetUserByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if u.Deleted {
+		return nil, ErrNotFound
+	}
+	return u, nil
+}
+
 func (s *Store) scanUser(ctx context.Context, where string, args ...any) (*User, error) {
 	row := s.db.QueryRowContext(ctx,
-		`SELECT id, username, email, password_hash, is_admin, created_at, updated_at FROM users `+where, args...)
+		`SELECT id, username, email, password_hash, is_admin, created_at, updated_at, deleted_at FROM users `+where, args...)
 	var u User
 	var isAdmin int
-	var created, updated string
-	err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &isAdmin, &created, &updated)
+	var created, updated, deletedAt string
+	err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &isAdmin, &created, &updated, &deletedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -85,6 +105,7 @@ func (s *Store) scanUser(ctx context.Context, where string, args ...any) (*User,
 	u.IsAdmin = isAdmin != 0
 	u.CreatedAt = parseTime(created)
 	u.UpdatedAt = parseTime(updated)
+	u.Deleted = deletedAt != ""
 	return &u, nil
 }
 

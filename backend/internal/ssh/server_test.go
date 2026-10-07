@@ -276,6 +276,32 @@ func TestAuth_UnknownKeyRejected(t *testing.T) {
 	}
 }
 
+// A soft-deleted (trashed) user's registered key must stop authenticating,
+// and work again once the account is restored.
+func TestAuth_SoftDeletedUserKeyRejected(t *testing.T) {
+	e := startServer(t)
+	ctx := context.Background()
+	dave, err := e.st.GetUserByUsername(ctx, "dave")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SoftDeleteUser(ctx, dave.ID); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := e.dial(t, "dave"); err == nil {
+		_ = c.Close()
+		t.Fatal("soft-deleted user's SSH key still authenticates")
+	}
+	if err := e.st.RestoreUser(ctx, dave.ID); err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.dial(t, "dave")
+	if err != nil {
+		t.Fatalf("restored user's SSH key rejected: %v", err)
+	}
+	_ = c.Close()
+}
+
 func TestAuth_PasswordAndNoneRejected(t *testing.T) {
 	e := startServer(t)
 	for name, m := range map[string]xssh.AuthMethod{

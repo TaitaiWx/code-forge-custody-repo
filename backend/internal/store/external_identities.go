@@ -20,12 +20,13 @@ type Identity struct {
 	Email    string
 }
 
-// FindUserByIdentity is the O(1) lookup at login time.
+// FindUserByIdentity is the O(1) lookup at login time. Soft-deleted users
+// are excluded (ErrNotFound) so a trashed account can't sign in via SSO.
 func (s *Store) FindUserByIdentity(ctx context.Context, provider, sub string) (*User, error) {
 	row := s.readDB().QueryRowContext(ctx,
 		`SELECT u.id, u.username, u.email, u.password_hash, u.is_admin, u.created_at, COALESCE(u.updated_at, u.created_at)
 		 FROM identities i JOIN users u ON u.id = i.user_id
-		 WHERE i.provider = ? AND i.sub = ?`,
+		 WHERE i.provider = ? AND i.sub = ? AND u.deleted_at = ''`,
 		provider, sub)
 	var u User
 	var created, updated string
@@ -41,6 +42,18 @@ func (s *Store) FindUserByIdentity(ctx context.Context, provider, sub string) (*
 	u.CreatedAt = parseTime(created)
 	u.UpdatedAt = parseTime(updated)
 	return &u, nil
+}
+
+// IdentityOwnerDeleted reports whether (provider, sub) is linked to a
+// soft-deleted user. FindUserByIdentity hides such users; SSO login uses this
+// to refuse the login instead of provisioning a replacement account.
+func (s *Store) IdentityOwnerDeleted(ctx context.Context, provider, sub string) bool {
+	var n int
+	err := s.readDB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM identities i JOIN users u ON u.id = i.user_id
+		 WHERE i.provider = ? AND i.sub = ? AND u.deleted_at <> ''`,
+		provider, sub).Scan(&n)
+	return err == nil && n > 0
 }
 
 // LinkIdentity attaches an external identity to an existing user.

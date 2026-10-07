@@ -38,7 +38,7 @@ func (h *Handler) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	if u == nil && req.Email != "" {
 		u, err = h.store.GetUserByEmail(r.Context(), req.Email)
 	}
-	if err != nil || u == nil {
+	if err != nil || u == nil || u.Deleted {
 		return
 	}
 	tok, err := h.store.CreatePasswordReset(r.Context(), u.ID)

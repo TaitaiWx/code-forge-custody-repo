@@ -140,6 +140,11 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
+	if errors.Is(err, auth.ErrAccountDisabled) {
+		slog.Warn("oidc: refused login for disabled account", "provider", name, "ip", clientIP(r))
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

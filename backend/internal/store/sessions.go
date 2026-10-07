@@ -39,9 +39,13 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, ip, ua string) 
 	return &Session{Token: tok, UserID: userID, CreatedAt: now, ExpiresAt: exp, LastSeenAt: now, IP: ip, UserAgent: ua}, nil
 }
 
+// GetSession resolves a session token. Sessions of soft-deleted users are
+// treated as nonexistent (SoftDeleteUser also purges them outright).
 func (s *Store) GetSession(ctx context.Context, token string) (*Session, error) {
 	row := s.db.QueryRowContext(ctx,
-		`SELECT token, user_id, created_at, expires_at, COALESCE(last_seen_at, ''), COALESCE(ip, ''), COALESCE(user_agent, '') FROM sessions WHERE token = ?`, token)
+		`SELECT s.token, s.user_id, s.created_at, s.expires_at, COALESCE(s.last_seen_at, ''), COALESCE(s.ip, ''), COALESCE(s.user_agent, '')
+		 FROM sessions s JOIN users u ON u.id = s.user_id
+		 WHERE s.token = ? AND u.deleted_at = ''`, token)
 	var sess Session
 	var created, expires, lastSeen string
 	err := row.Scan(&sess.Token, &sess.UserID, &created, &expires, &lastSeen, &sess.IP, &sess.UserAgent)

@@ -85,7 +85,9 @@ func (s *Store) FindUserByFingerprint(ctx context.Context, fingerprint string) (
 	if err != nil {
 		return nil, nil, err
 	}
-	u, err := s.GetUserByID(ctx, k.UserID)
+	// A trashed user's keys stay on file (restore brings them back) but
+	// must not authenticate in the meantime.
+	u, err := s.GetActiveUserByID(ctx, k.UserID)
 	if err != nil {
 		return nil, nil, err
 	}
