@@ -1,0 +1,148 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"golang.org/x/crypto/argon2"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type User struct {
+	ID           int64
+	Username     string
+	Email        string
+	PasswordHash string
+	IsAdmin      bool
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// nowUTC returns a fixed-width UTC timestamp safe for lexicographic SQL
+// comparison. RFC3339Nano strips trailing zeros from the fractional
+// second, which makes "...:00.5Z" sort GREATER than "...:00.500001Z"
+// (because 'Z' > '0' bytewise). Using a fixed 9-digit fractional makes
+// every timestamp the same length, so TEXT comparison agrees with the
+// actual time order. Webhook dispatcher would skip rows under this bug.
+func nowUTC() string {
+	return time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z07:00")
+}
+
+// NowUTCExternal returns an RFC3339Nano UTC timestamp string. Exported for
+// callers outside the store package that need to write timestamps directly
+// (e.g. raw UPDATE statements via DB()).
+func NowUTCExternal() string { return nowUTC() }
+
+func parseTime(s string) time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, s)
+	return t
+}
+
+func (s *Store) CreateUser(ctx context.Context, username, email, password string, isAdmin bool) (int64, error) {
+	if username == "" || email == "" || password == "" {
+		return 0, fmt.Errorf("username, email, password required")
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return 0, err
+	}
+	now := nowUTC()
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO users (username, email, password_hash, is_admin, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		username, email, hash, boolToInt(isAdmin), now, now)
+	if err != nil {
+		return 0, fmt.Errorf("insert user: %w", err)
+	}
+	return res.LastInsertId()
+}
+
+func (s *Store) GetUserByID(ctx context.Context, id int64) (*User, error) {
+	return s.scanUser(ctx, `WHERE id = ?`, id)
+}
+
+func (s *Store) GetUserByUsername(ctx context.Context, username string) (*User, error) {
+	return s.scanUser(ctx, `WHERE username = ?`, username)
+}
+
+func (s *Store) scanUser(ctx context.Context, where string, args ...any) (*User, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT id, username, email, password_hash, is_admin, created_at, updated_at FROM users `+where, args...)
+	var u User
+	var isAdmin int
+	var created, updated string
+	err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &isAdmin, &created, &updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	u.IsAdmin = isAdmin != 0
+	u.CreatedAt = parseTime(created)
+	u.UpdatedAt = parseTime(updated)
+	return &u, nil
+}
+
+func (s *Store) ListUsers(ctx context.Context) ([]*User, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, username, email, password_hash, is_admin, created_at, updated_at FROM users ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*User
+	for rows.Next() {
+		var u User
+		var isAdmin int
+		var created, updated string
+		if err := rows.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &isAdmin, &created, &updated); err != nil {
+			return nil, err
+		}
+		u.IsAdmin = isAdmin != 0
+		u.CreatedAt = parseTime(created)
+		u.UpdatedAt = parseTime(updated)
+		out = append(out, &u)
+	}
+	return out, rows.Err()
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// --- Argon2id password hashing ---
+
+const (
+	argonTime    = 2
+	argonMemory  = 64 * 1024
+	argonThreads = 1
+	argonKeyLen  = 32
+	argonSaltLen = 16
+)
+
+// HashPassword hashes via argon2id and encodes as PHC string ($argon2id$v=19$m=...,t=...,p=...$salt$hash).
+func HashPassword(password string) (string, error) {
+	salt := make([]byte, argonSaltLen)
+	if _, err := readRandom(salt); err != nil {
+		return "", err
+	}
+	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	return encodePHC(salt, key), nil
+}
+
+func VerifyPassword(password, encoded string) bool {
+	salt, key, ok := decodePHC(encoded)
+	if !ok {
+		return false
+	}
+	got := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	return constantTimeEqual(got, key)
+}

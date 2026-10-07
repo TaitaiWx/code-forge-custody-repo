@@ -1,0 +1,60 @@
+# forged - single-binary self-hosted code platform.
+#
+# First run:
+#   docker compose run --rm forged init -admin admin -email admin@example.com
+#   (you'll be prompted for the admin password)
+#   docker compose up -d
+#
+# Subsequent runs:
+#   docker compose up -d
+#
+# Logs:
+#   docker compose logs -f forged
+
+services:
+  forged:
+    build: .
+    image: forged:local
+    container_name: forged
+    restart: unless-stopped
+    ports:
+      - "8080:8080"   # HTTP (web UI + API + smart-http git)
+      - "2222:2222"   # SSH (git push/pull)
+    volumes:
+      - forged-data:/data
+    environment:
+      # Public URL used in emails and CSRF cookie scope.
+      # Set this to whatever you point your reverse proxy at.
+      FORGED_HTTP_ADDR: ":8080"
+      FORGED_SSH_ADDR:  ":2222"
+
+      # Auto-backup every N hours and keep last M tarballs.
+      # 0 disables. See /admin/system → Backups.
+      FORGED_BACKUP_SCHEDULE_HOURS: "24"
+      FORGED_BACKUP_RETAIN:         "7"
+
+      # CI: docker-in-docker is OFF by default (we don't mount the host socket).
+      # Set to "false" to fall back to plain os/exec runners.
+      FORGED_CI_DOCKER: "false"
+
+      # Optional SMTP for password reset / email verify / mention emails.
+      # FORGED_SMTP_HOST: smtp.example.com
+      # FORGED_SMTP_PORT: "587"
+      # FORGED_SMTP_USERNAME: noreply@example.com
+      # FORGED_SMTP_PASSWORD: change-me
+      # FORGED_SMTP_FROM: forged@example.com
+      # FORGED_SMTP_TLS: "true"
+
+      # Optional AI provider (OpenAI-compatible, e.g. DeepSeek).
+      # FORGED_AI_BASE_URL: https://api.deepseek.com/v1
+      # FORGED_AI_API_KEY: sk-...
+      # FORGED_AI_MODEL:   deepseek-chat
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  forged-data:

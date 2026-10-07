@@ -1,0 +1,10 @@
+# Avoid shipping local dev artifacts into the build context.
+**/node_modules
+web/dist
+backend/internal/web/dist/assets
+backend/internal/web/dist/index.html
+forged
+_data
+*.tar.gz
+.git
+.DS_Store

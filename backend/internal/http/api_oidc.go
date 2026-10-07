@@ -1,0 +1,140 @@
+package http
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/oidc"
+)
+
+// OIDC flow:
+//   GET  /api/auth/oidc/{name}/start    → 302 to provider authorize URL
+//   GET  /api/auth/oidc/{name}/callback → exchange code, login or provision
+
+const oidcStateCookie = "forged_oidc_state"
+const oidcReturnCookie = "forged_oidc_return"
+
+func (h *Handler) oidcRedirectURI(r *http.Request, name string) string {
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	host := r.Host
+	if fh := r.Header.Get("X-Forwarded-Host"); fh != "" {
+		host = fh
+	}
+	return scheme + "://" + host + "/api/auth/oidc/" + name + "/callback"
+}
+
+// /api/auth/oidc/providers — public list for the login page's SSO button.
+func (h *Handler) handleOIDCProviders(w http.ResponseWriter, r *http.Request) {
+	if h.oidc == nil {
+		writeJSON(w, http.StatusOK, []oidc.ProviderInfo{})
+		return
+	}
+	writeJSON(w, http.StatusOK, h.oidc.List())
+}
+
+func (h *Handler) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
+	if h.oidc == nil {
+		writeError(w, http.StatusServiceUnavailable, "no OIDC providers configured")
+		return
+	}
+	name := chi.URLParam(r, "name")
+	prov, ok := h.oidc.Get(name)
+	if !ok {
+		writeError(w, http.StatusNotFound, "unknown provider: "+name)
+		return
+	}
+	state := oidc.NewState()
+	http.SetCookie(w, &http.Cookie{
+		Name:     oidcStateCookie,
+		Value:    state,
+		Path:     "/api/auth/oidc/" + name,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   r.TLS != nil,
+		MaxAge:   300, // 5 min
+	})
+	if rt := strings.TrimSpace(r.URL.Query().Get("return")); rt != "" && strings.HasPrefix(rt, "/") && !strings.HasPrefix(rt, "//") {
+		http.SetCookie(w, &http.Cookie{
+			Name:     oidcReturnCookie,
+			Value:    rt,
+			Path:     "/api/auth/oidc/" + name,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   r.TLS != nil,
+			MaxAge:   300,
+		})
+	}
+	http.Redirect(w, r, prov.AuthURL(h.oidcRedirectURI(r, name), state), http.StatusFound)
+}
+
+func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
+	if h.oidc == nil {
+		writeError(w, http.StatusServiceUnavailable, "no OIDC providers configured")
+		return
+	}
+	name := chi.URLParam(r, "name")
+	prov, ok := h.oidc.Get(name)
+	if !ok {
+		writeError(w, http.StatusNotFound, "unknown provider")
+		return
+	}
+	q := r.URL.Query()
+	if errMsg := q.Get("error"); errMsg != "" {
+		writeError(w, http.StatusBadRequest, "provider returned error: "+errMsg+" "+q.Get("error_description"))
+		return
+	}
+	code := q.Get("code")
+	state := q.Get("state")
+	if code == "" || state == "" {
+		writeError(w, http.StatusBadRequest, "missing code or state")
+		return
+	}
+	cookie, err := r.Cookie(oidcStateCookie)
+	if err != nil || cookie.Value != state {
+		writeError(w, http.StatusForbidden, "state mismatch (possible CSRF or expired flow)")
+		return
+	}
+	// Clear the state cookie.
+	http.SetCookie(w, &http.Cookie{Name: oidcStateCookie, Value: "", Path: "/api/auth/oidc/" + name, MaxAge: -1})
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	ui, err := prov.Exchange(ctx, code, h.oidcRedirectURI(r, name))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "token exchange: "+err.Error())
+		return
+	}
+
+	provKey := "oidc:" + name
+	username := ui.PreferredUsername
+	if username == "" && ui.Email != "" {
+		if at := strings.IndexByte(ui.Email, '@'); at > 0 {
+			username = ui.Email[:at]
+		}
+	}
+	sess, u, err := h.auth.LoginExternal(r.Context(), provKey, ui.Sub, ui.Email, username, clientIP(r), r.UserAgent())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	auth.SetCookie(w, r, sess.Token, sess.ExpiresAt)
+	_ = u
+	// Bounce to /repos by default; honor return cookie if present.
+	dest := "/repos"
+	if rc, err := r.Cookie(oidcReturnCookie); err == nil {
+		if v, err := url.QueryUnescape(rc.Value); err == nil && strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "//") {
+			dest = v
+		}
+		http.SetCookie(w, &http.Cookie{Name: oidcReturnCookie, Value: "", Path: "/api/auth/oidc/" + name, MaxAge: -1})
+	}
+	http.Redirect(w, r, dest, http.StatusFound)
+}

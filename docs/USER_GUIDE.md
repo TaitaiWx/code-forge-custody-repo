@@ -1,0 +1,285 @@
+# forged 用户指南 / User Guide
+
+针对**第一次用 forged 的开发者**,5 分钟内能 push 第一个 commit,30 分钟能完成 PR review + 合并。
+
+For developers using forged for the first time. Push your first commit in 5 minutes; complete a PR review-and-merge cycle in 30.
+
+---
+
+## 0. 一句话理解 forged
+
+它是 **GitHub / GitLab / Gitea 的下位替代**:把代码托管 + PR + Issue + CI + 包仓库塞进**一个 16 MB 二进制**,SQLite 单文件存所有元数据,跟原生 git CLI 100% 兼容。
+
+It's a self-hosted **github/gitlab/gitea alternative**: code hosting + PRs + issues + CI + package registries in a **single 16 MB binary**, with SQLite for metadata.
+
+---
+
+## 1. 创建账号
+
+如果实例开放了注册,直接打开 `https://your-forge.example.com/register`。
+
+否则联系管理员让他们用 `forged user add <你的用户名>` 给你建一个,然后让他们用 `forged user passwd <用户名>` 设密码并发给你。
+
+```bash
+# Admin builds your account:
+sudo forged user add alice --email alice@company.com
+sudo forged user passwd alice
+```
+
+---
+
+## 2. 配置 SSH 密钥(推荐)
+
+避免每次 push 输密码:
+
+```bash
+# 1. 生成密钥(如果还没)
+ssh-keygen -t ed25519 -C "alice@company.com"
+
+# 2. 复制公钥
+cat ~/.ssh/id_ed25519.pub
+
+# 3. 浏览器打开 Settings → SSH keys,粘进去
+```
+
+第一次 ssh push 会问你信不信主机指纹。在 forge **首页**或 `/api/setup/ssh-fingerprint` 拿到正确指纹核对。
+
+---
+
+## 3. 创建第一个仓库
+
+1. 右上角「**新建仓库**」
+2. 起名字(字母 / 数字 / `-` / `_`),选可见性(公开 / 私有)
+3. 创建
+
+页面跳转到一个空仓库页,有三种入门方式:
+
+### A. 在线创建 README(最快)
+
+页面里点「**创建 README 并初始化**」,自动建一个空 commit + README。
+
+### B. 推送已有项目
+
+```bash
+cd ~/code/my-project
+git remote add origin git@your-forge.example.com:alice/my-project.git
+# 或 HTTPS:
+# git remote add origin https://your-forge.example.com/alice/my-project.git
+git push -u origin main
+```
+
+### C. 克隆空仓库再推送
+
+```bash
+git clone git@your-forge.example.com:alice/my-project.git
+cd my-project
+echo "# my-project" > README.md
+git add . && git commit -m "init"
+git push origin main
+```
+
+---
+
+## 4. 提一个 Pull Request
+
+```bash
+git checkout -b feature/login-page
+# ... 改代码 ...
+git push -u origin feature/login-page
+```
+
+浏览器打开仓库 → **Pull requests** → **新建合并请求**。
+- 选 source: `feature/login-page`
+- 选 target: `main`
+- 写标题 + 描述(Markdown)
+- 提交
+
+PR 页面会显示:
+- **Conversation** — 总体讨论
+- **Commits** — 这个 PR 的所有 commit
+- **Files** — 完整 diff,每行可以右点提行级评论(review comment)
+
+### Review
+
+PR 作者可以点「**Request review**」邀请其他 reviewer。
+被邀请的人在 review 时可以:
+- 行级评论(在 Files tab 里点行号)
+- 整体 review:Approve / Request changes / Comment
+- 看到 CODEOWNERS 自动指派的 reviewer
+
+### 合并
+
+可选合并方式:
+- **Fast-forward** — 默认。要求线性历史。
+- **Merge commit** — 创建合并 commit。
+- **Squash** — 把所有 commit 压缩成一个。
+- **Rebase** — 重写到 target 分支顶上。
+
+合并按钮旁有下拉切换。
+
+---
+
+## 5. 跨 fork PR(OSS 协作)
+
+适用场景:你想给一个**别人的公开仓库**贡献代码。
+
+1. 浏览到原仓库,点「**Fork**」
+2. 在你自己的账号下出现 `<你>/项目名`
+3. 把 fork clone 到本地:
+   ```bash
+   git clone git@your-forge.example.com:你/项目名.git
+   git checkout -b my-fix
+   # ...改...
+   git push -u origin my-fix
+   ```
+4. 打开**原仓库**(不是 fork)→ Pull requests → **从 fork**(从 fork 提 PR)
+5. 选你的 fork 作为源仓库,源分支 `my-fix`,目标分支 `main`,写 PR
+
+---
+
+## 6. 配置 CI
+
+新建 `.github/workflows/ci.yml`(forged 兼容 GitHub Actions YAML 子集):
+
+```yaml
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - run: go test ./...
+```
+
+支持的 `uses:`:
+- `actions/checkout@*` — 已经在 forged checkout 过,no-op
+- `actions/setup-node@*` / `setup-go@*` / `setup-python@*` / `setup-java@*` — 自动装
+- `actions/cache@*` — best-effort 占位
+- `actions/upload-artifact@*` / `download-artifact@*` — 走 forged artifact API
+- `actions/*` 其它 — 直接报错(避免静默失败)
+- 第三方 action — 不支持
+
+支持的表达式:`${{ matrix.x }}` `${{ secrets.X }}` `${{ env.X }}` `${{ github.event_name }}` `${{ github.ref }}` 等。
+
+支持 `if:` 条件:
+
+```yaml
+- name: only-on-push
+  if: github.event_name == 'push'
+  run: echo yes
+```
+
+矩阵构建:
+
+```yaml
+strategy:
+  matrix:
+    go: ['1.22', '1.23']
+    os: [ubuntu, alpine]
+```
+
+CI Secrets 在仓库 **Settings → CI secrets** 页配置,在 yaml 里 `${{ secrets.X }}` 引用。
+
+---
+
+## 7. 包仓库(Docker / npm / Maven / PyPI)
+
+forged **每个用户**有自己的命名空间。先在 **设置(账号)→ Packages → 新建注册令牌** 创建一个 token(只显示一次,立刻保存)。
+
+### Docker
+
+```bash
+docker login your-forge.example.com -u alice -p fpr_xxx
+docker tag myimage your-forge.example.com/alice/myimage:v1
+docker push your-forge.example.com/alice/myimage:v1
+docker pull your-forge.example.com/alice/myimage:v1
+```
+
+### npm
+
+```bash
+# 写到 .npmrc
+echo "//your-forge.example.com/api/registry/npm/:_authToken=fpr_xxx" >> ~/.npmrc
+
+# package.json publishConfig:
+# "publishConfig": { "registry": "https://your-forge.example.com/api/registry/npm/alice/" }
+
+npm publish
+```
+
+### Maven (pom.xml)
+
+```xml
+<distributionManagement>
+  <repository>
+    <id>forged</id>
+    <url>https://your-forge.example.com/api/registry/maven/alice/</url>
+  </repository>
+</distributionManagement>
+```
+
+`~/.m2/settings.xml`:
+
+```xml
+<servers>
+  <server>
+    <id>forged</id>
+    <username>alice</username>
+    <password>fpr_xxx</password>
+  </server>
+</servers>
+```
+
+### PyPI (twine)
+
+```bash
+twine upload \
+  --repository-url https://your-forge.example.com/api/registry/pypi/ \
+  -u alice -p fpr_xxx \
+  dist/*
+```
+
+---
+
+## 8. 通知与订阅
+
+- **Star** = 收藏到「我的星标」
+- **Watch** = 默认接收所有事件邮件
+- 在 **账户 → 通知偏好** 关每事件订阅 + 切日 / 周汇总(避免邮箱被淹)
+
+---
+
+## 9. 键盘快捷键
+
+按 `?` 打开 cheatsheet。常用:
+
+- `/` 聚焦搜索框
+- `g r` 跳到仓库列表
+- `g d` 跳到探索
+- `g p` 跳到包
+- `g a` 跳到账户
+- `g e` 跳到管理(管理员)
+- `Esc` 关闭弹窗
+
+---
+
+## 10. 常见任务 / FAQ
+
+**Q: clone URL 显示 `127.0.0.1:8080` 而不是公网域名?**
+A: 后端没设 `FORGED_PUBLIC_URL`。让管理员在 `/etc/default/forged` 加上:`FORGED_PUBLIC_URL=https://your-forge.example.com`。
+
+**Q: 推送报「disk quota exceeded」?**
+A: 联系管理员涨配额:`sudo forged user quota alice 50GB`。或先删大文件再 push。
+
+**Q: 启用了 2FA 之后想换手机?**
+A: 用恢复码登录 → 账户 → 关 TOTP → 重新启用 → 扫新二维码。10 个恢复码用完一个就少一个,记得在 「重新生成 10 个新的恢复码」 处刷新。
+
+**Q: 误删了仓库?**
+A: 30 天内可恢复。让管理员去 `/admin/storage` → 回收站 → 找到你的 → Restore。
+
+**Q: 无法登录,不知道为啥?**
+A: 账户 → 登录历史 看最近的失败原因。常见:密码错 / 2FA 必填但你没设 / 账号被管理员 disabled。

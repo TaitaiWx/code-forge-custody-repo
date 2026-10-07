@@ -1,0 +1,275 @@
+package config
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+type Config struct {
+	DataDir   string
+	HTTPAddr  string
+	SSHAddr   string
+	CIDocker  bool // if false, CI runs steps via os/exec instead of docker
+	CIWorkers int
+
+	AIBaseURL string
+	AIAPIKey  string
+	AIModel   string
+
+	SMTPHost     string
+	SMTPPort     int
+	SMTPUsername string
+	SMTPPassword string
+	SMTPFrom     string
+	SMTPUseTLS   bool
+
+	RateLimitRPS   float64
+	RateLimitBurst float64
+
+	// Backup automation. ScheduleHours=0 disables; default 24h. RetainCount=0
+	// disables retention pruning; default 7 (keep most recent 7).
+	BackupScheduleHours int
+	BackupRetainCount   int
+
+	// LDAP (optional). All blank = disabled.
+	LDAPURL                   string
+	LDAPBindDN                string
+	LDAPBindPassword          string
+	LDAPUserSearchBase        string
+	LDAPUserFilter            string
+	LDAPEmailAttr             string
+	LDAPNameAttr              string
+	LDAPUsernameAttr          string
+	LDAPStartTLS              bool
+	LDAPInsecureSkipTLSVerify bool
+
+	// OIDC providers — comma-separated names in FORGED_OIDC_PROVIDERS, e.g.
+	// "keycloak,casdoor". For each name we read FORGED_OIDC_<NAME>_ISSUER /
+	// _CLIENT_ID / _CLIENT_SECRET / _DISPLAY (env-cased). See LoadOIDCProviders.
+	OIDCProviders []string
+
+	// SAML providers — comma-separated names in FORGED_SAML_PROVIDERS, e.g.
+	// "okta,azure". For each name we read FORGED_SAML_<NAME>_METADATA_URL /
+	// _ENTITY_ID / _DISPLAY / _CERT_PATH / _KEY_PATH.
+	SAMLProviders []string
+
+	// PublicURL is the externally-visible base URL of this forged instance, e.g.
+	// "https://forge.example.com". Used for clone URLs shown to users, password
+	// reset / email verification links, and OAuth redirect URIs. Behind a reverse
+	// proxy this MUST be set, otherwise links will contain the internal bind
+	// address (e.g. http://127.0.0.1:8080) and won't work for teammates.
+	// SSHPublicHost is the externally-visible SSH hostname (and optional :port)
+	// for `ssh://git@<host>/owner/name.git` clone URLs. Defaults to the host
+	// portion of PublicURL with the SSH port appended.
+	PublicURL     string
+	SSHPublicHost string
+
+	// Round 24: storage durability knobs.
+	TrashRetainDays    int      // soft-delete grace period (default 30)
+	LogRetainDays      int      // CI job log retention (default 30)
+	ArtifactRetainDays int      // CI artifact retention (default 30)
+	BackupTargets      []string // "rsync:user@host:/path" or "s3:bucket/prefix"
+
+	// Round 25: enterprise hardening
+	BackupPassphrase string // FORGED_BACKUP_PASSPHRASE — empty = no encryption
+}
+
+func Default() *Config {
+	return &Config{
+		DataDir:             ".",
+		HTTPAddr:            ":8080",
+		SSHAddr:             ":2222",
+		CIDocker:            true,
+		CIWorkers:           2,
+		RateLimitRPS:        30,
+		RateLimitBurst:      60,
+		BackupScheduleHours: 24,
+		BackupRetainCount:   7,
+	}
+}
+
+func FromEnv() *Config {
+	c := Default()
+	if v := os.Getenv("FORGED_DATA_DIR"); v != "" {
+		c.DataDir = v
+	}
+	if v := os.Getenv("FORGED_HTTP_ADDR"); v != "" {
+		c.HTTPAddr = v
+	}
+	if v := os.Getenv("FORGED_SSH_ADDR"); v != "" {
+		c.SSHAddr = v
+	}
+	if v := os.Getenv("FORGED_CI_DOCKER"); v == "false" || v == "0" || v == "no" {
+		c.CIDocker = false
+	}
+	c.AIBaseURL = os.Getenv("FORGED_AI_BASE_URL")
+	c.AIAPIKey = os.Getenv("FORGED_AI_API_KEY")
+	c.AIModel = os.Getenv("FORGED_AI_MODEL")
+
+	c.SMTPHost = os.Getenv("FORGED_SMTP_HOST")
+	if v := os.Getenv("FORGED_SMTP_PORT"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			c.SMTPPort = n
+		}
+	}
+	if c.SMTPPort == 0 {
+		c.SMTPPort = 587
+	}
+	c.SMTPUsername = os.Getenv("FORGED_SMTP_USERNAME")
+	c.SMTPPassword = os.Getenv("FORGED_SMTP_PASSWORD")
+	c.SMTPFrom = os.Getenv("FORGED_SMTP_FROM")
+	if v := os.Getenv("FORGED_SMTP_TLS"); v == "true" || v == "1" {
+		c.SMTPUseTLS = true
+	}
+
+	if v := os.Getenv("FORGED_RATE_LIMIT_RPS"); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			c.RateLimitRPS = f
+		}
+	}
+	if v := os.Getenv("FORGED_RATE_LIMIT_BURST"); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			c.RateLimitBurst = f
+		}
+	}
+	if v := os.Getenv("FORGED_BACKUP_SCHEDULE_HOURS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			c.BackupScheduleHours = n
+		}
+	}
+	if v := os.Getenv("FORGED_BACKUP_RETAIN"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			c.BackupRetainCount = n
+		}
+	}
+	// LDAP
+	c.LDAPURL = os.Getenv("FORGED_LDAP_URL")
+	c.LDAPBindDN = os.Getenv("FORGED_LDAP_BIND_DN")
+	c.LDAPBindPassword = os.Getenv("FORGED_LDAP_BIND_PASSWORD")
+	c.LDAPUserSearchBase = os.Getenv("FORGED_LDAP_USER_SEARCH_BASE")
+	c.LDAPUserFilter = os.Getenv("FORGED_LDAP_USER_FILTER")
+	c.LDAPEmailAttr = os.Getenv("FORGED_LDAP_EMAIL_ATTR")
+	c.LDAPNameAttr = os.Getenv("FORGED_LDAP_NAME_ATTR")
+	c.LDAPUsernameAttr = os.Getenv("FORGED_LDAP_USERNAME_ATTR")
+	if v := os.Getenv("FORGED_LDAP_STARTTLS"); v == "true" || v == "1" {
+		c.LDAPStartTLS = true
+	}
+	if v := os.Getenv("FORGED_LDAP_INSECURE_TLS"); v == "true" || v == "1" {
+		c.LDAPInsecureSkipTLSVerify = true
+	}
+	// External URL the platform is reachable at. Optional — when unset we fall
+	// back to X-Forwarded-* headers and finally r.Host. See publicURL() in http.
+	c.PublicURL = strings.TrimSpace(os.Getenv("FORGED_PUBLIC_URL"))
+	c.SSHPublicHost = strings.TrimSpace(os.Getenv("FORGED_SSH_PUBLIC_HOST"))
+	if v := os.Getenv("FORGED_TRASH_RETAIN_DAYS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			c.TrashRetainDays = n
+		}
+	}
+	if v := os.Getenv("FORGED_LOG_RETAIN_DAYS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			c.LogRetainDays = n
+		}
+	}
+	if v := os.Getenv("FORGED_ARTIFACT_RETAIN_DAYS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			c.ArtifactRetainDays = n
+		}
+	}
+	if v := os.Getenv("FORGED_BACKUP_TARGETS"); v != "" {
+		for _, t := range strings.Split(v, ",") {
+			t = strings.TrimSpace(t)
+			if t != "" {
+				c.BackupTargets = append(c.BackupTargets, t)
+			}
+		}
+	}
+	c.BackupPassphrase = os.Getenv("FORGED_BACKUP_PASSPHRASE")
+	// OIDC providers list.
+	if v := os.Getenv("FORGED_OIDC_PROVIDERS"); v != "" {
+		for _, name := range strings.Split(v, ",") {
+			name = strings.TrimSpace(name)
+			if name != "" {
+				c.OIDCProviders = append(c.OIDCProviders, name)
+			}
+		}
+	}
+	// SAML providers list.
+	if v := os.Getenv("FORGED_SAML_PROVIDERS"); v != "" {
+		for _, name := range strings.Split(v, ",") {
+			name = strings.TrimSpace(name)
+			if name != "" {
+				c.SAMLProviders = append(c.SAMLProviders, name)
+			}
+		}
+	}
+	return c
+}
+
+// OIDCProviderEnv reads the per-provider env vars for one OIDC provider.
+// Returns issuer/clientID/clientSecret/displayName.
+func (c *Config) OIDCProviderEnv(name string) (issuer, clientID, clientSecret, displayName string) {
+	upper := strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+	prefix := "FORGED_OIDC_" + upper + "_"
+	return os.Getenv(prefix + "ISSUER"),
+		os.Getenv(prefix + "CLIENT_ID"),
+		os.Getenv(prefix + "CLIENT_SECRET"),
+		os.Getenv(prefix + "DISPLAY")
+}
+
+// SAMLProviderEnv reads the per-provider env vars for one SAML provider.
+// Returns metadata URL / metadata XML / entity ID / display / cert path / key path.
+func (c *Config) SAMLProviderEnv(name string) (metadataURL, metadataXML, entityID, displayName, certPath, keyPath string) {
+	upper := strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+	prefix := "FORGED_SAML_" + upper + "_"
+	return os.Getenv(prefix + "METADATA_URL"),
+		os.Getenv(prefix + "METADATA_XML"),
+		os.Getenv(prefix + "ENTITY_ID"),
+		os.Getenv(prefix + "DISPLAY"),
+		os.Getenv(prefix + "CERT_PATH"),
+		os.Getenv(prefix + "KEY_PATH")
+}
+
+func (c *Config) DBPath() string            { return filepath.Join(c.DataDir, "forged.db") }
+func (c *Config) ReposDir() string          { return filepath.Join(c.DataDir, "repos") }
+func (c *Config) HostKeyPath() string       { return filepath.Join(c.DataDir, "ssh_host_ed25519") }
+func (c *Config) CIWorkDir() string         { return filepath.Join(c.DataDir, "ci-cache") }
+func (c *Config) ArtifactsDir() string      { return filepath.Join(c.DataDir, "artifacts") }
+func (c *Config) ReleaseAssetsDir() string  { return filepath.Join(c.DataDir, "release-assets") }
+func (c *Config) BackupsDir() string        { return filepath.Join(c.DataDir, "backups") }
+func (c *Config) InternalTokenPath() string { return filepath.Join(c.DataDir, ".internal_token") }
+
+// LoadOrCreateInternalToken returns the secret used between the forged process
+// and its own git pre-receive hook scripts. Generated lazily on first call.
+func (c *Config) LoadOrCreateInternalToken() (string, error) {
+	p := c.InternalTokenPath()
+	if data, err := os.ReadFile(p); err == nil {
+		s := strings.TrimSpace(string(data))
+		if len(s) >= 32 {
+			return s, nil
+		}
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", errors.New("rand: " + err.Error())
+	}
+	tok := hex.EncodeToString(buf)
+	if err := os.WriteFile(p, []byte(tok+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	return tok, nil
+}
+
+func (c *Config) EnsureDirs() error {
+	for _, d := range []string{c.DataDir, c.ReposDir(), c.CIWorkDir(), c.ArtifactsDir(), c.ReleaseAssetsDir(), c.BackupsDir()} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -1,0 +1,101 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [],
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Uptime",
+      "gridPos": {"h": 4, "w": 4, "x": 0, "y": 0},
+      "id": 1,
+      "targets": [{"expr": "forged_uptime_seconds", "refId": "A"}],
+      "fieldConfig": {"defaults": {"unit": "s"}}
+    },
+    {
+      "type": "stat",
+      "title": "Users",
+      "gridPos": {"h": 4, "w": 4, "x": 4, "y": 0},
+      "id": 2,
+      "targets": [{"expr": "forged_users", "refId": "A"}]
+    },
+    {
+      "type": "stat",
+      "title": "Repos",
+      "gridPos": {"h": 4, "w": 4, "x": 8, "y": 0},
+      "id": 3,
+      "targets": [{"expr": "forged_repos", "refId": "A"}]
+    },
+    {
+      "type": "stat",
+      "title": "Active sessions",
+      "gridPos": {"h": 4, "w": 4, "x": 12, "y": 0},
+      "id": 4,
+      "targets": [{"expr": "forged_active_sessions", "refId": "A"}]
+    },
+    {
+      "type": "stat",
+      "title": "CI workers",
+      "gridPos": {"h": 4, "w": 4, "x": 16, "y": 0},
+      "id": 5,
+      "targets": [{"expr": "forged_ci_workers", "refId": "A"}]
+    },
+    {
+      "type": "stat",
+      "title": "CI queue depth",
+      "gridPos": {"h": 4, "w": 4, "x": 20, "y": 0},
+      "id": 6,
+      "targets": [{"expr": "forged_ci_queue_depth", "refId": "A"}],
+      "fieldConfig": {"defaults": {"thresholds": {"steps": [{"color": "green"}, {"color": "yellow", "value": 5}, {"color": "red", "value": 20}]}}}
+    },
+
+    {
+      "type": "timeseries",
+      "title": "HTTP requests / s by status class",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
+      "id": 7,
+      "targets": [{
+        "expr": "rate(forged_http_requests_total[1m])",
+        "legendFormat": "{{class}}",
+        "refId": "A"
+      }]
+    },
+    {
+      "type": "timeseries",
+      "title": "HTTP latency (P50 / P95 / P99 ms)",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
+      "id": 8,
+      "targets": [
+        {"expr": "histogram_quantile(0.50, rate(forged_http_duration_ms_bucket[5m]))", "legendFormat": "P50", "refId": "A"},
+        {"expr": "histogram_quantile(0.95, rate(forged_http_duration_ms_bucket[5m]))", "legendFormat": "P95", "refId": "B"},
+        {"expr": "histogram_quantile(0.99, rate(forged_http_duration_ms_bucket[5m]))", "legendFormat": "P99", "refId": "C"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "ms"}}
+    },
+    {
+      "type": "timeseries",
+      "title": "Webhook deliveries (failed)",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 12},
+      "id": 9,
+      "targets": [{"expr": "rate(forged_webhook_deliveries_failed_total[5m])", "refId": "A"}]
+    },
+    {
+      "type": "timeseries",
+      "title": "CI pipelines (queued / running / failed)",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 12},
+      "id": 10,
+      "targets": [
+        {"expr": "forged_ci_queue_depth", "legendFormat": "queued", "refId": "A"},
+        {"expr": "forged_ci_running", "legendFormat": "running", "refId": "B"}
+      ]
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 38,
+  "tags": ["forged"],
+  "templating": {"list": []},
+  "time": {"from": "now-6h", "to": "now"},
+  "title": "forged",
+  "version": 1
+}

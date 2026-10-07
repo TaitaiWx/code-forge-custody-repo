@@ -1,0 +1,452 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// normalizeFTSQuery sanitizes user input for SQLite FTS5 MATCH. FTS5 has its
+// own grammar (`AND`, `OR`, parentheses, `:`, quotes...); raw user input often
+// produces "fts5: syntax error near ..." that surfaces as 500s. We:
+//   - trim whitespace
+//   - split on whitespace
+//   - wrap each token in double-quotes (FTS5 quotes literals; internal quotes
+//     are escaped by doubling, per the FTS5 docs)
+//   - append `*` for prefix matching, so typing "fo" finds "foo"
+//   - empty input collapses to "*" so the query still parses (matches all)
+func normalizeFTSQuery(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "*"
+	}
+	tokens := strings.Fields(s)
+	parts := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		tok = strings.ReplaceAll(tok, `"`, `""`)
+		parts = append(parts, `"`+tok+`"*`)
+	}
+	return strings.Join(parts, " ")
+}
+
+// SearchHit is one result from SearchFiles / SearchFilesInRepo. It carries
+// enough context (owner + repo + path + branch) for the caller to render a
+// link, plus content for previewing or feeding to an AI prompt.
+//
+// Snippet vs Body:
+//   - Global search (SearchFiles) populates `Snippet`: a short FTS5-extracted
+//     ~12-word excerpt with `<<…>>` highlights, suitable for a results list.
+//   - In-repo search (SearchFilesInRepo) populates `Body`: the file content
+//     truncated to maxBytesPerHit, suitable for prompt construction.
+type SearchHit struct {
+	RepoID  int64  `json:"repo_id"`
+	Owner   string `json:"owner"`
+	Repo    string `json:"repo"`
+	Ref     string `json:"ref"`
+	Path    string `json:"path"`
+	Snippet string `json:"snippet,omitempty"`
+	Body    string `json:"body,omitempty"`
+}
+
+// IndexFile upserts one file's content into the FTS5 index. Re-index of the
+// same (repo, ref, path) replaces the previous row.
+func (s *Store) IndexFile(ctx context.Context, repoID int64, ref, path, content string) error {
+	if _, err := s.db.ExecContext(ctx,
+		`DELETE FROM file_index WHERE repo_id = ? AND ref = ? AND path = ?`,
+		repoID, ref, path); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO file_index (repo_id, ref, path, content) VALUES (?, ?, ?, ?)`,
+		repoID, ref, path, content)
+	return err
+}
+
+// PurgeIndex drops every indexed file for one (repo, branch). Called before a
+// re-index so that deleted/renamed files don't linger as ghost search hits.
+func (s *Store) PurgeIndex(ctx context.Context, repoID int64, ref string) error {
+	_, err := s.db.ExecContext(ctx,
+		`DELETE FROM file_index WHERE repo_id = ? AND ref = ?`, repoID, ref)
+	return err
+}
+
+// SearchFiles runs a global code search across every repo the caller can read.
+// Visibility: admins see all; everyone else sees public repos plus their own
+// owned/collaborator repos. The filter is enforced in SQL so we never leak
+// private-repo content.
+func (s *Store) SearchFiles(ctx context.Context, query string, userID int64, isAdmin bool, limit int) ([]SearchHit, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	q := normalizeFTSQuery(query)
+	visibility := `r.is_private = 0`
+	args := []any{q}
+	if !isAdmin && userID != 0 {
+		// Table is `repo_collaborators` (per migrations/0002). Previously this
+		// said `collaborators` — a typo that crashed SearchFiles with
+		// "no such table: collaborators" the moment any authed user ran a
+		// non-empty query. Caught by handler-level UT for /api/search.
+		visibility = `(r.is_private = 0 OR r.owner_id = ? OR r.id IN (SELECT repo_id FROM repo_collaborators WHERE user_id = ?))`
+		args = append(args, userID, userID)
+	}
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT f.repo_id, u.username, r.name, f.ref, f.path,
+		       snippet(file_index, 3, '<<', '>>', '…', 12)
+		FROM file_index f
+		JOIN repos r ON r.id = f.repo_id
+		JOIN users u ON u.id = r.owner_id
+		WHERE file_index MATCH ? AND `+visibility+`
+		ORDER BY rank
+		LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SearchHit{}
+	for rows.Next() {
+		var h SearchHit
+		if err := rows.Scan(&h.RepoID, &h.Owner, &h.Repo, &h.Ref, &h.Path, &h.Snippet); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// SearchFilesInRepo runs a code search scoped to one repo. Used by AI flows
+// (e.g. "find files relevant to this PR") where the caller already knows the
+// repo and wants to feed bounded chunks of content to the model.
+//
+// `keywords` is a free-form, space-separated keyword string (the http layer's
+// extractKeywords helper produces this). `maxBytesPerHit` truncates each
+// snippet so a giant file doesn't blow the prompt budget.
+func (s *Store) SearchFilesInRepo(ctx context.Context, repoID int64, ref string, keywords string, limit, maxBytesPerHit int) ([]SearchHit, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 10
+	}
+	if maxBytesPerHit <= 0 {
+		maxBytesPerHit = 4000
+	}
+	tokens := strings.Fields(keywords)
+	if len(tokens) == 0 {
+		return []SearchHit{}, nil
+	}
+	parts := make([]string, 0, len(tokens))
+	for _, k := range tokens {
+		k = strings.ReplaceAll(k, `"`, `""`)
+		parts = append(parts, `"`+k+`"*`)
+	}
+	q := strings.Join(parts, " OR ")
+
+	args := []any{repoID, q, limit}
+	refClause := ""
+	if ref != "" {
+		refClause = "AND f.ref = ? "
+		args = []any{repoID, ref, q, limit}
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT f.repo_id, u.username, r.name, f.ref, f.path, f.content
+		FROM file_index f
+		JOIN repos r ON r.id = f.repo_id
+		JOIN users u ON u.id = r.owner_id
+		WHERE f.repo_id = ? `+refClause+` AND file_index MATCH ?
+		ORDER BY rank
+		LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SearchHit{}
+	for rows.Next() {
+		var h SearchHit
+		var content string
+		if err := rows.Scan(&h.RepoID, &h.Owner, &h.Repo, &h.Ref, &h.Path, &content); err != nil {
+			return nil, err
+		}
+		if len(content) > maxBytesPerHit {
+			content = content[:maxBytesPerHit]
+		}
+		h.Body = content
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// --- Site-wide entity search (users + repos in addition to file content) ---
+
+func (s *Store) IndexEntity(ctx context.Context, kind string, id int64, name, description string) error {
+	if _, err := s.db.ExecContext(ctx,
+		`DELETE FROM entity_index WHERE kind = ? AND id = ?`, kind, id); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO entity_index (kind, id, name, description) VALUES (?, ?, ?, ?)`,
+		kind, id, name, description)
+	return err
+}
+
+func (s *Store) RemoveEntityFromIndex(ctx context.Context, kind string, id int64) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM entity_index WHERE kind = ? AND id = ?`, kind, id)
+	return err
+}
+
+type EntityHit struct {
+	Kind        string `json:"kind"` // 'user' | 'repo'
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+func (s *Store) SearchEntities(ctx context.Context, query string, limit int) ([]EntityHit, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	q := normalizeFTSQuery(query)
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT kind, id, name, description FROM entity_index
+		WHERE entity_index MATCH ? ORDER BY rank LIMIT ?`, q, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []EntityHit{}
+	for rows.Next() {
+		var h EntityHit
+		if err := rows.Scan(&h.Kind, &h.ID, &h.Name, &h.Description); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// ReindexAllEntities walks users and repos and refreshes the entity index.
+// Called once on serve start to backfill index after migration 0006.
+func (s *Store) ReindexAllEntities(ctx context.Context) error {
+	users, err := s.ListUsers(ctx)
+	if err != nil {
+		return err
+	}
+	for _, u := range users {
+		_ = s.IndexEntity(ctx, "user", u.ID, u.Username, u.Email)
+		repos, err := s.ListReposByOwner(ctx, u.ID)
+		if err != nil {
+			continue
+		}
+		for _, r := range repos {
+			full := r.OwnerUsername + "/" + r.Name
+			_ = s.IndexEntity(ctx, "repo", r.ID, full, r.Description)
+		}
+	}
+	return nil
+}
+
+// --- Maintenance mode ---
+
+type SiteSettings struct {
+	Maintenance        bool      `json:"maintenance"`
+	MaintenanceMsg     string    `json:"maintenance_msg"`
+	AllowRegistration  bool      `json:"allow_registration"`
+	DefaultRepoPrivate bool      `json:"default_repo_private"`
+	SiteName           string    `json:"site_name"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
+func (s *Store) GetSiteSettings(ctx context.Context) (*SiteSettings, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT maintenance, maintenance_msg, allow_registration, default_repo_private, site_name, updated_at FROM site_settings WHERE id = 1`)
+	var ss SiteSettings
+	var maint, allowReg, defPriv int
+	var updated string
+	if err := row.Scan(&maint, &ss.MaintenanceMsg, &allowReg, &defPriv, &ss.SiteName, &updated); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return &SiteSettings{}, nil
+		}
+		return nil, err
+	}
+	ss.Maintenance = maint != 0
+	ss.AllowRegistration = allowReg != 0
+	ss.DefaultRepoPrivate = defPriv != 0
+	ss.UpdatedAt = parseTime(updated)
+	return &ss, nil
+}
+
+func (s *Store) SetMaintenance(ctx context.Context, enabled bool, msg string) error {
+	if msg == "" {
+		msg = "The site is undergoing maintenance."
+	}
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE site_settings SET maintenance = ?, maintenance_msg = ?, updated_at = ? WHERE id = 1`,
+		boolToInt(enabled), msg, nowUTC())
+	return err
+}
+
+// SetAllowRegistration toggles whether the public /register endpoint is open.
+func (s *Store) SetAllowRegistration(ctx context.Context, allow bool) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE site_settings SET allow_registration = ?, updated_at = ? WHERE id = 1`,
+		boolToInt(allow), nowUTC())
+	return err
+}
+
+// SetSiteName changes the brand shown in the login/register page header.
+func (s *Store) SetSiteName(ctx context.Context, name string) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE site_settings SET site_name = ?, updated_at = ? WHERE id = 1`,
+		name, nowUTC())
+	return err
+}
+
+// SetDefaultRepoPrivate sets the visibility used for new repos when the
+// caller doesn't specify one (web form, /api/repos with is_private omitted).
+func (s *Store) SetDefaultRepoPrivate(ctx context.Context, priv bool) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE site_settings SET default_repo_private = ?, updated_at = ? WHERE id = 1`,
+		boolToInt(priv), nowUTC())
+	return err
+}
+
+// CountUsers returns the total number of users in the system.
+// Used by the first-run setup wizard.
+func (s *Store) CountUsers(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
+	return n, err
+}
+
+// --- 2FA TOTP ---
+
+func (s *Store) SetTOTPSecret(ctx context.Context, userID int64, secret string, enabled bool) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE users SET totp_secret = ?, totp_enabled = ?, updated_at = ? WHERE id = ?`,
+		secret, boolToInt(enabled), nowUTC(), userID)
+	return err
+}
+
+func (s *Store) GetTOTP(ctx context.Context, userID int64) (secret string, enabled bool, err error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT totp_secret, totp_enabled FROM users WHERE id = ?`, userID)
+	var en int
+	if err := row.Scan(&secret, &en); err != nil {
+		return "", false, err
+	}
+	return secret, en != 0, nil
+}
+
+// --- GPG keys + signature cache ---
+
+type GPGKey struct {
+	ID          int64
+	UserID      int64
+	KeyID       string
+	Fingerprint string
+	PublicKey   string
+	Emails      string
+	CreatedAt   time.Time
+}
+
+func (s *Store) AddGPGKey(ctx context.Context, userID int64, keyID, fingerprint, pubKey, emails string) (int64, error) {
+	if keyID == "" || fingerprint == "" || pubKey == "" {
+		return 0, fmt.Errorf("key_id, fingerprint, public_key required")
+	}
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO gpg_keys (user_id, key_id, fingerprint, public_key, emails, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		userID, keyID, fingerprint, pubKey, emails, nowUTC())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (s *Store) ListGPGKeys(ctx context.Context, userID int64) ([]*GPGKey, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, user_id, key_id, fingerprint, public_key, emails, created_at
+		 FROM gpg_keys WHERE user_id = ? ORDER BY created_at DESC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*GPGKey
+	for rows.Next() {
+		var g GPGKey
+		var created string
+		if err := rows.Scan(&g.ID, &g.UserID, &g.KeyID, &g.Fingerprint, &g.PublicKey, &g.Emails, &created); err != nil {
+			return nil, err
+		}
+		g.CreatedAt = parseTime(created)
+		out = append(out, &g)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteGPGKey(ctx context.Context, userID, id int64) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM gpg_keys WHERE id = ? AND user_id = ?`, id, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// FindGPGKeyByID returns a public key matching the given key ID (long or fingerprint).
+func (s *Store) FindGPGKeyByID(ctx context.Context, keyID string) (*GPGKey, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, user_id, key_id, fingerprint, public_key, emails, created_at
+		FROM gpg_keys WHERE key_id = ? OR fingerprint = ? OR fingerprint LIKE ?
+		LIMIT 1`, keyID, keyID, "%"+keyID)
+	var g GPGKey
+	var created string
+	if err := row.Scan(&g.ID, &g.UserID, &g.KeyID, &g.Fingerprint, &g.PublicKey, &g.Emails, &created); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	g.CreatedAt = parseTime(created)
+	return &g, nil
+}
+
+// CommitSignature is the cached verification result for one commit.
+type CommitSignature struct {
+	RepoID    int64
+	CommitSHA string
+	Verified  bool
+	Signer    string
+	Method    string // 'gpg' | 'ssh' | ''
+	CheckedAt time.Time
+}
+
+func (s *Store) GetCommitSignature(ctx context.Context, repoID int64, sha string) (*CommitSignature, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT repo_id, commit_sha, verified, signer, method, checked_at
+		 FROM commit_signatures WHERE repo_id = ? AND commit_sha = ?`, repoID, sha)
+	var c CommitSignature
+	var verified int
+	var checked string
+	if err := row.Scan(&c.RepoID, &c.CommitSHA, &verified, &c.Signer, &c.Method, &checked); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	c.Verified = verified != 0
+	c.CheckedAt = parseTime(checked)
+	return &c, nil
+}
+
+func (s *Store) PutCommitSignature(ctx context.Context, repoID int64, sha string, verified bool, signer, method string) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO commit_signatures (repo_id, commit_sha, verified, signer, method, checked_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(repo_id, commit_sha) DO UPDATE SET
+		  verified = excluded.verified, signer = excluded.signer, method = excluded.method, checked_at = excluded.checked_at`,
+		repoID, sha, boolToInt(verified), signer, method, nowUTC())
+	return err
+}

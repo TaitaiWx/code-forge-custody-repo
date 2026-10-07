@@ -1,0 +1,78 @@
+import { useEffect, useState } from 'react'
+import { Audit, type AuditEvent } from '../api'
+import { useT } from '../i18n'
+
+// Admin-only audit log viewer.
+export default function AuditLog() {
+  const t = useT()
+  const [rows, setRows] = useState<AuditEvent[]>([])
+  const [filter, setFilter] = useState({ action: '', target_type: '' })
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function load() {
+    setLoading(true)
+    try {
+      const r = await Audit.list({
+        action: filter.action || undefined,
+        target_type: filter.target_type || undefined,
+        limit: 200,
+      })
+      setRows(r)
+      setError(null)
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { load() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [])
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-xl font-semibold">{t('audit.title')}</h1>
+        <p className="text-sm text-fg-muted mt-1">{t('audit.help')}</p>
+      </div>
+      {error && <div className="text-sm text-red-400">{error}</div>}
+
+      <div className="flex gap-2 items-end">
+        <div>
+          <div className="text-xs text-fg-subtle mb-1">action</div>
+          <input className="input text-xs w-48" placeholder="e.g. repo.delete"
+            value={filter.action} onChange={(e) => setFilter({ ...filter, action: e.target.value })} />
+        </div>
+        <div>
+          <div className="text-xs text-fg-subtle mb-1">target_type</div>
+          <select className="input text-xs w-40"
+            value={filter.target_type} onChange={(e) => setFilter({ ...filter, target_type: e.target.value })}>
+            <option value="">{t('audit.allTargets')}</option>
+            <option value="repo">repo</option>
+            <option value="user">user</option>
+            <option value="secret">secret</option>
+          </select>
+        </div>
+        <button className="btn-primary text-xs" onClick={load}>{t('audit.refresh')}</button>
+      </div>
+
+      <div className="panel rows text-sm">
+        {loading && <div className="p-3 text-xs text-fg-subtle">{t('common.loading')}</div>}
+        {rows.length === 0 && !loading && <div className="p-3 text-xs text-fg-subtle">{t('audit.empty')}</div>}
+        {rows.map((ev) => (
+          <div key={ev.id} className="px-3 py-2 grid grid-cols-12 gap-2">
+            <div className="col-span-3 text-xs text-fg-subtle font-mono">
+              {new Date(ev.ts).toLocaleString()}
+            </div>
+            <div className="col-span-2 text-xs">{ev.actor_name || '(system)'}</div>
+            <div className="col-span-2 text-xs font-mono">{ev.action}</div>
+            <div className="col-span-3 text-xs text-fg-muted">{ev.target_type}: {ev.target_name || ev.target_id}</div>
+            <div className="col-span-2 text-xs text-fg-subtle font-mono truncate" title={ev.detail}>
+              {ev.detail.slice(0, 30)}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}

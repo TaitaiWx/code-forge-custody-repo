@@ -1,0 +1,160 @@
+name: ci
+
+# Build + test on every push and PR. Six jobs run in parallel:
+#   - backend:        go vet + go test (race detector)
+#   - lint:           golangci-lint + govulncheck
+#   - frontend:       tsc --noEmit + vite build
+#   - docker:         build the production image (catches Dockerfile rot)
+#   - integration:    boot the binary on Linux, run the full auth → repo → PR → CI flow
+#   - migration:      verify all 19 migrations apply cleanly + survive a re-run
+#
+# Linux validation: the integration job is what tells us the binary actually runs
+# on Linux — until now this was a stated "Known limitation" in CHANGELOG.md.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: backend (go test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+          cache-dependency-path: backend/go.sum
+      - name: go vet
+        working-directory: backend
+        run: go vet ./...
+      - name: go build
+        working-directory: backend
+        run: go build ./...
+      - name: go test
+        working-directory: backend
+        run: go test -race -timeout 180s -coverprofile=coverage.out ./...
+      - name: coverage summary
+        working-directory: backend
+        run: go tool cover -func=coverage.out | tail -1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-coverage
+          path: backend/coverage.out
+          retention-days: 14
+
+  lint:
+    name: lint + vuln scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+          cache-dependency-path: backend/go.sum
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+          working-directory: backend
+          args: --timeout 5m
+      - name: govulncheck
+        working-directory: backend
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+  frontend:
+    name: frontend (tsc + vite build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: corepack enable
+      - name: install
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+      - name: type-check
+        working-directory: web
+        run: npx tsc --noEmit
+      - name: build
+        working-directory: web
+        run: pnpm build
+
+  docker:
+    name: docker build (smoke)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker build
+        run: docker build -t forged:ci .
+
+  integration:
+    name: integration (linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: corepack enable
+      - name: build binary
+        run: make build
+      - name: integration test
+        env:
+          FORGED_TEST_VERBOSE: '1'
+        run: ./scripts/integration-test.sh
+      - name: scenario suite (multi-actor user journeys)
+        run: ./scripts/scenarios.sh
+      - name: CLI smoke (admin subcommands against -cover instrumented binary)
+        run: |
+          mkdir -p /tmp/cli-cov
+          CLI_COVER_DIR=/tmp/cli-cov ./scripts/cli-smoke.sh
+      - name: cmd/forged subprocess coverage
+        # Surfaces the real coverage figure (~33%) instead of the misleading
+        # 1.6% that `go test -cover` reports (subprocess fork is invisible).
+        run: |
+          echo "## cmd/forged subprocess coverage" >> $GITHUB_STEP_SUMMARY
+          go tool covdata percent -i=/tmp/cli-cov | tee -a $GITHUB_STEP_SUMMARY
+      - name: upload server logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-logs
+          path: |
+            /tmp/forged-integration-*/server.log
+            /tmp/forged-integration-*/forged.db
+          retention-days: 7
+          if-no-files-found: ignore
+
+  migration:
+    name: migration safety
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+          cache-dependency-path: backend/go.sum
+      - name: run migration safety tests
+        working-directory: backend
+        run: go test -race -timeout 120s -run 'TestMigration' ./internal/store/...

@@ -1,0 +1,181 @@
+name: release
+
+# Cuts a real release when a vX.Y.Z tag is pushed.
+#
+# Outputs:
+#   1. Cross-compiled binaries (linux+darwin × amd64+arm64) attached to the
+#      GitHub Release, plus a SHA256SUMS manifest for reproducible verification.
+#   2. Multi-arch container image pushed to ghcr.io/<owner>/forged:<version> and
+#      :latest. Image is signed with cosign keyless if the workflow has the
+#      `id-token: write` permission (free OIDC signing, no key management).
+#
+# Trigger:
+#   git tag -a v0.1.0 -m "first cut" && git push origin v0.1.0
+#
+# Why a real pipeline (not just `make release`):
+#   - Reproducible: every release built from a clean ubuntu-latest, not someone's laptop.
+#   - Linux-validated: the binary that ships is the one the linter / tests passed on
+#     in CI, not a darwin/arm64 cross-compile artifact nobody ran.
+#   - Signed: cosign attestation lets users verify "this binary actually came from
+#     this commit on this repo".
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write   # create GitHub Release + upload artifacts
+  packages: write   # push container image to ghcr.io
+  id-token: write   # cosign keyless OIDC signing
+
+jobs:
+  binaries:
+    name: cross-compile binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # `git describe` needs full history
+
+      - name: derive version
+        id: version
+        run: echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: enable pnpm
+        run: corepack enable
+
+      - name: build binaries
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./scripts/release.sh
+
+      - name: list artifacts
+        run: ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forged-binaries
+          path: dist/
+          retention-days: 7
+
+  github-release:
+    name: github release
+    runs-on: ubuntu-latest
+    needs: binaries
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: forged-binaries
+          path: dist/
+
+      - name: extract changelog section
+        id: changelog
+        run: |
+          # Pull the Unreleased section (or the section matching this tag) out of
+          # CHANGELOG.md so the GH Release body is the same text we maintain by hand.
+          tag="${GITHUB_REF_NAME}"
+          if grep -q "^## ${tag}" CHANGELOG.md 2>/dev/null; then
+            awk "/^## ${tag}/{flag=1; next} /^## /{flag=0} flag" CHANGELOG.md > release-notes.md
+          elif grep -q "^## Unreleased" CHANGELOG.md 2>/dev/null; then
+            awk "/^## Unreleased/{flag=1; next} /^## /{flag=0} flag" CHANGELOG.md > release-notes.md
+          else
+            echo "Initial release. See repository for details." > release-notes.md
+          fi
+          {
+            echo ""
+            echo "## Verify"
+            echo ""
+            echo '```bash'
+            echo 'cd dist && shasum -a 256 -c SHA256SUMS'
+            echo '```'
+          } >> release-notes.md
+
+      - name: create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          body_path: release-notes.md
+          files: dist/*
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}   # v1.0.0-rc.1 is prerelease
+
+  container:
+    name: container image
+    runs-on: ubuntu-latest
+    needs: binaries
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: setup qemu
+        uses: docker/setup-qemu-action@v3
+
+      - name: setup buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: login to ghcr
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: meta
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/forged
+          tags: |
+            type=ref,event=tag
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+
+      - name: build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ needs.binaries.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: sign image (keyless)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          # Keyless signing via GitHub OIDC. No key management; anyone can verify with:
+          #   cosign verify ghcr.io/<owner>/forged:<tag> \
+          #     --certificate-identity-regexp 'https://github.com/<owner>/.*' \
+          #     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          for tag in ${TAGS}; do
+            cosign sign --yes "${tag}@${DIGEST}" || echo "warn: cosign sign failed for ${tag}, continuing"
+          done

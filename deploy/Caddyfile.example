@@ -1,0 +1,24 @@
+# Caddy reverse-proxy + automatic HTTPS in front of forged.
+# Replace forge.example.com with your real hostname; Caddy obtains
+# a Let's Encrypt cert on first start.
+
+forge.example.com {
+    encode zstd gzip
+
+    # Forward client IP so request logs show the real address.
+    header_up X-Real-IP {remote_host}
+    header_up X-Forwarded-For {remote_host}
+
+    # Static SPA + API + smart-http git all live behind the same upstream.
+    reverse_proxy 127.0.0.1:8080 {
+        # Allow large git pushes.
+        flush_interval -1
+    }
+
+    # Optional: lock down /metrics to a private IP range.
+    @metrics {
+        path /metrics
+        not remote_ip 10.0.0.0/8 192.168.0.0/16 127.0.0.1
+    }
+    respond @metrics 403
+}

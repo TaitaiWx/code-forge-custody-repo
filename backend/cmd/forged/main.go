@@ -1,0 +1,247 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/fengwenxuan/forged/internal/config"
+	"github.com/fengwenxuan/forged/internal/store"
+	"github.com/fengwenxuan/forged/internal/sysinfo"
+	"github.com/fengwenxuan/forged/internal/version"
+)
+
+// logBuf is the in-memory ring of recent log lines exposed via the admin
+// "system → logs" panel. Initialized in main() and read by HTTP handlers.
+var logBuf = sysinfo.NewLogBuffer(500)
+
+const usage = `forged - self-hosted code platform (https://github.com/fengwenxuan/forged)
+
+Quickstart (first time):
+  $ forged serve                 # auto-creates ./forged.db on first run
+  open http://localhost:8080      # finish first-time setup in the browser
+
+Or for a permanent install (Linux + systemd):
+  $ sudo forged install --yes    # creates user, copies binary, enables service
+  $ sudo systemctl start forged
+  open http://<host>:8080
+
+All commands:
+  forged serve                   Run HTTP + SSH servers (auto-init data dir)
+  forged init                    Initialize data dir + admin user (CLI prompt)
+  forged user add <name>         Create a new user (interactive password prompt)
+  forged user list               List all users
+  forged user delete <name>      Delete a user
+  forged user passwd <name>      Set a user's password
+  forged user disable <name>     Soft-delete (cascades to repos; recoverable from trash)
+  forged user enable <name>      Restore a disabled user
+  forged user quota <name> <sz>  Set per-user disk quota (e.g. 5GB, 0=unlimited)
+  forged repo list               List all repos
+  forged repo delete <owner>/<name>   Delete a repo (and on-disk data)
+  forged repo archive <owner>/<name>     Archive (read-only)
+  forged repo unarchive <owner>/<name>   Un-archive
+  forged repo transfer <owner>/<name> <new-owner>   Move ownership
+  forged audit tail [-n=50]      Print recent audit events
+  forged saml-keygen [--out=.]   Generate SP cert + key for SAML SSO
+  forged replicate <url>         Wrap Litestream to replicate forged.db (HA)
+  forged backup <out.tar.gz>     Snapshot data dir (db + repos + assets) to a tar.gz
+  forged restore <in.tar.gz>     Restore from a backup (refuses non-empty data dir without --force)
+  forged doctor                  Sanity-check the install (DB, dirs, ports, deps)
+  forged install                 Linux-only: install as a systemd service (sudo required)
+  forged self-test               Smoke test: start, ping /api/health, exit
+  forged version                 Print version
+
+Environment / flags (serve):
+  FORGED_HTTP_ADDR    HTTP listen addr (default :8080)
+  FORGED_SSH_ADDR     SSH listen addr (default :2222)
+  FORGED_DATA_DIR     Data dir (default .)
+`
+
+// version is now sourced from the version package so build-time -ldflags
+// override is honored consistently in main, /api/health, and /metrics.
+
+func main() {
+	inner := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})
+	logger := slog.New(sysinfo.NewCaptureHandler(inner, logBuf))
+	slog.SetDefault(logger)
+
+	if len(os.Args) < 2 {
+		// Help text on bare invocation. Exit 0 — help is not an error.
+		// (Bare `git`, `kubectl`, `docker` etc. all do the same.)
+		fmt.Print(usage)
+		return
+	}
+
+	cmd := os.Args[1]
+	args := os.Args[2:]
+
+	// Admin/CLI subcommands (user/repo/audit/backup/...) all open the store
+	// via openStore(), which reads --data-dir via peekDataDir() on os.Args.
+	// Strip the flag from `args` so per-subcommand FlagSets don't trip over
+	// it. `init` and `serve` have their own --data-dir flag, so they're
+	// exempt.
+	if cmd != "init" && cmd != "serve" {
+		args = stripDataDirFlag(args)
+	}
+
+	switch cmd {
+	case "init":
+		if err := runInit(args); err != nil {
+			slog.Error("init failed", "err", err)
+			os.Exit(1)
+		}
+	case "serve":
+		if err := runServe(args); err != nil {
+			slog.Error("serve failed", "err", err)
+			os.Exit(1)
+		}
+	case "user":
+		if err := runUser(args); err != nil {
+			slog.Error("user command failed", "err", err)
+			os.Exit(1)
+		}
+	case "repo":
+		if err := runRepo(args); err != nil {
+			slog.Error("repo command failed", "err", err)
+			os.Exit(1)
+		}
+	case "backup":
+		if err := runBackup(args); err != nil {
+			slog.Error("backup failed", "err", err)
+			os.Exit(1)
+		}
+	case "restore":
+		if err := runRestore(args); err != nil {
+			slog.Error("restore failed", "err", err)
+			os.Exit(1)
+		}
+	case "doctor":
+		if err := runDoctor(args); err != nil {
+			slog.Error("doctor failed", "err", err)
+			os.Exit(1)
+		}
+	case "install":
+		if err := runInstall(args); err != nil {
+			slog.Error("install failed", "err", err)
+			os.Exit(1)
+		}
+	case "self-test":
+		if err := runSelfTest(args); err != nil {
+			slog.Error("self-test failed", "err", err)
+			os.Exit(1)
+		}
+	case "audit":
+		if len(args) < 1 || args[0] != "tail" {
+			fmt.Fprintln(os.Stderr, "usage: forged audit tail [-n=50] [-since=...] [-action=...]")
+			os.Exit(1)
+		}
+		if err := runAuditTail(args[1:]); err != nil {
+			slog.Error("audit tail failed", "err", err)
+			os.Exit(1)
+		}
+	case "saml-keygen":
+		if err := runSAMLKeygen(args); err != nil {
+			slog.Error("saml-keygen failed", "err", err)
+			os.Exit(1)
+		}
+	case "replicate":
+		if err := runReplicate(args); err != nil {
+			slog.Error("replicate failed", "err", err)
+			os.Exit(1)
+		}
+	case "version", "-v", "--version":
+		fmt.Printf("forged %s\n", version.Version)
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command: %s\n\n%s", cmd, usage)
+		os.Exit(1)
+	}
+}
+
+func runInit(args []string) error {
+	fs := flag.NewFlagSet("init", flag.ExitOnError)
+	dataDir := fs.String("data-dir", ".", "data directory")
+	adminUser := fs.String("admin", "admin", "initial admin username")
+	adminEmail := fs.String("email", "admin@localhost", "initial admin email")
+	_ = fs.Parse(args)
+
+	cfg := config.Default()
+	cfg.DataDir = *dataDir
+
+	if err := cfg.EnsureDirs(); err != nil {
+		return fmt.Errorf("ensure dirs: %w", err)
+	}
+
+	st, err := store.Open(cfg.DBPath())
+	if err != nil {
+		return fmt.Errorf("open db: %w", err)
+	}
+	defer st.Close()
+
+	if err := st.Migrate(context.Background()); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+
+	password, err := promptPassword(fmt.Sprintf("Set password for admin user %q: ", *adminUser))
+	if err != nil {
+		return fmt.Errorf("read password: %w", err)
+	}
+
+	uid, err := st.CreateUser(context.Background(), *adminUser, *adminEmail, password, true)
+	if err != nil {
+		return fmt.Errorf("create admin: %w", err)
+	}
+
+	slog.Info("forged initialized",
+		"data_dir", cfg.DataDir,
+		"db", cfg.DBPath(),
+		"repos_dir", cfg.ReposDir(),
+		"admin_user", *adminUser,
+		"admin_id", uid,
+	)
+	fmt.Println("\nNext: ./forged serve")
+	return nil
+}
+
+func runServe(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	httpAddr := fs.String("http", "", "HTTP listen addr (default :8080 or $FORGED_HTTP_ADDR)")
+	sshAddr := fs.String("ssh", "", "SSH listen addr (default :2222 or $FORGED_SSH_ADDR)")
+	dataDir := fs.String("data-dir", "", "data directory (default . or $FORGED_DATA_DIR)")
+	_ = fs.Parse(args)
+
+	cfg := config.FromEnv()
+	if *httpAddr != "" {
+		cfg.HTTPAddr = *httpAddr
+	}
+	if *sshAddr != "" {
+		cfg.SSHAddr = *sshAddr
+	}
+	if *dataDir != "" {
+		cfg.DataDir = *dataDir
+	}
+
+	if err := cfg.EnsureDirs(); err != nil {
+		return fmt.Errorf("ensure dirs: %w", err)
+	}
+
+	st, err := store.Open(cfg.DBPath())
+	if err != nil {
+		return fmt.Errorf("open db: %w", err)
+	}
+	defer st.Close()
+
+	if err := st.Migrate(context.Background()); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+
+	return runServers(ctx, cfg, st)
+}

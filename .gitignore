@@ -1,25 +1,45 @@
-# go
-/bin/
-code-custody/backend/forge-demo
-*.test
-*.out
+# --- Build outputs ---
+# `forged` is anchored to the repo root because it's also the name of the Go
+# main-package directory at backend/cmd/forged/ — an unanchored `forged` here
+# would silently hide every source file in that package.
+/forged
+/dist/
+web/dist/
+web/node_modules/
+web/tsconfig.tsbuildinfo
+backend/internal/web/dist/*
+!backend/internal/web/dist/.gitkeep
 
-# env
+# --- Local data (NEVER commit a SQLite db) ---
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+_data/
+
+# --- AI service ---
+ai-service/__pycache__/
+ai-service/.venv/
+ai-service/*.pyc
+
+# --- e2e ---
+e2e/node_modules/
+e2e/playwright-report/
+e2e/test-results/
+
+# --- Editor / OS ---
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# --- Local dev override ---
 .env
 .env.local
 
-# python
-ai-service/.venv/
-__pycache__/
-*.pyc
-
-# node / frontend
-node_modules/
-code-custody/front/dist/
-code-custody/front/.vite/
-*.tsbuildinfo
-
-# IDE / OS
-.idea/
-.vscode/
-.DS_Store
+# --- Local binaries / coverage builds / test output ---
+/forge
+/forged-cover
+/test-results/
+backend/coverage.out
+*.coverprofile

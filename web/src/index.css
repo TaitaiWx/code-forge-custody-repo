@@ -1,0 +1,114 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Theme tokens — RGB triplets so Tailwind's <alpha-value> interpolation works.
+   Dark default; .light on <html> swaps to light. */
+:root {
+  --c-bg:           11 12 15;
+  --c-bg-subtle:    16 18 24;
+  --c-bg-panel:     22 24 29;
+  --c-bg-hover:     28 31 37;
+  --c-line:         35 38 45;
+  --c-line-subtle:  26 29 35;
+  --c-fg:           231 233 238;
+  --c-fg-muted:     154 161 173;
+  --c-fg-subtle:    94 100 110;
+  --c-accent:       122 162 255;
+  --c-accent-muted: 61 74 107;
+  color-scheme: dark;
+}
+:root.light {
+  --c-bg:           250 250 251;
+  --c-bg-subtle:    245 246 248;
+  --c-bg-panel:     255 255 255;
+  --c-bg-hover:     239 241 245;
+  --c-line:         220 223 229;
+  --c-line-subtle:  232 234 238;
+  --c-fg:           24 27 33;
+  --c-fg-muted:     90 96 108;
+  --c-fg-subtle:    138 144 156;
+  --c-accent:       49 88 184;
+  --c-accent-muted: 178 197 232;
+  color-scheme: light;
+}
+
+@layer base {
+  html, body, #root {
+    height: 100%;
+  }
+  body {
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11', 'ss01';
+    -webkit-font-smoothing: antialiased;
+    background-color: rgb(var(--c-bg));
+    color: rgb(var(--c-fg));
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md
+           px-3 py-1.5 text-sm font-medium transition-colors
+           focus:outline-none focus-visible:ring-1 focus-visible:ring-accent
+           disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .btn-primary {
+    @apply btn bg-accent text-bg hover:brightness-110;
+  }
+  .btn-secondary {
+    @apply btn bg-bg-panel text-fg border border-line hover:bg-bg-hover;
+  }
+  .btn-ghost {
+    @apply btn text-fg-muted hover:bg-bg-hover hover:text-fg;
+  }
+  .input {
+    @apply w-full rounded-md border border-line bg-bg-panel px-3 py-2
+           text-sm text-fg placeholder:text-fg-subtle
+           focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent
+           transition-colors;
+  }
+  .label {
+    @apply block text-xs font-medium text-fg-muted mb-1.5;
+  }
+  .panel {
+    @apply rounded-lg border border-line bg-bg-panel;
+  }
+  /* Stacked list rows. Rows are separated by a small gap + zebra tint instead
+     of hairline dividers (no single-side borders). Declared before
+     .row-hover so hover wins on tinted rows. */
+  .rows {
+    @apply flex flex-col gap-0.5 p-1;
+  }
+  .rows > *, .rows-inset > * {
+    @apply rounded-md;
+  }
+  /* Variant for lists already inside a padded panel: rows bleed slightly so
+     their text stays aligned with the panel heading. */
+  .rows-inset {
+    @apply -mx-2 flex flex-col gap-0.5;
+  }
+  .rows-inset > * {
+    @apply px-2;
+  }
+  .rows > :nth-child(even), .rows-inset > :nth-child(even) {
+    background-color: rgb(var(--c-bg-subtle) / 0.6);
+  }
+  /* Same zebra treatment for <tbody>. */
+  .rows-table > tr:nth-child(even) {
+    background-color: rgb(var(--c-bg-subtle) / 0.6);
+  }
+  .row-hover {
+    @apply hover:bg-bg-hover transition-colors;
+  }
+  /* Segmented tab bar (replaces underline tabs). */
+  .tabs {
+    @apply inline-flex max-w-full items-center gap-1 rounded-lg bg-bg-subtle p-1 ring-1 ring-line;
+  }
+  .tab {
+    @apply rounded-md px-3 py-1.5 text-sm text-fg-muted transition-colors whitespace-nowrap
+           hover:bg-bg-hover hover:text-fg;
+  }
+  .tab-active {
+    @apply bg-bg-panel text-fg shadow-sm ring-1 ring-line hover:bg-bg-panel;
+  }
+}

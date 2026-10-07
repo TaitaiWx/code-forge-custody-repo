@@ -1,0 +1,133 @@
+# Drop into your Prometheus rules dir (e.g. /etc/prometheus/rules/forged.yml)
+# and add to prometheus.yml:
+#   rule_files:
+#     - "rules/forged.yml"
+#
+# Tune the thresholds for your traffic. These defaults assume 5–50 concurrent users.
+
+groups:
+  - name: forged.availability
+    rules:
+      - alert: ForgedDown
+        expr: up{job="forged"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: forged is not scraping (instance {{ $labels.instance }} down for 2m)
+
+      - alert: ForgedReadyzFailing
+        expr: probe_http_status_code{job="blackbox", instance=~".+/readyz"} != 200
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: /readyz is returning {{ $value }}; pod will be removed from load-balancer
+
+      - alert: ForgedHighErrorRate
+        expr: |
+          (
+            sum(rate(forged_http_requests_total{class="5xx"}[5m]))
+            /
+            sum(rate(forged_http_requests_total[5m]))
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: forged 5xx rate >5% for 5 minutes
+
+      - alert: ForgedHighLatency
+        expr: histogram_quantile(0.99, rate(forged_http_duration_ms_bucket[5m])) > 2000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: forged P99 latency >2s for 10 minutes (degraded UX)
+
+  - name: forged.ci
+    rules:
+      - alert: ForgedCIQueueBackedUp
+        expr: forged_ci_queue_depth > 20
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: CI queue >20 jobs for 15m (workers may be stuck)
+
+      - alert: ForgedCINoWorkers
+        expr: forged_ci_workers == 0 and forged_ci_queue_depth > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: CI queue has work but 0 workers running
+
+  - name: forged.storage
+    rules:
+      - alert: ForgedDiskNearFull
+        expr: |
+          node_filesystem_avail_bytes{mountpoint="/var/lib/forged"}
+          / node_filesystem_size_bytes{mountpoint="/var/lib/forged"} < 0.10
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: forged data dir <10% free space — push will start failing
+
+      - alert: ForgedDiskCritical
+        expr: |
+          node_filesystem_avail_bytes{mountpoint="/var/lib/forged"}
+          / node_filesystem_size_bytes{mountpoint="/var/lib/forged"} < 0.03
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: forged data dir <3% free space — IMMEDIATE action required
+
+  - name: forged.backup
+    rules:
+      - alert: BackupNotProducing
+        expr: time() - forged_last_backup_seconds > 36 * 3600
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: No backup in >36h (FORGED_BACKUP_SCHEDULE_HOURS=24 expected). Check storage worker
+
+      - alert: LitestreamLagging
+        expr: time() - litestream_replica_last_sync_seconds > 60
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Litestream replication is >60s behind primary — RPO compromised
+
+      - alert: BackupMirrorRepeatedlyFailed
+        expr: |
+          increase(forged_backup_mirror_failed_total[24h]) > 5
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: Backup mirror has failed >5 times in 24h. Check /admin/storage
+
+  - name: forged.security
+    rules:
+      - alert: BurstOfFailedLogins
+        expr: |
+          increase(forged_login_attempts_failed_total[10m]) > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: >50 failed logins in 10m — possible brute force
+
+      - alert: AuditSinkFailing
+        expr: |
+          time() - forged_audit_sink_last_ok_seconds > 600
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: An audit sink has not had a successful delivery in >10m
