@@ -1,4 +1,4 @@
-package http
+package migrate
 
 import (
 	"context"
@@ -27,7 +27,7 @@ type importReq struct {
 	Token string `json:"token"` // optional auth token
 }
 
-func (h *Handler) handleImportStart(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ImportStart(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req importReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -96,7 +96,7 @@ func (h *Handler) runImport(importID int64, u *store.User, sourceURL, name, toke
 	slog.Info("import complete", "user", u.Username, "name", name, "branches", res.BranchCount)
 }
 
-func (h *Handler) handleImportStatus(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ImportStatus(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
@@ -125,7 +125,7 @@ func (h *Handler) handleImportStatus(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) handleImportList(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ImportList(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	ims, err := h.Store.ListImports(r.Context(), u.ID, 30)
 	if err != nil {

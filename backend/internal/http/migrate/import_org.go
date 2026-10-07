@@ -1,4 +1,4 @@
-package http
+package migrate
 
 import (
 	"context"
@@ -64,7 +64,7 @@ type importOrgItem struct {
 // hit GH's clone rate limits. 4 is a safe default; could be made configurable.
 const maxConcurrentBulkImports = 4
 
-func (h *Handler) handleImportFromGitHub(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ImportFromGitHub(w http.ResponseWriter, r *http.Request) {
 	caller := auth.FromContext(r.Context())
 	if caller == nil {
 		httpx.WriteError(w, http.StatusUnauthorized, "auth required")

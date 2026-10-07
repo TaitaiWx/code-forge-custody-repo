@@ -21,6 +21,7 @@ import (
 	"github.com/fengwenxuan/forged/internal/http/githttp"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/http/issue"
+	"github.com/fengwenxuan/forged/internal/http/migrate"
 	"github.com/fengwenxuan/forged/internal/http/notification"
 	"github.com/fengwenxuan/forged/internal/http/org"
 	"github.com/fengwenxuan/forged/internal/http/packages"
@@ -117,6 +118,7 @@ type Handler struct {
 
 	// Domain handlers; each embeds the same *httpx.Server.
 	gitHTTP       *githttp.Handler
+	migrate       *migrate.Handler
 	explore       *explore.Handler
 	aiAPI         *aiapi.Handler
 	notifications *notification.Handler
@@ -180,6 +182,7 @@ func NewHandler(d Deps) *Handler {
 	h := &Handler{
 		Server:        srv,
 		gitHTTP:       githttp.New(srv),
+		migrate:       migrate.New(srv),
 		explore:       explore.New(srv),
 		aiAPI:         aiapi.New(srv),
 		notifications: notification.New(srv),
@@ -629,14 +632,14 @@ func (h *Handler) routes() http.Handler {
 			r.Delete("/comments/review/{id}/reactions", h.issues.ReactionRoute(store.ReactionReviewComment))
 
 			// GitHub / generic git URL import
-			r.Post("/import", h.handleImportStart)
-			r.Get("/import/{id}", h.handleImportStatus)
-			r.Get("/imports", h.handleImportList)
+			r.Post("/import", h.migrate.ImportStart)
+			r.Get("/import/{id}", h.migrate.ImportStatus)
+			r.Get("/imports", h.migrate.ImportList)
 
 			// Bulk: enumerate every repo in a GitHub org / user account and
 			// kick off N concurrent single-repo imports. Body schema +
 			// per-item filtering documented in api_import_org.go.
-			r.Post("/import-from-github", h.handleImportFromGitHub)
+			r.Post("/import-from-github", h.migrate.ImportFromGitHub)
 
 			// Orgs
 			r.Post("/orgs", h.orgs.CreateOrg)
