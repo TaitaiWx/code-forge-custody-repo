@@ -351,6 +351,39 @@ const openAPISpec = `{
     "/api/repos/{owner}/{name}/prs/{number}/action": {"post": {"tags":["prs"], "summary": "Merge / close / reopen (style: ff/squash/rebase)", "responses": {"200": {"description":"pr"}}}},
     "/api/repos/{owner}/{name}/prs/{number}/draft": {"post": {"tags":["prs"], "summary": "Toggle draft state", "responses": {"200": {"description":"pr"}}}},
     "/api/repos/{owner}/{name}/prs/{number}/ai-review": {"post": {"tags":["ai"], "summary": "Run AI review on PR diff", "responses": {"200": {"description":"comments"}}}},
+    "/api/repos/{owner}/{name}/prs/{number}/ai-nudge": {"post": {"tags":["ai"], "summary": "Diagnose what a stalled open PR is blocked on and draft a review comment + chat nudge (nothing is persisted)",
+      "requestBody": {"required": false, "content": {"application/json": {"schema": {"type":"object", "properties": {"lang": {"type":"string", "enum":["zh","en"]}}}}}},
+      "responses": {
+        "200": {"description":"nudge", "content": {"application/json": {"schema": {"type":"object", "properties": {
+          "headline": {"type":"string"},
+          "blocked_on": {"type":"string", "enum":["author","reviewer","ci","scope","unknown"]},
+          "review_comment": {"type":"string"},
+          "nudge_message": {"type":"string"},
+          "next_action": {"type":"string"},
+          "stats": {"type":"object", "properties": {
+            "days_open": {"type":"integer"}, "days_idle": {"type":"integer"},
+            "reviewers": {"type":"array", "items": {"type":"object"}},
+            "comment_count": {"type":"integer"}, "files_changed": {"type":"integer"},
+            "additions": {"type":"integer"}, "deletions": {"type":"integer"},
+            "pipeline_state": {"type":"string"}}},
+          "model": {"type":"string"}}}}}},
+        "400": {"description":"PR is not open"},
+        "503": {"description":"AI not configured"}}}},
+    "/api/repos/{owner}/{name}/ai/risk-files": {"post": {"tags":["ai"], "summary": "Rank high-churn files on the default branch by refactor risk (churn, authors, missing tests)",
+      "requestBody": {"required": false, "content": {"application/json": {"schema": {"type":"object", "properties": {
+        "days": {"type":"integer", "minimum":1, "maximum":365, "default":90},
+        "lang": {"type":"string", "enum":["zh","en"]}}}}}},
+      "responses": {
+        "200": {"description":"risk report", "content": {"application/json": {"schema": {"type":"object", "properties": {
+          "headline": {"type":"string"},
+          "picks": {"type":"array", "items": {"type":"object", "properties": {
+            "path": {"type":"string"}, "why_risky": {"type":"string"}, "refactor_suggestion": {"type":"string"}}}},
+          "files": {"type":"array", "items": {"type":"object", "properties": {
+            "path": {"type":"string"}, "commits": {"type":"integer"}, "authors": {"type":"integer"},
+            "has_test_pair": {"type":"boolean"}, "last_modified": {"type":"string", "format":"date"}}}},
+          "lookback_days": {"type":"integer"},
+          "model": {"type":"string"}}}}}},
+        "503": {"description":"AI not configured"}}}},
     "/api/repos/{owner}/{name}/issues": {
       "get": {"tags":["issues"], "summary": "List issues", "responses": {"200": {"description":"issues"}}},
       "post": {"tags":["issues"], "summary": "Open issue", "responses": {"201": {"description":"issue"}}}

@@ -15,6 +15,7 @@ func setupBoardEnv(t *testing.T) (*Store, context.Context, int64, int64) {
 }
 
 func TestIssueBoard_CreateListDelete(t *testing.T) {
+	t.Parallel()
 	st, ctx, _, repoID := setupBoardEnv(t)
 
 	b, err := st.CreateIssueBoard(ctx, repoID, "Sprint 1", "Q3 planning")
@@ -40,6 +41,7 @@ func TestIssueBoard_CreateListDelete(t *testing.T) {
 }
 
 func TestBoardColumn_StateAndLabelMutuallyExclusive(t *testing.T) {
+	t.Parallel()
 	st, ctx, _, repoID := setupBoardEnv(t)
 	b, _ := st.CreateIssueBoard(ctx, repoID, "B", "")
 	labelID, _ := st.CreateLabel(ctx, repoID, "in-progress", "#fff", "")
@@ -60,6 +62,7 @@ func TestBoardColumn_StateAndLabelMutuallyExclusive(t *testing.T) {
 }
 
 func TestBoardCard_PlaceMoveRemove(t *testing.T) {
+	t.Parallel()
 	st, ctx, uid, repoID := setupBoardEnv(t)
 	b, _ := st.CreateIssueBoard(ctx, repoID, "B", "")
 	col1, _ := st.CreateBoardColumn(ctx, b.ID, "Todo", nil, "", 0)
@@ -96,6 +99,7 @@ func TestBoardCard_PlaceMoveRemove(t *testing.T) {
 }
 
 func TestListIssuesByLabel(t *testing.T) {
+	t.Parallel()
 	st, ctx, uid, repoID := setupBoardEnv(t)
 	labelID, _ := st.CreateLabel(ctx, repoID, "bug", "#f00", "")
 

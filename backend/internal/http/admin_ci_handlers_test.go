@@ -12,6 +12,7 @@ import (
 // ---------------- HEALTH / READY / SETUP ----------------
 
 func TestHealthEndpoint_AnonOK(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, body := th.req("GET", "/api/health", nil, nil)
 	if status != http.StatusOK {
@@ -23,6 +24,7 @@ func TestHealthEndpoint_AnonOK(t *testing.T) {
 }
 
 func TestLivez_AnonOK(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/healthz", nil, nil)
 	if status != http.StatusOK {
@@ -31,6 +33,7 @@ func TestLivez_AnonOK(t *testing.T) {
 }
 
 func TestReadyz_AnonOK(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, body := th.req("GET", "/readyz", nil, nil)
 	if status != http.StatusOK {
@@ -39,6 +42,7 @@ func TestReadyz_AnonOK(t *testing.T) {
 }
 
 func TestSetupStatus_AlwaysReachable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	// /api/setup/status is anon-reachable (used by first-run wizard).
 	status, body := th.req("GET", "/api/setup/status", nil, nil)
@@ -50,6 +54,7 @@ func TestSetupStatus_AlwaysReachable(t *testing.T) {
 // ---------------- PIPELINES ----------------
 
 func TestListPipelines_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -64,6 +69,7 @@ func TestListPipelines_AnonRefused(t *testing.T) {
 }
 
 func TestListPipelines_AuthedEmptyOK(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -77,6 +83,7 @@ func TestListPipelines_AuthedEmptyOK(t *testing.T) {
 }
 
 func TestCancelPipeline_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -90,6 +97,7 @@ func TestCancelPipeline_AnonRefused(t *testing.T) {
 }
 
 func TestRetryPipeline_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -111,6 +119,7 @@ func TestRetryPipeline_AnonRefused(t *testing.T) {
 // the privilege boundary, which is the actually-shipping bug class.
 
 func TestWorkflowDispatch_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -126,6 +135,7 @@ func TestWorkflowDispatch_AnonRefused(t *testing.T) {
 }
 
 func TestListArtifacts_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -141,6 +151,7 @@ func TestListArtifacts_AnonRefused(t *testing.T) {
 // ---------------- AI endpoints ----------------
 
 func TestRepoAsk_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -156,6 +167,7 @@ func TestRepoAsk_AnonRefused(t *testing.T) {
 }
 
 func TestAICommitMsgFromDiff_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -171,6 +183,7 @@ func TestAICommitMsgFromDiff_AnonRefused(t *testing.T) {
 }
 
 func TestReindex_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -186,6 +199,7 @@ func TestReindex_AnonRefused(t *testing.T) {
 // ---------------- ADMIN SITE SETTINGS ----------------
 
 func TestSiteSettings_GETAnonAllowed(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	// /api/admin/site-settings: GET is anon-readable for login page UX
 	// (need allow_registration to render the right buttons). PATCH is admin.
@@ -202,6 +216,7 @@ func TestSiteSettings_GETAnonAllowed(t *testing.T) {
 }
 
 func TestSiteSettings_PATCH_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -214,6 +229,7 @@ func TestSiteSettings_PATCH_NonAdminRefused(t *testing.T) {
 }
 
 func TestSiteSettings_PATCH_AdminFlipsAllowRegistration(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -239,6 +255,7 @@ func TestSiteSettings_PATCH_AdminFlipsAllowRegistration(t *testing.T) {
 // ---------------- SSO PROVIDERS ----------------
 
 func TestListSSOProviders_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/admin/sso/providers", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -251,6 +268,7 @@ func TestListSSOProviders_AnonRefused(t *testing.T) {
 // labels — and the login page needs them to render the right "Sign in
 // with X" buttons. CREATE/DELETE remain admin-gated.
 func TestListSSOProviders_AuthedReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -264,6 +282,7 @@ func TestListSSOProviders_AuthedReadable(t *testing.T) {
 // could create a provider could redirect the login flow to an attacker
 // IdP and capture credentials.
 func TestCreateSSOProvider_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -276,6 +295,7 @@ func TestCreateSSOProvider_NonAdminRefused(t *testing.T) {
 }
 
 func TestListSSOProviders_AdminEmptyList(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -288,6 +308,7 @@ func TestListSSOProviders_AdminEmptyList(t *testing.T) {
 // ---------------- ALERTS ----------------
 
 func TestListAlerts_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -298,6 +319,7 @@ func TestListAlerts_NonAdminRefused(t *testing.T) {
 }
 
 func TestListAlerts_AdminEmptyOK(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -310,6 +332,7 @@ func TestListAlerts_AdminEmptyOK(t *testing.T) {
 // ---------------- AUDIT SINKS ----------------
 
 func TestListAuditSinks_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -322,6 +345,7 @@ func TestListAuditSinks_NonAdminRefused(t *testing.T) {
 // ---------------- STORAGE ----------------
 
 func TestStorageOverview_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -332,6 +356,7 @@ func TestStorageOverview_NonAdminRefused(t *testing.T) {
 }
 
 func TestStorageOverview_AdminSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")

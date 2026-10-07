@@ -95,7 +95,7 @@ func (s *Store) SearchUsers(ctx context.Context, q string, limit int) ([]*User, 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*User
+	out := []*User{}
 	for rows.Next() {
 		var u User
 		var created, updated string

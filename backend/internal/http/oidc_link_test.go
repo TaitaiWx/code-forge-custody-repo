@@ -47,6 +47,7 @@ func driveOIDCLogin(t *testing.T, th *oidcHarness) (int, string) {
 // An OIDC provider reporting email_verified=false must not be able to log
 // into (and link itself to) an existing local account that owns that email.
 func TestOIDC_UnverifiedEmailDoesNotLinkExistingAccount(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithOIDC(t)
 	localID := th.createUser("victim", "victimpass1234", true)
 	victim, err := th.store.GetUserByID(context.Background(), localID)
@@ -74,6 +75,7 @@ func TestOIDC_UnverifiedEmailDoesNotLinkExistingAccount(t *testing.T) {
 }
 
 func TestOIDC_VerifiedEmailLinksExistingAccount(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithOIDC(t)
 	localID := th.createUser("alice", "alicepass1234", false)
 	alice, err := th.store.GetUserByID(context.Background(), localID)
@@ -95,6 +97,7 @@ func TestOIDC_VerifiedEmailLinksExistingAccount(t *testing.T) {
 }
 
 func TestOIDC_UnverifiedEmailFreeProvisionsNewAccount(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithOIDC(t)
 	th.oidcMock.SetUser(oidc.Userinfo{
 		Sub: "fresh-sub", Email: "fresh@external.example.com",

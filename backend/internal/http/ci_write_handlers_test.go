@@ -14,6 +14,7 @@ import (
 // ---------------- CANCEL ----------------
 
 func TestCancelPipeline_OwnerSucceedsOnAnyPipelineID(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -33,6 +34,7 @@ func TestCancelPipeline_OwnerSucceedsOnAnyPipelineID(t *testing.T) {
 // ---------------- RETRY ----------------
 
 func TestRetryPipeline_NonExistentReturns4xxNotHang(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -53,6 +55,7 @@ func TestRetryPipeline_NonExistentReturns4xxNotHang(t *testing.T) {
 // Real retry path: create repo + pipeline + jobs via store + workflow,
 // then trigger retry through the HTTP endpoint.
 func TestRetryPipeline_OwnerCanRetryOwnPipeline(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -88,6 +91,7 @@ func TestRetryPipeline_OwnerCanRetryOwnPipeline(t *testing.T) {
 
 // Non-owner cannot retry someone else's pipeline.
 func TestRetryPipeline_NonOwnerRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("bob", "bobpass12345", false)
@@ -112,6 +116,7 @@ func TestRetryPipeline_NonOwnerRefused(t *testing.T) {
 // ---------------- WORKFLOW DISPATCH (TriggerManual) ----------------
 
 func TestWorkflowDispatch_OwnerCanDispatch(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -141,6 +146,7 @@ func TestWorkflowDispatch_OwnerCanDispatch(t *testing.T) {
 // /api/metrics exposes ci stats. The path is anon-readable (Prometheus
 // scrape) and must include the engine's queue depth + worker count.
 func TestMetrics_ExposesCIStats(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	status, body := th.req("GET", "/metrics", nil, nil)
 	if status != http.StatusOK {
@@ -155,6 +161,7 @@ func TestMetrics_ExposesCIStats(t *testing.T) {
 
 // /api/admin/system/queues injects ci stats into the response. Admin-gated.
 func TestAdminSystemQueues_RequiresAdmin(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("rootadm", "adminpass1234", true)
@@ -180,6 +187,7 @@ func TestAdminSystemQueues_RequiresAdmin(t *testing.T) {
 
 // Trigger a manual job that doesn't exist must return 4xx, not crash.
 func TestTriggerManualJob_NonExistentReturns4xx(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -194,6 +202,7 @@ func TestTriggerManualJob_NonExistentReturns4xx(t *testing.T) {
 }
 
 func TestTriggerManualJob_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -212,6 +221,7 @@ func TestTriggerManualJob_AnonRefused(t *testing.T) {
 // After we seeded a pipeline in TestRetryPipeline_OwnerCanRetryOwnPipeline,
 // we know the path works. Add a clean "fetch own pipeline" test.
 func TestGetPipeline_OwnerReadsOwnPipeline(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

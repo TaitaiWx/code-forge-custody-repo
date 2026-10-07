@@ -7,6 +7,7 @@ import (
 )
 
 func TestLFSObject_PutLookupRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -28,6 +29,7 @@ func TestLFSObject_PutLookupRoundTrip(t *testing.T) {
 }
 
 func TestLFSObject_RejectsInvalidOID(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -38,6 +40,7 @@ func TestLFSObject_RejectsInvalidOID(t *testing.T) {
 }
 
 func TestLFSObject_LookupMissReturnsNilNil(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -52,6 +55,7 @@ func TestLFSObject_LookupMissReturnsNilNil(t *testing.T) {
 }
 
 func TestLFSObject_UpsertIsIdempotent(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)

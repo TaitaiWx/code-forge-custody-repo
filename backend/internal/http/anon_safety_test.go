@@ -68,6 +68,7 @@ func containsBareU(body string) bool {
 // no authenticated user MUST return (0, false) instead of panicking.
 
 func TestUIDFromAuth_NilUserReturnsZero(t *testing.T) {
+	t.Parallel()
 	r := httptest.NewRequest("GET", "/anything", nil)
 	uid, isAdmin := uidFromAuth(r)
 	if uid != 0 {
@@ -88,6 +89,7 @@ func TestUIDFromAuth_NilUserReturnsZero(t *testing.T) {
 // customer) has to find it.
 
 func TestPublicHandlers_DoNotDereferenceUIDDirectly(t *testing.T) {
+	t.Parallel()
 	// Handlers wired into the public-route block (see server.go comments
 	// "PUBLIC-REPO READS"). Add to this list when you add a public route.
 	publicHandlers := []string{

@@ -6,6 +6,7 @@ import (
 )
 
 func TestOrgCreateAndMembership(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	alice, _ := st.CreateUser(ctx, "alice", "a@x.com", "password1234", false)
@@ -46,6 +47,7 @@ func TestOrgCreateAndMembership(t *testing.T) {
 }
 
 func TestOrgNameCollidesWithUser(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x.com", "password1234", false)
@@ -55,6 +57,7 @@ func TestOrgNameCollidesWithUser(t *testing.T) {
 }
 
 func TestNamespaceLookup(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x.com", "password1234", false)
@@ -80,6 +83,7 @@ func TestNamespaceLookup(t *testing.T) {
 }
 
 func TestOrgRepoCreateAndPermissions(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	alice, _ := st.CreateUser(ctx, "alice", "a@x.com", "password1234", false)
@@ -130,6 +134,7 @@ func TestOrgRepoCreateAndPermissions(t *testing.T) {
 }
 
 func TestRepoTransfer(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	alice, _ := st.CreateUser(ctx, "alice", "a@x.com", "password1234", false)
@@ -160,6 +165,7 @@ func TestRepoTransfer(t *testing.T) {
 }
 
 func TestSavedReplies(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x.com", "password1234", false)
@@ -180,6 +186,7 @@ func TestSavedReplies(t *testing.T) {
 }
 
 func TestBodyReactions(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	alice, _ := st.CreateUser(ctx, "alice", "a@x.com", "password1234", false)

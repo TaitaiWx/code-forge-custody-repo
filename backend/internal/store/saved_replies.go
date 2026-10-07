@@ -37,7 +37,7 @@ func (s *Store) ListSavedReplies(ctx context.Context, userID int64) ([]*SavedRep
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*SavedReply
+	out := []*SavedReply{}
 	for rows.Next() {
 		var sr SavedReply
 		var created string

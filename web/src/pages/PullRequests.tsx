@@ -122,8 +122,8 @@ export function NewPullRequest() {
       setBranches(bs)
       setDefaultBranch(repo.default_branch)
       setTarget(repo.default_branch)
-      const non = bs.find((b) => b.Name !== repo.default_branch)
-      if (non) setSource(non.Name)
+      const non = bs.find((b) => b.name !== repo.default_branch)
+      if (non) setSource(non.name)
     })
   }, [owner, name])
 
@@ -148,8 +148,8 @@ export function NewPullRequest() {
           <label className="label">From branch</label>
           <select value={source} onChange={(e) => setSource(e.target.value)} className="input">
             {branches.map((b) => (
-              <option key={b.Name} value={b.Name}>
-                {b.Name}
+              <option key={b.name} value={b.name}>
+                {b.name}
               </option>
             ))}
           </select>
@@ -158,8 +158,8 @@ export function NewPullRequest() {
           <label className="label">Into branch</label>
           <select value={target} onChange={(e) => setTarget(e.target.value)} className="input">
             {branches.map((b) => (
-              <option key={b.Name} value={b.Name}>
-                {b.Name} {b.Name === defaultBranch ? '(default)' : ''}
+              <option key={b.name} value={b.name}>
+                {b.name} {b.name === defaultBranch ? '(default)' : ''}
               </option>
             ))}
           </select>

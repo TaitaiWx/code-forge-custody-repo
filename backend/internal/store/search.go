@@ -443,7 +443,7 @@ func (s *Store) ListGPGKeys(ctx context.Context, userID int64) ([]*GPGKey, error
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*GPGKey
+	out := []*GPGKey{}
 	for rows.Next() {
 		var g GPGKey
 		var created string

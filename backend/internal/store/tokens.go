@@ -59,7 +59,7 @@ func (s *Store) ListTokens(ctx context.Context, userID int64) ([]*Token, error) 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Token
+	out := []*Token{}
 	for rows.Next() {
 		t, err := scanToken(rows)
 		if err != nil {

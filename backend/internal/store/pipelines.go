@@ -75,7 +75,7 @@ func (s *Store) ListPipelinesForCommit(ctx context.Context, repoID int64, commit
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Pipeline
+	out := []*Pipeline{}
 	for rows.Next() {
 		p, err := scanPipeline(rows)
 		if err != nil {
@@ -97,7 +97,7 @@ func (s *Store) ListPipelines(ctx context.Context, repoID int64, limit int) ([]*
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Pipeline
+	out := []*Pipeline{}
 	for rows.Next() {
 		p, err := scanPipeline(rows)
 		if err != nil {
@@ -201,7 +201,7 @@ func (s *Store) ListJobs(ctx context.Context, pipelineID int64) ([]*Job, error) 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Job
+	out := []*Job{}
 	for rows.Next() {
 		j, err := scanJob(rows)
 		if err != nil {
@@ -272,7 +272,7 @@ func (s *Store) ListJobLogs(ctx context.Context, jobID int64, fromSeq int64) ([]
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*JobLog
+	out := []*JobLog{}
 	for rows.Next() {
 		var l JobLog
 		var ts string
@@ -355,7 +355,7 @@ func (s *Store) ListArtifacts(ctx context.Context, pipelineID int64) ([]*Artifac
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Artifact
+	out := []*Artifact{}
 	for rows.Next() {
 		var a Artifact
 		var created string

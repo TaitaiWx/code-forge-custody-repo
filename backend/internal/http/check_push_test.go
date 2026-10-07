@@ -11,6 +11,7 @@ import (
 )
 
 func TestParseCheckPushLines(t *testing.T) {
+	t.Parallel()
 	old := strings.Repeat("a", 40)
 	newSHA := strings.Repeat("b", 40)
 	refs := []string{
@@ -52,6 +53,7 @@ func TestParseCheckPushLines(t *testing.T) {
 // the old shell-built JSON ("…","ref":"v1") must be evaluated as the literal
 // branch name it is, so a catch-all protection still rejects it.
 func TestCheckPush_RefInjectionCannotBypassProtection(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.h.internalToken = "tok"
 	th.createUser("alice", "alicepass1234", false)

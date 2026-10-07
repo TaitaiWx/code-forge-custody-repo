@@ -10,6 +10,7 @@ import (
 // on someone else's repo and exfiltrate every push event.
 
 func TestListWebhooks_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -25,6 +26,7 @@ func TestListWebhooks_AnonymousRefused(t *testing.T) {
 }
 
 func TestCreateWebhook_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -43,6 +45,7 @@ func TestCreateWebhook_AnonymousRefused(t *testing.T) {
 // Non-owner non-admin cannot create a webhook on someone else's repo. If
 // they could, they'd see every push on that repo via the hook callback.
 func TestCreateWebhook_NonOwnerRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("bob", "bobpass12345", false)
@@ -62,6 +65,7 @@ func TestCreateWebhook_NonOwnerRefused(t *testing.T) {
 // Owner creates a webhook — happy path. Confirms the handler doesn't
 // reject the legitimate case.
 func TestCreateWebhook_OwnerSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -82,6 +86,7 @@ func TestCreateWebhook_OwnerSucceeds(t *testing.T) {
 // Releases on a public repo are anon-readable: customers share release
 // URLs externally. A regression here breaks every download link.
 func TestListReleases_PublicAnonReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -97,6 +102,7 @@ func TestListReleases_PublicAnonReadable(t *testing.T) {
 
 // Listing tags on a public repo: anon-readable for the same reason.
 func TestListTags_PublicAnonReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -112,6 +118,7 @@ func TestListTags_PublicAnonReadable(t *testing.T) {
 
 // Creating a release: anon must be refused. Write paths are always gated.
 func TestCreateRelease_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -129,6 +136,7 @@ func TestCreateRelease_AnonymousRefused(t *testing.T) {
 
 // Branches list on public repo: anon-readable.
 func TestListBranches_PublicAnonReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -143,6 +151,7 @@ func TestListBranches_PublicAnonReadable(t *testing.T) {
 }
 
 func TestListBranches_PrivateAnonDenied(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -159,6 +168,7 @@ func TestListBranches_PrivateAnonDenied(t *testing.T) {
 // Collaborators list — protected, requires auth. Tests that the endpoint
 // is correctly inside the RequireUser group.
 func TestListCollaborators_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

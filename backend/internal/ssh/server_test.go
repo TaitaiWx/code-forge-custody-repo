@@ -34,6 +34,8 @@ var seedUsers = []string{"alice", "bob", "carol", "dave"}
 var seedDir string
 
 func TestMain(m *testing.M) {
+	// Seeding hashes passwords; production argon2id params are slow under -race.
+	store.UseFastPasswordHashingForTests()
 	dir, err := os.MkdirTemp("", "forged-ssh-seed-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/fengwenxuan/forged/internal/store"
+	"github.com/fengwenxuan/forged/internal/store/storetest"
 )
 
 // Direct UT for the DockerHandler routing + protocol layer. The handler
@@ -22,7 +23,9 @@ import (
 func newDockerHandler(t *testing.T, authFn func(r *http.Request) (*store.User, bool)) *DockerHandler {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "test.db"))
+	dbPath := filepath.Join(dir, "test.db")
+	storetest.WriteMigrated(t, dbPath)
+	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}

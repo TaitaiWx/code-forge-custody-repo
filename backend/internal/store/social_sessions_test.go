@@ -14,6 +14,7 @@ import (
 // ---------------- Stars ----------------
 
 func TestStar_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -41,6 +42,7 @@ func TestStar_RoundTrip(t *testing.T) {
 
 // Idempotent: starring twice doesn't error and doesn't double-count.
 func TestStar_IdempotentInsert(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -58,6 +60,7 @@ func TestStar_IdempotentInsert(t *testing.T) {
 
 // Star isolation: alice's star ≠ bob's view.
 func TestStar_PerUserIsolation(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	aid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -78,6 +81,7 @@ func TestStar_PerUserIsolation(t *testing.T) {
 // ---------------- Watches ----------------
 
 func TestWatch_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -98,6 +102,7 @@ func TestWatch_RoundTrip(t *testing.T) {
 }
 
 func TestWatch_AnonUserNotWatching(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	// userID=0 means anon. IsWatching must short-circuit to false
 	// without a DB query that might match user_id=0 by accident.
@@ -109,6 +114,7 @@ func TestWatch_AnonUserNotWatching(t *testing.T) {
 // ---------------- Sessions ----------------
 
 func TestCreateSession_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -129,6 +135,7 @@ func TestCreateSession_RoundTrip(t *testing.T) {
 }
 
 func TestGetSession_UnknownTokenErrors(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	_, err := st.GetSession(context.Background(), "totally-fake-token")
 	if err == nil {
@@ -137,6 +144,7 @@ func TestGetSession_UnknownTokenErrors(t *testing.T) {
 }
 
 func TestDeleteSession_Removes(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -150,6 +158,7 @@ func TestDeleteSession_Removes(t *testing.T) {
 }
 
 func TestTouchSession_DoesNotError(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -161,6 +170,7 @@ func TestTouchSession_DoesNotError(t *testing.T) {
 }
 
 func TestRevokeOtherSessions_KeepsOne(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -190,6 +200,7 @@ func TestRevokeOtherSessions_KeepsOne(t *testing.T) {
 // ---------------- Labels ----------------
 
 func TestCreateAndListLabels(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -212,6 +223,7 @@ func TestCreateAndListLabels(t *testing.T) {
 }
 
 func TestUpdateLabel_PersistsAcrossList(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -228,6 +240,7 @@ func TestUpdateLabel_PersistsAcrossList(t *testing.T) {
 }
 
 func TestDeleteLabel_Removes(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -246,6 +259,7 @@ func TestDeleteLabel_Removes(t *testing.T) {
 
 // Cross-repo isolation: deleting from wrong repo must not affect.
 func TestDeleteLabel_RepoIsolation(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -264,6 +278,7 @@ func TestDeleteLabel_RepoIsolation(t *testing.T) {
 // ---------------- Milestones ----------------
 
 func TestCreateAndListMilestones(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -287,6 +302,7 @@ func TestCreateAndListMilestones(t *testing.T) {
 }
 
 func TestUpdateMilestoneState_FlipsState(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -309,6 +325,7 @@ func TestUpdateMilestoneState_FlipsState(t *testing.T) {
 // ---------------- GPG keys ----------------
 
 func TestListGPGKeys_FreshUserEmpty(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -324,6 +341,7 @@ func TestListGPGKeys_FreshUserEmpty(t *testing.T) {
 // ---------------- Notification mark-read ----------------
 
 func TestMarkNotificationRead_OnlyOwnerCanMark(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	aliceID, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)

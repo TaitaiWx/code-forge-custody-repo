@@ -42,7 +42,7 @@ func (s *Store) ListLabels(ctx context.Context, repoID int64) ([]*Label, error) 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Label
+	out := []*Label{}
 	for rows.Next() {
 		var l Label
 		var created string
@@ -133,7 +133,7 @@ func (s *Store) labelsByJoin(ctx context.Context, q string, args ...any) ([]*Lab
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Label
+	out := []*Label{}
 	for rows.Next() {
 		var l Label
 		var created string
@@ -190,7 +190,7 @@ func (s *Store) ListMilestones(ctx context.Context, repoID int64, state string) 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Milestone
+	out := []*Milestone{}
 	for rows.Next() {
 		var m Milestone
 		var due, closed sql.NullString
@@ -292,7 +292,7 @@ func (s *Store) ListReviewers(ctx context.Context, prID int64) ([]*Reviewer, err
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Reviewer
+	out := []*Reviewer{}
 	for rows.Next() {
 		var r Reviewer
 		var requested string
@@ -342,7 +342,7 @@ func (s *Store) WatchersOf(ctx context.Context, repoID, exceptUserID int64) ([]i
 		return nil, err
 	}
 	defer rows.Close()
-	var out []int64
+	out := []int64{}
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
@@ -391,7 +391,7 @@ func (s *Store) ListNotifications(ctx context.Context, userID int64, unreadOnly 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Notification
+	out := []*Notification{}
 	for rows.Next() {
 		var n Notification
 		var rid sql.NullInt64

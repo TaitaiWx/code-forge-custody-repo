@@ -7,6 +7,7 @@ import (
 )
 
 func TestPasswordResetRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x.com", "oldpass1234", false)
@@ -49,6 +50,7 @@ func TestPasswordResetRoundTrip(t *testing.T) {
 }
 
 func TestPasswordResetWipesSessions(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x.com", "oldpass1234", false)
@@ -64,6 +66,7 @@ func TestPasswordResetWipesSessions(t *testing.T) {
 }
 
 func TestEmailVerification(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x.com", "password1234", false)
@@ -92,6 +95,7 @@ func TestEmailVerification(t *testing.T) {
 }
 
 func TestTOTPRecoveryCodes(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x.com", "password1234", false)
@@ -141,6 +145,7 @@ func TestTOTPRecoveryCodes(t *testing.T) {
 }
 
 func TestSessionsListAndRevoke(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x.com", "password1234", false)
@@ -175,6 +180,7 @@ func TestSessionsListAndRevoke(t *testing.T) {
 }
 
 func TestWebhookDeliveryRetry(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -212,6 +218,7 @@ func TestWebhookDeliveryRetry(t *testing.T) {
 }
 
 func TestPruneOldDeliveries(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)

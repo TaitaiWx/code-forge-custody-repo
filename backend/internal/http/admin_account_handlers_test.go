@@ -17,6 +17,7 @@ import (
 // ---------------- Alerts CRUD (admin) ----------------
 
 func TestUpsertAlert_AdminCreatesAndLists(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -74,6 +75,7 @@ func TestUpsertAlert_AdminCreatesAndLists(t *testing.T) {
 }
 
 func TestUpsertAlert_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -87,6 +89,7 @@ func TestUpsertAlert_NonAdminRefused(t *testing.T) {
 }
 
 func TestDeleteAlert_NotFound(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -98,6 +101,7 @@ func TestDeleteAlert_NotFound(t *testing.T) {
 }
 
 func TestTestAlert_UnknownID(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -110,6 +114,7 @@ func TestTestAlert_UnknownID(t *testing.T) {
 // ---------------- Audit sinks CRUD ----------------
 
 func TestAuditSinks_CRUDLifecycle(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -153,6 +158,7 @@ func TestAuditSinks_CRUDLifecycle(t *testing.T) {
 }
 
 func TestCreateAuditSink_RejectsUnknownKind(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -165,6 +171,7 @@ func TestCreateAuditSink_RejectsUnknownKind(t *testing.T) {
 }
 
 func TestAuditSinks_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -179,6 +186,7 @@ func TestAuditSinks_NonAdminRefused(t *testing.T) {
 // ---------------- Site-wide 2FA toggle ----------------
 
 func TestSet2FAGlobal_AdminCanToggle(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -191,6 +199,7 @@ func TestSet2FAGlobal_AdminCanToggle(t *testing.T) {
 }
 
 func TestSet2FAGlobal_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -205,6 +214,7 @@ func TestSet2FAGlobal_NonAdminRefused(t *testing.T) {
 // ---------------- Login history ----------------
 
 func TestListMyLoginHistory_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/account/login-history", nil, nil)
 	if status == http.StatusOK {
@@ -213,6 +223,7 @@ func TestListMyLoginHistory_AnonRefused(t *testing.T) {
 }
 
 func TestListMyLoginHistory_AuthedReturnsArray(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -230,6 +241,7 @@ func TestListMyLoginHistory_AuthedReturnsArray(t *testing.T) {
 // ---------------- Sessions ----------------
 
 func TestListSessions_AuthedShowsCurrentField(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -244,6 +256,7 @@ func TestListSessions_AuthedShowsCurrentField(t *testing.T) {
 }
 
 func TestRevokeOtherSessions_AuthedReturnsCount(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -259,6 +272,7 @@ func TestRevokeOtherSessions_AuthedReturnsCount(t *testing.T) {
 }
 
 func TestRevokeSession_PrefixTooShort(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -269,6 +283,7 @@ func TestRevokeSession_PrefixTooShort(t *testing.T) {
 }
 
 func TestRevokeSession_UnknownPrefix(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -281,6 +296,7 @@ func TestRevokeSession_UnknownPrefix(t *testing.T) {
 // ---------------- TOTP recovery codes ----------------
 
 func TestGenerateRecoveryCodes_RequiresTOTPEnabled(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -292,6 +308,7 @@ func TestGenerateRecoveryCodes_RequiresTOTPEnabled(t *testing.T) {
 }
 
 func TestRecoveryCodeStatus_AuthedReturnsCounts(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -309,6 +326,7 @@ func TestRecoveryCodeStatus_AuthedReturnsCounts(t *testing.T) {
 }
 
 func TestRecoveryCodeStatus_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/account/totp/recovery-codes", nil, nil)
 	if status == http.StatusOK {
@@ -319,6 +337,7 @@ func TestRecoveryCodeStatus_AnonRefused(t *testing.T) {
 // ---------------- Branch protections ----------------
 
 func TestProtections_CRUDLifecycle(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -351,6 +370,7 @@ func TestProtections_CRUDLifecycle(t *testing.T) {
 }
 
 func TestCreateProtection_RejectsEmptyPattern(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -364,6 +384,7 @@ func TestCreateProtection_RejectsEmptyPattern(t *testing.T) {
 }
 
 func TestProtections_NonOwnerRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	aliceSess := th.loginAs("alice", "alicepass1234")
@@ -382,6 +403,7 @@ func TestProtections_NonOwnerRefused(t *testing.T) {
 // ---------------- Repo archive toggle ----------------
 
 func TestArchiveToggle_OwnerCanFlipAndUnflip(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -408,6 +430,7 @@ func TestArchiveToggle_OwnerCanFlipAndUnflip(t *testing.T) {
 }
 
 func TestArchiveToggle_NonOwnerRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	aliceSess := th.loginAs("alice", "alicepass1234")
@@ -423,6 +446,7 @@ func TestArchiveToggle_NonOwnerRefused(t *testing.T) {
 // ---------------- Org policy ----------------
 
 func TestOrgPolicy_OwnerCanReadAndWrite(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -444,6 +468,7 @@ func TestOrgPolicy_OwnerCanReadAndWrite(t *testing.T) {
 }
 
 func TestOrgPolicy_NonMemberRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	aliceSess := th.loginAs("alice", "alicepass1234")
@@ -458,6 +483,7 @@ func TestOrgPolicy_NonMemberRefused(t *testing.T) {
 }
 
 func TestOrgPolicy_UnknownOrg(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

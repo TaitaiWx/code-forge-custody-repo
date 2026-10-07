@@ -13,6 +13,7 @@ import (
 // ---------------- ISSUES ----------------
 
 func TestCreateIssue_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -30,6 +31,7 @@ func TestCreateIssue_AnonymousRefused(t *testing.T) {
 }
 
 func TestCreateIssue_AuthedSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -51,6 +53,7 @@ func TestCreateIssue_AuthedSucceeds(t *testing.T) {
 
 // Issues list on a PUBLIC repo: anon must see it (the Phase-7 boundary).
 func TestListIssues_PublicRepoAnonymouslyReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -72,6 +75,7 @@ func TestListIssues_PublicRepoAnonymouslyReadable(t *testing.T) {
 
 // Issues list on a PRIVATE repo: anon must be denied.
 func TestListIssues_PrivateRepoAnonymouslyDenied(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -91,6 +95,7 @@ func TestListIssues_PrivateRepoAnonymouslyDenied(t *testing.T) {
 // Anon GET of a SPECIFIC issue on a public repo: must succeed. Customers
 // share issue links externally; if they 401, the link is broken.
 func TestGetIssue_PublicRepoAnonReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -117,6 +122,7 @@ func TestGetIssue_PublicRepoAnonReadable(t *testing.T) {
 // authenticated user (issues are collaboration surface, not gated to
 // repo owners — until labels/permissions restrict).
 func TestCommentOnIssue_AuthedSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("bob", "bobpass12345", false)
@@ -144,6 +150,7 @@ func TestCommentOnIssue_AuthedSucceeds(t *testing.T) {
 // Anon CANNOT open a PR even on a public repo — opening writes to the
 // store. (Forking + opening from anon is a separate flow not covered here.)
 func TestCreatePR_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -160,6 +167,7 @@ func TestCreatePR_AnonymousRefused(t *testing.T) {
 
 // Listing PRs on a public repo should be anon-readable (Phase-7 boundary).
 func TestListPRs_PublicAnonReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

@@ -19,6 +19,7 @@ func setupPRForAutoMerge(t *testing.T) (*Store, context.Context, int64, int64) {
 }
 
 func TestEnableAutoMerge_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st, ctx, prID, uid := setupPRForAutoMerge(t)
 
 	if err := st.EnableAutoMerge(ctx, prID, AutoMergeArm{
@@ -41,6 +42,7 @@ func TestEnableAutoMerge_RoundTrip(t *testing.T) {
 }
 
 func TestEnableAutoMerge_InvalidStyleRejected(t *testing.T) {
+	t.Parallel()
 	st, ctx, prID, uid := setupPRForAutoMerge(t)
 	if err := st.EnableAutoMerge(ctx, prID, AutoMergeArm{PRID: prID, Style: "weird", ByUserID: uid}); err == nil {
 		t.Error("expected error for invalid style")
@@ -48,6 +50,7 @@ func TestEnableAutoMerge_InvalidStyleRejected(t *testing.T) {
 }
 
 func TestEnableAutoMerge_OnlyOpenPRs(t *testing.T) {
+	t.Parallel()
 	st, ctx, prID, uid := setupPRForAutoMerge(t)
 	// Close the PR first.
 	if err := st.UpdatePRState(ctx, prID, "closed", ""); err != nil {
@@ -60,6 +63,7 @@ func TestEnableAutoMerge_OnlyOpenPRs(t *testing.T) {
 }
 
 func TestGetAutoMergeArm_NotArmedReturnsNilNil(t *testing.T) {
+	t.Parallel()
 	st, ctx, prID, _ := setupPRForAutoMerge(t)
 	arm, err := st.GetAutoMergeArm(ctx, prID)
 	if err != nil {
@@ -71,6 +75,7 @@ func TestGetAutoMergeArm_NotArmedReturnsNilNil(t *testing.T) {
 }
 
 func TestDisableAutoMerge_ClearsAllFields(t *testing.T) {
+	t.Parallel()
 	st, ctx, prID, uid := setupPRForAutoMerge(t)
 	_ = st.EnableAutoMerge(ctx, prID, AutoMergeArm{PRID: prID, Style: "ff", ByUserID: uid, HeadSHA: "x"})
 	if err := st.DisableAutoMerge(ctx, prID); err != nil {
@@ -83,6 +88,7 @@ func TestDisableAutoMerge_ClearsAllFields(t *testing.T) {
 }
 
 func TestListArmedPRsForBranch_OnlyOpenArmedMatchingBranch(t *testing.T) {
+	t.Parallel()
 	st, ctx, _, _ := setupPRForAutoMerge(t)
 	uid, _ := st.CreateUser(ctx, "bob", "b@x.com", "password1234", false)
 	repoID, _ := st.CreateRepo(ctx, uid, "r2", "", false)
@@ -110,6 +116,7 @@ func TestListArmedPRsForBranch_OnlyOpenArmedMatchingBranch(t *testing.T) {
 }
 
 func TestListArmedPRsForBranch_SkipsClosedPRs(t *testing.T) {
+	t.Parallel()
 	st, ctx, prID, uid := setupPRForAutoMerge(t)
 	_ = st.EnableAutoMerge(ctx, prID, AutoMergeArm{PRID: prID, Style: "ff", ByUserID: uid})
 

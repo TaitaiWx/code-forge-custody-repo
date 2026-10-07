@@ -59,7 +59,7 @@ func (s *Store) ListProtections(ctx context.Context, repoID int64) ([]*Protectio
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Protection
+	out := []*Protection{}
 	for rows.Next() {
 		p, err := scanProtection(rows)
 		if err != nil {

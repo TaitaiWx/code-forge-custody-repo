@@ -35,6 +35,7 @@ func (h *testHarness) bearerStatus(path, token string) int {
 // state of instances trashed before revocation existed, which the lookup
 // filters alone must cover.
 func TestDeletedUser_LockedOutOfHTTP(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"SoftDeleteUser", "deleted_at only"} {
 		t.Run(mode, func(t *testing.T) {
 			th := newTestHarness(t)
@@ -110,6 +111,7 @@ func TestDeletedUser_LockedOutOfHTTP(t *testing.T) {
 // OIDC login into a trashed account (linked identity) is refused with 403
 // and does not provision a replacement user.
 func TestDeletedUser_OIDCLoginRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithOIDC(t)
 	ctx := context.Background()
 	uid := th.createUser("alice", "alicepass1234", false)

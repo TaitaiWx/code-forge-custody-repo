@@ -98,7 +98,7 @@ func (s *Store) ListSubgroups(ctx context.Context, parentID int64) ([]*Org, erro
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Org
+	out := []*Org{}
 	for rows.Next() {
 		var o Org
 		var parentID int64

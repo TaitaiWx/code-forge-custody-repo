@@ -16,6 +16,7 @@ import (
 // ---------------- SoftDeleteRepo / RestoreRepo / HardDeleteRepo ----------------
 
 func TestSoftDeleteRepo_HidesFromList(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -30,6 +31,7 @@ func TestSoftDeleteRepo_HidesFromList(t *testing.T) {
 }
 
 func TestRestoreRepo_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -45,6 +47,7 @@ func TestRestoreRepo_RoundTrip(t *testing.T) {
 }
 
 func TestRestoreRepo_NotInTrashErrors(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -57,6 +60,7 @@ func TestRestoreRepo_NotInTrashErrors(t *testing.T) {
 }
 
 func TestHardDeleteRepo_RowGone(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -72,6 +76,7 @@ func TestHardDeleteRepo_RowGone(t *testing.T) {
 }
 
 func TestIsRepoDeleted_UnknownReturnsFalse(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	// Unknown repo id: scan errors → returns false (not panic).
 	if st.IsRepoDeleted(context.Background(), 999999) {
@@ -82,6 +87,7 @@ func TestIsRepoDeleted_UnknownReturnsFalse(t *testing.T) {
 // ---------------- SoftDeletePackage + Restore ----------------
 
 func TestRestorePackage_NotInTrashErrors(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -95,6 +101,7 @@ func TestRestorePackage_NotInTrashErrors(t *testing.T) {
 }
 
 func TestSoftDeletePackage_ThenRestore(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -109,6 +116,7 @@ func TestSoftDeletePackage_ThenRestore(t *testing.T) {
 }
 
 func TestHardDeletePackage_NoError(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -122,6 +130,7 @@ func TestHardDeletePackage_NoError(t *testing.T) {
 // ---------------- SoftDeleteUser cascade ----------------
 
 func TestSoftDeleteUser_CascadesToRepos(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -137,6 +146,7 @@ func TestSoftDeleteUser_CascadesToRepos(t *testing.T) {
 }
 
 func TestRestoreUser_NotInTrashErrors(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -147,6 +157,7 @@ func TestRestoreUser_NotInTrashErrors(t *testing.T) {
 }
 
 func TestRestoreUser_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -159,6 +170,7 @@ func TestRestoreUser_RoundTrip(t *testing.T) {
 // ---------------- ListTrash ----------------
 
 func TestListTrash_EmptyByDefault(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	items, err := st.ListTrash(context.Background(), 30)
 	if err != nil {
@@ -170,6 +182,7 @@ func TestListTrash_EmptyByDefault(t *testing.T) {
 }
 
 func TestListTrash_IncludesSoftDeletedRepo(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -190,6 +203,7 @@ func TestListTrash_IncludesSoftDeletedRepo(t *testing.T) {
 }
 
 func TestListTrash_IncludesSoftDeletedUser(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "gone", "g@x", "gonepass12345", false)
@@ -209,6 +223,7 @@ func TestListTrash_IncludesSoftDeletedUser(t *testing.T) {
 }
 
 func TestListTrash_RetainDefaultIs30(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	// retainDays <= 0 should not crash (defaults to 30).
 	if _, err := st.ListTrash(context.Background(), 0); err != nil {
@@ -222,6 +237,7 @@ func TestListTrash_RetainDefaultIs30(t *testing.T) {
 // ---------------- UpdateRepoSize / GetRepoSize ----------------
 
 func TestUpdateAndGetRepoSize(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -240,6 +256,7 @@ func TestUpdateAndGetRepoSize(t *testing.T) {
 }
 
 func TestGetRepoSize_UnknownReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	_, err := st.GetRepoSize(context.Background(), 999999)
 	if !errors.Is(err, ErrNotFound) {
@@ -250,6 +267,7 @@ func TestGetRepoSize_UnknownReturnsNotFound(t *testing.T) {
 // ---------------- Quota ----------------
 
 func TestSetUserQuota_ReflectsInUsage(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -267,6 +285,7 @@ func TestSetUserQuota_ReflectsInUsage(t *testing.T) {
 }
 
 func TestSetRepoQuota_NoError(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -277,6 +296,7 @@ func TestSetRepoQuota_NoError(t *testing.T) {
 }
 
 func TestUserQuotaUsage_SumsRepoSizes(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -295,6 +315,7 @@ func TestUserQuotaUsage_SumsRepoSizes(t *testing.T) {
 }
 
 func TestUserQuotaUsage_SoftDeletedReposExcluded(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)
@@ -313,6 +334,7 @@ func TestUserQuotaUsage_SoftDeletedReposExcluded(t *testing.T) {
 // ---------------- Storage jobs ----------------
 
 func TestStartFinishStorageJob_LastReturnsLatest(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 
@@ -337,6 +359,7 @@ func TestStartFinishStorageJob_LastReturnsLatest(t *testing.T) {
 }
 
 func TestLastStorageJob_UnknownKind(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	// No job of this kind seeded: should return error.
 	_, err := st.LastStorageJob(context.Background(), "never-ran")
@@ -348,6 +371,7 @@ func TestLastStorageJob_UnknownKind(t *testing.T) {
 // ---------------- ListAccessibleReposActive ----------------
 
 func TestListAccessibleReposActive_FiltersDeleted(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x", "alicepass1234", false)

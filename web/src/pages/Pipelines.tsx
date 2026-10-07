@@ -262,8 +262,8 @@ function DispatchButton({ owner, name, onTriggered }: { owner: string; name: str
   useEffect(() => {
     if (!open) return
     RepoApi.branches(owner, name).then((bs) => {
-      setBranches(bs.map((b) => b.Name))
-      if (bs.length > 0) setBranch(bs[0].Name)
+      setBranches(bs.map((b) => b.name))
+      if (bs.length > 0) setBranch(bs[0].name)
     })
   }, [open, owner, name])
   async function trigger() {

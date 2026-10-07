@@ -368,7 +368,7 @@ func (s *Store) ListStorageJobs(ctx context.Context, limit int) ([]StorageJob, e
 		return nil, err
 	}
 	defer rows.Close()
-	var out []StorageJob
+	out := []StorageJob{}
 	for rows.Next() {
 		var j StorageJob
 		var st, fin string
@@ -483,7 +483,7 @@ func (s *Store) FindOrphanedBlobs(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []string
+	out := []string{}
 	for rows.Next() {
 		var d string
 		if err := rows.Scan(&d); err != nil {

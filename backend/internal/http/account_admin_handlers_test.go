@@ -14,6 +14,7 @@ import (
 // ---------------- /api/account ----------------
 
 func TestUpdateAccount_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("PATCH", "/api/account", nil, map[string]any{
 		"email": "x@y.com",
@@ -24,6 +25,7 @@ func TestUpdateAccount_AnonymousRefused(t *testing.T) {
 }
 
 func TestUpdateAccount_AuthedSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -39,6 +41,7 @@ func TestUpdateAccount_AuthedSucceeds(t *testing.T) {
 // succeeds. A bug where current_password isn't verified would let any
 // XSS / CSRF attacker change the victim's password.
 func TestChangePassword_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/account/password", nil, map[string]any{
 		"current": "x", "new": "newpass1234",
@@ -49,6 +52,7 @@ func TestChangePassword_AnonymousRefused(t *testing.T) {
 }
 
 func TestChangePassword_RejectsWrongCurrent(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "rightpass1234", false)
 	sess := th.loginAs("alice", "rightpass1234")
@@ -62,6 +66,7 @@ func TestChangePassword_RejectsWrongCurrent(t *testing.T) {
 }
 
 func TestChangePassword_AcceptsCorrectCurrent(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "rightpass1234", false)
 	sess := th.loginAs("alice", "rightpass1234")
@@ -92,6 +97,7 @@ func TestChangePassword_AcceptsCorrectCurrent(t *testing.T) {
 // ---------------- /api/admin/users ----------------
 
 func TestAdminUsers_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/admin/users", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -102,6 +108,7 @@ func TestAdminUsers_AnonymousRefused(t *testing.T) {
 // Non-admin authed users must NOT see /api/admin/users — even though
 // they're logged in, they don't have admin role.
 func TestAdminUsers_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false) // admin=false
 	sess := th.loginAs("alice", "alicepass1234")
@@ -117,6 +124,7 @@ func TestAdminUsers_NonAdminRefused(t *testing.T) {
 
 // Admin sees the user list.
 func TestAdminUsers_AdminSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true) // admin=true
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -131,6 +139,7 @@ func TestAdminUsers_AdminSucceeds(t *testing.T) {
 
 // Creating a user via admin API: non-admin must be refused.
 func TestAdminCreateUser_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -146,6 +155,7 @@ func TestAdminCreateUser_NonAdminRefused(t *testing.T) {
 // their own account (that route is meant for admin recovery, not
 // self-service — the self path is /api/account/totp/*).
 func TestAdminDisableTOTP_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -158,6 +168,7 @@ func TestAdminDisableTOTP_NonAdminRefused(t *testing.T) {
 // Toggle-admin on a target: non-admin must be refused. (Otherwise: any
 // logged-in user promotes themselves to admin.)
 func TestAdminToggleAdmin_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -171,6 +182,7 @@ func TestAdminToggleAdmin_NonAdminRefused(t *testing.T) {
 // random password and returns it; the new password must work, and the old
 // one must NOT.
 func TestAdminResetPassword_AdminSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	th.createUser("alice", "alicepass1234", false)

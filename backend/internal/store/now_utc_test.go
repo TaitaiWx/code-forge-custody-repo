@@ -29,6 +29,7 @@ import (
 
 // All timestamps have the same length.
 func TestNowUTC_FixedWidth(t *testing.T) {
+	t.Parallel()
 	want := len(nowUTC())
 	for i := 0; i < 100; i++ {
 		got := nowUTC()
@@ -42,6 +43,7 @@ func TestNowUTC_FixedWidth(t *testing.T) {
 
 // String comparison agrees with time order across 10k samples.
 func TestNowUTC_StringOrderMatchesTimeOrder(t *testing.T) {
+	t.Parallel()
 	prev := nowUTC()
 	for i := 0; i < 10000; i++ {
 		cur := nowUTC()
@@ -56,6 +58,7 @@ func TestNowUTC_StringOrderMatchesTimeOrder(t *testing.T) {
 // nanoseconds (i.e. "00:00:00.500000000") vs a time at .500000001.
 // The fix must order these correctly.
 func TestNowUTC_RoundNanosecondNoTrailingZeroStrip(t *testing.T) {
+	t.Parallel()
 	// Build two timestamps manually via the same formatter that nowUTC
 	// uses, then string-compare.
 	t1 := time.Date(2026, 1, 1, 0, 0, 0, 500_000_000, time.UTC)
@@ -81,6 +84,7 @@ func TestNowUTC_RoundNanosecondNoTrailingZeroStrip(t *testing.T) {
 // picked up by PickPendingDeliveries. Without the fix this would
 // sometimes return 0 rows.
 func TestNowUTC_RegressionWebhookEnqueueImmediatePick(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x", "password1234", false)

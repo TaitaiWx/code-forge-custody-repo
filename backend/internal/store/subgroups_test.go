@@ -6,6 +6,7 @@ import (
 )
 
 func TestCreateSubgroup_AppendsToParentPath(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x.com", "password1234", false)
@@ -31,6 +32,7 @@ func TestCreateSubgroup_AppendsToParentPath(t *testing.T) {
 }
 
 func TestCreateSubgroup_RejectsBadNames(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -45,6 +47,7 @@ func TestCreateSubgroup_RejectsBadNames(t *testing.T) {
 }
 
 func TestResolveOrgByPath(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -69,6 +72,7 @@ func TestResolveOrgByPath(t *testing.T) {
 }
 
 func TestListSubgroups(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -86,6 +90,7 @@ func TestListSubgroups(t *testing.T) {
 }
 
 func TestEffectiveOrgRole_InheritsFromParent(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x.com", "password1234", false)
@@ -115,6 +120,7 @@ func TestEffectiveOrgRole_InheritsFromParent(t *testing.T) {
 }
 
 func TestFormatOrgPath(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   []string
 		want string

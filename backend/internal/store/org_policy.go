@@ -212,7 +212,7 @@ func (s *Store) ListLoginHistory(ctx context.Context, userID int64, limit int) (
 		return nil, err
 	}
 	defer rows.Close()
-	var out []LoginHistoryRow
+	out := []LoginHistoryRow{}
 	for rows.Next() {
 		var r LoginHistoryRow
 		var ts string
@@ -264,7 +264,7 @@ func (s *Store) ListAuditSinks(ctx context.Context) ([]AuditSink, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []AuditSink
+	out := []AuditSink{}
 	for rows.Next() {
 		var s AuditSink
 		var enabled int

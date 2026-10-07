@@ -6,6 +6,7 @@ import (
 )
 
 func TestReactionsCRUDAndAggregation(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	alice, _ := st.CreateUser(ctx, "alice", "a@x.com", "password1234", false)
@@ -69,6 +70,7 @@ func TestReactionsCRUDAndAggregation(t *testing.T) {
 }
 
 func TestReactionsRejectsBadEmoji(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -81,6 +83,7 @@ func TestReactionsRejectsBadEmoji(t *testing.T) {
 }
 
 func TestImportsLifecycle(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
@@ -103,6 +106,7 @@ func TestImportsLifecycle(t *testing.T) {
 }
 
 func TestDiscoverPublicRepos(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)

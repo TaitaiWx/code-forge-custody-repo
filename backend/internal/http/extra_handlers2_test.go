@@ -14,6 +14,7 @@ import (
 // ---------------- CI cache: lookup ----------------
 
 func TestCacheLookup_OwnerEmptyKey400(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -29,6 +30,7 @@ func TestCacheLookup_OwnerEmptyKey400(t *testing.T) {
 }
 
 func TestCacheLookup_OwnerMiss_HitFalse(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -47,6 +49,7 @@ func TestCacheLookup_OwnerMiss_HitFalse(t *testing.T) {
 }
 
 func TestCacheLookup_RestoreKeyMissAlsoHitFalse(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -66,6 +69,7 @@ func TestCacheLookup_RestoreKeyMissAlsoHitFalse(t *testing.T) {
 }
 
 func TestCacheLookup_BadJSON_400(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -81,6 +85,7 @@ func TestCacheLookup_BadJSON_400(t *testing.T) {
 // ---------------- CI cache: upload + download ----------------
 
 func TestCacheUpload_OwnerSucceedsAndDownloadsBack(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -112,6 +117,7 @@ func TestCacheUpload_OwnerSucceedsAndDownloadsBack(t *testing.T) {
 }
 
 func TestCacheUpload_MissingKey_400(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -127,6 +133,7 @@ func TestCacheUpload_MissingKey_400(t *testing.T) {
 }
 
 func TestCacheDownload_BadID_400(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/ci/cache/download/abc", nil, nil)
 	if status != http.StatusBadRequest {
@@ -135,6 +142,7 @@ func TestCacheDownload_BadID_400(t *testing.T) {
 }
 
 func TestCacheDownload_UnknownID_404(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/ci/cache/download/99999", nil, nil)
 	if status != http.StatusNotFound {
@@ -145,6 +153,7 @@ func TestCacheDownload_UnknownID_404(t *testing.T) {
 // ---------------- Auto-merge ----------------
 
 func TestEnableAutoMerge_DraftPRRejected(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -164,6 +173,7 @@ func TestEnableAutoMerge_DraftPRRejected(t *testing.T) {
 }
 
 func TestDisableAutoMerge_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("DELETE", "/api/repos/alice/x/pulls/1/auto-merge", nil, nil)
 	if status == http.StatusOK || status == http.StatusNoContent {
@@ -174,6 +184,7 @@ func TestDisableAutoMerge_AnonRefused(t *testing.T) {
 // ---------------- Trash restore ----------------
 
 func TestRestoreTrash_AdminUnknownKindRejected(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -184,6 +195,7 @@ func TestRestoreTrash_AdminUnknownKindRejected(t *testing.T) {
 }
 
 func TestRestoreTrash_AdminBadIDRejected(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -194,6 +206,7 @@ func TestRestoreTrash_AdminBadIDRejected(t *testing.T) {
 }
 
 func TestRestoreTrash_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -204,6 +217,7 @@ func TestRestoreTrash_NonAdminRefused(t *testing.T) {
 }
 
 func TestRestoreTrash_AdminUnknownRepoErrors(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -216,6 +230,7 @@ func TestRestoreTrash_AdminUnknownRepoErrors(t *testing.T) {
 // ---------------- File edit / delete (in-browser editor) ----------------
 
 func TestFileEdit_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("PUT", "/api/repos/alice/x/files", nil, map[string]any{
 		"branch": "main", "path": "x.md", "content": "x",
@@ -226,6 +241,7 @@ func TestFileEdit_AnonRefused(t *testing.T) {
 }
 
 func TestFileEdit_NonOwnerRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	aliceSess := th.loginAs("alice", "alicepass1234")
@@ -243,6 +259,7 @@ func TestFileEdit_NonOwnerRefused(t *testing.T) {
 }
 
 func TestFileEdit_BadJSON_400(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -256,6 +273,7 @@ func TestFileEdit_BadJSON_400(t *testing.T) {
 }
 
 func TestFileEdit_ArchivedRepoRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -273,6 +291,7 @@ func TestFileEdit_ArchivedRepoRefused(t *testing.T) {
 }
 
 func TestFileDelete_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("DELETE", "/api/repos/alice/x/files", nil, map[string]any{
 		"path": "x.md",
@@ -283,6 +302,7 @@ func TestFileDelete_AnonRefused(t *testing.T) {
 }
 
 func TestFileDelete_ArchivedRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -301,6 +321,7 @@ func TestFileDelete_ArchivedRefused(t *testing.T) {
 // ---------------- Saved replies bad-input edges ----------------
 
 func TestCreateSavedReply_BadJSON(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -313,6 +334,7 @@ func TestCreateSavedReply_BadJSON(t *testing.T) {
 // ---------------- Updates: org PATCH with bad JSON ----------------
 
 func TestUpdateOrg_BadJSON(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -328,6 +350,7 @@ func TestUpdateOrg_BadJSON(t *testing.T) {
 // ---------------- Org members: bad role ----------------
 
 func TestAddOrgMember_BadJSON(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -341,6 +364,7 @@ func TestAddOrgMember_BadJSON(t *testing.T) {
 }
 
 func TestRemoveOrgMember_UnknownUser_404(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

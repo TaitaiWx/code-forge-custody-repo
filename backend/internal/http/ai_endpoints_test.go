@@ -11,6 +11,7 @@ import (
 // ---------------- Anon refused (sanity) ----------------
 
 func TestAIRepoAsk_AnonRefusedWithAI(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithAI(t, "stub answer")
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -30,6 +31,7 @@ func TestAIRepoAsk_AnonRefusedWithAI(t *testing.T) {
 // /api/admin/test-ai exercises the AI provider with a real chat call.
 // With our mock returning "stub answer", admin should get 200.
 func TestAdminTestAI_AdminSucceedsWithMock(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithAI(t, "stub answer")
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -40,6 +42,7 @@ func TestAdminTestAI_AdminSucceedsWithMock(t *testing.T) {
 }
 
 func TestAdminTestAI_NonAdminRefusedWithAI(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithAI(t, "stub")
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -54,6 +57,7 @@ func TestAdminTestAI_NonAdminRefusedWithAI(t *testing.T) {
 // AI review on a nonexistent PR: must not 500. With AI wired, the
 // handler proceeds to call AI but the PR resolution fails first.
 func TestAIReviewPR_NonExistent_CleanError(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithAI(t, "looks good")
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -73,6 +77,7 @@ func TestAIReviewPR_NonExistent_CleanError(t *testing.T) {
 // drive the full path. We test the validation branch + that AI is
 // actually wired (the handler reaches `h.ai.Enabled()` check first).
 func TestAICommitMsgFromDiff_ValidatesRequiredFields(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithAI(t, "feat: add new feature")
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -92,6 +97,7 @@ func TestAICommitMsgFromDiff_ValidatesRequiredFields(t *testing.T) {
 }
 
 func TestAICommitMsgFromDiff_AnonRefusedWithAI(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithAI(t, "x")
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -112,6 +118,7 @@ func TestAICommitMsgFromDiff_AnonRefusedWithAI(t *testing.T) {
 // Non-stream version. Pipeline doesn't exist → handler should clean
 // 4xx, not 5xx, and not hang.
 func TestAIDiagnose_NonExistentPipeline(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithAI(t, "stub diagnosis")
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -132,6 +139,7 @@ func TestAIDiagnose_NonExistentPipeline(t *testing.T) {
 // Without an AI provider, /api/admin/test-ai should report disabled
 // (not 5xx panic).
 func TestAdminTestAI_DisabledAIReportsCleanly(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t) // no AI wired
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -145,6 +153,7 @@ func TestAdminTestAI_DisabledAIReportsCleanly(t *testing.T) {
 
 // Sanity: AI being wired shouldn't break unrelated endpoints.
 func TestUnrelated_AuthMeWorksWithAI(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithAI(t, "stub")
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

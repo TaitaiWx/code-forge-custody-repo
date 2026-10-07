@@ -15,6 +15,7 @@ import (
 // ---------------- Job logs stream ----------------
 
 func TestJobLogsStream_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -31,6 +32,7 @@ func TestJobLogsStream_AnonRefused(t *testing.T) {
 // Authed but unknown job: must respond cleanly (4xx) — not 5xx and not
 // hang forever waiting for a job that never exists.
 func TestJobLogsStream_AuthedUnknownJobCloseFast(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -48,6 +50,7 @@ func TestJobLogsStream_AuthedUnknownJobCloseFast(t *testing.T) {
 // ---------------- AI ask stream ----------------
 
 func TestRepoAskStream_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -63,6 +66,7 @@ func TestRepoAskStream_AnonRefused(t *testing.T) {
 }
 
 func TestAIDiagnoseStream_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -83,6 +87,7 @@ func TestAIDiagnoseStream_AnonRefused(t *testing.T) {
 // the negative paths (no staging token, bogus code).
 
 func TestLoginTOTP_NoStagingRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/auth/login/totp", nil, map[string]any{
 		"staging_token": "", "code": "123456",
@@ -93,6 +98,7 @@ func TestLoginTOTP_NoStagingRefused(t *testing.T) {
 }
 
 func TestLoginTOTP_BogusStagingRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/auth/login/totp", nil, map[string]any{
 		"staging_token": "totally-fake-token-deadbeef", "code": "000000",
@@ -105,6 +111,7 @@ func TestLoginTOTP_BogusStagingRefused(t *testing.T) {
 // ---------------- /api/auth/reset-password ----------------
 
 func TestResetPassword_BogusTokenRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/auth/reset-password", nil, map[string]any{
 		"token": "fake", "new_password": "newpass1234",
@@ -115,6 +122,7 @@ func TestResetPassword_BogusTokenRefused(t *testing.T) {
 }
 
 func TestVerifyEmail_BogusTokenRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/auth/verify-email", nil, map[string]any{
 		"token": "fake-verify",
@@ -129,6 +137,7 @@ func TestVerifyEmail_BogusTokenRefused(t *testing.T) {
 // We already tested PATCH; now pin the GET shape (must include
 // allow_registration as snake_case so login page can read it).
 func TestSiteSettings_GETShape(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	var out map[string]any
 	status := th.reqJSON("GET", "/api/admin/site-settings", nil, nil, &out)
@@ -148,6 +157,7 @@ func TestSiteSettings_GETShape(t *testing.T) {
 
 // /api/health should include version + status info.
 func TestHealth_ResponseShape(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	var out map[string]any
 	status := th.reqJSON("GET", "/api/health", nil, nil, &out)
@@ -166,6 +176,7 @@ func TestHealth_ResponseShape(t *testing.T) {
 // SSH fingerprint endpoint surfaces the host key for first-run wizard.
 // Anon-accessible.
 func TestSSHFingerprint_AnonReachable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, body := th.req("GET", "/api/setup/ssh-fingerprint", nil, nil)
 	// 200 OK with the fingerprint, OR 503/404 if no host key yet — both
@@ -179,6 +190,7 @@ func TestSSHFingerprint_AnonReachable(t *testing.T) {
 
 // /metrics is the Prometheus scrape endpoint — anon by design.
 func TestMetrics_AnonReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, body := th.req("GET", "/metrics", nil, nil)
 	if status != http.StatusOK {

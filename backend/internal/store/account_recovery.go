@@ -247,7 +247,7 @@ func (s *Store) PickPendingDeliveries(ctx context.Context, limit int) ([]*Webhoo
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*WebhookDelivery
+	out := []*WebhookDelivery{}
 	for rows.Next() {
 		d := &WebhookDelivery{}
 		var nextRun, created string
@@ -300,7 +300,7 @@ func (s *Store) ListDeliveriesForWebhook(ctx context.Context, webhookID int64, l
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*WebhookDelivery
+	out := []*WebhookDelivery{}
 	for rows.Next() {
 		d := &WebhookDelivery{}
 		var nextRun, created string

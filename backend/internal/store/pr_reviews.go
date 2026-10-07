@@ -193,7 +193,7 @@ func (s *Store) ListPRReviews(ctx context.Context, prID int64) ([]*PRReview, err
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*PRReview
+	out := []*PRReview{}
 	for rows.Next() {
 		var r PRReview
 		if err := rows.Scan(&r.ID, &r.PRID, &r.AuthorID, &r.Verdict, &r.Body, &r.HeadSHA, &r.SubmittedAt); err != nil {
@@ -293,7 +293,7 @@ func (s *Store) DismissStaleApprovals(ctx context.Context, prID int64, currentHe
 			return nil, err
 		}
 		defer rows.Close()
-		var out []victim
+		out := []victim{}
 		for rows.Next() {
 			var v victim
 			if err := rows.Scan(&v.uid, &v.st); err != nil {

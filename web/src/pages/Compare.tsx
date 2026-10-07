@@ -25,7 +25,7 @@ export default function ComparePage() {
     Promise.all([RepoApi.branches(owner, name), RepoApi.get(owner, name)]).then(([bs, repo]) => {
       setBranches(bs)
       setDefaultBranch(repo.default_branch)
-      if (!base) setSearch({ base: repo.default_branch, head: head || (bs.find((b) => b.Name !== repo.default_branch)?.Name || '') }, { replace: true })
+      if (!base) setSearch({ base: repo.default_branch, head: head || (bs.find((b) => b.name !== repo.default_branch)?.name || '') }, { replace: true })
     })
   }, [owner, name])
 
@@ -65,14 +65,14 @@ export default function ComparePage() {
         <div>
           <label className="label">Base (target)</label>
           <select value={base} onChange={(e) => setSearch({ base: e.target.value, head })} className="input">
-            {branches.map((b) => <option key={b.Name} value={b.Name}>{b.Name}{b.Name === defaultBranch ? ' (default)' : ''}</option>)}
+            {branches.map((b) => <option key={b.name} value={b.name}>{b.name}{b.name === defaultBranch ? ' (default)' : ''}</option>)}
           </select>
         </div>
         <div className="text-fg-subtle pb-2">…</div>
         <div>
           <label className="label">Head (source)</label>
           <select value={head} onChange={(e) => setSearch({ base, head: e.target.value })} className="input">
-            {branches.map((b) => <option key={b.Name} value={b.Name}>{b.Name}</option>)}
+            {branches.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
           </select>
         </div>
         {head && base && head !== base && (

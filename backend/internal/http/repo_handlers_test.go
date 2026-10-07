@@ -14,6 +14,7 @@ import (
 // These tests pin the boundary at the handler layer.
 
 func TestCreateRepo_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/repos", nil, map[string]any{
 		"name": "r1", "is_private": false,
@@ -29,6 +30,7 @@ func TestCreateRepo_AnonymousRefused(t *testing.T) {
 }
 
 func TestCreateRepo_AuthenticatedSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -49,6 +51,7 @@ func TestCreateRepo_AuthenticatedSucceeds(t *testing.T) {
 }
 
 func TestCreateRepo_DuplicateNameRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -68,6 +71,7 @@ func TestCreateRepo_DuplicateNameRefused(t *testing.T) {
 }
 
 func TestGetRepo_PublicIsAnonymouslyReadable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -84,6 +88,7 @@ func TestGetRepo_PublicIsAnonymouslyReadable(t *testing.T) {
 }
 
 func TestGetRepo_PrivateAnonymouslyDenied(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -102,6 +107,7 @@ func TestGetRepo_PrivateAnonymouslyDenied(t *testing.T) {
 
 // Cross-user access: bob should not see alice's private repo.
 func TestGetRepo_PrivateBlocksOtherUsers(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("bob", "bobpass12345", false)
@@ -124,6 +130,7 @@ func TestGetRepo_PrivateBlocksOtherUsers(t *testing.T) {
 // Admin override: admin should see EVERY repo (otherwise admin tooling
 // breaks). The default seed admin role is_admin=true.
 func TestGetRepo_AdminCanReadAnyPrivateRepo(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("rootadm", "adminpass123", true)
@@ -141,6 +148,7 @@ func TestGetRepo_AdminCanReadAnyPrivateRepo(t *testing.T) {
 }
 
 func TestDeleteRepo_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -156,6 +164,7 @@ func TestDeleteRepo_AnonymousRefused(t *testing.T) {
 }
 
 func TestDeleteRepo_NonOwnerNonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("bob", "bobpass12345", false)
@@ -174,6 +183,7 @@ func TestDeleteRepo_NonOwnerNonAdminRefused(t *testing.T) {
 // repo metadata JSON wire-format pinning. Specific keys MUST be present
 // and snake_case. A regression here breaks every client.
 func TestGetRepo_WireKeysAreStable(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -206,6 +216,7 @@ func TestGetRepo_WireKeysAreStable(t *testing.T) {
 // /api/repos (the listing endpoint) is in the RequireUser group. Verify
 // anon hits 401 — and that listing as a logged-in user includes their own.
 func TestListRepos_AnonymousRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/repos", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -214,6 +225,7 @@ func TestListRepos_AnonymousRefused(t *testing.T) {
 }
 
 func TestListRepos_AuthedSeesOwn(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

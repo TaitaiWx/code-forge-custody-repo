@@ -319,6 +319,7 @@ func (sh *samlHarness) me(c *http.Cookie) meResp {
 }
 
 func TestSAMLE2E_SPInitiatedLoginProvisionsUser(t *testing.T) {
+	t.Parallel()
 	sh := newSAMLHarness(t)
 
 	status, body := sh.req(http.MethodGet, "/api/auth/saml/providers", nil, nil)
@@ -365,6 +366,7 @@ func TestSAMLE2E_SPInitiatedLoginProvisionsUser(t *testing.T) {
 }
 
 func TestSAMLE2E_LinksExistingLocalUserByEmail(t *testing.T) {
+	t.Parallel()
 	sh := newSAMLHarness(t)
 	localID := sh.createUser("bob", "bobpass12345", false) // email bob@test.local
 	sh.idp.setUser("00u-bob", "bob@test.local")
@@ -383,6 +385,7 @@ func TestSAMLE2E_LinksExistingLocalUserByEmail(t *testing.T) {
 }
 
 func TestSAMLE2E_OpenRedirectBlocked(t *testing.T) {
+	t.Parallel()
 	sh := newSAMLHarness(t)
 	for _, rt := range []string{"//evil.example/x", "https://evil.example", "/\\evil.example"} {
 		resp := sh.login(rt)
@@ -401,6 +404,7 @@ func TestSAMLE2E_OpenRedirectBlocked(t *testing.T) {
 }
 
 func TestSAMLE2E_IdPInitiatedLogin(t *testing.T) {
+	t.Parallel()
 	sh := newSAMLHarness(t)
 	form := url.Values{
 		"SAMLResponse": {sh.idp.mint(sh.acsURL(), "", time.Now(), nil)},
@@ -428,6 +432,7 @@ func (sh *samlHarness) assertRejected(name string, form url.Values) {
 }
 
 func TestSAMLE2E_RejectsInvalidResponses(t *testing.T) {
+	t.Parallel()
 	sh := newSAMLHarness(t)
 	acs := sh.acsURL()
 
@@ -481,6 +486,7 @@ func TestSAMLE2E_RejectsInvalidResponses(t *testing.T) {
 }
 
 func TestSAMLE2E_ReplayOfSPInitiatedResponse(t *testing.T) {
+	t.Parallel()
 	sh := newSAMLHarness(t)
 	// Capture an SP-initiated response by driving start + IdP manually.
 	resp, err := sh.client.Get(sh.srv.URL + "/api/auth/saml/" + samlProviderName + "/start")

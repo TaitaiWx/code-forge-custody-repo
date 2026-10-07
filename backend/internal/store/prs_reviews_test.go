@@ -29,6 +29,7 @@ func seedRepoWithUser(t *testing.T, st *Store) (uid, rid int64) {
 // ---------------- PR create / get / list / state ----------------
 
 func TestCreatePR_NumberStartsAtOne(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -48,6 +49,7 @@ func TestCreatePR_NumberStartsAtOne(t *testing.T) {
 // but that's the schema's choice, not the store's API. Test the API
 // contract: 3 consecutive PR creates increment.
 func TestCreatePR_NumberIncrements(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -65,6 +67,7 @@ func TestCreatePR_NumberIncrements(t *testing.T) {
 }
 
 func TestGetPR_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -79,6 +82,7 @@ func TestGetPR_RoundTrip(t *testing.T) {
 }
 
 func TestListPRs_FiltersByState(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -104,6 +108,7 @@ func TestListPRs_FiltersByState(t *testing.T) {
 }
 
 func TestCountOpenPRs(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -119,6 +124,7 @@ func TestCountOpenPRs(t *testing.T) {
 }
 
 func TestUpdatePRState_MergeWithSHA(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -138,6 +144,7 @@ func TestUpdatePRState_MergeWithSHA(t *testing.T) {
 // ---------------- PR comments ----------------
 
 func TestAddAndListPRComments(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -164,6 +171,7 @@ func TestAddAndListPRComments(t *testing.T) {
 // ---------------- Review comments ----------------
 
 func TestAddAndListReviewComments(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -185,6 +193,7 @@ func TestAddAndListReviewComments(t *testing.T) {
 
 // Owner deletion: author can delete their own review comment.
 func TestDeleteReviewComment_AuthorCanDelete(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -202,6 +211,7 @@ func TestDeleteReviewComment_AuthorCanDelete(t *testing.T) {
 
 // Non-author cannot delete someone else's review comment.
 func TestDeleteReviewComment_NonAuthorRefused(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -224,6 +234,7 @@ func TestDeleteReviewComment_NonAuthorRefused(t *testing.T) {
 
 // Review-comment range: multi-line review comments.
 func TestAddReviewCommentRange(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -246,6 +257,7 @@ func TestAddReviewCommentRange(t *testing.T) {
 // ---------------- Reviewers ----------------
 
 func TestRequestAndListReviewers(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -270,6 +282,7 @@ func TestRequestAndListReviewers(t *testing.T) {
 }
 
 func TestRemoveReviewer_Removes(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -287,6 +300,7 @@ func TestRemoveReviewer_Removes(t *testing.T) {
 }
 
 func TestSetReviewerState_FlipsVerdict(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -309,6 +323,7 @@ func TestSetReviewerState_FlipsVerdict(t *testing.T) {
 // ---------------- PR labels ----------------
 
 func TestSetPRLabels_RoundTrip(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -327,6 +342,7 @@ func TestSetPRLabels_RoundTrip(t *testing.T) {
 
 // Replace: SetPRLabels with a different list should atomically swap.
 func TestSetPRLabels_Replace(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()
@@ -345,6 +361,7 @@ func TestSetPRLabels_Replace(t *testing.T) {
 
 // Clearing labels: SetPRLabels(nil) drops everything.
 func TestSetPRLabels_ClearWithEmpty(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	uid, rid := seedRepoWithUser(t, st)
 	ctx := context.Background()

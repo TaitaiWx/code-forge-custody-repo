@@ -14,6 +14,7 @@ import (
 // ---------------- Create board ----------------
 
 func TestCreateBoard_OwnerSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -37,6 +38,7 @@ func TestCreateBoard_OwnerSucceeds(t *testing.T) {
 }
 
 func TestCreateBoard_EmptyNameRejected(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -52,6 +54,7 @@ func TestCreateBoard_EmptyNameRejected(t *testing.T) {
 }
 
 func TestCreateBoard_BadJSONRejected(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -65,6 +68,7 @@ func TestCreateBoard_BadJSONRejected(t *testing.T) {
 }
 
 func TestCreateBoard_NonOwnerRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	aliceSess := th.loginAs("alice", "alicepass1234")
@@ -82,6 +86,7 @@ func TestCreateBoard_NonOwnerRefused(t *testing.T) {
 }
 
 func TestCreateBoard_SeedDefaultCreatesColumns(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -110,6 +115,7 @@ func TestCreateBoard_SeedDefaultCreatesColumns(t *testing.T) {
 // ---------------- List boards ----------------
 
 func TestListBoards_AfterCreate(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -129,6 +135,7 @@ func TestListBoards_AfterCreate(t *testing.T) {
 // is only accessible to signed-in users). Anon gets 401 even on a
 // public repo. Pin this contract.
 func TestListBoards_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -142,6 +149,7 @@ func TestListBoards_AnonRefused(t *testing.T) {
 }
 
 func TestListBoards_NonMemberOnPrivateRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	aliceSess := th.loginAs("alice", "alicepass1234")
@@ -159,6 +167,7 @@ func TestListBoards_NonMemberOnPrivateRefused(t *testing.T) {
 // ---------------- Get / Delete board ----------------
 
 func TestGetBoard_UnknownID404(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -172,6 +181,7 @@ func TestGetBoard_UnknownID404(t *testing.T) {
 }
 
 func TestGetBoard_BadID400(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -185,6 +195,7 @@ func TestGetBoard_BadID400(t *testing.T) {
 }
 
 func TestDeleteBoard_OwnerRoundTrip(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -212,6 +223,7 @@ func TestDeleteBoard_OwnerRoundTrip(t *testing.T) {
 }
 
 func TestDeleteBoard_NonOwnerRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	aliceSess := th.loginAs("alice", "alicepass1234")
@@ -237,6 +249,7 @@ func TestDeleteBoard_NonOwnerRefused(t *testing.T) {
 }
 
 func TestDeleteBoard_UnknownID404(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -252,6 +265,7 @@ func TestDeleteBoard_UnknownID404(t *testing.T) {
 // ---------------- Columns ----------------
 
 func TestAddBoardColumn_Roundtrip(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -278,6 +292,7 @@ func TestAddBoardColumn_Roundtrip(t *testing.T) {
 }
 
 func TestAddBoardColumn_EmptyTitleRejected(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -302,6 +317,7 @@ func TestAddBoardColumn_EmptyTitleRejected(t *testing.T) {
 }
 
 func TestAddBoardColumn_BadJSON(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -322,6 +338,7 @@ func TestAddBoardColumn_BadJSON(t *testing.T) {
 }
 
 func TestDeleteBoardColumn_UnknownID404(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -345,6 +362,7 @@ func TestDeleteBoardColumn_UnknownID404(t *testing.T) {
 // ---------------- Cards ----------------
 
 func TestPlaceCard_MissingFields400(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -367,6 +385,7 @@ func TestPlaceCard_MissingFields400(t *testing.T) {
 }
 
 func TestPlaceCard_BadJSON(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -387,6 +406,7 @@ func TestPlaceCard_BadJSON(t *testing.T) {
 }
 
 func TestRemoveCard_UnknownID404(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -408,6 +428,7 @@ func TestRemoveCard_UnknownID404(t *testing.T) {
 }
 
 func TestRemoveCard_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("DELETE",
 		"/api/repos/alice/x/boards/1/cards/1", nil, nil)

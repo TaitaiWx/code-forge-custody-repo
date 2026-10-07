@@ -6,6 +6,7 @@ import (
 )
 
 func TestSetUserPasswordWipesSessions(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x.com", "oldpass1234", false)
@@ -24,6 +25,7 @@ func TestSetUserPasswordWipesSessions(t *testing.T) {
 }
 
 func TestSetUserAdminLastAdminGuard(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	admin, _ := st.CreateUser(ctx, "admin", "a@x.com", "password1234", true)
@@ -51,6 +53,7 @@ func TestSetUserAdminLastAdminGuard(t *testing.T) {
 }
 
 func TestDisableTOTPWipesEverything(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	uid, _ := st.CreateUser(ctx, "alice", "a@x.com", "password1234", false)
@@ -76,6 +79,7 @@ func TestDisableTOTPWipesEverything(t *testing.T) {
 }
 
 func TestSearchUsers(t *testing.T) {
+	t.Parallel()
 	st := newTestStore(t)
 	ctx := context.Background()
 	st.CreateUser(ctx, "alice", "alice@example.com", "password1234", false)

@@ -201,9 +201,16 @@ func (h *Handler) handleSubmitReview(w http.ResponseWriter, r *http.Request) {
 		"repo":       map[string]any{"id": repo.ID, "owner": repo.OwnerUsername, "name": repo.Name},
 	})
 
+	commentDTOs := make([]reviewDTO, 0, len(comments))
+	for _, c := range comments {
+		if c.AuthorName == "" {
+			c.AuthorName = u.Username
+		}
+		commentDTOs = append(commentDTOs, toReviewDTO(c))
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"review":   batchReviewDTO(review, u.Username),
-		"comments": comments,
+		"comments": commentDTOs,
 	})
 }
 

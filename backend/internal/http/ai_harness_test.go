@@ -13,6 +13,7 @@ import (
 	"github.com/fengwenxuan/forged/internal/ci"
 	"github.com/fengwenxuan/forged/internal/events"
 	"github.com/fengwenxuan/forged/internal/store"
+	"github.com/fengwenxuan/forged/internal/store/storetest"
 )
 
 // mockOpenAIServer is a httptest.Server that pretends to be an
@@ -103,7 +104,9 @@ func newTestHarnessWithAI(t *testing.T, mockResponse string) *aiHarness {
 	t.Cleanup(mock.Close)
 
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "test.db"))
+	dbPath := filepath.Join(dir, "test.db")
+	storetest.WriteMigrated(t, dbPath)
+	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}
@@ -125,8 +128,6 @@ func newTestHarnessWithAI(t *testing.T, mockResponse string) *aiHarness {
 		APIKey:  "mock-key-for-tests",
 		Model:   "mock-model",
 	})
-
-	t.Setenv("FORGED_DISABLE_RATE_LIMIT", "1")
 
 	h := NewHandler(Deps{
 		Store:          st,

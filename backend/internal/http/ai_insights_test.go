@@ -71,6 +71,7 @@ func setupAIRepo(t *testing.T, mockResponse string) (*aiHarness, *session) {
 // ---------------- ai-nudge ----------------
 
 func TestAINudgePR_HappyPath(t *testing.T) {
+	t.Parallel()
 	th, sess := setupAIRepo(t, `{"headline":"PR #1 idle","blocked_on":"reviewer","review_comment":"- please rebase","nudge_message":"@bob ping","next_action":"ping bob"}`)
 	th.createUser("bob", "bobpass12345", false)
 	if st := th.reqJSON("POST", "/api/repos/alice/r/prs", sess, map[string]any{
@@ -113,6 +114,7 @@ func TestAINudgePR_HappyPath(t *testing.T) {
 }
 
 func TestAINudgePR_EmptyBodyAndClosedPR(t *testing.T) {
+	t.Parallel()
 	th, sess := setupAIRepo(t, `{"headline":"h"}`)
 	th.reqJSON("POST", "/api/repos/alice/r/prs", sess, map[string]any{
 		"title": "Add feature", "source_branch": "feature", "target_branch": "main",
@@ -128,6 +130,7 @@ func TestAINudgePR_EmptyBodyAndClosedPR(t *testing.T) {
 }
 
 func TestAINudgePR_NotFoundAndAnon(t *testing.T) {
+	t.Parallel()
 	th, sess := setupAIRepo(t, `{}`)
 	if status, _ := th.req("POST", "/api/repos/alice/r/prs/99/ai-nudge", sess, nil); status != http.StatusNotFound {
 		t.Errorf("missing PR: %d", status)
@@ -138,6 +141,7 @@ func TestAINudgePR_NotFoundAndAnon(t *testing.T) {
 }
 
 func TestAINudgePR_BadModelOutput(t *testing.T) {
+	t.Parallel()
 	th, sess := setupAIRepo(t, "not json at all")
 	th.reqJSON("POST", "/api/repos/alice/r/prs", sess, map[string]any{
 		"title": "Add feature", "source_branch": "feature", "target_branch": "main",
@@ -151,6 +155,7 @@ func TestAINudgePR_BadModelOutput(t *testing.T) {
 // ---------------- ai/risk-files ----------------
 
 func TestAIRiskFiles_HappyPath(t *testing.T) {
+	t.Parallel()
 	th, sess := setupAIRepo(t, `{"headline":"app.go is hot","picks":[{"path":"app.go","why_risky":"3 commits, no test","refactor_suggestion":"add app_test.go"},{"path":"ghost.go","why_risky":"x","refactor_suggestion":"y"}]}`)
 	status, body := th.req("POST", "/api/repos/alice/r/ai/risk-files", sess, map[string]any{"days": 30, "lang": "en"})
 	if status != http.StatusOK {
@@ -196,6 +201,7 @@ func TestAIRiskFiles_HappyPath(t *testing.T) {
 }
 
 func TestAIRiskFiles_EmptyRepoSkipsModel(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithAI(t, "not json — must not be parsed")
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -207,6 +213,7 @@ func TestAIRiskFiles_EmptyRepoSkipsModel(t *testing.T) {
 }
 
 func TestAIRiskFiles_PrivateRepoForbiddenForOthers(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithAI(t, `{}`)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("eve", "evepass123456", false)
@@ -221,6 +228,7 @@ func TestAIRiskFiles_PrivateRepoForbiddenForOthers(t *testing.T) {
 // ---------------- AI disabled ----------------
 
 func TestAIInsights_DisabledReturns503(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -235,6 +243,7 @@ func TestAIInsights_DisabledReturns503(t *testing.T) {
 // ---------------- pure helpers ----------------
 
 func TestIsTestPath(t *testing.T) {
+	t.Parallel()
 	yes := []string{"a/b_test.go", "src/x.test.ts", "src/x.spec.tsx", "pkg/test_mod.py", "m_test.py", "FooTest.java", "web/__tests__/a.ts", "tests/helpers.rs"}
 	no := []string{"a/b.go", "src/x.ts", "pkg/mod.py", "Foo.java", "contest.go"}
 	for _, p := range yes {
@@ -250,6 +259,7 @@ func TestIsTestPath(t *testing.T) {
 }
 
 func TestTestPairCandidates(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"pkg/a.go":                 "pkg/a_test.go",
 		"m/x.py":                   "m/test_x.py",
@@ -274,6 +284,7 @@ func TestTestPairCandidates(t *testing.T) {
 }
 
 func TestPatchLineCounts(t *testing.T) {
+	t.Parallel()
 	add, del := patchLineCounts("--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-old\n+new\n+more\n ctx")
 	if add != 2 || del != 1 {
 		t.Errorf("counts: +%d -%d", add, del)

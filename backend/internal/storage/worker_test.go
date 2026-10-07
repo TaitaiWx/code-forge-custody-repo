@@ -21,6 +21,8 @@ import (
 var seedDir string
 
 func TestMain(m *testing.M) {
+	// Seeding hashes passwords; production argon2id params are slow under -race.
+	store.UseFastPasswordHashingForTests()
 	dir, err := os.MkdirTemp("", "forged-storage-seed-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

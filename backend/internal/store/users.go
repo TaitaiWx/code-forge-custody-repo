@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"testing"
 	"time"
 
 	"golang.org/x/crypto/argon2"
@@ -116,7 +117,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]*User, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*User
+	out := []*User{}
 	for rows.Next() {
 		var u User
 		var isAdmin int
@@ -149,21 +150,49 @@ const (
 	argonSaltLen = 16
 )
 
+// argonParams is the tunable part of an argon2id hash. The values used for
+// a given hash are recorded in its PHC string, so verification always uses
+// the parameters the hash was created with.
+type argonParams struct {
+	time    uint32
+	memory  uint32 // KiB
+	threads uint8
+}
+
+// passwordHashParams are the parameters HashPassword uses for new hashes.
+// Production always runs with these defaults; only test binaries may swap
+// them (see UseFastPasswordHashingForTests).
+var passwordHashParams = argonParams{time: argonTime, memory: argonMemory, threads: argonThreads}
+
+// UseFastPasswordHashingForTests switches HashPassword to deliberately weak
+// argon2id parameters so test suites that create many users don't spend
+// most of their time (seconds per hash under -race) in key derivation.
+// Hashes stay valid PHC strings and verify normally. It panics outside a
+// test binary, so production can never run with the weak parameters. Call
+// it from TestMain or a test-file init() before any test runs.
+func UseFastPasswordHashingForTests() {
+	if !testing.Testing() {
+		panic("store: UseFastPasswordHashingForTests called outside a test binary")
+	}
+	passwordHashParams = argonParams{time: 1, memory: 64, threads: 1}
+}
+
 // HashPassword hashes via argon2id and encodes as PHC string ($argon2id$v=19$m=...,t=...,p=...$salt$hash).
 func HashPassword(password string) (string, error) {
 	salt := make([]byte, argonSaltLen)
 	if _, err := readRandom(salt); err != nil {
 		return "", err
 	}
-	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
-	return encodePHC(salt, key), nil
+	p := passwordHashParams
+	key := argon2.IDKey([]byte(password), salt, p.time, p.memory, p.threads, argonKeyLen)
+	return encodePHC(p, salt, key), nil
 }
 
 func VerifyPassword(password, encoded string) bool {
-	salt, key, ok := decodePHC(encoded)
+	p, salt, key, ok := decodePHC(encoded)
 	if !ok {
 		return false
 	}
-	got := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	got := argon2.IDKey([]byte(password), salt, p.time, p.memory, p.threads, uint32(len(key)))
 	return constantTimeEqual(got, key)
 }

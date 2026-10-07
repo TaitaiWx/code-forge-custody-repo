@@ -106,7 +106,7 @@ func (s *Store) ListCacheLRU(ctx context.Context, repoID int64, limit int) ([]*C
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*CIBlobCache
+	out := []*CIBlobCache{}
 	for rows.Next() {
 		c, err := scanCIBlobCache(rows)
 		if err != nil {

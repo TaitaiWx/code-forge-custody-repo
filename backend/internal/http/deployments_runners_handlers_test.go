@@ -15,6 +15,7 @@ import (
 // ---------------- ENVIRONMENTS ----------------
 
 func TestListEnvironments_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -28,6 +29,7 @@ func TestListEnvironments_AnonRefused(t *testing.T) {
 }
 
 func TestListEnvironments_OwnerEmptyOK(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -41,6 +43,7 @@ func TestListEnvironments_OwnerEmptyOK(t *testing.T) {
 }
 
 func TestCreateEnvironment_OwnerSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -61,6 +64,7 @@ func TestCreateEnvironment_OwnerSucceeds(t *testing.T) {
 }
 
 func TestCreateEnvironment_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -78,6 +82,7 @@ func TestCreateEnvironment_AnonRefused(t *testing.T) {
 // ---------------- DEPLOYMENTS ----------------
 
 func TestListDeployments_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -91,6 +96,7 @@ func TestListDeployments_AnonRefused(t *testing.T) {
 }
 
 func TestListDeployments_OwnerEmptyOK(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -105,6 +111,7 @@ func TestListDeployments_OwnerEmptyOK(t *testing.T) {
 
 // Approve / reject a nonexistent deployment must 4xx, not crash.
 func TestApproveDeployment_NonExistentClean(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -118,6 +125,7 @@ func TestApproveDeployment_NonExistentClean(t *testing.T) {
 }
 
 func TestRejectDeployment_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	status, _ := th.req("POST", "/api/repos/admin/x/deployments/1/reject", nil, nil)
 	if status == http.StatusOK {
@@ -128,6 +136,7 @@ func TestRejectDeployment_AnonRefused(t *testing.T) {
 // ---------------- RUNNERS (admin CRUD) ----------------
 
 func TestCreateRunner_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	status, _ := th.req("POST", "/api/runners", nil, map[string]any{
 		"name": "build-1", "labels": "linux,docker",
@@ -138,6 +147,7 @@ func TestCreateRunner_AnonRefused(t *testing.T) {
 }
 
 func TestCreateRunner_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -150,6 +160,7 @@ func TestCreateRunner_NonAdminRefused(t *testing.T) {
 }
 
 func TestListRunners_AdminEmptyOK(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -160,6 +171,7 @@ func TestListRunners_AdminEmptyOK(t *testing.T) {
 }
 
 func TestListRunners_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -170,6 +182,7 @@ func TestListRunners_NonAdminRefused(t *testing.T) {
 }
 
 func TestDeleteRunner_AdminPathClean(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -184,6 +197,7 @@ func TestDeleteRunner_AdminPathClean(t *testing.T) {
 
 // Heartbeat with no auth token: must be 4xx clean.
 func TestRunnerHeartbeat_NoAuthRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	status, _ := th.req("POST", "/api/runners/heartbeat", nil, map[string]any{})
 	if status == http.StatusOK {
@@ -192,6 +206,7 @@ func TestRunnerHeartbeat_NoAuthRefused(t *testing.T) {
 }
 
 func TestRunnerClaim_NoAuthRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	status, _ := th.req("POST", "/api/runners/claim", nil, map[string]any{
 		"labels": []string{"linux"},
@@ -202,6 +217,7 @@ func TestRunnerClaim_NoAuthRefused(t *testing.T) {
 }
 
 func TestRunnerJobLog_BogusTokenRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	// Bogus auth header should be rejected; engine's VerifyJobToken
 	// returns 0 for unknown, handler must 401/403.
@@ -222,6 +238,7 @@ func TestRunnerJobLog_BogusTokenRefused(t *testing.T) {
 // ---------------- DIAGNOSES ----------------
 
 func TestListPipelineDiagnoses_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -236,6 +253,7 @@ func TestListPipelineDiagnoses_AnonRefused(t *testing.T) {
 
 // AI diagnose: anon refused (it's a write/expensive operation).
 func TestAIDiagnose_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -251,6 +269,7 @@ func TestAIDiagnose_AnonRefused(t *testing.T) {
 // ---------------- JOB LOGS ----------------
 
 func TestJobLogs_AnonOnPublicCleanlyHandled(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -265,6 +284,7 @@ func TestJobLogs_AnonOnPublicCleanlyHandled(t *testing.T) {
 }
 
 func TestJobLogs_AuthedUnknownJobNoCrash(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

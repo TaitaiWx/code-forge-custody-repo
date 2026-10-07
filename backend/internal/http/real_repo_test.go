@@ -88,6 +88,7 @@ func writeFileTree(path, content string) error {
 // ---------------- Branches list with real data ----------------
 
 func TestRealRepo_BranchesListShowsMainAndFeature(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -110,6 +111,7 @@ func TestRealRepo_BranchesListShowsMainAndFeature(t *testing.T) {
 // ---------------- Tags list with real data ----------------
 
 func TestRealRepo_TagsListShowsRealTag(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -128,6 +130,7 @@ func TestRealRepo_TagsListShowsRealTag(t *testing.T) {
 // ---------------- Tree / Blob with real data ----------------
 
 func TestRealRepo_TreeShowsReadme(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -144,6 +147,7 @@ func TestRealRepo_TreeShowsReadme(t *testing.T) {
 }
 
 func TestRealRepo_BlobShowsReadmeContent(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -162,6 +166,7 @@ func TestRealRepo_BlobShowsReadmeContent(t *testing.T) {
 // ---------------- Commits list with real data ----------------
 
 func TestRealRepo_CommitsListShowsInit(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -181,6 +186,7 @@ func TestRealRepo_CommitsListShowsInit(t *testing.T) {
 // ---------------- Compare ----------------
 
 func TestRealRepo_CompareShowsAhead(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -205,6 +211,7 @@ func TestRealRepo_CompareShowsAhead(t *testing.T) {
 
 // Create PR via API; with real branches, the git.Compare check passes.
 func TestRealRepo_CreatePR_RealBranches(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -230,6 +237,7 @@ func TestRealRepo_CreatePR_RealBranches(t *testing.T) {
 // ---------------- File history ----------------
 
 func TestRealRepo_FileHistoryShowsCommit(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -252,6 +260,7 @@ func TestRealRepo_FileHistoryShowsCommit(t *testing.T) {
 // branch list returns. This proves the on-disk repo is actually
 // queryable through the HTTP handler.
 func TestRealRepo_BranchesUpdatesAfterPush(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

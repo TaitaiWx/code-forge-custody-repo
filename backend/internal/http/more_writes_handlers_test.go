@@ -14,6 +14,7 @@ import (
 // Create an environment via the HTTP handler (seeding via store has
 // a different signature surface — this is the customer-facing path).
 func TestCreateEnvironment_FullRoundTrip(t *testing.T) {
+	t.Parallel()
 	th := newTestHarnessWithCI(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -36,6 +37,7 @@ func TestCreateEnvironment_FullRoundTrip(t *testing.T) {
 // ---------------- Account TOTP enroll path (authed) ----------------
 
 func TestTOTPEnroll_AuthedFreshUser(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -54,6 +56,7 @@ func TestTOTPEnroll_AuthedFreshUser(t *testing.T) {
 // ---------------- GPG add (authed user adds their own key) ----------------
 
 func TestAddGPGKey_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/account/gpg-keys", nil, map[string]any{
 		"public_key": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n...",
@@ -66,6 +69,7 @@ func TestAddGPGKey_AnonRefused(t *testing.T) {
 // ---------------- Notification mark-one ----------------
 
 func TestMarkNotificationRead_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/notifications/1/read", nil, nil)
 	if status == http.StatusOK {
@@ -76,6 +80,7 @@ func TestMarkNotificationRead_AnonRefused(t *testing.T) {
 // ---------------- Email verify send ----------------
 
 func TestSendEmailVerify_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/account/email/send-verification", nil, nil)
 	if status == http.StatusOK {
@@ -84,6 +89,7 @@ func TestSendEmailVerify_AnonRefused(t *testing.T) {
 }
 
 func TestSendEmailVerify_AuthedNoOpWithoutSMTP(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -98,6 +104,7 @@ func TestSendEmailVerify_AuthedNoOpWithoutSMTP(t *testing.T) {
 // ---------------- Recovery codes ----------------
 
 func TestRecoveryCodes_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/account/totp/recovery-codes", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -106,6 +113,7 @@ func TestRecoveryCodes_AnonRefused(t *testing.T) {
 }
 
 func TestGenerateRecoveryCodes_AuthedSucceeds(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -119,6 +127,7 @@ func TestGenerateRecoveryCodes_AuthedSucceeds(t *testing.T) {
 // ---------------- Webhook delete (owner can delete their own hook) ----------------
 
 func TestDeleteWebhook_OwnerCanDeleteOwn(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -142,6 +151,7 @@ func TestDeleteWebhook_OwnerCanDeleteOwn(t *testing.T) {
 // ---------------- Webhook listing through handler ----------------
 
 func TestListWebhooks_OwnerEmptyOK(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -158,6 +168,7 @@ func TestListWebhooks_OwnerEmptyOK(t *testing.T) {
 // ---------------- Audit log filter ----------------
 
 func TestAuditLog_ActionFilter(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -168,6 +179,7 @@ func TestAuditLog_ActionFilter(t *testing.T) {
 // ---------------- Collaborator add (owner can add bob) ----------------
 
 func TestAddCollaborator_OwnerCanAddBob(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("bob", "bobpass12345", false)
@@ -191,6 +203,7 @@ func TestAddCollaborator_OwnerCanAddBob(t *testing.T) {
 }
 
 func TestRemoveCollaborator_OwnerCan(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	bobID := th.createUser("bob", "bobpass12345", false)
@@ -212,6 +225,7 @@ func TestRemoveCollaborator_OwnerCan(t *testing.T) {
 // ---------------- Update account email ----------------
 
 func TestUpdateAccount_ChangesEmail(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -232,6 +246,7 @@ func TestUpdateAccount_ChangesEmail(t *testing.T) {
 // ---------------- Account delete ----------------
 
 func TestDeleteAccount_RequiresPassword(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")

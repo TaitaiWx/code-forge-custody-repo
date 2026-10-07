@@ -86,7 +86,7 @@ func (s *Store) ListPRs(ctx context.Context, repoID int64, state string) ([]*Pul
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*PullRequest
+	out := []*PullRequest{}
 	for rows.Next() {
 		pr, err := scanPRRow(rows)
 		if err != nil {
@@ -155,7 +155,7 @@ func (s *Store) ListPRComments(ctx context.Context, prID int64) ([]*PRComment, e
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*PRComment
+	out := []*PRComment{}
 	for rows.Next() {
 		var c PRComment
 		var created string

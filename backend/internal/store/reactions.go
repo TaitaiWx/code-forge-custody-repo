@@ -166,7 +166,7 @@ func (s *Store) ListImports(ctx context.Context, userID int64, limit int) ([]*Im
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Import
+	out := []*Import{}
 	for rows.Next() {
 		var im Import
 		var rid sql.NullInt64

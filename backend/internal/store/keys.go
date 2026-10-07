@@ -61,7 +61,7 @@ func (s *Store) ListSSHKeysForUser(ctx context.Context, userID int64) ([]*SSHKey
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*SSHKey
+	out := []*SSHKey{}
 	for rows.Next() {
 		k, err := scanSSHKey(rows)
 		if err != nil {

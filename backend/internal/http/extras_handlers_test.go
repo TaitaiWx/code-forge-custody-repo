@@ -14,6 +14,7 @@ import (
 // ---------------- Account: notif-prefs ----------------
 
 func TestNotifPrefs_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/account/notif-prefs", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -22,6 +23,7 @@ func TestNotifPrefs_AnonRefused(t *testing.T) {
 }
 
 func TestNotifPrefs_AuthedRoundTrip(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -41,6 +43,7 @@ func TestNotifPrefs_AuthedRoundTrip(t *testing.T) {
 // ---------------- Account: TOTP verify (during enroll) ----------------
 
 func TestTOTPVerify_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/account/totp/verify", nil, map[string]any{
 		"code": "123456",
@@ -51,6 +54,7 @@ func TestTOTPVerify_AnonRefused(t *testing.T) {
 }
 
 func TestTOTPVerify_AuthedBadCodeRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -66,6 +70,7 @@ func TestTOTPVerify_AuthedBadCodeRefused(t *testing.T) {
 }
 
 func TestTOTPDisable_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/account/totp/disable", nil, nil)
 	if status == http.StatusOK {
@@ -74,6 +79,7 @@ func TestTOTPDisable_AnonRefused(t *testing.T) {
 }
 
 func TestTOTPDisable_AuthedFreshUserSafe(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -90,6 +96,7 @@ func TestTOTPDisable_AuthedFreshUserSafe(t *testing.T) {
 // ---------------- Account: login-history ----------------
 
 func TestLoginHistory_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/account/login-history", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -98,6 +105,7 @@ func TestLoginHistory_AnonRefused(t *testing.T) {
 }
 
 func TestLoginHistory_AuthedReturnsList(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -110,6 +118,7 @@ func TestLoginHistory_AuthedReturnsList(t *testing.T) {
 // ---------------- Account: quota ----------------
 
 func TestGetMyQuota_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/account/quota", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -118,6 +127,7 @@ func TestGetMyQuota_AnonRefused(t *testing.T) {
 }
 
 func TestGetMyQuota_AuthedReturnsShape(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -142,6 +152,7 @@ func TestGetMyQuota_AuthedReturnsShape(t *testing.T) {
 // ---------------- Admin: maintenance toggle ----------------
 
 func TestMaintenance_GETRequiresAdmin(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -151,6 +162,7 @@ func TestMaintenance_GETRequiresAdmin(t *testing.T) {
 }
 
 func TestMaintenance_POSTAdminFlips(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -170,6 +182,7 @@ func TestMaintenance_POSTAdminFlips(t *testing.T) {
 // ---------------- Admin: require-2fa global flag ----------------
 
 func TestRequire2FA_AdminCanFlip(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -184,6 +197,7 @@ func TestRequire2FA_AdminCanFlip(t *testing.T) {
 // ---------------- Admin: test-smtp / test-ai ----------------
 
 func TestTestSMTP_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -196,6 +210,7 @@ func TestTestSMTP_NonAdminRefused(t *testing.T) {
 }
 
 func TestTestAI_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -208,6 +223,7 @@ func TestTestAI_NonAdminRefused(t *testing.T) {
 // ---------------- Admin: trash ----------------
 
 func TestListTrash_RequiresAdmin(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("rootadm", "adminpass1234", true)
 	sess := th.loginAs("rootadm", "adminpass1234")
@@ -218,6 +234,7 @@ func TestListTrash_RequiresAdmin(t *testing.T) {
 }
 
 func TestListTrash_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -229,6 +246,7 @@ func TestListTrash_NonAdminRefused(t *testing.T) {
 // ---------------- Admin: backup prune ----------------
 
 func TestBackupPrune_NonAdminRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -241,6 +259,7 @@ func TestBackupPrune_NonAdminRefused(t *testing.T) {
 // ---------------- Public APIs ----------------
 
 func TestDiscover_AnonAccessible(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, body := th.req("GET", "/api/discover", nil, nil)
 	if status != http.StatusOK {
@@ -249,6 +268,7 @@ func TestDiscover_AnonAccessible(t *testing.T) {
 }
 
 func TestPopularTopics_AnonAccessible(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/topics/popular", nil, nil)
 	if status != http.StatusOK {
@@ -257,6 +277,7 @@ func TestPopularTopics_AnonAccessible(t *testing.T) {
 }
 
 func TestGlobalActivity_AnonAccessible(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/activity/global", nil, nil)
 	if status != http.StatusOK {
@@ -265,6 +286,7 @@ func TestGlobalActivity_AnonAccessible(t *testing.T) {
 }
 
 func TestEntitySearch_AnonAccessible(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/search/entities?q=xyz", nil, nil)
 	if status != http.StatusOK {
@@ -273,6 +295,7 @@ func TestEntitySearch_AnonAccessible(t *testing.T) {
 }
 
 func TestPublicSiteSettings_AnonAccessible(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	// /api/site-settings is anon-public (login page reads it).
 	status, body := th.req("GET", "/api/site-settings", nil, nil)
@@ -285,6 +308,7 @@ func TestPublicSiteSettings_AnonAccessible(t *testing.T) {
 }
 
 func TestOpenAPI_AnonAccessible(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, body := th.req("GET", "/api/openapi.json", nil, nil)
 	if status != http.StatusOK {
@@ -299,6 +323,7 @@ func TestOpenAPI_AnonAccessible(t *testing.T) {
 // ---------------- Orgs ----------------
 
 func TestCreateOrg_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("POST", "/api/orgs", nil, map[string]any{
 		"name": "acme",
@@ -309,6 +334,7 @@ func TestCreateOrg_AnonRefused(t *testing.T) {
 }
 
 func TestCreateOrg_AuthedCreates(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -325,6 +351,7 @@ func TestCreateOrg_AuthedCreates(t *testing.T) {
 }
 
 func TestMyOrgs_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/my/orgs", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -333,6 +360,7 @@ func TestMyOrgs_AnonRefused(t *testing.T) {
 }
 
 func TestMyOrgs_AuthedReturnsOwn(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -350,6 +378,7 @@ func TestMyOrgs_AuthedReturnsOwn(t *testing.T) {
 // ---------------- Groups (subgroups) ----------------
 
 func TestSubgroupsByPath_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/groups/by-path?path=acme", nil, nil)
 	if status != http.StatusUnauthorized {
@@ -360,6 +389,7 @@ func TestSubgroupsByPath_AnonRefused(t *testing.T) {
 // ---------------- Org policy ----------------
 
 func TestOrgPolicy_AnonRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	status, _ := th.req("GET", "/api/orgs/acme/policy", nil, nil)
 	if status != http.StatusUnauthorized {

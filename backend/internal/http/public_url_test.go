@@ -7,6 +7,7 @@ import (
 )
 
 func TestPublicBaseURL_ResolutionOrder(t *testing.T) {
+	t.Parallel()
 	type tc struct {
 		name    string
 		base    string // h.publicBase
@@ -48,6 +49,7 @@ func TestPublicBaseURL_ResolutionOrder(t *testing.T) {
 }
 
 func TestPublicSSHHost_DerivedFromBase(t *testing.T) {
+	t.Parallel()
 	h := &Handler{publicBase: "https://forge.example.com", sshAddr: ":2222"}
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Host = "127.0.0.1:18400"
@@ -59,6 +61,7 @@ func TestPublicSSHHost_DerivedFromBase(t *testing.T) {
 }
 
 func TestPublicSSHHost_Override(t *testing.T) {
+	t.Parallel()
 	h := &Handler{sshPublicHost: "git.example.com:2222"}
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Host = "127.0.0.1:18400"
@@ -69,6 +72,7 @@ func TestPublicSSHHost_Override(t *testing.T) {
 }
 
 func TestPublicSSHHost_FallbackFromForwardedHeader(t *testing.T) {
+	t.Parallel()
 	h := &Handler{sshAddr: ":2222"}
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Host = "127.0.0.1:18400"
@@ -81,6 +85,7 @@ func TestPublicSSHHost_FallbackFromForwardedHeader(t *testing.T) {
 }
 
 func TestNormalizePublicURL(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"":                               "",
 		"   ":                            "",

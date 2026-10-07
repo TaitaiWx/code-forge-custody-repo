@@ -95,7 +95,7 @@ func (s *Store) ListSessionsForUser(ctx context.Context, userID int64) ([]*Sessi
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Session
+	out := []*Session{}
 	for rows.Next() {
 		var sess Session
 		var created, expires, lastSeen string

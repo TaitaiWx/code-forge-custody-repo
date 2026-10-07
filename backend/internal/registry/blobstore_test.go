@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/fengwenxuan/forged/internal/store"
+	"github.com/fengwenxuan/forged/internal/store/storetest"
 )
 
 // Direct UT for the registry.BlobStore. The blob store is the storage
@@ -22,7 +23,9 @@ import (
 func newTestBlobStore(t *testing.T) (*BlobStore, *store.Store) {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "test.db"))
+	dbPath := filepath.Join(dir, "test.db")
+	storetest.WriteMigrated(t, dbPath)
+	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}
@@ -335,7 +338,9 @@ func TestReadMeta_MissingReturnsError(t *testing.T) {
 
 func TestNew_CreatesDirectoryStructure(t *testing.T) {
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "test.db"))
+	dbPath := filepath.Join(dir, "test.db")
+	storetest.WriteMigrated(t, dbPath)
+	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}

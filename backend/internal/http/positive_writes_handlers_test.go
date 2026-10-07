@@ -19,6 +19,7 @@ import (
 // ---------------- ISSUE END-TO-END ----------------
 
 func TestIssue_FullLifecycle_CreateCommentCloseReopen(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -73,6 +74,7 @@ func TestIssue_FullLifecycle_CreateCommentCloseReopen(t *testing.T) {
 
 // Issue list-by-state reflects mutations through the API.
 func TestIssue_ListByState_ReflectsAction(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -100,6 +102,7 @@ func TestIssue_ListByState_ReflectsAction(t *testing.T) {
 
 // Cross-user comment: bob comments on alice's PUBLIC issue → succeeds.
 func TestIssue_CrossUserCommentOnPublic(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("bob", "bobpass12345", false)
@@ -123,6 +126,7 @@ func TestIssue_CrossUserCommentOnPublic(t *testing.T) {
 
 // Cross-user comment on PRIVATE: bob is NOT collaborator → refused.
 func TestIssue_CrossUserCommentOnPrivateRefused(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	th.createUser("bob", "bobpass12345", false)
@@ -146,6 +150,7 @@ func TestIssue_CrossUserCommentOnPrivateRefused(t *testing.T) {
 
 // Reactions: alice puts a thumbs-up on her own issue; round-trips.
 func TestIssue_ReactionsRoundTrip(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -175,6 +180,7 @@ func TestIssue_ReactionsRoundTrip(t *testing.T) {
 
 // Set labels: owner can attach labels to their own issue.
 func TestIssue_SetLabels_OwnerCan(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -204,6 +210,7 @@ func TestIssue_SetLabels_OwnerCan(t *testing.T) {
 // SetPRLabels via handler when PR is seeded via store directly (skips
 // the git-dependent create-PR path).
 func TestPR_SetLabelsViaHandler_OwnerSeededPR(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -240,6 +247,7 @@ func TestPR_SetLabelsViaHandler_OwnerSeededPR(t *testing.T) {
 
 // Request reviewer via handler — owner can.
 func TestPR_RequestReviewer_OwnerCan(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	bobID := th.createUser("bob", "bobpass12345", false)
@@ -269,6 +277,7 @@ func TestPR_RequestReviewer_OwnerCan(t *testing.T) {
 
 // PR reactions: author can add/remove on their own PR.
 func TestPR_ReactionsRoundTrip(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -297,6 +306,7 @@ func TestPR_ReactionsRoundTrip(t *testing.T) {
 
 // PR draft toggle: owner can set draft=true.
 func TestPR_SetDraft_OwnerCan(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
@@ -319,6 +329,7 @@ func TestPR_SetDraft_OwnerCan(t *testing.T) {
 
 // PR add-comment: owner can comment on own PR.
 func TestPR_AddCommentViaHandler(t *testing.T) {
+	t.Parallel()
 	th := newTestHarness(t)
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
