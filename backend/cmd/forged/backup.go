@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -171,7 +172,17 @@ func runPGDump(cfg *config.Config, dst string) error {
 	if err != nil {
 		return err
 	}
+	// Keep the password out of argv (visible in ps): hand it to pg_dump via
+	// PGPASSWORD and pass the URL without it.
+	dsn, password, err := splitPGPassword(dsn)
+	if err != nil {
+		return err
+	}
 	cmd := exec.Command(bin, "--format=custom", "--no-owner", "--file="+dst, dsn)
+	cmd.Env = os.Environ()
+	if password != "" {
+		cmd.Env = append(cmd.Env, "PGPASSWORD="+password)
+	}
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -179,6 +190,24 @@ func runPGDump(cfg *config.Config, dst string) error {
 	}
 	slog.Info("pg_dump complete", "out", dst)
 	return nil
+}
+
+// splitPGPassword strips the password from a postgres:// URL and returns it
+// separately so it can be passed through the environment.
+func splitPGPassword(dsn string) (string, string, error) {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return "", "", fmt.Errorf("parse database url: %w", err)
+	}
+	if u.User == nil {
+		return dsn, "", nil
+	}
+	password, ok := u.User.Password()
+	if !ok {
+		return dsn, "", nil
+	}
+	u.User = url.User(u.User.Username())
+	return u.String(), password, nil
 }
 
 // backupTo writes a tar.gz of cfg.DataDir to outPath. The backups dir (the

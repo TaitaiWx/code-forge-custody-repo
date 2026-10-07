@@ -47,11 +47,11 @@ func TestParseHumanBytes_AcceptsAllSuffixes(t *testing.T) {
 
 func TestParseHumanBytes_RejectsGarbage(t *testing.T) {
 	cases := []string{
-		"",         // empty
-		"abc",      // not a number
-		"5XB",      // unknown suffix is treated as part of the number — fails
-		"5.5GB",    // decimals not supported (would silently truncate)
-		"-1",       // negative quota meaningless
+		"",          // empty
+		"abc",       // not a number
+		"5XB",       // unknown suffix is treated as part of the number — fails
+		"5.5GB",     // decimals not supported (would silently truncate)
+		"-1",        // negative quota meaningless
 		"5GB extra", // trailing garbage
 	}
 	for _, c := range cases {
@@ -99,4 +99,21 @@ func shortPwError() string {
 	// Mirror what password.go emits. If password.go changes, this changes
 	// (or the test above starts catching the drift).
 	return "password must be at least 8 characters"
+}
+
+func TestSplitPGPassword(t *testing.T) {
+	cases := []struct{ in, wantURL, wantPW string }{
+		{"postgres://forged:s3cr%40t@db:5432/forged?sslmode=require", "postgres://forged@db:5432/forged?sslmode=require", "s3cr@t"},
+		{"postgres://forged@db/forged", "postgres://forged@db/forged", ""},
+		{"postgresql://db/forged", "postgresql://db/forged", ""},
+	}
+	for _, c := range cases {
+		gotURL, gotPW, err := splitPGPassword(c.in)
+		if err != nil {
+			t.Fatalf("%s: %v", c.in, err)
+		}
+		if gotURL != c.wantURL || gotPW != c.wantPW {
+			t.Errorf("splitPGPassword(%q) = %q, %q; want %q, %q", c.in, gotURL, gotPW, c.wantURL, c.wantPW)
+		}
+	}
 }
