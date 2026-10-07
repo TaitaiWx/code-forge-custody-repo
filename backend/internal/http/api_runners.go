@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -47,34 +48,34 @@ func (h *Handler) handleCreateRunner(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req createRunnerReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" {
-		writeError(w, http.StatusBadRequest, "name required")
+		httpx.WriteError(w, http.StatusBadRequest, "name required")
 		return
 	}
 	scope := store.RunnerScope{}
 	switch req.Scope {
 	case "", "instance":
 		if !u.IsAdmin {
-			writeError(w, http.StatusForbidden, "instance runners require admin")
+			httpx.WriteError(w, http.StatusForbidden, "instance runners require admin")
 			return
 		}
 	case "repo":
 		if req.RepoID == nil {
-			writeError(w, http.StatusBadRequest, "repo_id required for scope=repo")
+			httpx.WriteError(w, http.StatusBadRequest, "repo_id required for scope=repo")
 			return
 		}
 		// Permission check: caller must be repo write or admin.
-		repo, err := h.store.GetRepoByID(r.Context(), *req.RepoID)
+		repo, err := h.Store.GetRepoByID(r.Context(), *req.RepoID)
 		if err != nil || repo == nil {
-			writeError(w, http.StatusNotFound, "repo not found")
+			httpx.WriteError(w, http.StatusNotFound, "repo not found")
 			return
 		}
-		if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-			writeError(w, http.StatusForbidden, "write access required")
+		if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+			httpx.WriteError(w, http.StatusForbidden, "write access required")
 			return
 		}
 		scope.RepoID = req.RepoID
@@ -82,21 +83,21 @@ func (h *Handler) handleCreateRunner(w http.ResponseWriter, r *http.Request) {
 		// Phase 2 — when ListOrgRunners + org-permission helpers land. For now
 		// require admin to keep the API stable but useful.
 		if !u.IsAdmin {
-			writeError(w, http.StatusForbidden, "org runners are admin-only in this build")
+			httpx.WriteError(w, http.StatusForbidden, "org runners are admin-only in this build")
 			return
 		}
 		scope.OrgID = req.OrgID
 	default:
-		writeError(w, http.StatusBadRequest, "scope must be one of: instance, repo, org")
+		httpx.WriteError(w, http.StatusBadRequest, "scope must be one of: instance, repo, org")
 		return
 	}
 
-	runner, plain, err := h.store.CreateRunner(r.Context(), scope, req.Name, req.Labels)
+	runner, plain, err := h.Store.CreateRunner(r.Context(), scope, req.Name, req.Labels)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"runner":     runnerDTO(runner),
 		"token":      plain,
 		"token_note": "shown only once; store it securely",
@@ -111,32 +112,32 @@ func (h *Handler) handleListRunners(w http.ResponseWriter, r *http.Request) {
 	if rid := r.URL.Query().Get("repo_id"); rid != "" {
 		id, err := strconv.ParseInt(rid, 10, 64)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid repo_id")
+			httpx.WriteError(w, http.StatusBadRequest, "invalid repo_id")
 			return
 		}
-		repo, _ := h.store.GetRepoByID(r.Context(), id)
-		if repo == nil || (!h.store.CanRead(r.Context(), repo, u.ID, u.IsAdmin)) {
-			writeError(w, http.StatusForbidden, "repo not visible")
+		repo, _ := h.Store.GetRepoByID(r.Context(), id)
+		if repo == nil || (!h.Store.CanRead(r.Context(), repo, u.ID, u.IsAdmin)) {
+			httpx.WriteError(w, http.StatusForbidden, "repo not visible")
 			return
 		}
 		scope = &id
 	} else if !u.IsAdmin {
 		// Non-admin without a repo_id filter sees nothing useful — refuse
 		// instead of leaking all instance runners.
-		writeError(w, http.StatusForbidden, "specify repo_id, or be admin")
+		httpx.WriteError(w, http.StatusForbidden, "specify repo_id, or be admin")
 		return
 	}
 
-	rs, err := h.store.ListRunners(r.Context(), scope)
+	rs, err := h.Store.ListRunners(r.Context(), scope)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]map[string]any, 0, len(rs))
 	for _, r := range rs {
 		out = append(out, runnerDTO(r))
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // handleDeleteRunner: admin or scope owner only.
@@ -145,12 +146,12 @@ func (h *Handler) handleDeleteRunner(w http.ResponseWriter, r *http.Request) {
 	idStr := chi.URLParam(r, "id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "invalid id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
 	// Permission: any admin OR a repo writer if scope is that repo. Cheaper
 	// to load the runner first.
-	rs, _ := h.store.ListRunners(r.Context(), nil)
+	rs, _ := h.Store.ListRunners(r.Context(), nil)
 	var target *store.Runner
 	for _, runner := range rs {
 		if runner.ID == id {
@@ -159,25 +160,25 @@ func (h *Handler) handleDeleteRunner(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if target == nil {
-		writeError(w, http.StatusNotFound, "runner not found")
+		httpx.WriteError(w, http.StatusNotFound, "runner not found")
 		return
 	}
 	allowed := u.IsAdmin
 	if !allowed && target.RepoID != nil {
-		if repo, err := h.store.GetRepoByID(r.Context(), *target.RepoID); err == nil && repo != nil {
-			allowed = h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin)
+		if repo, err := h.Store.GetRepoByID(r.Context(), *target.RepoID); err == nil && repo != nil {
+			allowed = h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin)
 		}
 	}
 	if !allowed {
-		writeError(w, http.StatusForbidden, "permission denied")
+		httpx.WriteError(w, http.StatusForbidden, "permission denied")
 		return
 	}
-	if err := h.store.DeleteRunner(r.Context(), id); err != nil {
+	if err := h.Store.DeleteRunner(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "runner not found")
+			httpx.WriteError(w, http.StatusNotFound, "runner not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -192,19 +193,19 @@ func (h *Handler) handleDeleteRunner(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleRunnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !strings.HasPrefix(tok, "forged_runner_") {
-		writeError(w, http.StatusUnauthorized, "runner token required")
+		httpx.WriteError(w, http.StatusUnauthorized, "runner token required")
 		return
 	}
-	runner, err := h.store.FindRunnerByToken(r.Context(), tok)
+	runner, err := h.Store.FindRunnerByToken(r.Context(), tok)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "invalid runner token")
+		httpx.WriteError(w, http.StatusUnauthorized, "invalid runner token")
 		return
 	}
-	if err := h.store.HeartbeatRunner(r.Context(), runner.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.HeartbeatRunner(r.Context(), runner.ID); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
 		"runner_id":  runner.ID,
 		"runner":     runner.Name,
@@ -221,23 +222,23 @@ func (h *Handler) handleRunnerHeartbeat(w http.ResponseWriter, r *http.Request) 
 // every few seconds (or use long-polling, future).
 func (h *Handler) handleRunnerClaim(w http.ResponseWriter, r *http.Request) {
 	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	runner, err := h.store.FindRunnerByToken(r.Context(), tok)
+	runner, err := h.Store.FindRunnerByToken(r.Context(), tok)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "invalid runner token")
+		httpx.WriteError(w, http.StatusUnauthorized, "invalid runner token")
 		return
 	}
 	// Heartbeat on every claim — runners that successfully poll obviously
 	// haven't dropped, no need to require a separate /heartbeat call.
-	_ = h.store.HeartbeatRunner(r.Context(), runner.ID)
+	_ = h.Store.HeartbeatRunner(r.Context(), runner.ID)
 
 	if runner.DisabledReason != "" {
-		writeError(w, http.StatusForbidden, "runner disabled: "+runner.DisabledReason)
+		httpx.WriteError(w, http.StatusForbidden, "runner disabled: "+runner.DisabledReason)
 		return
 	}
 
-	job, err := h.store.ClaimNextJobForRunner(r.Context(), runner.ID, runner.Labels)
+	job, err := h.Store.ClaimNextJobForRunner(r.Context(), runner.ID, runner.Labels)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if job == nil {
@@ -251,7 +252,7 @@ func (h *Handler) handleRunnerClaim(w http.ResponseWriter, r *http.Request) {
 	// separate — same shape, different purpose.
 	h.runnerJobTokens.Store(job.JobID, job.JobToken)
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"job": map[string]any{
 			"id":          job.JobID,
 			"name":        job.Name,
@@ -280,27 +281,27 @@ func (h *Handler) handleRunnerClaim(w http.ResponseWriter, r *http.Request) {
 // Returns the runner + jobID on success, or writes an error and returns nil.
 func (h *Handler) authenticateRunnerJob(w http.ResponseWriter, r *http.Request) (*store.Runner, int64, bool) {
 	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	runner, err := h.store.FindRunnerByToken(r.Context(), tok)
+	runner, err := h.Store.FindRunnerByToken(r.Context(), tok)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "invalid runner token")
+		httpx.WriteError(w, http.StatusUnauthorized, "invalid runner token")
 		return nil, 0, false
 	}
 
 	idStr := chi.URLParam(r, "id")
 	jobID, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil || jobID <= 0 {
-		writeError(w, http.StatusBadRequest, "invalid job id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid job id")
 		return nil, 0, false
 	}
 
 	// Verify the runner owns this job (set at /claim time).
-	ownerRID, err := h.store.JobRunnerID(r.Context(), jobID)
+	ownerRID, err := h.Store.JobRunnerID(r.Context(), jobID)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "job not found")
+		httpx.WriteError(w, http.StatusNotFound, "job not found")
 		return nil, 0, false
 	}
 	if ownerRID != runner.ID {
-		writeError(w, http.StatusForbidden, "this job was not claimed by this runner")
+		httpx.WriteError(w, http.StatusForbidden, "this job was not claimed by this runner")
 		return nil, 0, false
 	}
 
@@ -310,7 +311,7 @@ func (h *Handler) authenticateRunnerJob(w http.ResponseWriter, r *http.Request) 
 	// pushing more logs.
 	expected, ok := h.runnerJobTokens.Load(jobID)
 	if !ok {
-		writeError(w, http.StatusGone, "job token expired; re-claim")
+		httpx.WriteError(w, http.StatusGone, "job token expired; re-claim")
 		return nil, 0, false
 	}
 	provided := r.Header.Get("X-Job-Token")
@@ -318,7 +319,7 @@ func (h *Handler) authenticateRunnerJob(w http.ResponseWriter, r *http.Request) 
 		provided = r.URL.Query().Get("job_token")
 	}
 	if provided == "" || expected != provided {
-		writeError(w, http.StatusUnauthorized, "invalid job_token")
+		httpx.WriteError(w, http.StatusUnauthorized, "invalid job_token")
 		return nil, 0, false
 	}
 
@@ -340,7 +341,7 @@ func (h *Handler) handleRunnerJobLog(w http.ResponseWriter, r *http.Request) {
 	}
 	var req runnerLogBatch
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	// Persist each line. AppendJobLog assigns sequence numbers atomically per
@@ -353,11 +354,11 @@ func (h *Handler) handleRunnerJobLog(w http.ResponseWriter, r *http.Request) {
 		// Atomic next-seq INSERT so concurrent log pushes from the same runner
 		// (or retries after network blips) never collide on the (job_id, seq)
 		// PK.
-		if err := h.store.AppendJobLogAutoSeq(r.Context(), jobID, stream, l.Line); err != nil {
+		if err := h.Store.AppendJobLogAutoSeq(r.Context(), jobID, stream, l.Line); err != nil {
 			// Don't fail the batch; the runner can retry later. Break here
 			// so we surface the failure with a 5xx instead of silently
 			// accepting half the lines.
-			writeError(w, http.StatusInternalServerError, err.Error())
+			httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 	}
@@ -376,7 +377,7 @@ func (h *Handler) handleRunnerJobStatus(w http.ResponseWriter, r *http.Request) 
 	}
 	var req runnerJobStatusReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if req.Status == "running" {
@@ -384,21 +385,21 @@ func (h *Handler) handleRunnerJobStatus(w http.ResponseWriter, r *http.Request) 
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if err := h.store.CompleteExternalJob(r.Context(), jobID, req.Status, req.ExitCode); err != nil {
+	if err := h.Store.CompleteExternalJob(r.Context(), jobID, req.Status, req.ExitCode); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusGone, "job no longer in running state")
+			httpx.WriteError(w, http.StatusGone, "job no longer in running state")
 			return
 		}
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	h.runnerJobTokens.Delete(jobID)
 
 	// Re-enqueue the pipeline so the in-process scheduler picks up where it
 	// left off — exactly the same hook as the approval flow.
-	job, err := h.store.GetJobByID(r.Context(), jobID)
-	if err == nil && h.ci != nil {
-		h.ci.Enqueue(job.PipelineID)
+	job, err := h.Store.GetJobByID(r.Context(), jobID)
+	if err == nil && h.CI != nil {
+		h.CI.Enqueue(job.PipelineID)
 	}
 
 	w.WriteHeader(http.StatusNoContent)

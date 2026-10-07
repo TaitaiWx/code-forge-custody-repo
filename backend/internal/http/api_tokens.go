@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -54,46 +55,46 @@ type createTokenResp struct {
 
 func (h *Handler) handleListTokens(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
-	tokens, err := h.store.ListTokens(r.Context(), u.ID)
+	tokens, err := h.Store.ListTokens(r.Context(), u.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]tokenDTO, 0, len(tokens))
 	for _, t := range tokens {
 		out = append(out, toTokenDTO(t))
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req createTokenReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	plain, t, err := h.store.CreateToken(r.Context(), u.ID, req.Name, req.ScopesString())
+	plain, t, err := h.Store.CreateToken(r.Context(), u.ID, req.Name, req.ScopesString())
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, createTokenResp{Token: toTokenDTO(t), Plain: plain})
+	httpx.WriteJSON(w, http.StatusCreated, createTokenResp{Token: toTokenDTO(t), Plain: plain})
 }
 
 func (h *Handler) handleDeleteToken(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	if err := h.store.DeleteToken(r.Context(), u.ID, id); err != nil {
+	if err := h.Store.DeleteToken(r.Context(), u.ID, id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not found")
+			httpx.WriteError(w, http.StatusNotFound, "not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

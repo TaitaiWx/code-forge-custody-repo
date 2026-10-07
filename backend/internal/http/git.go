@@ -13,22 +13,21 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-git/go-git/v5/plumbing/format/pktline"
 
 	"github.com/fengwenxuan/forged/internal/auth"
 	"github.com/fengwenxuan/forged/internal/store"
-
-	"github.com/go-git/go-git/v5/plumbing/format/pktline"
 )
 
 // authorizeGit handles cookie/PAT auth (or anonymous read on public repos).
 func (h *Handler) authorizeGit(w http.ResponseWriter, r *http.Request, requireWrite bool) (*store.User, *store.Repo, bool) {
 	owner := chi.URLParam(r, "owner")
 	name := chi.URLParam(r, "name")
-	repo, err := h.store.GetRepo(r.Context(), owner, name)
+	repo, err := h.Store.GetRepo(r.Context(), owner, name)
 	// Soft-deleted repos 404 everywhere except the admin trash/restore flow.
 	// This gate covers smart-HTTP clone/fetch/push, LFS and source archives,
 	// all of which authorize through here (SSH mirrors it in internal/ssh).
-	if err != nil || h.store.IsRepoDeleted(r.Context(), repo.ID) {
+	if err != nil || h.Store.IsRepoDeleted(r.Context(), repo.ID) {
 		http.Error(w, "repo not found", http.StatusNotFound)
 		return nil, nil, false
 	}
@@ -36,7 +35,7 @@ func (h *Handler) authorizeGit(w http.ResponseWriter, r *http.Request, requireWr
 	user := auth.FromContext(r.Context())
 	if user == nil {
 		if u, p, ok := r.BasicAuth(); ok {
-			authedUser, err := h.auth.VerifyBasic(r.Context(), u, p)
+			authedUser, err := h.Auth.VerifyBasic(r.Context(), u, p)
 			if err == nil {
 				user = authedUser
 			}
@@ -55,12 +54,12 @@ func (h *Handler) authorizeGit(w http.ResponseWriter, r *http.Request, requireWr
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return nil, nil, false
 		}
-		if !h.store.CanWrite(r.Context(), repo, uid, isAdmin) {
+		if !h.Store.CanWrite(r.Context(), repo, uid, isAdmin) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return nil, nil, false
 		}
 	} else {
-		if !h.store.CanRead(r.Context(), repo, uid, isAdmin) {
+		if !h.Store.CanRead(r.Context(), repo, uid, isAdmin) {
 			if user == nil {
 				w.Header().Set("WWW-Authenticate", `Basic realm="forged"`)
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -87,7 +86,7 @@ func (h *Handler) handleGitInfoRefs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	repoPath := h.git.Path(repo.OwnerUsername, repo.Name)
+	repoPath := h.Git.Path(repo.OwnerUsername, repo.Name)
 	verb := strings.TrimPrefix(service, "git-")
 
 	cmd := exec.CommandContext(r.Context(), "git", verb, "--stateless-rpc", "--advertise-refs", repoPath)
@@ -124,7 +123,7 @@ func (h *Handler) handleGitUploadPack(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-git-upload-pack-result")
 	w.Header().Set("Cache-Control", "no-cache")
 
-	repoPath := h.git.Path(repo.OwnerUsername, repo.Name)
+	repoPath := h.Git.Path(repo.OwnerUsername, repo.Name)
 	cmd := exec.CommandContext(r.Context(), "git", "upload-pack", "--stateless-rpc", repoPath)
 	cmd.Stdin = body
 	cmd.Stdout = w
@@ -150,9 +149,9 @@ func (h *Handler) handleGitReceivePack(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
 	w.Header().Set("Cache-Control", "no-cache")
 
-	before, _ := h.git.Snapshot(repo.OwnerUsername, repo.Name)
+	before, _ := h.Git.Snapshot(repo.OwnerUsername, repo.Name)
 
-	repoPath := h.git.Path(repo.OwnerUsername, repo.Name)
+	repoPath := h.Git.Path(repo.OwnerUsername, repo.Name)
 	cmd := exec.CommandContext(r.Context(), "git", "receive-pack", "--stateless-rpc", repoPath)
 	cmd.Stdin = body
 	cmd.Stdout = w
@@ -162,19 +161,19 @@ func (h *Handler) handleGitReceivePack(w http.ResponseWriter, r *http.Request) {
 		pusherName = pusher.Username
 	}
 	cmd.Env = append(os.Environ(),
-		"FORGED_INTERNAL_URL="+h.internalURL,
-		"FORGED_INTERNAL_TOKEN="+h.internalToken,
+		"FORGED_INTERNAL_URL="+h.InternalURL,
+		"FORGED_INTERNAL_TOKEN="+h.InternalToken,
 		"FORGED_REPO_ID="+strconvI64(repo.ID),
 		"FORGED_PUSHER="+pusherName,
 	)
 	_ = cmd.Run()
 
 	go func() {
-		after, err := h.git.Snapshot(repo.OwnerUsername, repo.Name)
+		after, err := h.Git.Snapshot(repo.OwnerUsername, repo.Name)
 		if err != nil {
 			return
 		}
-		h.runPushHook(context.Background(), repo, before, after, pusherName)
+		h.RunPushHook(context.Background(), repo, before, after, pusherName)
 	}()
 }
 

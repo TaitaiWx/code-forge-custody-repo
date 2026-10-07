@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/oidc"
 	"github.com/fengwenxuan/forged/internal/samlauth"
 )
@@ -37,22 +38,22 @@ func (h *Handler) oidcRedirectURI(r *http.Request, name string) string {
 
 // /api/auth/oidc/providers — public list for the login page's SSO button.
 func (h *Handler) handleOIDCProviders(w http.ResponseWriter, r *http.Request) {
-	if h.oidc == nil {
-		writeJSON(w, http.StatusOK, []oidc.ProviderInfo{})
+	if h.OIDC == nil {
+		httpx.WriteJSON(w, http.StatusOK, []oidc.ProviderInfo{})
 		return
 	}
-	writeJSON(w, http.StatusOK, h.oidc.List())
+	httpx.WriteJSON(w, http.StatusOK, h.OIDC.List())
 }
 
 func (h *Handler) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
-	if h.oidc == nil {
-		writeError(w, http.StatusServiceUnavailable, "no OIDC providers configured")
+	if h.OIDC == nil {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "no OIDC providers configured")
 		return
 	}
 	name := chi.URLParam(r, "name")
-	prov, ok := h.oidc.Get(name)
+	prov, ok := h.OIDC.Get(name)
 	if !ok {
-		writeError(w, http.StatusNotFound, "unknown provider: "+name)
+		httpx.WriteError(w, http.StatusNotFound, "unknown provider: "+name)
 		return
 	}
 	// State (CSRF), nonce (ID token replay) and PKCE verifier live in one
@@ -82,25 +83,25 @@ func (h *Handler) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
-	if h.oidc == nil {
-		writeError(w, http.StatusServiceUnavailable, "no OIDC providers configured")
+	if h.OIDC == nil {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "no OIDC providers configured")
 		return
 	}
 	name := chi.URLParam(r, "name")
-	prov, ok := h.oidc.Get(name)
+	prov, ok := h.OIDC.Get(name)
 	if !ok {
-		writeError(w, http.StatusNotFound, "unknown provider")
+		httpx.WriteError(w, http.StatusNotFound, "unknown provider")
 		return
 	}
 	q := r.URL.Query()
 	if errMsg := q.Get("error"); errMsg != "" {
-		writeError(w, http.StatusBadRequest, "provider returned error: "+errMsg+" "+q.Get("error_description"))
+		httpx.WriteError(w, http.StatusBadRequest, "provider returned error: "+errMsg+" "+q.Get("error_description"))
 		return
 	}
 	code := q.Get("code")
 	state := q.Get("state")
 	if code == "" || state == "" {
-		writeError(w, http.StatusBadRequest, "missing code or state")
+		httpx.WriteError(w, http.StatusBadRequest, "missing code or state")
 		return
 	}
 	cookie, err := r.Cookie(oidcStateCookie)
@@ -109,7 +110,7 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		ar, ok = oidc.DecodeAuthRequest(cookie.Value)
 	}
 	if err != nil || !ok || !ar.StateMatches(state) {
-		writeError(w, http.StatusForbidden, "state mismatch (possible CSRF or expired flow)")
+		httpx.WriteError(w, http.StatusForbidden, "state mismatch (possible CSRF or expired flow)")
 		return
 	}
 	// Clear the state cookie: the flow is single-use.
@@ -119,8 +120,8 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	ui, err := prov.Exchange(ctx, code, h.oidcRedirectURI(r, name), ar)
 	if err != nil {
-		slog.Warn("oidc: login rejected", "provider", name, "ip", clientIP(r), "err", err)
-		writeError(w, http.StatusBadGateway, "token exchange: "+err.Error())
+		slog.Warn("oidc: login rejected", "provider", name, "ip", httpx.ClientIP(r), "err", err)
+		httpx.WriteError(w, http.StatusBadGateway, "token exchange: "+err.Error())
 		return
 	}
 
@@ -133,23 +134,23 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	// Auto-link to an existing local account by email only if the provider
 	// vouches for the address (email_verified=true); see LoginExternalOIDC.
-	sess, u, err := h.auth.LoginExternalOIDC(r.Context(), provKey, ui.Sub, ui.Email, ui.EmailVerified,
-		username, clientIP(r), r.UserAgent())
+	sess, u, err := h.Auth.LoginExternalOIDC(r.Context(), provKey, ui.Sub, ui.Email, ui.EmailVerified,
+		username, httpx.ClientIP(r), r.UserAgent())
 	if errors.Is(err, auth.ErrExternalEmailInUse) {
-		slog.Warn("oidc: refused unverified-email link", "provider", name, "ip", clientIP(r))
-		writeError(w, http.StatusConflict, err.Error())
+		slog.Warn("oidc: refused unverified-email link", "provider", name, "ip", httpx.ClientIP(r))
+		httpx.WriteError(w, http.StatusConflict, err.Error())
 		return
 	}
 	if errors.Is(err, auth.ErrAccountDisabled) {
-		slog.Warn("oidc: refused login for disabled account", "provider", name, "ip", clientIP(r))
-		writeError(w, http.StatusForbidden, err.Error())
+		slog.Warn("oidc: refused login for disabled account", "provider", name, "ip", httpx.ClientIP(r))
+		httpx.WriteError(w, http.StatusForbidden, err.Error())
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.store.RecordLogin(r.Context(), u.ID, clientIP(r), r.UserAgent(), "oidc", true, "")
+	h.Store.RecordLogin(r.Context(), u.ID, httpx.ClientIP(r), r.UserAgent(), "oidc", true, "")
 	auth.SetCookie(w, r, sess.Token, sess.ExpiresAt)
 	// Bounce to /repos by default; honor return cookie if present.
 	dest := samlauth.DefaultReturnPath

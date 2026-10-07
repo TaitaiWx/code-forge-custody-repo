@@ -13,6 +13,7 @@ import (
 
 	"github.com/fengwenxuan/forged/internal/auth"
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -66,7 +67,7 @@ func toPRDTO(p *store.PullRequest) prDTO {
 }
 
 func (h *Handler) handleListPRs(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
@@ -74,16 +75,16 @@ func (h *Handler) handleListPRs(w http.ResponseWriter, r *http.Request) {
 	if state == "" {
 		state = "open"
 	}
-	prs, err := h.store.ListPRs(r.Context(), repo.ID, state)
+	prs, err := h.Store.ListPRs(r.Context(), repo.ID, state)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]prDTO, 0, len(prs))
 	for _, p := range prs {
 		out = append(out, toPRDTO(p))
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // createPRReq accepts both forged's native field names and GitHub's
@@ -112,14 +113,14 @@ func (r *createPRReq) normalize() {
 }
 
 func (h *Handler) handleCreatePR(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
 	var req createPRReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	req.normalize()
@@ -127,20 +128,20 @@ func (h *Handler) handleCreatePR(w http.ResponseWriter, r *http.Request) {
 		req.TargetBranch = repo.DefaultBranch
 	}
 	// Validate both branches exist.
-	if _, err := h.git.Compare(repo.OwnerUsername, repo.Name, req.TargetBranch, req.SourceBranch); err != nil {
-		writeError(w, http.StatusBadRequest, "branch error: "+err.Error())
+	if _, err := h.Git.Compare(repo.OwnerUsername, repo.Name, req.TargetBranch, req.SourceBranch); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "branch error: "+err.Error())
 		return
 	}
-	pr, err := h.store.CreatePR(r.Context(), repo.ID, u.ID, req.Title, req.Description, req.SourceBranch, req.TargetBranch)
+	pr, err := h.Store.CreatePR(r.Context(), repo.ID, u.ID, req.Title, req.Description, req.SourceBranch, req.TargetBranch)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	go h.events.Emit(context.Background(), repo.ID, "pr.opened", map[string]any{
+	go h.Events.Emit(context.Background(), repo.ID, "pr.opened", map[string]any{
 		"pr":   toPRDTO(pr),
 		"repo": map[string]any{"id": repo.ID, "owner": repo.OwnerUsername, "name": repo.Name},
 	})
-	h.store.RecordActivity(r.Context(), repo.ID, u.ID, "pr.opened", map[string]any{
+	h.Store.RecordActivity(r.Context(), repo.ID, u.ID, "pr.opened", map[string]any{
 		"pr": toPRDTO(pr), "repo": map[string]any{"owner": repo.OwnerUsername, "name": repo.Name},
 	})
 	// Notify watchers + auto-request CODEOWNERS-matched reviewers (best-effort).
@@ -149,20 +150,20 @@ func (h *Handler) handleCreatePR(w http.ResponseWriter, r *http.Request) {
 	// AI auto-review (opt-in, default off). Runs in background — failures are
 	// silent so a misconfigured AI never blocks PR open.
 	go h.maybeAutoAIReview(repo, pr, u)
-	writeJSON(w, http.StatusCreated, toPRDTO(pr))
+	httpx.WriteJSON(w, http.StatusCreated, toPRDTO(pr))
 }
 
 // notifyPROpened notifies repo watchers (excluding the author) of a new PR.
 func (h *Handler) notifyPROpened(repo *store.Repo, pr *store.PullRequest, authorID int64) {
 	ctx := context.Background()
-	watchers, err := h.store.WatchersOf(ctx, repo.ID, authorID)
+	watchers, err := h.Store.WatchersOf(ctx, repo.ID, authorID)
 	if err != nil {
 		return
 	}
 	url := "/" + repo.OwnerUsername + "/" + repo.Name + "/prs/" + strconv.Itoa(pr.Number)
 	summary := pr.AuthorName + " opened PR #" + strconv.Itoa(pr.Number) + ": " + pr.Title
 	for _, uid := range watchers {
-		h.store.Notify(ctx, uid, &repo.ID, "pr.opened", summary, url)
+		h.Store.Notify(ctx, uid, &repo.ID, "pr.opened", summary, url)
 	}
 }
 
@@ -170,7 +171,7 @@ func (h *Handler) notifyPROpened(repo *store.Repo, pr *store.PullRequest, author
 // branch tip and auto-requests any users whose patterns match the PR's diff paths.
 func (h *Handler) assignCodeowners(repo *store.Repo, pr *store.PullRequest) {
 	ctx := context.Background()
-	cd, err := h.git.Compare(repo.OwnerUsername, repo.Name, pr.TargetBranch, pr.SourceBranch)
+	cd, err := h.Git.Compare(repo.OwnerUsername, repo.Name, pr.TargetBranch, pr.SourceBranch)
 	if err != nil {
 		return
 	}
@@ -187,7 +188,7 @@ func (h *Handler) assignCodeowners(repo *store.Repo, pr *store.PullRequest) {
 	}
 	var ownersText []byte
 	for _, p := range []string{".forge/CODEOWNERS", ".github/CODEOWNERS", "CODEOWNERS"} {
-		if data, err := h.git.Blob(repo.OwnerUsername, repo.Name, pr.SourceBranch, p); err == nil {
+		if data, err := h.Git.Blob(repo.OwnerUsername, repo.Name, pr.SourceBranch, p); err == nil {
 			ownersText = data
 			break
 		}
@@ -198,7 +199,7 @@ func (h *Handler) assignCodeowners(repo *store.Repo, pr *store.PullRequest) {
 	rules := gitsvc.ParseCodeowners(string(ownersText))
 	matched := gitsvc.MatchOwners(rules, paths)
 	for _, username := range matched {
-		u, err := h.store.GetUserByUsername(ctx, username)
+		u, err := h.Store.GetUserByUsername(ctx, username)
 		if err != nil {
 			continue
 		}
@@ -208,24 +209,24 @@ func (h *Handler) assignCodeowners(repo *store.Repo, pr *store.PullRequest) {
 		// MarkReviewerAsCodeowner upserts a pr_reviewers row with
 		// required_by_codeowners=1. This replaces RequestReviewer here so
 		// the merge gate can later honor require_codeowner_review.
-		_ = h.store.MarkReviewerAsCodeowner(ctx, pr.ID, u.ID)
+		_ = h.Store.MarkReviewerAsCodeowner(ctx, pr.ID, u.ID)
 		url := "/" + repo.OwnerUsername + "/" + repo.Name + "/prs/" + strconv.Itoa(pr.Number)
 		summary := "CODEOWNERS: review requested on PR #" + strconv.Itoa(pr.Number) + ": " + pr.Title
-		h.store.Notify(ctx, u.ID, &repo.ID, "review_requested", summary, url)
+		h.Store.Notify(ctx, u.ID, &repo.ID, "review_requested", summary, url)
 	}
 }
 
 func (h *Handler) handleGetPR(w http.ResponseWriter, r *http.Request) {
-	pr, _, ok := h.loadPR(w, r)
+	pr, _, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
 	dto := toPRDTO(pr)
 	// Hydrate auto-merge arm if any. Failures are silent — the PR view still
 	// renders; the user just doesn't see the arm row.
-	if arm, err := h.store.GetAutoMergeArm(r.Context(), pr.ID); err == nil && arm != nil {
+	if arm, err := h.Store.GetAutoMergeArm(r.Context(), pr.ID); err == nil && arm != nil {
 		armedBy := ""
-		if u, err := h.store.GetUserByID(r.Context(), arm.ByUserID); err == nil && u != nil {
+		if u, err := h.Store.GetUserByID(r.Context(), arm.ByUserID); err == nil && u != nil {
 			armedBy = u.Username
 		}
 		dto.AutoMerge = &autoMergeDTO{
@@ -235,86 +236,68 @@ func (h *Handler) handleGetPR(w http.ResponseWriter, r *http.Request) {
 			HeadSHA: arm.HeadSHA,
 		}
 	}
-	writeJSON(w, http.StatusOK, dto)
+	httpx.WriteJSON(w, http.StatusOK, dto)
 }
 
 func (h *Handler) handleGetPRDiff(w http.ResponseWriter, r *http.Request) {
-	pr, repo, ok := h.loadPR(w, r)
+	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
-	cd, err := h.git.Compare(repo.OwnerUsername, repo.Name, pr.TargetBranch, pr.SourceBranch)
+	cd, err := h.Git.Compare(repo.OwnerUsername, repo.Name, pr.TargetBranch, pr.SourceBranch)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, cd)
-}
-
-type prCommentDTO struct {
-	ID        int64  `json:"id"`
-	Author    string `json:"author"`
-	Body      string `json:"body"`
-	CreatedAt string `json:"created_at"`
+	httpx.WriteJSON(w, http.StatusOK, cd)
 }
 
 func (h *Handler) handleListPRComments(w http.ResponseWriter, r *http.Request) {
-	pr, _, ok := h.loadPR(w, r)
+	pr, _, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
-	cs, err := h.store.ListPRComments(r.Context(), pr.ID)
+	cs, err := h.Store.ListPRComments(r.Context(), pr.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	out := make([]prCommentDTO, 0, len(cs))
+	out := make([]httpx.PRCommentDTO, 0, len(cs))
 	for _, c := range cs {
-		out = append(out, prCommentDTO{
+		out = append(out, httpx.PRCommentDTO{
 			ID: c.ID, Author: c.AuthorName, Body: c.Body,
 			CreatedAt: c.CreatedAt.Format("2006-01-02T15:04:05Z"),
 		})
 	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-type addCommentReq struct {
-	Body string `json:"body"`
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) handleAddPRComment(w http.ResponseWriter, r *http.Request) {
-	pr, _, ok := h.loadPR(w, r)
+	pr, _, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	var req addCommentReq
+	var req httpx.AddCommentReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	c, err := h.store.AddPRComment(r.Context(), pr.ID, u.ID, req.Body)
+	c, err := h.Store.AddPRComment(r.Context(), pr.ID, u.ID, req.Body)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if h.notify != nil {
+	if h.Notify != nil {
 		urlPath := "/" + chi.URLParam(r, "owner") + "/" + chi.URLParam(r, "name") + "/prs/" + strconv.Itoa(pr.Number)
-		summary := u.Username + " commented on PR #" + strconv.Itoa(pr.Number) + ": " + truncate(req.Body, 80)
+		summary := u.Username + " commented on PR #" + strconv.Itoa(pr.Number) + ": " + httpx.Truncate(req.Body, 80)
 		repoID := pr.RepoID
-		go h.notify.NotifyMentions(context.Background(), req.Body, &repoID, "mention", summary, urlPath, u.ID)
+		go h.Notify.NotifyMentions(context.Background(), req.Body, &repoID, "mention", summary, urlPath, u.ID)
 	}
-	writeJSON(w, http.StatusCreated, prCommentDTO{
+	httpx.WriteJSON(w, http.StatusCreated, httpx.PRCommentDTO{
 		ID: c.ID, Author: c.AuthorName, Body: c.Body,
 		CreatedAt: c.CreatedAt.Format("2006-01-02T15:04:05Z"),
 	})
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
 }
 
 type prActionReq struct {
@@ -325,24 +308,24 @@ type prActionReq struct {
 }
 
 func (h *Handler) handlePRAction(w http.ResponseWriter, r *http.Request) {
-	pr, repo, ok := h.loadPR(w, r)
+	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
 	var req prActionReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	switch req.Action {
 	case "merge":
-		if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-			writeError(w, http.StatusForbidden, "write access required")
+		if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+			httpx.WriteError(w, http.StatusForbidden, "write access required")
 			return
 		}
 		if pr.State != "open" {
-			writeError(w, http.StatusBadRequest, "PR is not open")
+			httpx.WriteError(w, http.StatusBadRequest, "PR is not open")
 			return
 		}
 		// Merge gate: enforce branch protection. Admins can override (escape
@@ -350,12 +333,12 @@ func (h *Handler) handlePRAction(w http.ResponseWriter, r *http.Request) {
 		// downstream).
 		if !u.IsAdmin {
 			if reason, ok := h.checkMergeGate(r.Context(), repo.ID, pr); !ok {
-				writeError(w, http.StatusForbidden, "merge blocked: "+reason)
+				httpx.WriteError(w, http.StatusForbidden, "merge blocked: "+reason)
 				return
 			}
 		}
 		// Snapshot before so we can fire the same push hook (CI + reindex + activity).
-		before, _ := h.git.Snapshot(repo.OwnerUsername, repo.Name)
+		before, _ := h.Git.Snapshot(repo.OwnerUsername, repo.Name)
 		style := gitsvc.MergeStyle(req.Style)
 		if style == "" {
 			style = gitsvc.MergeFFOnly
@@ -369,76 +352,58 @@ func (h *Handler) handlePRAction(w http.ResponseWriter, r *http.Request) {
 		if body != "" {
 			commitMsg = title + "\n\n" + body
 		}
-		mergeSHA, err := h.git.Merge(repo.OwnerUsername, repo.Name, pr.SourceBranch, pr.TargetBranch, style, commitMsg, u.Username, u.Email)
+		mergeSHA, err := h.Git.Merge(repo.OwnerUsername, repo.Name, pr.SourceBranch, pr.TargetBranch, style, commitMsg, u.Username, u.Email)
 		if err != nil {
 			if errors.Is(err, gitsvc.ErrNotFastForward) {
-				writeError(w, http.StatusConflict, "non-fast-forward; choose squash or rebase")
+				httpx.WriteError(w, http.StatusConflict, "non-fast-forward; choose squash or rebase")
 				return
 			}
-			writeError(w, http.StatusConflict, err.Error())
+			httpx.WriteError(w, http.StatusConflict, err.Error())
 			return
 		}
-		if err := h.store.UpdatePRState(r.Context(), pr.ID, "merged", mergeSHA); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		if err := h.Store.UpdatePRState(r.Context(), pr.ID, "merged", mergeSHA); err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		go h.events.Emit(context.Background(), repo.ID, "pr.merged", map[string]any{
+		go h.Events.Emit(context.Background(), repo.ID, "pr.merged", map[string]any{
 			"pr":           toPRDTO(pr),
 			"merge_commit": mergeSHA,
 			"repo":         map[string]any{"id": repo.ID, "owner": repo.OwnerUsername, "name": repo.Name},
 		})
 		// Run the push hook for the target branch so CI fires + search re-indexes.
 		go func() {
-			after, err := h.git.Snapshot(repo.OwnerUsername, repo.Name)
+			after, err := h.Git.Snapshot(repo.OwnerUsername, repo.Name)
 			if err != nil {
 				return
 			}
-			h.runPushHook(context.Background(), repo, before, after, u.Username)
+			h.RunPushHook(context.Background(), repo, before, after, u.Username)
 		}()
 	case "close":
 		if pr.State != "open" {
-			writeError(w, http.StatusBadRequest, "PR is not open")
+			httpx.WriteError(w, http.StatusBadRequest, "PR is not open")
 			return
 		}
-		if err := h.store.UpdatePRState(r.Context(), pr.ID, "closed", ""); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		if err := h.Store.UpdatePRState(r.Context(), pr.ID, "closed", ""); err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		go h.events.Emit(context.Background(), repo.ID, "pr.closed", map[string]any{
+		go h.Events.Emit(context.Background(), repo.ID, "pr.closed", map[string]any{
 			"pr":   toPRDTO(pr),
 			"repo": map[string]any{"id": repo.ID, "owner": repo.OwnerUsername, "name": repo.Name},
 		})
 	case "reopen":
 		if pr.State == "merged" {
-			writeError(w, http.StatusBadRequest, "merged PR cannot be reopened")
+			httpx.WriteError(w, http.StatusBadRequest, "merged PR cannot be reopened")
 			return
 		}
-		if err := h.store.UpdatePRState(r.Context(), pr.ID, "open", ""); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		if err := h.Store.UpdatePRState(r.Context(), pr.ID, "open", ""); err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 	default:
-		writeError(w, http.StatusBadRequest, "unknown action")
+		httpx.WriteError(w, http.StatusBadRequest, "unknown action")
 		return
 	}
-	out, _ := h.store.GetPRByID(r.Context(), pr.ID)
-	writeJSON(w, http.StatusOK, toPRDTO(out))
-}
-
-func (h *Handler) loadPR(w http.ResponseWriter, r *http.Request) (*store.PullRequest, *store.Repo, bool) {
-	repo, ok := h.loadRepo(w, r, false)
-	if !ok {
-		return nil, nil, false
-	}
-	num, err := strconv.Atoi(chi.URLParam(r, "number"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid number")
-		return nil, nil, false
-	}
-	pr, err := h.store.GetPR(r.Context(), repo.ID, num)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "PR not found")
-		return nil, nil, false
-	}
-	return pr, repo, true
+	out, _ := h.Store.GetPRByID(r.Context(), pr.ID)
+	httpx.WriteJSON(w, http.StatusOK, toPRDTO(out))
 }

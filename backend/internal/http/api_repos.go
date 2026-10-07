@@ -11,49 +11,22 @@ import (
 
 	"github.com/fengwenxuan/forged/internal/auth"
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
-type repoDTO struct {
-	ID            int64  `json:"id"`
-	Owner         string `json:"owner"`
-	Name          string `json:"name"`
-	Description   string `json:"description"`
-	IsPrivate     bool   `json:"is_private"`
-	IsArchived    bool   `json:"is_archived"`
-	WikiEnabled   bool   `json:"wiki_enabled"`
-	ParentID      *int64 `json:"parent_id"`
-	DefaultBranch string `json:"default_branch"`
-	UpdatedAt     string `json:"updated_at"`
-}
-
-func toRepoDTO(r *store.Repo) repoDTO {
-	return repoDTO{
-		ID:            r.ID,
-		Owner:         r.OwnerUsername,
-		Name:          r.Name,
-		Description:   r.Description,
-		IsPrivate:     r.IsPrivate,
-		IsArchived:    r.IsArchived,
-		WikiEnabled:   r.WikiEnabled,
-		ParentID:      r.ParentID,
-		DefaultBranch: r.DefaultBranch,
-		UpdatedAt:     r.UpdatedAt.Format("2006-01-02T15:04:05Z"),
-	}
-}
-
 func (h *Handler) handleListRepos(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
-	repos, err := h.store.ListAccessibleRepos(r.Context(), u.ID, u.IsAdmin)
+	repos, err := h.Store.ListAccessibleRepos(r.Context(), u.ID, u.IsAdmin)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	out := make([]repoDTO, 0, len(repos))
+	out := make([]httpx.RepoDTO, 0, len(repos))
 	for _, rp := range repos {
-		out = append(out, toRepoDTO(rp))
+		out = append(out, httpx.ToRepoDTO(rp))
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 type createRepoReq struct {
@@ -69,16 +42,16 @@ func (h *Handler) handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req createRepoReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" {
-		writeError(w, http.StatusBadRequest, "name required")
+		httpx.WriteError(w, http.StatusBadRequest, "name required")
 		return
 	}
-	if !validRepoName(req.Name) {
-		writeError(w, http.StatusBadRequest, "invalid repo name")
+	if !httpx.ValidRepoName(req.Name) {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid repo name")
 		return
 	}
 
@@ -86,14 +59,14 @@ func (h *Handler) handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 	namespace := u.Username
 	var orgID *int64
 	if req.Owner != "" && req.Owner != u.Username {
-		_, oid, kind := h.store.NamespaceLookup(r.Context(), req.Owner)
+		_, oid, kind := h.Store.NamespaceLookup(r.Context(), req.Owner)
 		if kind != "org" {
-			writeError(w, http.StatusBadRequest, "owner must be an org you belong to (or your own username)")
+			httpx.WriteError(w, http.StatusBadRequest, "owner must be an org you belong to (or your own username)")
 			return
 		}
-		role := h.store.OrgRoleOf(r.Context(), oid, u.ID)
+		role := h.Store.OrgRoleOf(r.Context(), oid, u.ID)
 		if role != store.OrgRoleOwner && role != store.OrgRoleAdmin && role != store.OrgRoleMember {
-			writeError(w, http.StatusForbidden, "you are not a member of "+req.Owner)
+			httpx.WriteError(w, http.StatusForbidden, "you are not a member of "+req.Owner)
 			return
 		}
 		namespace = req.Owner
@@ -105,7 +78,7 @@ func (h *Handler) handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 	private := true
 	if req.IsPrivate != nil {
 		private = *req.IsPrivate
-	} else if ss, err := h.store.GetSiteSettings(r.Context()); err == nil {
+	} else if ss, err := h.Store.GetSiteSettings(r.Context()); err == nil {
 		private = ss.DefaultRepoPrivate
 	}
 
@@ -114,59 +87,59 @@ func (h *Handler) handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 		err error
 	)
 	if orgID != nil {
-		id, err = h.store.CreateRepoInOrg(r.Context(), u.ID, *orgID, req.Name, req.Description, private)
+		id, err = h.Store.CreateRepoInOrg(r.Context(), u.ID, *orgID, req.Name, req.Description, private)
 	} else {
-		id, err = h.store.CreateRepo(r.Context(), u.ID, req.Name, req.Description, private)
+		id, err = h.Store.CreateRepo(r.Context(), u.ID, req.Name, req.Description, private)
 	}
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := h.git.Init(namespace, req.Name, "main"); err != nil {
-		writeError(w, http.StatusInternalServerError, "init repo: "+err.Error())
+	if err := h.Git.Init(namespace, req.Name, "main"); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "init repo: "+err.Error())
 		return
 	}
-	h.store.RecordActivity(r.Context(), id, u.ID, "repo.created", map[string]any{
+	h.Store.RecordActivity(r.Context(), id, u.ID, "repo.created", map[string]any{
 		"name": req.Name, "owner": namespace,
 	})
-	h.audit(r, "repo.create", "repo", id, namespace+"/"+req.Name, map[string]any{
+	h.Audit(r, "repo.create", "repo", id, namespace+"/"+req.Name, map[string]any{
 		"private": private,
 	})
-	_ = h.store.IndexEntity(r.Context(), "repo", id, namespace+"/"+req.Name, req.Description)
-	repo, _ := h.store.GetRepo(r.Context(), namespace, req.Name)
+	_ = h.Store.IndexEntity(r.Context(), "repo", id, namespace+"/"+req.Name, req.Description)
+	repo, _ := h.Store.GetRepo(r.Context(), namespace, req.Name)
 	if repo == nil {
-		writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+		httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": id})
 		return
 	}
-	writeJSON(w, http.StatusCreated, toRepoDTO(repo))
+	httpx.WriteJSON(w, http.StatusCreated, httpx.ToRepoDTO(repo))
 }
 
 func (h *Handler) handleGetRepo(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, toRepoDTO(repo))
+	httpx.WriteJSON(w, http.StatusOK, httpx.ToRepoDTO(repo))
 }
 
 func (h *Handler) handleListBranches(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
-	bs, err := h.git.Branches(repo.OwnerUsername, repo.Name)
+	bs, err := h.Git.Branches(repo.OwnerUsername, repo.Name)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if bs == nil {
 		bs = []gitsvc.Branch{}
 	}
-	writeJSON(w, http.StatusOK, bs)
+	httpx.WriteJSON(w, http.StatusOK, bs)
 }
 
 func (h *Handler) handleListCommits(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
@@ -178,107 +151,53 @@ func (h *Handler) handleListCommits(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 200 {
 		limit = 30
 	}
-	cs, err := h.git.Commits(repo.OwnerUsername, repo.Name, ref, limit)
+	cs, err := h.Git.Commits(repo.OwnerUsername, repo.Name, ref, limit)
 	if err != nil {
 		if errors.Is(err, gitsvc.ErrNotFound) {
-			writeJSON(w, http.StatusOK, []any{})
+			httpx.WriteJSON(w, http.StatusOK, []any{})
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, cs)
+	httpx.WriteJSON(w, http.StatusOK, cs)
 }
 
 func (h *Handler) handleTree(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	ref := chi.URLParam(r, "ref")
 	subpath := chi.URLParam(r, "*")
-	entries, err := h.git.Tree(repo.OwnerUsername, repo.Name, ref, subpath)
+	entries, err := h.Git.Tree(repo.OwnerUsername, repo.Name, ref, subpath)
 	if err != nil {
 		if errors.Is(err, gitsvc.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not found")
+			httpx.WriteError(w, http.StatusNotFound, "not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, entries)
+	httpx.WriteJSON(w, http.StatusOK, entries)
 }
 
 func (h *Handler) handleBlob(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	ref := chi.URLParam(r, "ref")
 	path := chi.URLParam(r, "*")
-	data, err := h.git.Blob(repo.OwnerUsername, repo.Name, ref, path)
+	data, err := h.Git.Blob(repo.OwnerUsername, repo.Name, ref, path)
 	if err != nil {
 		if errors.Is(err, gitsvc.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not found")
+			httpx.WriteError(w, http.StatusNotFound, "not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	_, _ = w.Write(data)
-}
-
-// loadRepo extracts {owner}/{name} from URL params, fetches the repo, and checks read perm.
-func (h *Handler) loadRepo(w http.ResponseWriter, r *http.Request, requireWrite bool) (*store.Repo, bool) {
-	owner := chi.URLParam(r, "owner")
-	name := chi.URLParam(r, "name")
-	repo, err := h.store.GetRepo(r.Context(), owner, name)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "repo not found")
-		return nil, false
-	}
-	// Round 24: hide soft-deleted repos behind a 404. Admins can still find
-	// them via /admin/trash and restore.
-	if h.store.IsRepoDeleted(r.Context(), repo.ID) {
-		writeError(w, http.StatusNotFound, "repo not found")
-		return nil, false
-	}
-	u := auth.FromContext(r.Context())
-	if u == nil {
-		if !repo.IsPrivate && !requireWrite {
-			return repo, true
-		}
-		writeError(w, http.StatusUnauthorized, "unauthorized")
-		return nil, false
-	}
-	if requireWrite {
-		if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-			writeError(w, http.StatusForbidden, "forbidden")
-			return nil, false
-		}
-	} else {
-		if !h.store.CanRead(r.Context(), repo, u.ID, u.IsAdmin) {
-			writeError(w, http.StatusForbidden, "forbidden")
-			return nil, false
-		}
-	}
-	return repo, true
-}
-
-func validRepoName(name string) bool {
-	if len(name) == 0 || len(name) > 64 {
-		return false
-	}
-	for _, c := range name {
-		switch {
-		case c >= 'a' && c <= 'z':
-		case c >= 'A' && c <= 'Z':
-		case c >= '0' && c <= '9':
-		case c == '-' || c == '_' || c == '.':
-		default:
-			return false
-		}
-	}
-	return true
 }

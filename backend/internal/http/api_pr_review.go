@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -34,12 +35,12 @@ import (
 // All four are skipped if no Protection matches the target branch — i.e. the
 // PR's target branch is not protected.
 func (h *Handler) checkMergeGate(ctx context.Context, repoID int64, pr *store.PullRequest) (string, bool) {
-	prot, _ := h.store.MatchProtection(ctx, repoID, pr.TargetBranch)
+	prot, _ := h.Store.MatchProtection(ctx, repoID, pr.TargetBranch)
 	if prot == nil {
 		return "", true
 	}
 
-	rs, _ := h.store.PRReviewState(ctx, pr.ID)
+	rs, _ := h.Store.PRReviewState(ctx, pr.ID)
 
 	if prot.RequirePR {
 		if rs.ChangesRequested > 0 {
@@ -60,7 +61,7 @@ func (h *Handler) checkMergeGate(ctx context.Context, repoID int64, pr *store.Pu
 	}
 
 	if prot.RequireThreadsResolved {
-		n, _ := h.store.UnresolvedThreadCount(ctx, pr.ID)
+		n, _ := h.Store.UnresolvedThreadCount(ctx, pr.ID)
 		if n > 0 {
 			return fmt.Sprintf("%d unresolved review thread%s", n, plural(n)), false
 		}
@@ -108,34 +109,34 @@ type submitReviewCommentReq struct {
 // pr_reviewers for the reviewer's new decision. The whole thing is one
 // transaction; partial success is not possible.
 func (h *Handler) handleSubmitReview(w http.ResponseWriter, r *http.Request) {
-	pr, repo, ok := h.loadPR(w, r)
+	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
 
-	if !h.store.CanRead(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "read access required to review")
+	if !h.Store.CanRead(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "read access required to review")
 		return
 	}
 
 	var req submitReviewReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	req.Verdict = strings.TrimSpace(strings.ToLower(req.Verdict))
 	switch req.Verdict {
 	case "approve", "request_changes", "comment":
 	default:
-		writeError(w, http.StatusBadRequest, "verdict must be one of: approve, request_changes, comment")
+		httpx.WriteError(w, http.StatusBadRequest, "verdict must be one of: approve, request_changes, comment")
 		return
 	}
 	// A "comment" verdict with no body and no inline comments is a no-op the
 	// reviewer probably didn't mean to send — reject it so the UI can't
 	// accidentally double-submit.
 	if req.Verdict == "comment" && strings.TrimSpace(req.Body) == "" && len(req.Comments) == 0 {
-		writeError(w, http.StatusBadRequest, "empty review (no verdict, no body, no inline comments)")
+		httpx.WriteError(w, http.StatusBadRequest, "empty review (no verdict, no body, no inline comments)")
 		return
 	}
 
@@ -144,19 +145,19 @@ func (h *Handler) handleSubmitReview(w http.ResponseWriter, r *http.Request) {
 	pending := make([]store.PendingComment, 0, len(req.Comments))
 	for i, c := range req.Comments {
 		if strings.TrimSpace(c.File) == "" {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("comment[%d]: file required", i))
+			httpx.WriteError(w, http.StatusBadRequest, fmt.Sprintf("comment[%d]: file required", i))
 			return
 		}
 		if strings.TrimSpace(c.Body) == "" {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("comment[%d]: body required", i))
+			httpx.WriteError(w, http.StatusBadRequest, fmt.Sprintf("comment[%d]: body required", i))
 			return
 		}
 		if c.Line < 0 || c.Line > 10_000_000 {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("comment[%d]: line out of range", i))
+			httpx.WriteError(w, http.StatusBadRequest, fmt.Sprintf("comment[%d]: line out of range", i))
 			return
 		}
 		if c.StartLine > c.Line {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("comment[%d]: start_line must be ≤ line", i))
+			httpx.WriteError(w, http.StatusBadRequest, fmt.Sprintf("comment[%d]: start_line must be ≤ line", i))
 			return
 		}
 		side := c.Side
@@ -176,23 +177,23 @@ func (h *Handler) handleSubmitReview(w http.ResponseWriter, r *http.Request) {
 	// source-branch tip at the moment of submission. Future force-pushes
 	// can then dismiss this approval if the protection asks for it.
 	var headSHA string
-	if refs, err := h.git.Snapshot(repo.OwnerUsername, repo.Name); err == nil {
+	if refs, err := h.Git.Snapshot(repo.OwnerUsername, repo.Name); err == nil {
 		headSHA = refs["refs/heads/"+pr.SourceBranch]
 	}
 
-	review, comments, err := h.store.SubmitPRReview(
+	review, comments, err := h.Store.SubmitPRReview(
 		r.Context(), pr.ID, u.ID,
 		req.Verdict, req.Body, headSHA,
 		pending,
 	)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
 	// One notification per submission instead of N — that's the whole point
 	// of batching. Fire-and-forget so the API stays responsive.
-	go h.events.Emit(context.Background(), repo.ID, "pr.review.submitted", map[string]any{
+	go h.Events.Emit(context.Background(), repo.ID, "pr.review.submitted", map[string]any{
 		"pr":         toPRDTO(pr),
 		"review_id":  review.ID,
 		"verdict":    review.Verdict,
@@ -201,14 +202,14 @@ func (h *Handler) handleSubmitReview(w http.ResponseWriter, r *http.Request) {
 		"repo":       map[string]any{"id": repo.ID, "owner": repo.OwnerUsername, "name": repo.Name},
 	})
 
-	commentDTOs := make([]reviewDTO, 0, len(comments))
+	commentDTOs := make([]httpx.ReviewDTO, 0, len(comments))
 	for _, c := range comments {
 		if c.AuthorName == "" {
 			c.AuthorName = u.Username
 		}
-		commentDTOs = append(commentDTOs, toReviewDTO(c))
+		commentDTOs = append(commentDTOs, httpx.ToReviewDTO(c))
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"review":   batchReviewDTO(review, u.Username),
 		"comments": commentDTOs,
 	})
@@ -225,58 +226,58 @@ type threadActionReq struct {
 // Any participant in the PR (reader+) can resolve. Idempotent: resolving
 // an already-resolved thread is a 200 with affected=0, not an error.
 func (h *Handler) handleResolveThread(w http.ResponseWriter, r *http.Request) {
-	pr, repo, ok := h.loadPR(w, r)
+	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanRead(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "read access required")
+	if !h.Store.CanRead(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "read access required")
 		return
 	}
 	var req threadActionReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if strings.TrimSpace(req.File) == "" {
-		writeError(w, http.StatusBadRequest, "file required")
+		httpx.WriteError(w, http.StatusBadRequest, "file required")
 		return
 	}
-	n, err := h.store.ResolveReviewThread(r.Context(), pr.ID, req.File, req.Line, u.ID)
+	n, err := h.Store.ResolveReviewThread(r.Context(), pr.ID, req.File, req.Line, u.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"affected": n, "resolved": true})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"affected": n, "resolved": true})
 }
 
 // handleUnresolveThread is the inverse of handleResolveThread.
 func (h *Handler) handleUnresolveThread(w http.ResponseWriter, r *http.Request) {
-	pr, repo, ok := h.loadPR(w, r)
+	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanRead(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "read access required")
+	if !h.Store.CanRead(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "read access required")
 		return
 	}
 	var req threadActionReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if strings.TrimSpace(req.File) == "" {
-		writeError(w, http.StatusBadRequest, "file required")
+		httpx.WriteError(w, http.StatusBadRequest, "file required")
 		return
 	}
-	n, err := h.store.UnresolveReviewThread(r.Context(), pr.ID, req.File, req.Line)
+	n, err := h.Store.UnresolveReviewThread(r.Context(), pr.ID, req.File, req.Line)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"affected": n, "resolved": false})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"affected": n, "resolved": false})
 }
 
 // ---- list batch reviews -----------------------------------------------------
@@ -286,7 +287,7 @@ func (h *Handler) handleUnresolveThread(w http.ResponseWriter, r *http.Request) 
 // and submission timestamp. Inline comments are reachable via
 // /repos/.../prs/{n}/reviews (the existing handleListReviewComments).
 func (h *Handler) handleListReviews(w http.ResponseWriter, r *http.Request) {
-	pr, repo, ok := h.loadPR(w, r)
+	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
@@ -296,14 +297,14 @@ func (h *Handler) handleListReviews(w http.ResponseWriter, r *http.Request) {
 	// recover middleware drops the request mid-flight (empty reply on the
 	// client). This is the kind of bug unit tests miss and scenario tests
 	// catch.
-	uid, isAdmin := uidFromAuth(r)
-	if !h.store.CanRead(r.Context(), repo, uid, isAdmin) {
-		writeError(w, http.StatusForbidden, "read access required")
+	uid, isAdmin := httpx.UIDFromAuth(r)
+	if !h.Store.CanRead(r.Context(), repo, uid, isAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "read access required")
 		return
 	}
-	reviews, err := h.store.ListPRReviews(r.Context(), pr.ID)
+	reviews, err := h.Store.ListPRReviews(r.Context(), pr.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	// Hydrate usernames. List is typically short (≤ N reviewers ≈ 5) so a
@@ -311,12 +312,12 @@ func (h *Handler) handleListReviews(w http.ResponseWriter, r *http.Request) {
 	out := make([]map[string]any, 0, len(reviews))
 	for _, rv := range reviews {
 		uname := ""
-		if author, err := h.store.GetUserByID(r.Context(), rv.AuthorID); err == nil && author != nil {
+		if author, err := h.Store.GetUserByID(r.Context(), rv.AuthorID); err == nil && author != nil {
 			uname = author.Username
 		}
 		out = append(out, batchReviewDTO(rv, uname))
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // ---- dismiss reviewer verdict ----------------------------------------------
@@ -330,20 +331,20 @@ type dismissReviewReq struct {
 // dismisser may or may not be the reviewer themselves (a reviewer can dismiss
 // their own prior verdict — that's how "rescind my approval" works).
 func (h *Handler) handleDismissReview(w http.ResponseWriter, r *http.Request) {
-	pr, repo, ok := h.loadPR(w, r)
+	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required to dismiss reviews")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required to dismiss reviews")
 		return
 	}
 
 	reviewerIDStr := chi.URLParam(r, "user_id")
 	reviewerID, err := strconv.ParseInt(reviewerIDStr, 10, 64)
 	if err != nil || reviewerID <= 0 {
-		writeError(w, http.StatusBadRequest, "invalid user_id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid user_id")
 		return
 	}
 
@@ -354,16 +355,16 @@ func (h *Handler) handleDismissReview(w http.ResponseWriter, r *http.Request) {
 		reason = "dismissed by " + u.Username
 	}
 
-	if err := h.store.DismissReview(r.Context(), pr.ID, reviewerID, u.ID, reason); err != nil {
+	if err := h.Store.DismissReview(r.Context(), pr.ID, reviewerID, u.ID, reason); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "reviewer not found on this PR")
+			httpx.WriteError(w, http.StatusNotFound, "reviewer not found on this PR")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	go h.events.Emit(context.Background(), repo.ID, "pr.review.dismissed", map[string]any{
+	go h.Events.Emit(context.Background(), repo.ID, "pr.review.dismissed", map[string]any{
 		"pr":           toPRDTO(pr),
 		"reviewer":     reviewerID,
 		"dismissed_by": u.Username,

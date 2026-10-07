@@ -9,6 +9,7 @@ import (
 
 	"github.com/fengwenxuan/forged/internal/ai"
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	forgedssh "github.com/fengwenxuan/forged/internal/ssh"
 )
 
@@ -18,19 +19,19 @@ import (
 // pre-trust it (no scary "host key changed" warning on first push).
 
 func (h *Handler) handleSSHFingerprint(w http.ResponseWriter, r *http.Request) {
-	if h.hostKeyPath == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"fingerprint": "", "public_key": ""})
+	if h.HostKeyPath == "" {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"fingerprint": "", "public_key": ""})
 		return
 	}
-	fp, pub, err := forgedssh.HostFingerprint(h.hostKeyPath)
+	fp, pub, err := forgedssh.HostFingerprint(h.HostKeyPath)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"fingerprint": fp,
 		"public_key":  strings.TrimSpace(pub),
-		"host":        h.sshAddr,
+		"host":        h.SSHAddr,
 	})
 }
 
@@ -48,11 +49,11 @@ type repoCloneURLsResp struct {
 }
 
 func (h *Handler) handleRepoCloneURLs(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
-	httpURL, sshURL := h.repoCloneURLs(r, repo.OwnerUsername, repo.Name)
+	httpURL, sshURL := h.RepoCloneURLs(r, repo.OwnerUsername, repo.Name)
 	authed := httpURL
 	if u := auth.FromContext(r.Context()); u != nil && u.Username != "" {
 		// e.g. https://alice@forge.example.com/owner/name.git
@@ -61,9 +62,9 @@ func (h *Handler) handleRepoCloneURLs(w http.ResponseWriter, r *http.Request) {
 			authed = httpURL[:i+3] + u.Username + "@" + httpURL[i+3:]
 		}
 	}
-	writeJSON(w, http.StatusOK, repoCloneURLsResp{
+	httpx.WriteJSON(w, http.StatusOK, repoCloneURLsResp{
 		HTTPURL: httpURL, HTTPURLAuthed: authed,
-		SSHURL: sshURL, SSHHost: h.publicSSHHost(r),
+		SSHURL: sshURL, SSHHost: h.PublicSSHHost(r),
 	})
 }
 
@@ -79,17 +80,17 @@ type repoEmptyResp struct {
 }
 
 func (h *Handler) handleRepoEmptyState(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
-	empty, err := h.git.IsEmpty(repo.OwnerUsername, repo.Name)
+	empty, err := h.Git.IsEmpty(repo.OwnerUsername, repo.Name)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	httpURL, sshURL := h.repoCloneURLs(r, repo.OwnerUsername, repo.Name)
-	writeJSON(w, http.StatusOK, repoEmptyResp{
+	httpURL, sshURL := h.RepoCloneURLs(r, repo.OwnerUsername, repo.Name)
+	httpx.WriteJSON(w, http.StatusOK, repoEmptyResp{
 		Empty: empty, Owner: repo.OwnerUsername, Name: repo.Name,
 		HTTPURL: httpURL, SSHURL: sshURL,
 		DefaultBr: repo.DefaultBranch,
@@ -104,22 +105,22 @@ type initReadmeReq struct {
 }
 
 func (h *Handler) handleInitRepoREADME(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
-	empty, err := h.git.IsEmpty(repo.OwnerUsername, repo.Name)
+	empty, err := h.Git.IsEmpty(repo.OwnerUsername, repo.Name)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if !empty {
-		writeError(w, http.StatusConflict, "repo is not empty")
+		httpx.WriteError(w, http.StatusConflict, "repo is not empty")
 		return
 	}
 	var req initReadmeReq
@@ -136,19 +137,19 @@ func (h *Handler) handleInitRepoREADME(w http.ResponseWriter, r *http.Request) {
 	if req.Branch == "" {
 		req.Branch = repo.DefaultBranch
 	}
-	sha, err := h.git.InitFirstCommit(
+	sha, err := h.Git.InitFirstCommit(
 		repo.OwnerUsername, repo.Name, req.Branch,
 		req.Filename, req.Content,
 		u.Username, u.Email, req.Message,
 	)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	h.store.RecordActivity(r.Context(), repo.ID, u.ID, "repo.init", map[string]any{
+	h.Store.RecordActivity(r.Context(), repo.ID, u.ID, "repo.init", map[string]any{
 		"branch": req.Branch, "sha": sha, "file": req.Filename,
 	})
-	writeJSON(w, http.StatusCreated, map[string]any{
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"sha": sha, "branch": req.Branch, "file": req.Filename,
 	})
 }
@@ -160,11 +161,11 @@ type testSMTPReq struct {
 }
 
 func (h *Handler) handleTestSMTP(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
-	if h.notify == nil || !h.notify.MailerEnabled() {
-		writeError(w, http.StatusBadRequest, "SMTP not configured (set FORGED_SMTP_HOST etc.)")
+	if h.Notify == nil || !h.Notify.MailerEnabled() {
+		httpx.WriteError(w, http.StatusBadRequest, "SMTP not configured (set FORGED_SMTP_HOST etc.)")
 		return
 	}
 	var req testSMTPReq
@@ -176,31 +177,31 @@ func (h *Handler) handleTestSMTP(w http.ResponseWriter, r *http.Request) {
 		to = u.Email
 	}
 	body := "This is a test email from forged. If you received it, SMTP is configured correctly.\n\n-- forged"
-	if err := h.notify.SendTestEmail(to, "[forged] SMTP test", body); err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+	if err := h.Notify.SendTestEmail(to, "[forged] SMTP test", body); err != nil {
+		httpx.WriteError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sent": true, "to": to})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"sent": true, "to": to})
 }
 
 func (h *Handler) handleTestAI(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
-	if h.ai == nil || !h.ai.Enabled() {
-		writeError(w, http.StatusBadRequest, "AI provider not configured (set FORGED_AI_API_KEY etc.)")
+	if h.AI == nil || !h.AI.Enabled() {
+		httpx.WriteError(w, http.StatusBadRequest, "AI provider not configured (set FORGED_AI_API_KEY etc.)")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	reply, err := h.ai.Chat(ctx, []ai.Message{
+	reply, err := h.AI.Chat(ctx, []ai.Message{
 		{Role: "user", Content: "Reply with the single word 'pong'."},
 	})
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		httpx.WriteError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "model": h.ai.Model(), "reply": reply})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "model": h.AI.Model(), "reply": reply})
 }
 
 // ---------- Login last_seen tracking ----------

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 )
 
 // ---------- First-run setup wizard ----------
@@ -17,12 +18,12 @@ import (
 // and *only works while no users exist*. After that the endpoint is closed.
 
 func (h *Handler) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
-	n, err := h.store.CountUsers(r.Context())
+	n, err := h.Store.CountUsers(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"needs_setup": n == 0})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"needs_setup": n == 0})
 }
 
 type setupReq struct {
@@ -32,41 +33,41 @@ type setupReq struct {
 }
 
 func (h *Handler) handleSetupInit(w http.ResponseWriter, r *http.Request) {
-	n, err := h.store.CountUsers(r.Context())
+	n, err := h.Store.CountUsers(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if n > 0 {
-		writeError(w, http.StatusForbidden, "setup already complete")
+		httpx.WriteError(w, http.StatusForbidden, "setup already complete")
 		return
 	}
 	var req setupReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
 	req.Email = strings.TrimSpace(req.Email)
 	if req.Username == "" || req.Email == "" || len(req.Password) < 8 {
-		writeError(w, http.StatusBadRequest, "username, email, and password (>=8 chars) required")
+		httpx.WriteError(w, http.StatusBadRequest, "username, email, and password (>=8 chars) required")
 		return
 	}
-	uid, err := h.store.CreateUser(r.Context(), req.Username, req.Email, req.Password, true)
+	uid, err := h.Store.CreateUser(r.Context(), req.Username, req.Email, req.Password, true)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	// Auto-login the freshly-created admin so the wizard flows straight into the app.
-	sess, _, _, err := h.auth.Login(r.Context(), req.Username, req.Password, clientIP(r), r.UserAgent())
+	sess, _, _, err := h.Auth.Login(r.Context(), req.Username, req.Password, httpx.ClientIP(r), r.UserAgent())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.store.RecordLogin(r.Context(), uid, clientIP(r), r.UserAgent(), "setup", true, "")
-	h.audit(r, "site.setup", "user", uid, req.Username, map[string]any{"admin": true})
+	h.Store.RecordLogin(r.Context(), uid, httpx.ClientIP(r), r.UserAgent(), "setup", true, "")
+	h.Audit(r, "site.setup", "user", uid, req.Username, map[string]any{"admin": true})
 	auth.SetCookie(w, r, sess.Token, sess.ExpiresAt)
-	writeJSON(w, http.StatusOK, meResp{
+	httpx.WriteJSON(w, http.StatusOK, httpx.MeResp{
 		ID: uid, Username: req.Username, Email: req.Email, IsAdmin: true,
 	})
 }
@@ -89,18 +90,18 @@ type adminCreateUserResp struct {
 }
 
 func (h *Handler) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	var req adminCreateUserReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
 	req.Email = strings.TrimSpace(req.Email)
 	if req.Username == "" || req.Email == "" {
-		writeError(w, http.StatusBadRequest, "username and email required")
+		httpx.WriteError(w, http.StatusBadRequest, "username and email required")
 		return
 	}
 	pw := req.Password
@@ -109,20 +110,20 @@ func (h *Handler) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) 
 		pw = randomPassword()
 		generated = true
 	} else if len(pw) < 8 {
-		writeError(w, http.StatusBadRequest, "password too short (min 8)")
+		httpx.WriteError(w, http.StatusBadRequest, "password too short (min 8)")
 		return
 	}
-	uid, err := h.store.CreateUser(r.Context(), req.Username, req.Email, pw, req.Admin)
+	uid, err := h.Store.CreateUser(r.Context(), req.Username, req.Email, pw, req.Admin)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	resp := adminCreateUserResp{ID: uid, Username: req.Username, Email: req.Email, IsAdmin: req.Admin}
 	if generated {
 		resp.GeneratedPassword = pw
 	}
-	h.audit(r, "user.create", "user", uid, req.Username, map[string]any{"email": req.Email, "is_admin": req.Admin})
-	writeJSON(w, http.StatusCreated, resp)
+	h.Audit(r, "user.create", "user", uid, req.Username, map[string]any{"email": req.Email, "is_admin": req.Admin})
+	httpx.WriteJSON(w, http.StatusCreated, resp)
 }
 
 // ---------- Public registration ----------
@@ -134,43 +135,43 @@ type registerReq struct {
 }
 
 func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
-	ss, err := h.store.GetSiteSettings(r.Context())
+	ss, err := h.Store.GetSiteSettings(r.Context())
 	if err != nil || !ss.AllowRegistration {
-		writeError(w, http.StatusForbidden, "registration is disabled on this instance")
+		httpx.WriteError(w, http.StatusForbidden, "registration is disabled on this instance")
 		return
 	}
 	var req registerReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
 	req.Email = strings.TrimSpace(req.Email)
 	if req.Username == "" || req.Email == "" || len(req.Password) < 8 {
-		writeError(w, http.StatusBadRequest, "username, email, and password (>=8 chars) required")
+		httpx.WriteError(w, http.StatusBadRequest, "username, email, and password (>=8 chars) required")
 		return
 	}
-	uid, err := h.store.CreateUser(r.Context(), req.Username, req.Email, req.Password, false)
+	uid, err := h.Store.CreateUser(r.Context(), req.Username, req.Email, req.Password, false)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	// Auto-login for nicer UX. The user can verify email separately.
-	sess, _, _, err := h.auth.Login(r.Context(), req.Username, req.Password, clientIP(r), r.UserAgent())
+	sess, _, _, err := h.Auth.Login(r.Context(), req.Username, req.Password, httpx.ClientIP(r), r.UserAgent())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	auth.SetCookie(w, r, sess.Token, sess.ExpiresAt)
 	// Trigger an email verification (best-effort).
-	if h.notify != nil && h.notify.MailerEnabled() {
-		if tok, err := h.store.CreateEmailVerification(r.Context(), uid, req.Email); err == nil {
-			link := h.publicBaseURL(r) + "/verify-email?token=" + tok
-			u, _ := h.store.GetUserByID(r.Context(), uid)
-			_ = h.notify.SendEmailVerification(r.Context(), u, link)
+	if h.Notify != nil && h.Notify.MailerEnabled() {
+		if tok, err := h.Store.CreateEmailVerification(r.Context(), uid, req.Email); err == nil {
+			link := h.PublicBaseURL(r) + "/verify-email?token=" + tok
+			u, _ := h.Store.GetUserByID(r.Context(), uid)
+			_ = h.Notify.SendEmailVerification(r.Context(), u, link)
 		}
 	}
-	writeJSON(w, http.StatusOK, meResp{
+	httpx.WriteJSON(w, http.StatusOK, httpx.MeResp{
 		ID: uid, Username: req.Username, Email: req.Email, IsAdmin: false,
 	})
 }
@@ -178,13 +179,13 @@ func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
 // ---------- Site settings GET (public, surfaces allow_registration to login page) ----------
 
 func (h *Handler) handlePublicSiteSettings(w http.ResponseWriter, r *http.Request) {
-	ss, err := h.store.GetSiteSettings(r.Context())
+	ss, err := h.Store.GetSiteSettings(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	// Only publish the fields the login/register pages need.
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"site_name":          ss.SiteName,
 		"allow_registration": ss.AllowRegistration,
 	})
@@ -199,34 +200,34 @@ type siteSettingsReq struct {
 }
 
 func (h *Handler) handleAdminSiteSettings(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		ss, err := h.store.GetSiteSettings(r.Context())
+		ss, err := h.Store.GetSiteSettings(r.Context())
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, ss)
+		httpx.WriteJSON(w, http.StatusOK, ss)
 		return
 	}
 	var req siteSettingsReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if req.SiteName != nil {
-		_ = h.store.SetSiteName(r.Context(), strings.TrimSpace(*req.SiteName))
+		_ = h.Store.SetSiteName(r.Context(), strings.TrimSpace(*req.SiteName))
 	}
 	if req.AllowRegistration != nil {
-		_ = h.store.SetAllowRegistration(r.Context(), *req.AllowRegistration)
+		_ = h.Store.SetAllowRegistration(r.Context(), *req.AllowRegistration)
 	}
 	if req.DefaultRepoPrivate != nil {
-		_ = h.store.SetDefaultRepoPrivate(r.Context(), *req.DefaultRepoPrivate)
+		_ = h.Store.SetDefaultRepoPrivate(r.Context(), *req.DefaultRepoPrivate)
 	}
-	ss, _ := h.store.GetSiteSettings(r.Context())
-	writeJSON(w, http.StatusOK, ss)
+	ss, _ := h.Store.GetSiteSettings(r.Context())
+	httpx.WriteJSON(w, http.StatusOK, ss)
 }
 
 // ---------- helpers ----------

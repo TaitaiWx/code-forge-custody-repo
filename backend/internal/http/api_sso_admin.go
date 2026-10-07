@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/oidc"
 	"github.com/fengwenxuan/forged/internal/samlauth"
 	"github.com/fengwenxuan/forged/internal/store"
@@ -45,8 +46,8 @@ type ssoProviderDTO struct {
 func (h *Handler) handleListSSOProviders(w http.ResponseWriter, r *http.Request) {
 	out := []ssoProviderDTO{}
 	envOIDC, envSAML := h.envProviderNames()
-	if h.oidc != nil {
-		for _, info := range h.oidc.List() {
+	if h.OIDC != nil {
+		for _, info := range h.OIDC.List() {
 			src := "env"
 			if !envOIDC[info.Name] {
 				src = "db"
@@ -54,8 +55,8 @@ func (h *Handler) handleListSSOProviders(w http.ResponseWriter, r *http.Request)
 			out = append(out, ssoProviderDTO{Kind: "oidc", Name: info.Name, DisplayName: info.DisplayName, Source: src})
 		}
 	}
-	if h.saml != nil {
-		for _, info := range h.saml.List() {
+	if h.SAML != nil {
+		for _, info := range h.SAML.List() {
 			src := "env"
 			if !envSAML[info.Name] {
 				src = "db"
@@ -63,7 +64,7 @@ func (h *Handler) handleListSSOProviders(w http.ResponseWriter, r *http.Request)
 			out = append(out, ssoProviderDTO{Kind: "saml", Name: info.Name, DisplayName: info.DisplayName, Source: src})
 		}
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 type createSSOProviderReq struct {
@@ -76,80 +77,80 @@ type createSSOProviderReq struct {
 func (h *Handler) handleCreateSSOProvider(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil || !u.IsAdmin {
-		writeError(w, http.StatusForbidden, "admin only")
+		httpx.WriteError(w, http.StatusForbidden, "admin only")
 		return
 	}
 	var req createSSOProviderReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	req.Kind = strings.ToLower(strings.TrimSpace(req.Kind))
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Kind != "oidc" && req.Kind != "saml" {
-		writeError(w, http.StatusBadRequest, "kind must be 'oidc' or 'saml'")
+		httpx.WriteError(w, http.StatusBadRequest, "kind must be 'oidc' or 'saml'")
 		return
 	}
 	if !validProviderName(req.Name) {
-		writeError(w, http.StatusBadRequest, "name must match [a-z0-9_-]+ (1-32 chars)")
+		httpx.WriteError(w, http.StatusBadRequest, "name must match [a-z0-9_-]+ (1-32 chars)")
 		return
 	}
 	envOIDC, envSAML := h.envProviderNames()
 	if (req.Kind == "oidc" && envOIDC[req.Name]) || (req.Kind == "saml" && envSAML[req.Name]) {
-		writeError(w, http.StatusConflict, "name reserved by env config (FORGED_"+strings.ToUpper(req.Kind)+"_PROVIDERS); pick a different name or remove the env var")
+		httpx.WriteError(w, http.StatusConflict, "name reserved by env config (FORGED_"+strings.ToUpper(req.Kind)+"_PROVIDERS); pick a different name or remove the env var")
 		return
 	}
 
 	// Validate the config can build a working provider BEFORE persisting —
 	// so a typo'd issuer URL fails loudly here, not silently on next login.
 	if err := h.validateAndApplySSO(req.Kind, req.Name, req.DisplayName, req.Config); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	id, err := h.store.CreateSSOProvider(r.Context(), store.SSOProvider{
+	id, err := h.Store.CreateSSOProvider(r.Context(), store.SSOProvider{
 		Kind:        req.Kind,
 		Name:        req.Name,
 		DisplayName: req.DisplayName,
 		Config:      req.Config,
-	}, h.secretKey)
+	}, h.SecretKey)
 	if err != nil {
 		// Roll back the in-memory registration if DB insert fails.
 		h.removeFromRegistry(req.Kind, req.Name)
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "sso.provider.upsert", "system", 0, req.Kind+":"+req.Name, map[string]any{"id": id})
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "kind": req.Kind, "name": req.Name})
+	h.Audit(r, "sso.provider.upsert", "system", 0, req.Kind+":"+req.Name, map[string]any{"id": id})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": id, "kind": req.Kind, "name": req.Name})
 }
 
 func (h *Handler) handleDeleteSSOProvider(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil || !u.IsAdmin {
-		writeError(w, http.StatusForbidden, "admin only")
+		httpx.WriteError(w, http.StatusForbidden, "admin only")
 		return
 	}
 	kind := strings.ToLower(chi.URLParam(r, "kind"))
 	name := chi.URLParam(r, "name")
 	if kind != "oidc" && kind != "saml" {
-		writeError(w, http.StatusBadRequest, "kind must be 'oidc' or 'saml'")
+		httpx.WriteError(w, http.StatusBadRequest, "kind must be 'oidc' or 'saml'")
 		return
 	}
 	envOIDC, envSAML := h.envProviderNames()
 	if (kind == "oidc" && envOIDC[name]) || (kind == "saml" && envSAML[name]) {
-		writeError(w, http.StatusConflict, "provider is defined by env config; remove FORGED_"+strings.ToUpper(kind)+"_PROVIDERS instead")
+		httpx.WriteError(w, http.StatusConflict, "provider is defined by env config; remove FORGED_"+strings.ToUpper(kind)+"_PROVIDERS instead")
 		return
 	}
-	if err := h.store.DeleteSSOProvider(r.Context(), kind, name); err != nil {
+	if err := h.Store.DeleteSSOProvider(r.Context(), kind, name); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not found")
+			httpx.WriteError(w, http.StatusNotFound, "not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	h.removeFromRegistry(kind, name)
-	h.audit(r, "sso.provider.delete", "system", 0, kind+":"+name, nil)
+	h.Audit(r, "sso.provider.delete", "system", 0, kind+":"+name, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -159,7 +160,7 @@ func (h *Handler) handleDeleteSSOProvider(w http.ResponseWriter, r *http.Request
 func (h *Handler) validateAndApplySSO(kind, name, displayName string, cfg map[string]any) error {
 	switch kind {
 	case "oidc":
-		if h.oidc == nil {
+		if h.OIDC == nil {
 			return fmt.Errorf("oidc subsystem not initialized")
 		}
 		issuer, _ := cfg["issuer"].(string)
@@ -187,10 +188,10 @@ func (h *Handler) validateAndApplySSO(kind, name, displayName string, cfg map[st
 		if err != nil {
 			return fmt.Errorf("oidc validate: %w", err)
 		}
-		h.oidc.Register(p)
+		h.OIDC.Register(p)
 		return nil
 	case "saml":
-		if h.saml == nil {
+		if h.SAML == nil {
 			return fmt.Errorf("saml subsystem not initialized")
 		}
 		entityID, _ := cfg["entity_id"].(string)
@@ -200,7 +201,7 @@ func (h *Handler) validateAndApplySSO(kind, name, displayName string, cfg map[st
 		spKey, _ := cfg["sp_key_pem"].(string)
 		publicURL, _ := cfg["public_url"].(string)
 		if publicURL == "" {
-			publicURL = h.publicBase
+			publicURL = h.PublicBase
 		}
 		if idpURL == "" && idpXML == "" {
 			return fmt.Errorf("saml config requires `idp_metadata_url` or `idp_metadata_xml`")
@@ -221,7 +222,7 @@ func (h *Handler) validateAndApplySSO(kind, name, displayName string, cfg map[st
 		if err != nil {
 			return fmt.Errorf("saml validate: %w", err)
 		}
-		h.saml.Register(p)
+		h.SAML.Register(p)
 		return nil
 	}
 	return fmt.Errorf("unknown kind: %s", kind)
@@ -230,12 +231,12 @@ func (h *Handler) validateAndApplySSO(kind, name, displayName string, cfg map[st
 func (h *Handler) removeFromRegistry(kind, name string) {
 	switch kind {
 	case "oidc":
-		if h.oidc != nil {
-			h.oidc.Remove(name)
+		if h.OIDC != nil {
+			h.OIDC.Remove(name)
 		}
 	case "saml":
-		if h.saml != nil {
-			h.saml.Remove(name)
+		if h.SAML != nil {
+			h.SAML.Remove(name)
 		}
 	}
 }
@@ -243,13 +244,13 @@ func (h *Handler) removeFromRegistry(kind, name string) {
 // envProviderNames returns the (oidc, saml) sets of names defined via env config.
 // Used to mark them non-deletable in the admin UI.
 func (h *Handler) envProviderNames() (map[string]bool, map[string]bool) {
-	if h.envOIDCNames == nil {
-		h.envOIDCNames = map[string]bool{}
+	if h.EnvOIDCNames == nil {
+		h.EnvOIDCNames = map[string]bool{}
 	}
-	if h.envSAMLNames == nil {
-		h.envSAMLNames = map[string]bool{}
+	if h.EnvSAMLNames == nil {
+		h.EnvSAMLNames = map[string]bool{}
 	}
-	return h.envOIDCNames, h.envSAMLNames
+	return h.EnvOIDCNames, h.EnvSAMLNames
 }
 
 func stringsToSet(s []string) map[string]bool {
@@ -265,17 +266,17 @@ func stringsToSet(s []string) map[string]bool {
 // on individual providers are logged but don't fail boot — a single malformed
 // provider shouldn't take down the server.
 func (h *Handler) LoadDBSSOProviders() {
-	if h.store == nil {
+	if h.Store == nil {
 		return
 	}
 	ctx := context.Background()
-	dbProvs, err := h.store.ListSSOProviders(ctx, "", h.secretKey)
+	dbProvs, err := h.Store.ListSSOProviders(ctx, "", h.SecretKey)
 	if err != nil {
 		return
 	}
 	for _, p := range dbProvs {
 		// Skip if env already claimed this name.
-		if (p.Kind == "oidc" && h.envOIDCNames[p.Name]) || (p.Kind == "saml" && h.envSAMLNames[p.Name]) {
+		if (p.Kind == "oidc" && h.EnvOIDCNames[p.Name]) || (p.Kind == "saml" && h.EnvSAMLNames[p.Name]) {
 			continue
 		}
 		if err := h.validateAndApplySSO(p.Kind, p.Name, p.DisplayName, p.Config); err != nil {

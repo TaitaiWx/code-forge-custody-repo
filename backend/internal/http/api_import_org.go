@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/importer"
-	"github.com/fengwenxuan/forged/internal/store"
 )
 
 // Bulk import from a GitHub org/user. Wraps the existing single-repo import
@@ -67,18 +67,18 @@ const maxConcurrentBulkImports = 4
 func (h *Handler) handleImportFromGitHub(w http.ResponseWriter, r *http.Request) {
 	caller := auth.FromContext(r.Context())
 	if caller == nil {
-		writeError(w, http.StatusUnauthorized, "auth required")
+		httpx.WriteError(w, http.StatusUnauthorized, "auth required")
 		return
 	}
 
 	var req importOrgReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	req.Org = strings.TrimSpace(req.Org)
 	if req.Org == "" {
-		writeError(w, http.StatusBadRequest, "org required")
+		httpx.WriteError(w, http.StatusBadRequest, "org required")
 		return
 	}
 	if req.TargetNamespace == "" {
@@ -89,7 +89,7 @@ func (h *Handler) handleImportFromGitHub(w http.ResponseWriter, r *http.Request)
 	// rule for v1: admin-only for non-self targets. This avoids needing to
 	// thread NamespaceLookup permission checks here.
 	if req.TargetNamespace != caller.Username && !caller.IsAdmin {
-		writeError(w, http.StatusForbidden, "non-self target_namespace requires admin")
+		httpx.WriteError(w, http.StatusForbidden, "non-self target_namespace requires admin")
 		return
 	}
 
@@ -99,7 +99,7 @@ func (h *Handler) handleImportFromGitHub(w http.ResponseWriter, r *http.Request)
 	gh := importer.NewGHLister()
 	repos, err := gh.ListOrgRepos(listCtx, req.Org, req.Token)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "github enumerate: "+err.Error())
+		httpx.WriteError(w, http.StatusBadGateway, "github enumerate: "+err.Error())
 		return
 	}
 
@@ -124,7 +124,7 @@ func (h *Handler) handleImportFromGitHub(w http.ResponseWriter, r *http.Request)
 		}
 		// Already imported under target_namespace? Mark as exists (idempotent
 		// for re-runs of the bulk command).
-		if _, err := h.store.GetRepo(r.Context(), req.TargetNamespace, repo.Name); err == nil {
+		if _, err := h.Store.GetRepo(r.Context(), req.TargetNamespace, repo.Name); err == nil {
 			items = append(items, importOrgItem{Name: repo.Name, SourceURL: repo.CloneURL, Status: "exists"})
 			continue
 		}
@@ -132,7 +132,7 @@ func (h *Handler) handleImportFromGitHub(w http.ResponseWriter, r *http.Request)
 	}
 
 	if req.DryRun {
-		writeJSON(w, http.StatusOK, map[string]any{
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"discovered": len(repos),
 			"queued":     countByStatus(items, "queued"),
 			"items":      items,
@@ -145,7 +145,7 @@ func (h *Handler) handleImportFromGitHub(w http.ResponseWriter, r *http.Request)
 	if req.TargetNamespace != caller.Username {
 		// Caller already passed the admin gate above. Resolve the target user
 		// so the per-import row points at the right user_id.
-		u, err := h.store.GetUserByUsername(r.Context(), req.TargetNamespace)
+		u, err := h.Store.GetUserByUsername(r.Context(), req.TargetNamespace)
 		if err == nil && u != nil {
 			owner = u
 		}
@@ -156,7 +156,7 @@ func (h *Handler) handleImportFromGitHub(w http.ResponseWriter, r *http.Request)
 		if items[i].Status != "queued" {
 			continue
 		}
-		id, err := h.store.CreateImport(r.Context(), owner.ID, items[i].SourceURL)
+		id, err := h.Store.CreateImport(r.Context(), owner.ID, items[i].SourceURL)
 		if err != nil {
 			items[i].Status = "skipped"
 			items[i].Reason = "create-import-row: " + err.Error()
@@ -184,7 +184,7 @@ func (h *Handler) handleImportFromGitHub(w http.ResponseWriter, r *http.Request)
 		wg.Wait()
 	}(dispatch)
 
-	writeJSON(w, http.StatusAccepted, map[string]any{
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
 		"discovered": len(repos),
 		"queued":     queued,
 		"items":      items,
@@ -201,8 +201,3 @@ func countByStatus(items []importOrgItem, status string) int {
 	}
 	return n
 }
-
-// Compile-time guarantee that the importer package types we reference still
-// match — caught when the importer's GHRepo shape changes incompatibly.
-var _ = importer.GHRepo{}
-var _ = store.User{}

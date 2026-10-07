@@ -12,6 +12,7 @@ import (
 
 	"github.com/fengwenxuan/forged/internal/auth"
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -22,26 +23,26 @@ type prDraftReq struct {
 }
 
 func (h *Handler) handlePRSetDraft(w http.ResponseWriter, r *http.Request) {
-	pr, repo, ok := h.loadPR(w, r)
+	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if u.ID != pr.AuthorID && !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "only the author or a maintainer can change draft state")
+	if u.ID != pr.AuthorID && !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "only the author or a maintainer can change draft state")
 		return
 	}
 	var req prDraftReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := h.store.SetPRDraft(r.Context(), pr.ID, req.Draft); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.SetPRDraft(r.Context(), pr.ID, req.Draft); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	out, _ := h.store.GetPRByID(r.Context(), pr.ID)
-	writeJSON(w, http.StatusOK, toPRDTO(out))
+	out, _ := h.Store.GetPRByID(r.Context(), pr.ID)
+	httpx.WriteJSON(w, http.StatusOK, toPRDTO(out))
 }
 
 // --- 2FA TOTP ---
@@ -53,23 +54,23 @@ type totpEnrollResp struct {
 
 func (h *Handler) handleTOTPStatus(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
-	_, enabled, _ := h.store.GetTOTP(r.Context(), u.ID)
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": enabled})
+	_, enabled, _ := h.Store.GetTOTP(r.Context(), u.ID)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"enabled": enabled})
 }
 
 func (h *Handler) handleTOTPEnroll(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	secret, err := auth.GenerateSecret()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	// Store as not-yet-enabled — will flip to enabled after verify.
-	if err := h.store.SetTOTPSecret(r.Context(), u.ID, secret, false); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.SetTOTPSecret(r.Context(), u.ID, secret, false); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, totpEnrollResp{
+	httpx.WriteJSON(w, http.StatusOK, totpEnrollResp{
 		Secret: secret,
 		URL:    auth.OTPAuthURL("forged", u.Username, secret),
 	})
@@ -81,57 +82,57 @@ type totpVerifyReq struct {
 
 func (h *Handler) handleTOTPVerify(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
-	secret, _, _ := h.store.GetTOTP(r.Context(), u.ID)
+	secret, _, _ := h.Store.GetTOTP(r.Context(), u.ID)
 	if secret == "" {
-		writeError(w, http.StatusBadRequest, "no enrollment in progress; call /enroll first")
+		httpx.WriteError(w, http.StatusBadRequest, "no enrollment in progress; call /enroll first")
 		return
 	}
 	var req totpVerifyReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if !auth.VerifyCode(secret, req.Code, time.Now()) {
-		writeError(w, http.StatusForbidden, "code did not match")
+		httpx.WriteError(w, http.StatusForbidden, "code did not match")
 		return
 	}
-	if err := h.store.SetTOTPSecret(r.Context(), u.ID, secret, true); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.SetTOTPSecret(r.Context(), u.ID, secret, true); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	// Generate 10 one-shot recovery codes; surface in the response so the
 	// user can save them. Subsequent calls to /account/totp/recovery-codes
 	// regenerate (and invalidate the old set).
-	codes, err := h.store.GenerateTOTPRecoveryCodes(r.Context(), u.ID)
+	codes, err := h.Store.GenerateTOTPRecoveryCodes(r.Context(), u.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "auth.2fa_enable", "user", u.ID, u.Username, nil)
-	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes})
+	h.Audit(r, "auth.2fa_enable", "user", u.ID, u.Username, nil)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes})
 }
 
 func (h *Handler) handleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req totpVerifyReq // reuse: code field
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	secret, enabled, _ := h.store.GetTOTP(r.Context(), u.ID)
+	secret, enabled, _ := h.Store.GetTOTP(r.Context(), u.ID)
 	if !enabled {
-		writeError(w, http.StatusBadRequest, "2FA not enabled")
+		httpx.WriteError(w, http.StatusBadRequest, "2FA not enabled")
 		return
 	}
 	if !auth.VerifyCode(secret, req.Code, time.Now()) {
-		writeError(w, http.StatusForbidden, "code did not match")
+		httpx.WriteError(w, http.StatusForbidden, "code did not match")
 		return
 	}
-	if err := h.store.SetTOTPSecret(r.Context(), u.ID, "", false); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.SetTOTPSecret(r.Context(), u.ID, "", false); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "auth.2fa_disable", "user", u.ID, u.Username, nil)
+	h.Audit(r, "auth.2fa_disable", "user", u.ID, u.Username, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -147,9 +148,9 @@ type gpgKeyDTO struct {
 
 func (h *Handler) handleListGPGKeys(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
-	keys, err := h.store.ListGPGKeys(r.Context(), u.ID)
+	keys, err := h.Store.ListGPGKeys(r.Context(), u.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]gpgKeyDTO, 0, len(keys))
@@ -159,7 +160,7 @@ func (h *Handler) handleListGPGKeys(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: k.CreatedAt.Format("2006-01-02T15:04:05Z"),
 		})
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 type addGPGKeyReq struct {
@@ -170,35 +171,35 @@ func (h *Handler) handleAddGPGKey(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req addGPGKeyReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	keyID, fp, emails, err := gitsvc.FingerprintFromArmoredKey(req.PublicKey)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid armored key: "+err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, "invalid armored key: "+err.Error())
 		return
 	}
-	id, err := h.store.AddGPGKey(r.Context(), u.ID, keyID, fp, req.PublicKey, emails)
+	id, err := h.Store.AddGPGKey(r.Context(), u.ID, keyID, fp, req.PublicKey, emails)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "key_id": keyID, "fingerprint": fp, "emails": emails})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": id, "key_id": keyID, "fingerprint": fp, "emails": emails})
 }
 
 func (h *Handler) handleDeleteGPGKey(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	if err := h.store.DeleteGPGKey(r.Context(), u.ID, id); err != nil {
+	if err := h.Store.DeleteGPGKey(r.Context(), u.ID, id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not found")
+			httpx.WriteError(w, http.StatusNotFound, "not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -213,21 +214,21 @@ type verificationDTO struct {
 }
 
 func (h *Handler) handleVerifyCommit(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	hash := chi.URLParam(r, "hash")
-	if cached, err := h.store.GetCommitSignature(r.Context(), repo.ID, hash); err == nil {
-		writeJSON(w, http.StatusOK, verificationDTO{
+	if cached, err := h.Store.GetCommitSignature(r.Context(), repo.ID, hash); err == nil {
+		httpx.WriteJSON(w, http.StatusOK, verificationDTO{
 			Verified: cached.Verified, Signed: cached.Method != "",
 			Signer: cached.Signer, Method: cached.Method,
 		})
 		return
 	}
-	info, err := h.git.ReadCommitSignature(repo.OwnerUsername, repo.Name, hash)
+	info, err := h.Git.ReadCommitSignature(repo.OwnerUsername, repo.Name, hash)
 	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+		httpx.WriteError(w, http.StatusNotFound, err.Error())
 		return
 	}
 	out := verificationDTO{Signed: info.Signed}
@@ -235,10 +236,10 @@ func (h *Handler) handleVerifyCommit(w http.ResponseWriter, r *http.Request) {
 		// Try to find a matching key. We try every key any user has uploaded
 		// (shared keyring). For multi-tenant deployments you'd scope per repo
 		// or by author email — simple keyring is fine for self-host.
-		users, _ := h.store.ListUsers(r.Context())
+		users, _ := h.Store.ListUsers(r.Context())
 		var ok bool
 		for _, u := range users {
-			keys, _ := h.store.ListGPGKeys(r.Context(), u.ID)
+			keys, _ := h.Store.ListGPGKeys(r.Context(), u.ID)
 			for _, k := range keys {
 				if signer, err := gitsvc.VerifyArmoredSignature(info.SignedData, info.SignatureASC, k.PublicKey); err == nil {
 					out.Verified = true
@@ -252,9 +253,9 @@ func (h *Handler) handleVerifyCommit(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		_ = h.store.PutCommitSignature(r.Context(), repo.ID, hash, out.Verified, out.Signer, out.Method)
+		_ = h.Store.PutCommitSignature(r.Context(), repo.ID, hash, out.Verified, out.Signer, out.Method)
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // --- Site-wide entity search (users + repos) — extends /api/search ---
@@ -262,15 +263,15 @@ func (h *Handler) handleVerifyCommit(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleEntitySearch(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
-		writeJSON(w, http.StatusOK, []any{})
+		httpx.WriteJSON(w, http.StatusOK, []any{})
 		return
 	}
-	hits, err := h.store.SearchEntities(r.Context(), q, 20)
+	hits, err := h.Store.SearchEntities(r.Context(), q, 20)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, hits)
+	httpx.WriteJSON(w, http.StatusOK, hits)
 }
 
 // --- Maintenance mode ---
@@ -281,24 +282,24 @@ type maintReq struct {
 }
 
 func (h *Handler) handleMaintenance(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		ss, _ := h.store.GetSiteSettings(r.Context())
-		writeJSON(w, http.StatusOK, map[string]any{"enabled": ss.Maintenance, "message": ss.MaintenanceMsg})
+		ss, _ := h.Store.GetSiteSettings(r.Context())
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"enabled": ss.Maintenance, "message": ss.MaintenanceMsg})
 		return
 	}
 	var req maintReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := h.store.SetMaintenance(r.Context(), req.Enabled, req.Message); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.SetMaintenance(r.Context(), req.Enabled, req.Message); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": req.Enabled, "message": req.Message})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"enabled": req.Enabled, "message": req.Message})
 }
 
 // --- OpenAPI docs ---

@@ -10,6 +10,7 @@ import (
 
 	"github.com/fengwenxuan/forged/internal/ai"
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 )
 
 // ---------- AI Q&A streaming ----------
@@ -18,22 +19,22 @@ import (
 // frame is `data: {"sources":[...], "model": "...", "done": true}`.
 
 func (h *Handler) handleRepoAskStream(w http.ResponseWriter, r *http.Request) {
-	if h.ai == nil || !h.ai.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "AI provider not configured on this instance")
+	if h.AI == nil || !h.AI.Enabled() {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "AI provider not configured on this instance")
 		return
 	}
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	var req askReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	q := strings.TrimSpace(req.Question)
 	if q == "" {
-		writeError(w, http.StatusBadRequest, "question is empty")
+		httpx.WriteError(w, http.StatusBadRequest, "question is empty")
 		return
 	}
 	if len(q) > 1000 {
@@ -46,7 +47,7 @@ func (h *Handler) handleRepoAskStream(w http.ResponseWriter, r *http.Request) {
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		httpx.WriteError(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -59,7 +60,7 @@ func (h *Handler) handleRepoAskStream(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 
-	hits, err := h.store.SearchFilesInRepo(r.Context(), repo.ID, ref, extractKeywords(q), 5, 4000)
+	hits, err := h.Store.SearchFilesInRepo(r.Context(), repo.ID, ref, extractKeywords(q), 5, 4000)
 	if err != nil {
 		send(map[string]any{"error": err.Error(), "done": true})
 		return
@@ -83,7 +84,7 @@ func (h *Handler) handleRepoAskStream(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
 
-	streamErr := h.ai.ChatStream(ctx, []ai.Message{
+	streamErr := h.AI.ChatStream(ctx, []ai.Message{
 		{Role: "system", Content: "You answer software-engineering questions strictly grounded in the user-supplied code excerpts. When the answer is not in the excerpts, reply: 'I can't find that in this repo.'"},
 		{Role: "user", Content: b.String()},
 	}, func(delta string) {
@@ -94,14 +95,14 @@ func (h *Handler) handleRepoAskStream(w http.ResponseWriter, r *http.Request) {
 	for _, h := range hits {
 		sources = append(sources, askRespSource{Path: h.Path, Snippet: h.Snippet})
 	}
-	final := map[string]any{"done": true, "sources": sources, "model": h.ai.Model()}
+	final := map[string]any{"done": true, "sources": sources, "model": h.AI.Model()}
 	if streamErr != nil {
 		final["error"] = streamErr.Error()
 	}
 	send(final)
 
 	if u := auth.FromContext(r.Context()); u != nil {
-		h.store.RecordActivity(r.Context(), repo.ID, u.ID, "ai.ask.stream",
+		h.Store.RecordActivity(r.Context(), repo.ID, u.ID, "ai.ask.stream",
 			map[string]any{"q_len": len(q), "hits": len(hits)})
 	}
 }
@@ -135,37 +136,37 @@ jobs:
 `
 
 func (h *Handler) handleInitWorkflow(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
 	// Repo must already have at least one commit (we need a parent).
-	empty, err := h.git.IsEmpty(repo.OwnerUsername, repo.Name)
+	empty, err := h.Git.IsEmpty(repo.OwnerUsername, repo.Name)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if empty {
-		writeError(w, http.StatusConflict, "repo is empty — initialize it first (POST /init)")
+		httpx.WriteError(w, http.StatusConflict, "repo is empty — initialize it first (POST /init)")
 		return
 	}
 	branch := repo.DefaultBranch
 	// Reject if the file already exists.
-	if data, err := h.git.Blob(repo.OwnerUsername, repo.Name, branch, ".forge/workflow.yaml"); err == nil && len(data) > 0 {
-		writeError(w, http.StatusConflict, ".forge/workflow.yaml already exists")
+	if data, err := h.Git.Blob(repo.OwnerUsername, repo.Name, branch, ".forge/workflow.yaml"); err == nil && len(data) > 0 {
+		httpx.WriteError(w, http.StatusConflict, ".forge/workflow.yaml already exists")
 		return
 	}
-	sha, err := h.git.FileEdit(repo.OwnerUsername, repo.Name, branch,
+	sha, err := h.Git.FileEdit(repo.OwnerUsername, repo.Name, branch,
 		".forge/workflow.yaml", workflowStarter,
 		u.Username, u.Email, "Add starter CI workflow")
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	h.store.RecordActivity(r.Context(), repo.ID, u.ID, "repo.workflow_scaffold",
+	h.Store.RecordActivity(r.Context(), repo.ID, u.ID, "repo.workflow_scaffold",
 		map[string]any{"branch": branch, "sha": sha})
-	writeJSON(w, http.StatusCreated, map[string]any{
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"sha":    sha,
 		"branch": branch,
 		"file":   ".forge/workflow.yaml",

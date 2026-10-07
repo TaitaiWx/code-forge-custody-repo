@@ -17,25 +17,26 @@ import (
 
 	"github.com/fengwenxuan/forged/internal/auth"
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
 // --- tags ---
 
 func (h *Handler) handleListTags(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
-	tags, err := h.git.Tags(repo.OwnerUsername, repo.Name)
+	tags, err := h.Git.Tags(repo.OwnerUsername, repo.Name)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if tags == nil {
 		tags = []gitsvc.Tag{}
 	}
-	writeJSON(w, http.StatusOK, tags)
+	httpx.WriteJSON(w, http.StatusOK, tags)
 }
 
 // --- releases ---
@@ -64,23 +65,23 @@ type assetDTO struct {
 }
 
 func (h *Handler) handleListReleases(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
-	rs, err := h.store.ListReleases(r.Context(), repo.ID)
+	rs, err := h.Store.ListReleases(r.Context(), repo.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]releaseDTO, 0, len(rs))
 	for _, rel := range rs {
 		dto := toReleaseDTO(rel)
-		assets, _ := h.store.ListReleaseAssets(r.Context(), rel.ID)
+		assets, _ := h.Store.ListReleaseAssets(r.Context(), rel.ID)
 		dto.Assets = toAssetDTOs(repo.OwnerUsername, repo.Name, rel.Tag, assets)
 		out = append(out, dto)
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 type createReleaseReq struct {
@@ -92,27 +93,27 @@ type createReleaseReq struct {
 }
 
 func (h *Handler) handleCreateRelease(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 	var req createReleaseReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	rel, err := h.store.CreateRelease(r.Context(), repo.ID, u.ID, req.Tag, req.Name, req.Body, req.IsDraft, req.IsPrerelease)
+	rel, err := h.Store.CreateRelease(r.Context(), repo.ID, u.ID, req.Tag, req.Name, req.Body, req.IsDraft, req.IsPrerelease)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	h.store.RecordActivity(r.Context(), repo.ID, u.ID, "release.created", map[string]any{"tag": rel.Tag})
-	writeJSON(w, http.StatusCreated, toReleaseDTO(rel))
+	h.Store.RecordActivity(r.Context(), repo.ID, u.ID, "release.created", map[string]any{"tag": rel.Tag})
+	httpx.WriteJSON(w, http.StatusCreated, toReleaseDTO(rel))
 }
 
 func (h *Handler) handleGetRelease(w http.ResponseWriter, r *http.Request) {
@@ -121,12 +122,12 @@ func (h *Handler) handleGetRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dto := toReleaseDTO(rel)
-	assets, _ := h.store.ListReleaseAssets(r.Context(), rel.ID)
-	repo, _ := h.store.GetRepoByID(r.Context(), rel.RepoID)
+	assets, _ := h.Store.ListReleaseAssets(r.Context(), rel.ID)
+	repo, _ := h.Store.GetRepoByID(r.Context(), rel.RepoID)
 	if repo != nil {
 		dto.Assets = toAssetDTOs(repo.OwnerUsername, repo.Name, rel.Tag, assets)
 	}
-	writeJSON(w, http.StatusOK, dto)
+	httpx.WriteJSON(w, http.StatusOK, dto)
 }
 
 type updateReleaseReq struct {
@@ -142,21 +143,21 @@ func (h *Handler) handleUpdateRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 	var req updateReleaseReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := h.store.UpdateRelease(r.Context(), rel.ID, req.Name, req.Body, req.IsDraft, req.IsPrerelease); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.UpdateRelease(r.Context(), rel.ID, req.Name, req.Body, req.IsDraft, req.IsPrerelease); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	out, _ := h.store.GetReleaseByID(r.Context(), rel.ID)
-	writeJSON(w, http.StatusOK, toReleaseDTO(out))
+	out, _ := h.Store.GetReleaseByID(r.Context(), rel.ID)
+	httpx.WriteJSON(w, http.StatusOK, toReleaseDTO(out))
 }
 
 func (h *Handler) handleDeleteRelease(w http.ResponseWriter, r *http.Request) {
@@ -165,12 +166,12 @@ func (h *Handler) handleDeleteRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "admin only")
+	if !h.Store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "admin only")
 		return
 	}
-	if err := h.store.DeleteRelease(r.Context(), repo.ID, rel.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.DeleteRelease(r.Context(), repo.ID, rel.ID); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -184,13 +185,13 @@ func (h *Handler) handleUploadAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 	filename := chi.URLParam(r, "filename")
 	if filename == "" || strings.ContainsAny(filename, "/\\") {
-		writeError(w, http.StatusBadRequest, "invalid filename")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid filename")
 		return
 	}
 	contentType := r.Header.Get("Content-Type")
@@ -199,9 +200,9 @@ func (h *Handler) handleUploadAsset(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Persist to <data>/release-assets/<release_id>/<random>-<filename>
-	dir := filepath.Join(h.assetsDir, strconv.FormatInt(rel.ID, 10))
+	dir := filepath.Join(h.AssetsDir, strconv.FormatInt(rel.ID, 10))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	suffix := make([]byte, 6)
@@ -209,23 +210,23 @@ func (h *Handler) handleUploadAsset(w http.ResponseWriter, r *http.Request) {
 	full := filepath.Join(dir, hex.EncodeToString(suffix)+"-"+filename)
 	f, err := os.Create(full)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	size, copyErr := io.Copy(f, r.Body)
 	f.Close()
 	if copyErr != nil {
 		os.Remove(full)
-		writeError(w, http.StatusInternalServerError, copyErr.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, copyErr.Error())
 		return
 	}
-	id, err := h.store.AddReleaseAsset(r.Context(), rel.ID, filename, contentType, full, size)
+	id, err := h.Store.AddReleaseAsset(r.Context(), rel.ID, filename, contentType, full, size)
 	if err != nil {
 		os.Remove(full)
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "size": size})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": id, "size": size})
 }
 
 // GET /<owner>/<name>/releases/{tag}/{filename} → asset download (public-ish; respects repo perms)
@@ -235,8 +236,8 @@ func (h *Handler) handleDownloadAsset(w http.ResponseWriter, r *http.Request) {
 	tag := chi.URLParam(r, "tag")
 	filename := chi.URLParam(r, "filename")
 
-	repo, err := h.store.GetRepo(r.Context(), owner, name)
-	if err != nil || h.store.IsRepoDeleted(r.Context(), repo.ID) {
+	repo, err := h.Store.GetRepo(r.Context(), owner, name)
+	if err != nil || h.Store.IsRepoDeleted(r.Context(), repo.ID) {
 		http.Error(w, "repo not found", http.StatusNotFound)
 		return
 	}
@@ -247,16 +248,16 @@ func (h *Handler) handleDownloadAsset(w http.ResponseWriter, r *http.Request) {
 		uid = user.ID
 		isAdmin = user.IsAdmin
 	}
-	if !h.store.CanRead(r.Context(), repo, uid, isAdmin) {
+	if !h.Store.CanRead(r.Context(), repo, uid, isAdmin) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	rel, err := h.store.GetReleaseByTag(r.Context(), repo.ID, tag)
+	rel, err := h.Store.GetReleaseByTag(r.Context(), repo.ID, tag)
 	if err != nil {
 		http.Error(w, "release not found", http.StatusNotFound)
 		return
 	}
-	assets, _ := h.store.ListReleaseAssets(r.Context(), rel.ID)
+	assets, _ := h.Store.ListReleaseAssets(r.Context(), rel.ID)
 	for _, a := range assets {
 		if a.Name == filename {
 			f, err := os.Open(a.StoragePath)
@@ -265,7 +266,7 @@ func (h *Handler) handleDownloadAsset(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			defer f.Close()
-			h.store.IncrementAssetDownload(r.Context(), a.ID)
+			h.Store.IncrementAssetDownload(r.Context(), a.ID)
 			w.Header().Set("Content-Type", a.ContentType)
 			w.Header().Set("Content-Length", strconv.FormatInt(a.SizeBytes, 10))
 			w.Header().Set("Content-Disposition", `attachment; filename="`+a.Name+`"`)
@@ -277,22 +278,22 @@ func (h *Handler) handleDownloadAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) loadRelease(w http.ResponseWriter, r *http.Request) (*store.Release, *store.Repo, bool) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return nil, nil, false
 	}
 	tag := chi.URLParam(r, "tag")
 	if tag == "" {
-		writeError(w, http.StatusBadRequest, "tag required")
+		httpx.WriteError(w, http.StatusBadRequest, "tag required")
 		return nil, nil, false
 	}
-	rel, err := h.store.GetReleaseByTag(r.Context(), repo.ID, tag)
+	rel, err := h.Store.GetReleaseByTag(r.Context(), repo.ID, tag)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "release not found")
+			httpx.WriteError(w, http.StatusNotFound, "release not found")
 			return nil, nil, false
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return nil, nil, false
 	}
 	return rel, repo, true

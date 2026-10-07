@@ -6,6 +6,7 @@ import (
 	"time"
 
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -42,7 +43,7 @@ type languageEntry struct {
 }
 
 func (h *Handler) handleRepoInsights(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
@@ -56,8 +57,8 @@ func (h *Handler) handleRepoInsights(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Commits per week — walk git log of default branch.
-	if empty, _ := h.git.IsEmpty(repo.OwnerUsername, repo.Name); !empty {
-		commits, err := h.git.Commits(repo.OwnerUsername, repo.Name, repo.DefaultBranch, 50000)
+	if empty, _ := h.Git.IsEmpty(repo.OwnerUsername, repo.Name); !empty {
+		commits, err := h.Git.Commits(repo.OwnerUsername, repo.Name, repo.DefaultBranch, 50000)
 		if err == nil {
 			buckets := bucketByWeek(commits, 52)
 			out.CommitsPerWeek = buckets
@@ -66,7 +67,7 @@ func (h *Handler) handleRepoInsights(w http.ResponseWriter, r *http.Request) {
 	}
 	// Cached contributor table (refreshed by push hook). Preserve the
 	// already-initialized empty slice if the store returns nil (empty repo).
-	contribs, _ := h.store.ListContributors(r.Context(), repo.ID, 200)
+	contribs, _ := h.Store.ListContributors(r.Context(), repo.ID, 200)
 	out.TotalContribs = len(contribs)
 	if len(contribs) > 10 {
 		out.TopContributors = contribs[:10]
@@ -74,15 +75,15 @@ func (h *Handler) handleRepoInsights(w http.ResponseWriter, r *http.Request) {
 		out.TopContributors = contribs
 	}
 	// Language breakdown.
-	if stats, total, err := h.git.LanguageStats(repo.OwnerUsername, repo.Name, repo.DefaultBranch); err == nil && total > 0 {
+	if stats, total, err := h.Git.LanguageStats(repo.OwnerUsername, repo.Name, repo.DefaultBranch); err == nil && total > 0 {
 		out.Languages = topLanguages(stats, total, 8)
 	}
 	// License (already cached).
-	if spdx, path, err := h.store.GetRepoLicense(r.Context(), repo.ID); err == nil && spdx != "" {
+	if spdx, path, err := h.Store.GetRepoLicense(r.Context(), repo.ID); err == nil && spdx != "" {
 		out.License = map[string]string{"spdx": spdx, "path": path}
 	}
 
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // bucketByWeek groups commits into weeks (Monday-aligned UTC). Returns the

@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -45,34 +46,34 @@ type commitMsgFromDiffReq struct {
 }
 
 func (h *Handler) handleAICommitMessageFromDiff(w http.ResponseWriter, r *http.Request) {
-	if !h.ai.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "AI disabled (set FORGED_AI_API_KEY)")
+	if !h.AI.Enabled() {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "AI disabled (set FORGED_AI_API_KEY)")
 		return
 	}
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanRead(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "read access required")
+	if !h.Store.CanRead(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "read access required")
 		return
 	}
 	var req commitMsgFromDiffReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	req.Base = strings.TrimSpace(req.Base)
 	req.Head = strings.TrimSpace(req.Head)
 	if req.Base == "" || req.Head == "" {
-		writeError(w, http.StatusBadRequest, "base and head required")
+		httpx.WriteError(w, http.StatusBadRequest, "base and head required")
 		return
 	}
 
-	cd, err := h.git.Compare(repo.OwnerUsername, repo.Name, req.Base, req.Head)
+	cd, err := h.Git.Compare(repo.OwnerUsername, repo.Name, req.Base, req.Head)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	var diff strings.Builder
@@ -82,17 +83,17 @@ func (h *Handler) handleAICommitMessageFromDiff(w http.ResponseWriter, r *http.R
 		diff.WriteString("\n")
 	}
 	if diff.Len() == 0 {
-		writeError(w, http.StatusBadRequest, "no diff between base and head")
+		httpx.WriteError(w, http.StatusBadRequest, "no diff between base and head")
 		return
 	}
-	msg, err := h.ai.SuggestCommitMessage(r.Context(), diff.String())
+	msg, err := h.AI.SuggestCommitMessage(r.Context(), diff.String())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"message": msg,
-		"model":   h.ai.Model(),
+		"model":   h.AI.Model(),
 	})
 }
 
@@ -104,35 +105,35 @@ type semanticSearchReq struct {
 }
 
 func (h *Handler) handleSemanticSearch(w http.ResponseWriter, r *http.Request) {
-	if !h.ai.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "AI disabled (set FORGED_AI_API_KEY)")
+	if !h.AI.Enabled() {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "AI disabled (set FORGED_AI_API_KEY)")
 		return
 	}
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanRead(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "read access required")
+	if !h.Store.CanRead(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "read access required")
 		return
 	}
 	var req semanticSearchReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if strings.TrimSpace(req.Query) == "" {
-		writeError(w, http.StatusBadRequest, "query required")
+		httpx.WriteError(w, http.StatusBadRequest, "query required")
 		return
 	}
 	if req.TopK <= 0 {
 		req.TopK = 10
 	}
 
-	indexed, _ := h.store.CountEmbeddings(r.Context(), repo.ID)
+	indexed, _ := h.Store.CountEmbeddings(r.Context(), repo.ID)
 	if indexed == 0 {
-		writeJSON(w, http.StatusOK, map[string]any{
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"hits":          []any{},
 			"indexed_count": 0,
 			"hint":          "no files indexed yet — POST /api/repos/{owner}/{name}/ai/reindex to build the index",
@@ -140,19 +141,19 @@ func (h *Handler) handleSemanticSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	vecs, err := h.ai.Embed(r.Context(), []string{req.Query})
+	vecs, err := h.AI.Embed(r.Context(), []string{req.Query})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "embed query: "+err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, "embed query: "+err.Error())
 		return
 	}
 	if len(vecs) == 0 {
-		writeError(w, http.StatusInternalServerError, "empty embedding response")
+		httpx.WriteError(w, http.StatusInternalServerError, "empty embedding response")
 		return
 	}
 
-	hits, err := h.store.SearchSimilar(r.Context(), repo.ID, vecs[0], req.TopK)
+	hits, err := h.Store.SearchSimilar(r.Context(), repo.ID, vecs[0], req.TopK)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
@@ -165,10 +166,10 @@ func (h *Handler) handleSemanticSearch(w http.ResponseWriter, r *http.Request) {
 			"snippet": hit.Snippet,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"hits":          out,
 		"indexed_count": indexed,
-		"model":         h.ai.EmbeddingModel(),
+		"model":         h.AI.EmbeddingModel(),
 	})
 }
 
@@ -176,17 +177,17 @@ func (h *Handler) handleSemanticSearch(w http.ResponseWriter, r *http.Request) {
 // can take many seconds; the API returns immediately so the user isn't stuck
 // waiting on a long-running request.
 func (h *Handler) handleReindex(w http.ResponseWriter, r *http.Request) {
-	if !h.ai.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "AI disabled (set FORGED_AI_API_KEY)")
+	if !h.AI.Enabled() {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "AI disabled (set FORGED_AI_API_KEY)")
 		return
 	}
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required to trigger reindex")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required to trigger reindex")
 		return
 	}
 
@@ -198,7 +199,7 @@ func (h *Handler) handleReindex(w http.ResponseWriter, r *http.Request) {
 
 	go h.indexRepoFiles(repo, maxFilesPerPass)
 
-	writeJSON(w, http.StatusAccepted, map[string]any{
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
 		"queued":          true,
 		"max_files_pass":  maxFilesPerPass,
 		"current_indexed": mustCountEmbeddings(h, repo.ID),
@@ -207,7 +208,7 @@ func (h *Handler) handleReindex(w http.ResponseWriter, r *http.Request) {
 }
 
 func mustCountEmbeddings(h *Handler, repoID int64) int {
-	n, _ := h.store.CountEmbeddings(context.Background(), repoID)
+	n, _ := h.Store.CountEmbeddings(context.Background(), repoID)
 	return n
 }
 
@@ -237,7 +238,7 @@ func (h *Handler) indexRepoFiles(repo *store.Repo, maxFiles int) {
 		if shouldSkipPath(p) {
 			continue
 		}
-		data, err := h.git.Blob(repo.OwnerUsername, repo.Name, repo.DefaultBranch, p)
+		data, err := h.Git.Blob(repo.OwnerUsername, repo.Name, repo.DefaultBranch, p)
 		if err != nil {
 			continue
 		}
@@ -251,7 +252,7 @@ func (h *Handler) indexRepoFiles(repo *store.Repo, maxFiles int) {
 		sum := sha256.Sum256(data)
 		sha := hex.EncodeToString(sum[:])
 
-		vecs, err := h.ai.Embed(ctx, []string{text})
+		vecs, err := h.AI.Embed(ctx, []string{text})
 		if err != nil {
 			slog.Info("reindex: embed failed", "path", p, "err", err)
 			continue
@@ -263,7 +264,7 @@ func (h *Handler) indexRepoFiles(repo *store.Repo, maxFiles int) {
 		if len(snippet) > 800 {
 			snippet = snippet[:800]
 		}
-		if err := h.store.UpsertEmbedding(ctx, store.CodeEmbedding{
+		if err := h.Store.UpsertEmbedding(ctx, store.CodeEmbedding{
 			RepoID:   repo.ID,
 			FilePath: p,
 			SHA256:   sha,
@@ -289,7 +290,7 @@ func walkRepoFiles(h *Handler, owner, name, branch string, budget int) []string 
 	for len(queue) > 0 && len(out) < budget {
 		dir := queue[0]
 		queue = queue[1:]
-		entries, err := h.git.Tree(owner, name, branch, dir)
+		entries, err := h.Git.Tree(owner, name, branch, dir)
 		if err != nil {
 			continue
 		}
@@ -359,24 +360,24 @@ func looksLikeText(data []byte) bool {
 // ---- C3: pipeline diagnoses listing -----------------------------------------
 
 func (h *Handler) handleListPipelineDiagnoses(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanRead(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "read access required")
+	if !h.Store.CanRead(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "read access required")
 		return
 	}
 	idStr := chi.URLParam(r, "id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "invalid pipeline id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid pipeline id")
 		return
 	}
-	rows, err := h.store.ListPipelineDiagnoses(r.Context(), id)
+	rows, err := h.Store.ListPipelineDiagnoses(r.Context(), id)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]map[string]any, 0, len(rows))
@@ -392,5 +393,5 @@ func (h *Handler) handleListPipelineDiagnoses(w http.ResponseWriter, r *http.Req
 		}
 		out = append(out, entry)
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }

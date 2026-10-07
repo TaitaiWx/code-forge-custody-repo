@@ -15,6 +15,7 @@ import (
 	"github.com/fengwenxuan/forged/internal/ci"
 	"github.com/fengwenxuan/forged/internal/events"
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/mcp"
 	"github.com/fengwenxuan/forged/internal/notify"
 	"github.com/fengwenxuan/forged/internal/oidc"
@@ -87,20 +88,12 @@ type Deps struct {
 	BackupPassphrase string
 }
 
+// Handler is the composition root: it owns the shared dependency bundle
+// (*httpx.Server), the middleware chain, and the route table that mounts
+// every domain package's handlers.
 type Handler struct {
-	store          *store.Store
-	auth           *auth.Service
-	git            *gitsvc.Service
-	events         events.Sink
-	ci             *ci.Engine
-	ai             *ai.Provider
-	mcp            *mcp.Server
-	notify         *notify.Service
-	secretKey      []byte
-	internalToken  string
-	internalURL    string
-	artifactsDir   string
-	assetsDir      string
+	*httpx.Server
+
 	rateLimitRPS   float64
 	rateLimitBurst float64
 	mux            http.Handler
@@ -111,27 +104,6 @@ type Handler struct {
 	// a runner orphaned by a crash can't keep pushing stale logs after the
 	// server has lost track of its claim.
 	runnerJobTokens sync.Map // map[int64]string
-
-	// Round 9
-	dataDir       string
-	dbPath        string
-	backupsDir    string
-	httpAddr      string
-	sshAddr       string
-	hostKeyPath   string
-	logBuf        *sysinfo.LogBuffer
-	repoSizeCache *sysinfo.RepoSizeCache
-	oidc          *oidc.Registry
-	saml          *samlauth.Registry
-	envOIDCNames  map[string]bool
-	envSAMLNames  map[string]bool
-	publicBase    string // FORGED_PUBLIC_URL, normalized (no trailing slash)
-	sshPublicHost string // FORGED_SSH_PUBLIC_HOST or auto-derived
-	registry      *registry.BlobStore
-	storage       *storage.Worker
-	trashRetain   int
-	auditSink     *auditsink.Emitter
-	backupPass    string
 }
 
 func NewHandler(d Deps) *Handler {
@@ -144,41 +116,44 @@ func NewHandler(d Deps) *Handler {
 		burst = 60
 	}
 	g := gitsvc.New(d.ReposDir)
+	srv := &httpx.Server{
+		Store:         d.Store,
+		Auth:          d.Auth,
+		Git:           g,
+		Events:        d.Events,
+		CI:            d.CI,
+		AI:            d.AI,
+		MCP:           mcp.New(d.Store, g),
+		Notify:        d.Notify,
+		SecretKey:     d.SecretKey,
+		InternalToken: d.InternalToken,
+		InternalURL:   d.InternalURL,
+		ArtifactsDir:  d.ArtifactsDir,
+		AssetsDir:     d.AssetsDir,
+		DataDir:       d.DataDir,
+		DBPath:        d.DBPath,
+		BackupsDir:    d.BackupsDir,
+		HTTPAddr:      d.HTTPAddr,
+		SSHAddr:       d.SSHAddr,
+		HostKeyPath:   d.HostKeyPath,
+		LogBuf:        d.LogBuffer,
+		RepoSizeCache: sysinfo.NewRepoSizeCache(d.ReposDir, 25, 30*time.Second),
+		OIDC:          d.OIDC,
+		SAML:          d.SAML,
+		EnvOIDCNames:  stringsToSet(d.EnvOIDCNames),
+		EnvSAMLNames:  stringsToSet(d.EnvSAMLNames),
+		PublicBase:    httpx.NormalizePublicURL(d.PublicURL),
+		SSHPublicHost: d.SSHPublicHost,
+		Registry:      d.Registry,
+		Storage:       d.Storage,
+		TrashRetain:   d.TrashRetainDays,
+		AuditSink:     d.AuditSink,
+		BackupPass:    d.BackupPassphrase,
+	}
 	h := &Handler{
-		store:          d.Store,
-		auth:           d.Auth,
-		git:            g,
-		events:         d.Events,
-		ci:             d.CI,
-		ai:             d.AI,
-		mcp:            mcp.New(d.Store, g),
-		notify:         d.Notify,
-		secretKey:      d.SecretKey,
-		internalToken:  d.InternalToken,
-		internalURL:    d.InternalURL,
-		artifactsDir:   d.ArtifactsDir,
-		assetsDir:      d.AssetsDir,
+		Server:         srv,
 		rateLimitRPS:   rps,
 		rateLimitBurst: burst,
-		dataDir:        d.DataDir,
-		dbPath:         d.DBPath,
-		backupsDir:     d.BackupsDir,
-		httpAddr:       d.HTTPAddr,
-		sshAddr:        d.SSHAddr,
-		hostKeyPath:    d.HostKeyPath,
-		logBuf:         d.LogBuffer,
-		repoSizeCache:  sysinfo.NewRepoSizeCache(d.ReposDir, 25, 30*time.Second),
-		oidc:           d.OIDC,
-		saml:           d.SAML,
-		envOIDCNames:   stringsToSet(d.EnvOIDCNames),
-		envSAMLNames:   stringsToSet(d.EnvSAMLNames),
-		publicBase:     normalizePublicURL(d.PublicURL),
-		sshPublicHost:  d.SSHPublicHost,
-		registry:       d.Registry,
-		storage:        d.Storage,
-		trashRetain:    d.TrashRetainDays,
-		auditSink:      d.AuditSink,
-		backupPass:     d.BackupPassphrase,
 	}
 	h.mux = h.routes()
 	// Fail-fast: scan the route table for duplicate (method, path) pairs.
@@ -206,7 +181,7 @@ func (h *Handler) routes() http.Handler {
 	r.Use(bodyLimitMiddleware(defaultMaxBodyBytes))
 	r.Use(otelMiddleware)
 	r.Use(requestLogMiddleware)
-	r.Use(h.auth.LoadUser)
+	r.Use(h.Auth.LoadUser)
 	r.Use(h.maintenanceMiddleware)
 	r.Use(h.rateLimitMiddleware(h.rateLimitRPS, h.rateLimitBurst))
 	r.Use(h.csrfMiddleware)
@@ -251,8 +226,8 @@ func (h *Handler) routes() http.Handler {
 	r.Get("/api/topics/{topic}", h.handleReposByTopic)
 	r.Get("/api/activity/global", h.handleGlobalActivity)
 	// Round 23: package registries (mounted at root because docker hard-codes /v2)
-	if h.registry != nil {
-		h.wireRegistryRoutes(r, h.registry)
+	if h.Registry != nil {
+		h.wireRegistryRoutes(r, h.Registry)
 	}
 	// MCP server endpoint (auth optional; enforced per-tool by checking canRead)
 	r.Post("/api/mcp/v1", h.handleMCP)

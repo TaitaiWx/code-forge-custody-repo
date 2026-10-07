@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -70,63 +71,63 @@ func toJobDTO(j *store.Job) jobDTO {
 }
 
 func (h *Handler) handleListPipelines(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	ps, err := h.store.ListPipelines(r.Context(), repo.ID, limit)
+	ps, err := h.Store.ListPipelines(r.Context(), repo.ID, limit)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]pipelineDTO, 0, len(ps))
 	for _, p := range ps {
 		out = append(out, toPipelineDTO(p))
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) handleGetPipeline(w http.ResponseWriter, r *http.Request) {
-	_, ok := h.loadRepo(w, r, false)
+	_, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	pid, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	p, err := h.store.GetPipeline(r.Context(), pid)
+	p, err := h.Store.GetPipeline(r.Context(), pid)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "pipeline not found")
+		httpx.WriteError(w, http.StatusNotFound, "pipeline not found")
 		return
 	}
-	jobs, _ := h.store.ListJobs(r.Context(), pid)
+	jobs, _ := h.Store.ListJobs(r.Context(), pid)
 	jdtos := make([]jobDTO, 0, len(jobs))
 	for _, j := range jobs {
 		jdtos = append(jdtos, toJobDTO(j))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"pipeline": toPipelineDTO(p),
 		"jobs":     jdtos,
 	})
 }
 
 func (h *Handler) handleJobLogs(w http.ResponseWriter, r *http.Request) {
-	_, ok := h.loadRepo(w, r, false)
+	_, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	jid, err := strconv.ParseInt(chi.URLParam(r, "job_id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid job_id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid job_id")
 		return
 	}
 	from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
-	logs, err := h.store.ListJobLogs(r.Context(), jid, from)
+	logs, err := h.Store.ListJobLogs(r.Context(), jid, from)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]map[string]any, 0, len(logs))
@@ -138,24 +139,24 @@ func (h *Handler) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 			"line":      l.Line,
 		})
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // SSE endpoint: streams new log events as they happen, then closes when the job finishes.
 // Replays existing logs first (so a fresh subscriber sees the whole history).
 func (h *Handler) handleJobLogsStream(w http.ResponseWriter, r *http.Request) {
-	_, ok := h.loadRepo(w, r, false)
+	_, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	jid, err := strconv.ParseInt(chi.URLParam(r, "job_id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid job_id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid job_id")
 		return
 	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		httpx.WriteError(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -163,7 +164,7 @@ func (h *Handler) handleJobLogsStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 
 	// Replay existing logs.
-	if logs, err := h.store.ListJobLogs(r.Context(), jid, 0); err == nil {
+	if logs, err := h.Store.ListJobLogs(r.Context(), jid, 0); err == nil {
 		for _, l := range logs {
 			payload := map[string]any{
 				"seq": l.Seq, "stream": l.Stream, "line": l.Line,
@@ -176,12 +177,12 @@ func (h *Handler) handleJobLogsStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Subscribe to new events.
-	if h.ci == nil {
+	if h.CI == nil {
 		fmt.Fprintf(w, "event: end\ndata: {}\n\n")
 		flusher.Flush()
 		return
 	}
-	ch, cancel := h.ci.Subscribe(jid)
+	ch, cancel := h.CI.Subscribe(jid)
 	defer cancel()
 
 	keepAlive := time.NewTicker(15 * time.Second)

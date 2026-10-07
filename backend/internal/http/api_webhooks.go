@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -39,25 +40,25 @@ func toWebhookDTO(w *store.Webhook) webhookDTO {
 }
 
 func (h *Handler) handleListWebhooks(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "owner or admin only")
+	if !h.Store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "owner or admin only")
 		return
 	}
-	hooks, err := h.store.ListWebhooks(r.Context(), repo.ID)
+	hooks, err := h.Store.ListWebhooks(r.Context(), repo.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]webhookDTO, 0, len(hooks))
 	for _, h := range hooks {
 		out = append(out, toWebhookDTO(h))
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // createWebhookReq accepts `events` as either a comma-string ("push,pull_request")
@@ -89,58 +90,58 @@ func (r createWebhookReq) EventsString() string {
 }
 
 func (h *Handler) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "owner or admin only")
+	if !h.Store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "owner or admin only")
 		return
 	}
 	var req createWebhookReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if req.URL == "" {
-		writeError(w, http.StatusBadRequest, "url required")
+		httpx.WriteError(w, http.StatusBadRequest, "url required")
 		return
 	}
-	id, err := h.store.CreateWebhook(r.Context(), repo.ID, req.URL, req.Secret, req.EventsString(), req.Transformer)
+	id, err := h.Store.CreateWebhook(r.Context(), repo.ID, req.URL, req.Secret, req.EventsString(), req.Transformer)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "webhook.create", "repo", repo.ID, repo.OwnerUsername+"/"+repo.Name,
+	h.Audit(r, "webhook.create", "repo", repo.ID, repo.OwnerUsername+"/"+repo.Name,
 		map[string]any{"id": id, "url": req.URL, "events": req.EventsString()})
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": id})
 }
 
 func (h *Handler) handleDeleteWebhook(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "owner or admin only")
+	if !h.Store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "owner or admin only")
 		return
 	}
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	if err := h.store.DeleteWebhook(r.Context(), repo.ID, id); err != nil {
+	if err := h.Store.DeleteWebhook(r.Context(), repo.ID, id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not found")
+			httpx.WriteError(w, http.StatusNotFound, "not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "webhook.delete", "repo", repo.ID, repo.OwnerUsername+"/"+repo.Name,
+	h.Audit(r, "webhook.delete", "repo", repo.ID, repo.OwnerUsername+"/"+repo.Name,
 		map[string]any{"id": id})
 	w.WriteHeader(http.StatusNoContent)
 }

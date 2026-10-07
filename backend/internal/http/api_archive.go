@@ -5,9 +5,10 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
+
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
 	"github.com/fengwenxuan/forged/internal/store"
-	"github.com/go-chi/chi/v5"
 )
 
 // Tarball / zip archive download — the missing piece that makes pnpm / npm /
@@ -106,7 +107,7 @@ func (h *Handler) streamArchive(w http.ResponseWriter, r *http.Request, repo *st
 	// we accept that this endpoint doesn't cache via ETag — clients should
 	// pin to immutable SHAs in their dep URLs, which is the npm convention
 	// anyway. (Tagging a SHA in the URL is the cache key.)
-	_, _, err := h.git.WriteArchive(repo.OwnerUsername, repo.Name, ref, format, w)
+	_, _, err := h.Git.WriteArchive(repo.OwnerUsername, repo.Name, ref, format, w)
 	if err != nil {
 		// Status header may already be 200. Only safe response is to truncate
 		// the connection; loggers will pick it up.

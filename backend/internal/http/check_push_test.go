@@ -55,7 +55,7 @@ func TestParseCheckPushLines(t *testing.T) {
 func TestCheckPush_RefInjectionCannotBypassProtection(t *testing.T) {
 	t.Parallel()
 	th := newTestHarness(t)
-	th.h.internalToken = "tok"
+	th.h.InternalToken = "tok"
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
 	th.reqJSON("POST", "/api/repos", sess, map[string]any{"name": "prot", "is_private": false}, nil)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 )
 
 // Default 25 MiB max request body. Git pack uploads + release asset uploads
@@ -109,7 +110,7 @@ func requestLogMiddleware(next http.Handler) http.Handler {
 			slog.Int("bytes", rec.bytes),
 			slog.Duration("dur", dur),
 			slog.String("actor", actor),
-			slog.String("ip", clientIP(r)),
+			slog.String("ip", httpx.ClientIP(r)),
 		)
 	})
 }

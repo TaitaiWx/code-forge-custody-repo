@@ -1,7 +1,6 @@
 package http
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 )
 
 // --- Maintenance mode middleware ---
@@ -47,7 +47,7 @@ func (h *Handler) maintenanceMiddleware(next http.Handler) http.Handler {
 		msg := cache.msg
 		cache.mu.RUnlock()
 		if stale {
-			ss, err := h.store.GetSiteSettings(r.Context())
+			ss, err := h.Store.GetSiteSettings(r.Context())
 			if err == nil {
 				cache.mu.Lock()
 				cache.enabled = ss.Maintenance
@@ -67,7 +67,7 @@ func (h *Handler) maintenanceMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, msg)
+		httpx.WriteError(w, http.StatusServiceUnavailable, msg)
 	})
 }
 
@@ -148,34 +148,14 @@ func (h *Handler) rateLimitMiddleware(rps, burst float64) func(next http.Handler
 				key = "u:" + strconv.FormatInt(u.ID, 10)
 			} else {
 				rl = anonRL
-				key = "ip:" + clientIP(r)
+				key = "ip:" + httpx.ClientIP(r)
 			}
 			if !rl.take(key) {
 				w.Header().Set("Retry-After", "1")
-				writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+				httpx.WriteError(w, http.StatusTooManyRequests, "rate limit exceeded")
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
 }
-
-func clientIP(r *http.Request) string {
-	if v := r.Header.Get("X-Forwarded-For"); v != "" {
-		if i := strings.IndexByte(v, ','); i >= 0 {
-			return strings.TrimSpace(v[:i])
-		}
-		return strings.TrimSpace(v)
-	}
-	if v := r.Header.Get("X-Real-IP"); v != "" {
-		return v
-	}
-	host := r.RemoteAddr
-	if i := strings.LastIndex(host, ":"); i > 0 {
-		host = host[:i]
-	}
-	return host
-}
-
-// no-op import sink so context isn't unused if we trim later
-var _ = context.Background

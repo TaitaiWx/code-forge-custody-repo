@@ -43,7 +43,7 @@ func TestTrashedRepo_HiddenFromGitHTTPAndDownloads(t *testing.T) {
 	th.reqJSON("POST", "/api/repos", sess, map[string]any{
 		"name": "trashme", "is_private": false,
 	}, nil)
-	seedRealRepo(t, filepath.Join(th.h.dataDir, "repos"), "alice", "trashme")
+	seedRealRepo(t, filepath.Join(th.h.DataDir, "repos"), "alice", "trashme")
 
 	repo, err := th.store.GetRepo(context.Background(), "alice", "trashme")
 	if err != nil {

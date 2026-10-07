@@ -64,7 +64,7 @@ func setupAIRepo(t *testing.T, mockResponse string) (*aiHarness, *session) {
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
 	th.reqJSON("POST", "/api/repos", sess, map[string]any{"name": "r", "is_private": false}, nil)
-	seedRiskRepo(t, filepath.Join(th.h.dataDir, "repos"), "alice", "r")
+	seedRiskRepo(t, filepath.Join(th.h.DataDir, "repos"), "alice", "r")
 	return th, sess
 }
 

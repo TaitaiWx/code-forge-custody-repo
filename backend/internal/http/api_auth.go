@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -13,23 +14,15 @@ type loginReq struct {
 	Password string `json:"password"`
 }
 
-type meResp struct {
-	ID            int64  `json:"id"`
-	Username      string `json:"username"`
-	Email         string `json:"email"`
-	IsAdmin       bool   `json:"is_admin"`
-	EmailVerified bool   `json:"email_verified"`
-}
-
 func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req loginReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	sess, u, staging, err := h.auth.Login(r.Context(), req.Username, req.Password, clientIP(r), r.UserAgent())
+	sess, u, staging, err := h.Auth.Login(r.Context(), req.Username, req.Password, httpx.ClientIP(r), r.UserAgent())
 	if err == auth.ErrTOTPRequired {
-		writeJSON(w, http.StatusOK, map[string]any{
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"totp_required": true,
 			"totp_token":    staging,
 		})
@@ -37,11 +30,11 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		// Failed login: record by username (best-effort lookup; only kept for known users).
-		if existing, _ := h.store.GetUserByUsername(r.Context(), req.Username); existing != nil {
-			h.store.RecordLogin(r.Context(), existing.ID, clientIP(r), r.UserAgent(),
+		if existing, _ := h.Store.GetUserByUsername(r.Context(), req.Username); existing != nil {
+			h.Store.RecordLogin(r.Context(), existing.ID, httpx.ClientIP(r), r.UserAgent(),
 				"password", false, "invalid credentials")
 		}
-		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		httpx.WriteError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
 	// Round 25: 2FA enforcement. If global or any of user's orgs require 2FA
@@ -49,28 +42,28 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// 2FA via /account before they can sign in.
 	if blocked, reason := h.is2FARequired(r, u); blocked {
 		// Tear down the freshly-created session so the would-be user is not signed in.
-		_ = h.store.DeleteSession(r.Context(), sess.Token)
-		h.store.RecordLogin(r.Context(), u.ID, clientIP(r), r.UserAgent(),
+		_ = h.Store.DeleteSession(r.Context(), sess.Token)
+		h.Store.RecordLogin(r.Context(), u.ID, httpx.ClientIP(r), r.UserAgent(),
 			"password", false, "2fa required: "+reason)
-		writeError(w, http.StatusForbidden,
+		httpx.WriteError(w, http.StatusForbidden,
 			"2FA is required by your organization. Enable it on /account before signing in. ("+reason+")")
 		return
 	}
-	h.store.RecordLogin(r.Context(), u.ID, clientIP(r), r.UserAgent(), "password", true, "")
+	h.Store.RecordLogin(r.Context(), u.ID, httpx.ClientIP(r), r.UserAgent(), "password", true, "")
 	finishLogin(h, w, r, sess, u)
 }
 
 // is2FARequired returns (blocked, reason). The user is blocked if 2FA is
 // required by site policy OR any of their orgs, AND they have no TOTP enrolled.
 func (h *Handler) is2FARequired(r *http.Request, u *store.User) (bool, string) {
-	_, enabled, _ := h.store.GetTOTP(r.Context(), u.ID)
+	_, enabled, _ := h.Store.GetTOTP(r.Context(), u.ID)
 	if enabled {
 		return false, ""
 	}
-	if g, _ := h.store.GetRequire2FAGlobal(r.Context()); g {
+	if g, _ := h.Store.GetRequire2FAGlobal(r.Context()); g {
 		return true, "site-wide policy"
 	}
-	if pol, _ := h.store.EffectivePoliciesForUser(r.Context(), u.ID); pol != nil && pol.Require2FA {
+	if pol, _ := h.Store.EffectivePoliciesForUser(r.Context(), u.ID); pol != nil && pol.Require2FA {
 		return true, "org policy"
 	}
 	return false, ""
@@ -84,31 +77,31 @@ type totpReq struct {
 func (h *Handler) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
 	var req totpReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	sess, u, err := h.auth.CompleteTOTPLogin(r.Context(), req.TOTPToken, req.Code)
+	sess, u, err := h.Auth.CompleteTOTPLogin(r.Context(), req.TOTPToken, req.Code)
 	if err != nil {
 		if newStaging := auth.IsTOTPRetry(err); newStaging != "" {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{
+			httpx.WriteJSON(w, http.StatusUnauthorized, map[string]any{
 				"error":      "invalid code",
 				"totp_token": newStaging,
 			})
 			return
 		}
-		writeError(w, http.StatusUnauthorized, "invalid or expired 2FA token")
+		httpx.WriteError(w, http.StatusUnauthorized, "invalid or expired 2FA token")
 		return
 	}
 	// Login history: record successful TOTP login.
-	h.store.RecordLogin(r.Context(), u.ID, clientIP(r), r.UserAgent(), "totp", true, "")
+	h.Store.RecordLogin(r.Context(), u.ID, httpx.ClientIP(r), r.UserAgent(), "totp", true, "")
 	finishLogin(h, w, r, sess, u)
 }
 
 func finishLogin(h *Handler, w http.ResponseWriter, r *http.Request, sess *store.Session, u *store.User) {
 	auth.SetCookie(w, r, sess.Token, sess.ExpiresAt)
-	_ = h.store.RecordUserLogin(r.Context(), u.ID)
-	verifiedAt, _ := h.store.EmailVerifiedAt(r.Context(), u.ID)
-	writeJSON(w, http.StatusOK, meResp{
+	_ = h.Store.RecordUserLogin(r.Context(), u.ID)
+	verifiedAt, _ := h.Store.EmailVerifiedAt(r.Context(), u.ID)
+	httpx.WriteJSON(w, http.StatusOK, httpx.MeResp{
 		ID:            u.ID,
 		Username:      u.Username,
 		Email:         u.Email,
@@ -119,7 +112,7 @@ func finishLogin(h *Handler, w http.ResponseWriter, r *http.Request, sess *store
 
 func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(auth.CookieName); err == nil && c.Value != "" {
-		_ = h.auth.Logout(r.Context(), c.Value)
+		_ = h.Auth.Logout(r.Context(), c.Value)
 	}
 	auth.ClearCookie(w, r)
 	w.WriteHeader(http.StatusNoContent)
@@ -128,11 +121,11 @@ func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleMe(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
-		writeError(w, http.StatusUnauthorized, "not signed in")
+		httpx.WriteError(w, http.StatusUnauthorized, "not signed in")
 		return
 	}
-	verifiedAt, _ := h.store.EmailVerifiedAt(r.Context(), u.ID)
-	writeJSON(w, http.StatusOK, meResp{
+	verifiedAt, _ := h.Store.EmailVerifiedAt(r.Context(), u.ID)
+	httpx.WriteJSON(w, http.StatusOK, httpx.MeResp{
 		ID:            u.ID,
 		Username:      u.Username,
 		Email:         u.Email,

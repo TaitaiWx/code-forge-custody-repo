@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -21,12 +22,12 @@ func (h *Handler) handleGetOrgPolicy(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, err := h.store.GetOrgPolicy(r.Context(), org.ID)
+	p, err := h.Store.GetOrgPolicy(r.Context(), org.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, p)
+	httpx.WriteJSON(w, http.StatusOK, p)
 }
 
 func (h *Handler) handleUpdateOrgPolicy(w http.ResponseWriter, r *http.Request) {
@@ -36,15 +37,15 @@ func (h *Handler) handleUpdateOrgPolicy(w http.ResponseWriter, r *http.Request) 
 	}
 	var p store.OrgPolicy
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	p.OrgID = org.ID
-	if err := h.store.UpdateOrgPolicy(r.Context(), p); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.UpdateOrgPolicy(r.Context(), p); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "org.policy.update", "org", org.ID, org.Name, map[string]any{
+	h.Audit(r, "org.policy.update", "org", org.ID, org.Name, map[string]any{
 		"require_2fa": p.Require2FA, "require_sso": p.RequireSSO,
 		"allow_public_repos": p.AllowPublicRepos, "allow_repo_creation": p.AllowRepoCreation,
 		"default_repo_visibility": p.DefaultRepoVisibility, "allow_outside_collabs": p.AllowOutsideCollabs,
@@ -56,26 +57,26 @@ func (h *Handler) handleUpdateOrgPolicy(w http.ResponseWriter, r *http.Request) 
 // (or owner if requireOwner). Returns nil + writes error on failure.
 func (h *Handler) loadOrgForPolicy(w http.ResponseWriter, r *http.Request, requireOwner bool) (*store.Org, bool) {
 	name := chi.URLParam(r, "name")
-	org, err := h.store.GetOrgByName(r.Context(), name)
+	org, err := h.Store.GetOrgByName(r.Context(), name)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "org not found")
+		httpx.WriteError(w, http.StatusNotFound, "org not found")
 		return nil, false
 	}
 	u := auth.FromContext(r.Context())
 	if u == nil {
-		writeError(w, http.StatusUnauthorized, "unauthorized")
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
 		return nil, false
 	}
 	if u.IsAdmin {
 		return org, true
 	}
-	role := h.store.OrgRoleOf(r.Context(), org.ID, u.ID)
+	role := h.Store.OrgRoleOf(r.Context(), org.ID, u.ID)
 	if role == "" {
-		writeError(w, http.StatusForbidden, "not a member")
+		httpx.WriteError(w, http.StatusForbidden, "not a member")
 		return nil, false
 	}
 	if requireOwner && role != "owner" {
-		writeError(w, http.StatusForbidden, "owner only")
+		httpx.WriteError(w, http.StatusForbidden, "owner only")
 		return nil, false
 	}
 	return org, true
@@ -86,21 +87,21 @@ func (h *Handler) loadOrgForPolicy(w http.ResponseWriter, r *http.Request, requi
 // =============================================================================
 
 func (h *Handler) handleSet2FAGlobal(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	var req struct {
 		Require2FA bool `json:"require_2fa"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := h.store.SetRequire2FAGlobal(r.Context(), req.Require2FA); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.SetRequire2FAGlobal(r.Context(), req.Require2FA); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "site.require_2fa.set", "site", 0, "", map[string]any{"value": req.Require2FA})
+	h.Audit(r, "site.require_2fa.set", "site", 0, "", map[string]any{"value": req.Require2FA})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -119,19 +120,19 @@ func (h *Handler) handleSet2FAGlobal(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleListMyLoginHistory(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
-		writeError(w, http.StatusUnauthorized, "unauthorized")
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	limit := atoiDefault(r.URL.Query().Get("limit"), 50)
-	rows, err := h.store.ListLoginHistory(r.Context(), u.ID, limit)
+	limit := httpx.AtoiDefault(r.URL.Query().Get("limit"), 50)
+	rows, err := h.Store.ListLoginHistory(r.Context(), u.ID, limit)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if rows == nil {
 		rows = []store.LoginHistoryRow{}
 	}
-	writeJSON(w, http.StatusOK, rows)
+	httpx.WriteJSON(w, http.StatusOK, rows)
 }
 
 // =============================================================================
@@ -147,85 +148,85 @@ type auditSinkReq struct {
 }
 
 func (h *Handler) handleListAuditSinks(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
-	sinks, err := h.store.ListAuditSinks(r.Context())
+	sinks, err := h.Store.ListAuditSinks(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if sinks == nil {
 		sinks = []store.AuditSink{}
 	}
-	writeJSON(w, http.StatusOK, sinks)
+	httpx.WriteJSON(w, http.StatusOK, sinks)
 }
 
 func (h *Handler) handleCreateAuditSink(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	var req auditSinkReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	switch req.Kind {
 	case "file", "syslog", "webhook":
 	default:
-		writeError(w, http.StatusBadRequest, "kind must be file/syslog/webhook")
+		httpx.WriteError(w, http.StatusBadRequest, "kind must be file/syslog/webhook")
 		return
 	}
-	id, err := h.store.CreateAuditSink(r.Context(), store.AuditSink{
+	id, err := h.Store.CreateAuditSink(r.Context(), store.AuditSink{
 		Kind: req.Kind, Target: req.Target, Enabled: req.Enabled,
 		Secret: req.Secret, Filter: req.Filter,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "audit_sink.create", "audit_sink", id, req.Kind+":"+req.Target, nil)
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+	h.Audit(r, "audit_sink.create", "audit_sink", id, req.Kind+":"+req.Target, nil)
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": id})
 }
 
 func (h *Handler) handleUpdateAuditSink(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad id")
+		httpx.WriteError(w, http.StatusBadRequest, "bad id")
 		return
 	}
 	var req auditSinkReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := h.store.UpdateAuditSink(r.Context(), store.AuditSink{
+	if err := h.Store.UpdateAuditSink(r.Context(), store.AuditSink{
 		ID: id, Kind: req.Kind, Target: req.Target, Enabled: req.Enabled,
 		Secret: req.Secret, Filter: req.Filter,
 	}); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "audit_sink.update", "audit_sink", id, req.Kind+":"+req.Target, nil)
+	h.Audit(r, "audit_sink.update", "audit_sink", id, req.Kind+":"+req.Target, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) handleDeleteAuditSink(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad id")
+		httpx.WriteError(w, http.StatusBadRequest, "bad id")
 		return
 	}
-	if err := h.store.DeleteAuditSink(r.Context(), id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.DeleteAuditSink(r.Context(), id); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "audit_sink.delete", "audit_sink", id, "", nil)
+	h.Audit(r, "audit_sink.delete", "audit_sink", id, "", nil)
 	w.WriteHeader(http.StatusNoContent)
 }

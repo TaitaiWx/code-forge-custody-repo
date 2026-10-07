@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 )
 
 // ---------- AI streaming variants ----------
@@ -26,20 +27,20 @@ func sseSend(w http.ResponseWriter, f http.Flusher, payload any) {
 }
 
 func (h *Handler) handleAICommitMsgStream(w http.ResponseWriter, r *http.Request) {
-	if h.ai == nil || !h.ai.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "AI not configured")
+	if h.AI == nil || !h.AI.Enabled() {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
 	}
 	var req struct {
 		Diff string `json:"diff"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		httpx.WriteError(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -48,10 +49,10 @@ func (h *Handler) handleAICommitMsgStream(w http.ResponseWriter, r *http.Request
 
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	err := h.ai.SuggestCommitMessageStream(ctx, req.Diff, func(delta string) {
+	err := h.AI.SuggestCommitMessageStream(ctx, req.Diff, func(delta string) {
 		sseSend(w, flusher, map[string]any{"chunk": delta})
 	})
-	final := map[string]any{"done": true, "model": h.ai.Model()}
+	final := map[string]any{"done": true, "model": h.AI.Model()}
 	if err != nil {
 		final["error"] = err.Error()
 	}
@@ -59,27 +60,27 @@ func (h *Handler) handleAICommitMsgStream(w http.ResponseWriter, r *http.Request
 }
 
 func (h *Handler) handleAIDiagnoseStream(w http.ResponseWriter, r *http.Request) {
-	if h.ai == nil || !h.ai.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "AI not configured")
+	if h.AI == nil || !h.AI.Enabled() {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
 	}
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	pid, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if pid <= 0 {
-		writeError(w, http.StatusBadRequest, "bad pipeline id")
+		httpx.WriteError(w, http.StatusBadRequest, "bad pipeline id")
 		return
 	}
-	pipe, err := h.store.GetPipeline(r.Context(), pid)
+	pipe, err := h.Store.GetPipeline(r.Context(), pid)
 	if err != nil || pipe == nil || pipe.RepoID != repo.ID {
-		writeError(w, http.StatusNotFound, "pipeline not found")
+		httpx.WriteError(w, http.StatusNotFound, "pipeline not found")
 		return
 	}
-	jobs, err := h.store.ListJobs(r.Context(), pid)
+	jobs, err := h.Store.ListJobs(r.Context(), pid)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	var failedJob int64
@@ -92,7 +93,7 @@ func (h *Handler) handleAIDiagnoseStream(w http.ResponseWriter, r *http.Request)
 	if failedJob == 0 && len(jobs) > 0 {
 		failedJob = jobs[len(jobs)-1].ID
 	}
-	logLines, _ := h.store.ListJobLogs(r.Context(), failedJob, 0)
+	logLines, _ := h.Store.ListJobLogs(r.Context(), failedJob, 0)
 	logs := ""
 	for _, l := range logLines {
 		logs += l.Line + "\n"
@@ -101,7 +102,7 @@ func (h *Handler) handleAIDiagnoseStream(w http.ResponseWriter, r *http.Request)
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		httpx.WriteError(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -110,24 +111,24 @@ func (h *Handler) handleAIDiagnoseStream(w http.ResponseWriter, r *http.Request)
 
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	streamErr := h.ai.DiagnosePipelineStream(ctx, summary, logs, func(delta string) {
+	streamErr := h.AI.DiagnosePipelineStream(ctx, summary, logs, func(delta string) {
 		sseSend(w, flusher, map[string]any{"chunk": delta})
 	})
-	final := map[string]any{"done": true, "model": h.ai.Model()}
+	final := map[string]any{"done": true, "model": h.AI.Model()}
 	if streamErr != nil {
 		final["error"] = streamErr.Error()
 	}
 	sseSend(w, flusher, final)
 
 	if u := auth.FromContext(r.Context()); u != nil {
-		h.store.RecordActivity(r.Context(), repo.ID, u.ID, "ai.diagnose.stream",
+		h.Store.RecordActivity(r.Context(), repo.ID, u.ID, "ai.diagnose.stream",
 			map[string]any{"pipeline_id": pid, "logs_bytes": len(logs)})
 	}
 }
 
 func (h *Handler) handleAIExplainStream(w http.ResponseWriter, r *http.Request) {
-	if h.ai == nil || !h.ai.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "AI not configured")
+	if h.AI == nil || !h.AI.Enabled() {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
 	}
 	var req struct {
@@ -135,16 +136,16 @@ func (h *Handler) handleAIExplainStream(w http.ResponseWriter, r *http.Request) 
 		Code     string `json:"code"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if req.Code == "" {
-		writeError(w, http.StatusBadRequest, "code is empty")
+		httpx.WriteError(w, http.StatusBadRequest, "code is empty")
 		return
 	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		httpx.WriteError(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -153,10 +154,10 @@ func (h *Handler) handleAIExplainStream(w http.ResponseWriter, r *http.Request) 
 
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	err := h.ai.ExplainCodeStream(ctx, req.Language, req.Code, func(delta string) {
+	err := h.AI.ExplainCodeStream(ctx, req.Language, req.Code, func(delta string) {
 		sseSend(w, flusher, map[string]any{"chunk": delta})
 	})
-	final := map[string]any{"done": true, "model": h.ai.Model()}
+	final := map[string]any{"done": true, "model": h.AI.Model()}
 	if err != nil {
 		final["error"] = err.Error()
 	}

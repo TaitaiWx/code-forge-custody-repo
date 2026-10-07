@@ -1,6 +1,8 @@
 package http
 
-import "testing"
+import (
+	"testing"
+)
 
 // ParseSuggestion is what makes "```suggestion ... ```" blocks actually usable
 // — if this parser silently misbehaves, the "Apply suggestion" button on the

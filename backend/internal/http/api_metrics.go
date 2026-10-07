@@ -160,8 +160,8 @@ func (h *Handler) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	out("forged_http_duration_ms_count %d\n", globalCounters.bucketInf.Load())
 
 	// CI engine
-	if h.ci != nil {
-		s := h.ci.Stats()
+	if h.CI != nil {
+		s := h.CI.Stats()
 		out("# HELP forged_ci_workers Configured CI worker count.\n")
 		out("# TYPE forged_ci_workers gauge\n")
 		out("forged_ci_workers %d\n", s.Workers)
@@ -174,13 +174,13 @@ func (h *Handler) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Domain counters from DB.
-	if h.store != nil {
+	if h.Store != nil {
 		var nUsers, nRepos, nSess, nWebhooksFailing int
-		_ = h.store.DB().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM users`).Scan(&nUsers)
-		_ = h.store.DB().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM repos`).Scan(&nRepos)
-		_ = h.store.DB().QueryRowContext(r.Context(),
+		_ = h.Store.DB().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM users`).Scan(&nUsers)
+		_ = h.Store.DB().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM repos`).Scan(&nRepos)
+		_ = h.Store.DB().QueryRowContext(r.Context(),
 			`SELECT COUNT(*) FROM sessions WHERE expires_at > ?`, time.Now().UTC().Format(time.RFC3339Nano)).Scan(&nSess)
-		_ = h.store.DB().QueryRowContext(r.Context(),
+		_ = h.Store.DB().QueryRowContext(r.Context(),
 			`SELECT COUNT(*) FROM webhook_deliveries WHERE status='failed'`).Scan(&nWebhooksFailing)
 		out("# HELP forged_users Total users.\n")
 		out("# TYPE forged_users gauge\n")
@@ -198,7 +198,7 @@ func (h *Handler) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		// Audit sinks: per-sink last successful / failed delivery, persisted
 		// by internal/auditsink (MarkAuditSinkOK/Err) so restarts don't reset
 		// them. Alert when last_error > last_ok (latest delivery failed).
-		sinks, _ := h.store.ListAuditSinks(r.Context())
+		sinks, _ := h.Store.ListAuditSinks(r.Context())
 		out("# HELP forged_audit_sink_last_ok_seconds Unix time of the last successful delivery per audit sink (0 = never).\n")
 		out("# TYPE forged_audit_sink_last_ok_seconds gauge\n")
 		for _, sk := range sinks {
@@ -220,7 +220,7 @@ func (h *Handler) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	// Backups: newest of (archive written by this process, newest archive
 	// on disk) so the gauge survives restarts and counts manual backups.
 	lastBackup := metrics.LastBackupUnix()
-	if files, _ := backup.List(h.backupsDir, false); len(files) > 0 {
+	if files, _ := backup.List(h.BackupsDir, false); len(files) > 0 {
 		if ts := files[0].CreatedAt.Unix(); ts > lastBackup {
 			lastBackup = ts
 		}

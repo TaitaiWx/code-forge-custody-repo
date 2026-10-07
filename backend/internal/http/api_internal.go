@@ -27,7 +27,7 @@ type checkPushReq struct {
 const zeroSHA = "0000000000000000000000000000000000000000"
 
 func (h *Handler) handleCheckPush(w http.ResponseWriter, r *http.Request) {
-	if h.internalToken == "" || r.Header.Get("X-Forged-Internal-Token") != h.internalToken {
+	if h.InternalToken == "" || r.Header.Get("X-Forged-Internal-Token") != h.InternalToken {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -43,7 +43,7 @@ func (h *Handler) handleCheckPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	repo, err := h.store.GetRepoByID(r.Context(), req.RepoID)
+	repo, err := h.Store.GetRepoByID(r.Context(), req.RepoID)
 	if err != nil {
 		http.Error(w, "lookup repo: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -52,13 +52,13 @@ func (h *Handler) handleCheckPush(w http.ResponseWriter, r *http.Request) {
 	// Use a fresh on-disk size for THIS repo (the cached size is updated by
 	// the periodic worker — too slow for live enforcement) plus the cached
 	// size of the user's other repos.
-	if owner, err := h.store.GetUserByID(r.Context(), repo.OwnerID); err == nil {
-		_, limit, _ := h.store.UserQuotaUsage(r.Context(), owner.ID)
+	if owner, err := h.Store.GetUserByID(r.Context(), repo.OwnerID); err == nil {
+		_, limit, _ := h.Store.UserQuotaUsage(r.Context(), owner.ID)
 		if limit > 0 {
-			fresh := dirSizeBytes(h.git.Path(repo.OwnerUsername, repo.Name))
+			fresh := dirSizeBytes(h.Git.Path(repo.OwnerUsername, repo.Name))
 			// Update the cache so the next quota check + the UI is current.
-			_ = h.store.UpdateRepoSize(r.Context(), repo.ID, fresh)
-			used, _, _ := h.store.UserQuotaUsage(r.Context(), owner.ID)
+			_ = h.Store.UpdateRepoSize(r.Context(), repo.ID, fresh)
+			used, _, _ := h.Store.UserQuotaUsage(r.Context(), owner.ID)
 			if used > limit*105/100 {
 				http.Error(w, "disk quota exceeded for "+owner.Username+
 					" — free space or ask admin to raise FORGED_USER_QUOTA",
@@ -68,7 +68,7 @@ func (h *Handler) handleCheckPush(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	prot, err := h.store.MatchProtection(r.Context(), req.RepoID, branch)
+	prot, err := h.Store.MatchProtection(r.Context(), req.RepoID, branch)
 	if err != nil {
 		http.Error(w, "lookup protection: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -83,7 +83,7 @@ func (h *Handler) handleCheckPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if prot.BlockForcePush && req.Old != zeroSHA && req.New != zeroSHA {
-		ff, _ := h.git.IsFastForward(repo.OwnerUsername, repo.Name, req.New, req.Old)
+		ff, _ := h.Git.IsFastForward(repo.OwnerUsername, repo.Name, req.New, req.Old)
 		if !ff {
 			http.Error(w, "branch '"+branch+"' is protected: force-push not allowed", http.StatusForbidden)
 			return

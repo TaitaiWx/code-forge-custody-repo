@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 )
 
 // CSRF cookie name + header name. The cookie is NOT HttpOnly (the JS bundle
@@ -54,11 +55,11 @@ func (h *Handler) csrfMiddleware(next http.Handler) http.Handler {
 		}
 		got := r.Header.Get(csrfHeader)
 		if got == "" {
-			writeError(w, http.StatusForbidden, "missing "+csrfHeader+" header")
+			httpx.WriteError(w, http.StatusForbidden, "missing "+csrfHeader+" header")
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
-			writeError(w, http.StatusForbidden, "csrf token mismatch")
+			httpx.WriteError(w, http.StatusForbidden, "csrf token mismatch")
 			return
 		}
 		next.ServeHTTP(w, r)

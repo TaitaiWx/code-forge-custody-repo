@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/fengwenxuan/forged/internal/store"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -80,7 +79,7 @@ func (h *Handler) handleLFSBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	publicBase := h.publicBaseURL(r)
+	publicBase := h.PublicBaseURL(r)
 	// Forward the caller's Authorization header so git-lfs can re-use it on
 	// the follow-up PUT/GET — no separate token issuance needed.
 	authHeader := r.Header.Get("Authorization")
@@ -98,7 +97,7 @@ func (h *Handler) handleLFSBatch(w http.ResponseWriter, r *http.Request) {
 			// If we already have this object, no upload needed — return no
 			// actions so git-lfs treats it as already-stored. This is the
 			// dedup win across forks + branches.
-			existing, _ := h.store.LookupLFSObject(r.Context(), repo.ID, obj.OID)
+			existing, _ := h.Store.LookupLFSObject(r.Context(), repo.ID, obj.OID)
 			if existing != nil && existing.Size == obj.Size {
 				out.Objects = append(out.Objects, entry)
 				continue
@@ -110,7 +109,7 @@ func (h *Handler) handleLFSBatch(w http.ResponseWriter, r *http.Request) {
 				},
 			}
 		case "download":
-			existing, _ := h.store.LookupLFSObject(r.Context(), repo.ID, obj.OID)
+			existing, _ := h.Store.LookupLFSObject(r.Context(), repo.ID, obj.OID)
 			if existing == nil {
 				entry.Error = &lfsActionError{Code: 404, Message: "object not found"}
 				break
@@ -150,7 +149,7 @@ func (h *Handler) handleLFSUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dir := filepath.Join(h.dataDir, "lfs", fmt.Sprintf("%d", repo.ID), oid[:2])
+	dir := filepath.Join(h.DataDir, "lfs", fmt.Sprintf("%d", repo.ID), oid[:2])
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -188,7 +187,7 @@ func (h *Handler) handleLFSUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	relPath := filepath.Join("lfs", fmt.Sprintf("%d", repo.ID), oid[:2], oid)
-	if _, err := h.store.PutLFSObject(r.Context(), repo.ID, oid, n, relPath); err != nil {
+	if _, err := h.Store.PutLFSObject(r.Context(), repo.ID, oid, n, relPath); err != nil {
 		// Object is on disk but DB row failed — best to leave the file and
 		// surface the error. A retry will succeed on the upsert path.
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -207,12 +206,12 @@ func (h *Handler) handleLFSDownload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid oid", http.StatusBadRequest)
 		return
 	}
-	obj, err := h.store.LookupLFSObject(r.Context(), repo.ID, oid)
+	obj, err := h.Store.LookupLFSObject(r.Context(), repo.ID, oid)
 	if err != nil || obj == nil {
 		http.Error(w, "object not found", http.StatusNotFound)
 		return
 	}
-	full := filepath.Join(h.dataDir, obj.BlobPath)
+	full := filepath.Join(h.DataDir, obj.BlobPath)
 	f, err := os.Open(full)
 	if err != nil {
 		http.Error(w, "object missing on disk", http.StatusInternalServerError)
@@ -224,9 +223,6 @@ func (h *Handler) handleLFSDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("ETag", `"`+oid+`"`)
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 	if _, err := io.Copy(w, f); err == nil {
-		h.store.TouchLFSObject(r.Context(), repo.ID, oid)
+		h.Store.TouchLFSObject(r.Context(), repo.ID, oid)
 	}
 }
-
-// Compile-time guard that store.LFSObject is the right shape.
-var _ = store.LFSObject{}

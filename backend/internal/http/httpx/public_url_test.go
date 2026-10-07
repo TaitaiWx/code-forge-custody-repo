@@ -1,4 +1,4 @@
-package http
+package httpx
 
 import (
 	"crypto/tls"
@@ -28,7 +28,7 @@ func TestPublicBaseURL_ResolutionOrder(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			h := &Handler{publicBase: c.base}
+			h := &Server{PublicBase: c.base}
 			r := httptest.NewRequest("GET", "/", nil)
 			r.Host = c.host
 			if c.scheme != "" {
@@ -40,7 +40,7 @@ func TestPublicBaseURL_ResolutionOrder(t *testing.T) {
 			if c.tls {
 				r.TLS = &tls.ConnectionState{}
 			}
-			got := h.publicBaseURL(r)
+			got := h.PublicBaseURL(r)
 			if got != c.want {
 				t.Errorf("publicBaseURL: got %q, want %q", got, c.want)
 			}
@@ -50,10 +50,10 @@ func TestPublicBaseURL_ResolutionOrder(t *testing.T) {
 
 func TestPublicSSHHost_DerivedFromBase(t *testing.T) {
 	t.Parallel()
-	h := &Handler{publicBase: "https://forge.example.com", sshAddr: ":2222"}
+	h := &Server{PublicBase: "https://forge.example.com", SSHAddr: ":2222"}
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Host = "127.0.0.1:18400"
-	got := h.publicSSHHost(r)
+	got := h.PublicSSHHost(r)
 	want := "forge.example.com:2222"
 	if got != want {
 		t.Errorf("publicSSHHost (derived): got %q, want %q", got, want)
@@ -62,10 +62,10 @@ func TestPublicSSHHost_DerivedFromBase(t *testing.T) {
 
 func TestPublicSSHHost_Override(t *testing.T) {
 	t.Parallel()
-	h := &Handler{sshPublicHost: "git.example.com:2222"}
+	h := &Server{SSHPublicHost: "git.example.com:2222"}
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Host = "127.0.0.1:18400"
-	got := h.publicSSHHost(r)
+	got := h.PublicSSHHost(r)
 	if got != "git.example.com:2222" {
 		t.Errorf("publicSSHHost (override): got %q, want git.example.com:2222", got)
 	}
@@ -73,11 +73,11 @@ func TestPublicSSHHost_Override(t *testing.T) {
 
 func TestPublicSSHHost_FallbackFromForwardedHeader(t *testing.T) {
 	t.Parallel()
-	h := &Handler{sshAddr: ":2222"}
+	h := &Server{SSHAddr: ":2222"}
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Host = "127.0.0.1:18400"
 	r.Header.Set("X-Forwarded-Host", "forge.example.com:443")
-	got := h.publicSSHHost(r)
+	got := h.PublicSSHHost(r)
 	want := "forge.example.com:2222"
 	if got != want {
 		t.Errorf("publicSSHHost (forwarded): got %q, want %q", got, want)
@@ -97,7 +97,7 @@ func TestNormalizePublicURL(t *testing.T) {
 		"https://forge.example.com?x=1":  "https://forge.example.com",
 	}
 	for in, want := range cases {
-		if got := normalizePublicURL(in); got != want {
+		if got := NormalizePublicURL(in); got != want {
 			t.Errorf("normalizePublicURL(%q) = %q, want %q", in, got, want)
 		}
 	}

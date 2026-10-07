@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/samlauth"
 )
 
@@ -22,27 +23,27 @@ import (
 // =============================================================================
 
 func (h *Handler) handleSAMLProviders(w http.ResponseWriter, r *http.Request) {
-	if h.saml == nil {
-		writeJSON(w, http.StatusOK, []samlauth.ProviderInfo{})
+	if h.SAML == nil {
+		httpx.WriteJSON(w, http.StatusOK, []samlauth.ProviderInfo{})
 		return
 	}
-	writeJSON(w, http.StatusOK, h.saml.List())
+	httpx.WriteJSON(w, http.StatusOK, h.SAML.List())
 }
 
 func (h *Handler) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) {
-	if h.saml == nil {
-		writeError(w, http.StatusServiceUnavailable, "no SAML providers configured")
+	if h.SAML == nil {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "no SAML providers configured")
 		return
 	}
 	name := chi.URLParam(r, "name")
-	prov, ok := h.saml.Get(name)
+	prov, ok := h.SAML.Get(name)
 	if !ok {
-		writeError(w, http.StatusNotFound, "unknown provider")
+		httpx.WriteError(w, http.StatusNotFound, "unknown provider")
 		return
 	}
 	xml, err := prov.MetadataXML()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.Header().Set("Content-Type", "application/samlmetadata+xml")
@@ -50,31 +51,31 @@ func (h *Handler) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleSAMLStart(w http.ResponseWriter, r *http.Request) {
-	if h.saml == nil {
-		writeError(w, http.StatusServiceUnavailable, "no SAML providers configured")
+	if h.SAML == nil {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "no SAML providers configured")
 		return
 	}
 	name := chi.URLParam(r, "name")
-	prov, ok := h.saml.Get(name)
+	prov, ok := h.SAML.Get(name)
 	if !ok {
-		writeError(w, http.StatusNotFound, "unknown provider")
+		httpx.WriteError(w, http.StatusNotFound, "unknown provider")
 		return
 	}
 	if err := prov.StartLogin(w, r, r.URL.Query().Get("return_to")); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 }
 
 func (h *Handler) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
-	if h.saml == nil {
-		writeError(w, http.StatusServiceUnavailable, "no SAML providers configured")
+	if h.SAML == nil {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "no SAML providers configured")
 		return
 	}
 	name := chi.URLParam(r, "name")
-	prov, ok := h.saml.Get(name)
+	prov, ok := h.SAML.Get(name)
 	if !ok {
-		writeError(w, http.StatusNotFound, "unknown provider")
+		httpx.WriteError(w, http.StatusNotFound, "unknown provider")
 		return
 	}
 	id, err := prov.AssertionConsumer(r)
@@ -82,12 +83,12 @@ func (h *Handler) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 		// The detailed reason (bad signature, wrong audience, replay, ...)
 		// goes to the server log for the admin; the browser gets a generic
 		// message so the ACS is not a validation oracle.
-		slog.Warn("saml: assertion rejected", "provider", name, "ip", clientIP(r), "err", err)
-		writeError(w, http.StatusBadRequest, "saml: authentication failed")
+		slog.Warn("saml: assertion rejected", "provider", name, "ip", httpx.ClientIP(r), "err", err)
+		httpx.WriteError(w, http.StatusBadRequest, "saml: authentication failed")
 		return
 	}
 	if id.NameID == "" {
-		writeError(w, http.StatusBadRequest, "saml: missing NameID")
+		httpx.WriteError(w, http.StatusBadRequest, "saml: missing NameID")
 		return
 	}
 	// Map asserted identity to a forged user (creates one on first sight).
@@ -102,17 +103,17 @@ func (h *Handler) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 	// providers whose email attribute users cannot self-assert.
 	provider := "saml:" + name
 	preferred := preferredUsernameFromSAML(id)
-	sess, u, err := h.auth.LoginExternal(r.Context(), provider, id.NameID, id.Email, preferred,
-		clientIP(r), r.UserAgent())
+	sess, u, err := h.Auth.LoginExternal(r.Context(), provider, id.NameID, id.Email, preferred,
+		httpx.ClientIP(r), r.UserAgent())
 	if errors.Is(err, auth.ErrAccountDisabled) {
-		writeError(w, http.StatusForbidden, err.Error())
+		httpx.WriteError(w, http.StatusForbidden, err.Error())
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "saml: provision: "+err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, "saml: provision: "+err.Error())
 		return
 	}
-	h.store.RecordLogin(r.Context(), u.ID, clientIP(r), r.UserAgent(), "saml", true, "")
+	h.Store.RecordLogin(r.Context(), u.ID, httpx.ClientIP(r), r.UserAgent(), "saml", true, "")
 	auth.SetCookie(w, r, sess.Token, sess.ExpiresAt)
 	// ReturnTo is the path recorded at /start (SP-initiated) or the IdP's
 	// RelayState (IdP-initiated); SafeReturnPath blocks open redirects.

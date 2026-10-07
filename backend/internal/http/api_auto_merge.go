@@ -10,6 +10,7 @@ import (
 
 	"github.com/fengwenxuan/forged/internal/auth"
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -32,27 +33,27 @@ type enableAutoMergeReq struct {
 }
 
 func (h *Handler) handleEnableAutoMerge(w http.ResponseWriter, r *http.Request) {
-	pr, repo, ok := h.loadPR(w, r)
+	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required to arm auto-merge")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required to arm auto-merge")
 		return
 	}
 	if pr.State != "open" {
-		writeError(w, http.StatusBadRequest, "auto-merge only valid on open PRs")
+		httpx.WriteError(w, http.StatusBadRequest, "auto-merge only valid on open PRs")
 		return
 	}
 	if pr.IsDraft {
-		writeError(w, http.StatusBadRequest, "auto-merge requires the PR to be marked ready (not draft)")
+		httpx.WriteError(w, http.StatusBadRequest, "auto-merge requires the PR to be marked ready (not draft)")
 		return
 	}
 
 	var req enableAutoMergeReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if req.Style == "" {
@@ -62,11 +63,11 @@ func (h *Handler) handleEnableAutoMerge(w http.ResponseWriter, r *http.Request) 
 	// Snapshot the current source-branch head so we can detect mid-flight
 	// pushes when the pipeline completes.
 	var headSHA string
-	if refs, err := h.git.Snapshot(repo.OwnerUsername, repo.Name); err == nil {
+	if refs, err := h.Git.Snapshot(repo.OwnerUsername, repo.Name); err == nil {
 		headSHA = refs["refs/heads/"+pr.SourceBranch]
 	}
 
-	if err := h.store.EnableAutoMerge(r.Context(), pr.ID, store.AutoMergeArm{
+	if err := h.Store.EnableAutoMerge(r.Context(), pr.ID, store.AutoMergeArm{
 		PRID:     pr.ID,
 		Style:    req.Style,
 		ByUserID: u.ID,
@@ -74,11 +75,11 @@ func (h *Handler) handleEnableAutoMerge(w http.ResponseWriter, r *http.Request) 
 		Body:     strings.TrimSpace(req.Body),
 		HeadSHA:  headSHA,
 	}); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	go h.events.Emit(context.Background(), repo.ID, "pr.auto_merge.enabled", map[string]any{
+	go h.Events.Emit(context.Background(), repo.ID, "pr.auto_merge.enabled", map[string]any{
 		"pr":       toPRDTO(pr),
 		"style":    req.Style,
 		"armed_by": u.Username,
@@ -89,7 +90,7 @@ func (h *Handler) handleEnableAutoMerge(w http.ResponseWriter, r *http.Request) 
 	// user doesn't have to wait for the next pipeline. Best-effort.
 	go h.tryFireAutoMerge(repo, pr)
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"armed":    true,
 		"style":    req.Style,
 		"armed_by": u.Username,
@@ -98,24 +99,24 @@ func (h *Handler) handleEnableAutoMerge(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) handleDisableAutoMerge(w http.ResponseWriter, r *http.Request) {
-	pr, repo, ok := h.loadPR(w, r)
+	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
-	if err := h.store.DisableAutoMerge(r.Context(), pr.ID); err != nil {
+	if err := h.Store.DisableAutoMerge(r.Context(), pr.ID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "PR not found")
+			httpx.WriteError(w, http.StatusNotFound, "PR not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	go h.events.Emit(context.Background(), repo.ID, "pr.auto_merge.disabled", map[string]any{
+	go h.Events.Emit(context.Background(), repo.ID, "pr.auto_merge.disabled", map[string]any{
 		"pr":          toPRDTO(pr),
 		"disabled_by": u.Username,
 		"repo":        map[string]any{"id": repo.ID, "owner": repo.OwnerUsername, "name": repo.Name},
@@ -133,7 +134,7 @@ func (h *Handler) OnPipelineComplete(ctx context.Context, pipelineID int64, stat
 	if status != "success" {
 		return
 	}
-	pipeline, err := h.store.GetPipeline(ctx, pipelineID)
+	pipeline, err := h.Store.GetPipeline(ctx, pipelineID)
 	if err != nil || pipeline == nil {
 		return
 	}
@@ -141,11 +142,11 @@ func (h *Handler) OnPipelineComplete(ctx context.Context, pipelineID int64, stat
 	if branch == "" {
 		return
 	}
-	prs, err := h.store.ListArmedPRsForBranch(ctx, pipeline.RepoID, branch)
+	prs, err := h.Store.ListArmedPRsForBranch(ctx, pipeline.RepoID, branch)
 	if err != nil {
 		return
 	}
-	repo, err := h.store.GetRepoByID(ctx, pipeline.RepoID)
+	repo, err := h.Store.GetRepoByID(ctx, pipeline.RepoID)
 	if err != nil || repo == nil {
 		return
 	}
@@ -166,14 +167,14 @@ func (h *Handler) tryFireAutoMerge(repo *store.Repo, pr *store.PullRequest) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60_000_000_000) // 60s
 	defer cancel()
 
-	arm, err := h.store.GetAutoMergeArm(ctx, pr.ID)
+	arm, err := h.Store.GetAutoMergeArm(ctx, pr.ID)
 	if err != nil || arm == nil {
 		return
 	}
 
 	// 1. Re-load the PR to make sure it hasn't been closed/merged out from
 	//    under us during the wait.
-	current, err := h.store.GetPRByID(ctx, pr.ID)
+	current, err := h.Store.GetPRByID(ctx, pr.ID)
 	if err != nil || current == nil || current.State != "open" {
 		return
 	}
@@ -182,14 +183,14 @@ func (h *Handler) tryFireAutoMerge(repo *store.Repo, pr *store.PullRequest) {
 	//    arming, dismiss the arm rather than merging a commit the reviewer
 	//    never saw. (GitLab calls this "MR re-approval required after push";
 	//    same intent, simpler implementation.)
-	refs, err := h.git.Snapshot(repo.OwnerUsername, repo.Name)
+	refs, err := h.Git.Snapshot(repo.OwnerUsername, repo.Name)
 	if err != nil {
 		return
 	}
 	currentHead := refs["refs/heads/"+current.SourceBranch]
 	if currentHead != "" && arm.HeadSHA != "" && currentHead != arm.HeadSHA {
-		_ = h.store.DisableAutoMerge(ctx, pr.ID)
-		go h.events.Emit(context.Background(), repo.ID, "pr.auto_merge.dismissed", map[string]any{
+		_ = h.Store.DisableAutoMerge(ctx, pr.ID)
+		go h.Events.Emit(context.Background(), repo.ID, "pr.auto_merge.dismissed", map[string]any{
 			"pr":     toPRDTO(current),
 			"reason": "source branch advanced past armed head",
 		})
@@ -201,7 +202,7 @@ func (h *Handler) tryFireAutoMerge(repo *store.Repo, pr *store.PullRequest) {
 	//    (workflow.yaml doesn't exist), allow the merge — same behavior as
 	//    GitLab's "Merge when pipeline succeeds" when no pipeline is
 	//    required.
-	pipelines, err := h.store.ListPipelinesForCommit(ctx, repo.ID, currentHead)
+	pipelines, err := h.Store.ListPipelinesForCommit(ctx, repo.ID, currentHead)
 	if err == nil && len(pipelines) > 0 {
 		latest := pipelines[0] // store returns newest first
 		if latest.Status != "success" {
@@ -212,7 +213,7 @@ func (h *Handler) tryFireAutoMerge(repo *store.Repo, pr *store.PullRequest) {
 	// 4. Merge gate (required approvals + codeowners + threads). Admins can
 	//    bypass; auto-merge inherits the same rule so an admin arming this
 	//    on their own PR can still land.
-	armedBy, err := h.store.GetUserByID(ctx, arm.ByUserID)
+	armedBy, err := h.Store.GetUserByID(ctx, arm.ByUserID)
 	if err != nil || armedBy == nil {
 		return
 	}
@@ -240,7 +241,7 @@ func (h *Handler) tryFireAutoMerge(repo *store.Repo, pr *store.PullRequest) {
 		commitMsg = title + "\n\n" + arm.Body
 	}
 
-	mergeSHA, err := h.git.Merge(
+	mergeSHA, err := h.Git.Merge(
 		repo.OwnerUsername, repo.Name,
 		current.SourceBranch, current.TargetBranch,
 		style, commitMsg,
@@ -252,12 +253,12 @@ func (h *Handler) tryFireAutoMerge(repo *store.Repo, pr *store.PullRequest) {
 		return
 	}
 
-	if err := h.store.UpdatePRState(ctx, current.ID, "merged", mergeSHA); err != nil {
+	if err := h.Store.UpdatePRState(ctx, current.ID, "merged", mergeSHA); err != nil {
 		return
 	}
-	_ = h.store.DisableAutoMerge(ctx, pr.ID)
+	_ = h.Store.DisableAutoMerge(ctx, pr.ID)
 
-	go h.events.Emit(context.Background(), repo.ID, "pr.auto_merged", map[string]any{
+	go h.Events.Emit(context.Background(), repo.ID, "pr.auto_merged", map[string]any{
 		"pr":           toPRDTO(current),
 		"merge_commit": mergeSHA,
 		"armed_by":     armedBy.Username,

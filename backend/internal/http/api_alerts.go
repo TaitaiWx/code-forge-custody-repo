@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -46,33 +47,33 @@ type alertReq struct {
 func (h *Handler) handleListAlerts(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil || !u.IsAdmin {
-		writeError(w, http.StatusForbidden, "admin only")
+		httpx.WriteError(w, http.StatusForbidden, "admin only")
 		return
 	}
-	out, err := h.store.ListAlerts(r.Context())
+	out, err := h.Store.ListAlerts(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) handleUpsertAlert(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil || !u.IsAdmin {
-		writeError(w, http.StatusForbidden, "admin only")
+		httpx.WriteError(w, http.StatusForbidden, "admin only")
 		return
 	}
 	var req alertReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	enabled := true
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	id, err := h.store.UpsertAlert(r.Context(), store.Alert{
+	id, err := h.Store.UpsertAlert(r.Context(), store.Alert{
 		Name:        strings.TrimSpace(req.Name),
 		Metric:      req.Metric,
 		Op:          req.Op,
@@ -82,57 +83,57 @@ func (h *Handler) handleUpsertAlert(w http.ResponseWriter, r *http.Request) {
 		Enabled:     enabled,
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	h.audit(r, "alert.upsert", "system", 0, req.Name, map[string]any{"id": id, "metric": req.Metric, "threshold": req.Threshold})
-	writeJSON(w, http.StatusOK, map[string]any{"id": id})
+	h.Audit(r, "alert.upsert", "system", 0, req.Name, map[string]any{"id": id, "metric": req.Metric, "threshold": req.Threshold})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"id": id})
 }
 
 func (h *Handler) handleDeleteAlert(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil || !u.IsAdmin {
-		writeError(w, http.StatusForbidden, "admin only")
+		httpx.WriteError(w, http.StatusForbidden, "admin only")
 		return
 	}
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad id")
+		httpx.WriteError(w, http.StatusBadRequest, "bad id")
 		return
 	}
-	if err := h.store.DeleteAlert(r.Context(), id); err != nil {
+	if err := h.Store.DeleteAlert(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not found")
+			httpx.WriteError(w, http.StatusNotFound, "not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "alert.delete", "system", 0, strconv.FormatInt(id, 10), nil)
+	h.Audit(r, "alert.delete", "system", 0, strconv.FormatInt(id, 10), nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) handleTestAlert(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil || !u.IsAdmin {
-		writeError(w, http.StatusForbidden, "admin only")
+		httpx.WriteError(w, http.StatusForbidden, "admin only")
 		return
 	}
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad id")
+		httpx.WriteError(w, http.StatusBadRequest, "bad id")
 		return
 	}
-	a, err := h.store.GetAlert(r.Context(), id)
+	a, err := h.Store.GetAlert(r.Context(), id)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "not found")
+		httpx.WriteError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if err := h.fireAlertWebhook(*a, a.LastValue, "test"); err != nil {
-		writeError(w, http.StatusBadGateway, "webhook delivery failed: "+err.Error())
+		httpx.WriteError(w, http.StatusBadGateway, "webhook delivery failed: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "delivered"})
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "delivered"})
 }
 
 // StartAlerts launches the background evaluator. Runs until ctx is canceled.
@@ -160,7 +161,7 @@ func (h *Handler) StartAlerts(ctx context.Context) {
 }
 
 func (h *Handler) evaluateAlertsOnce(ctx context.Context) {
-	alerts, err := h.store.ListAlerts(ctx)
+	alerts, err := h.Store.ListAlerts(ctx)
 	if err != nil {
 		slog.Warn("alerts: list failed", "err", err)
 		return
@@ -181,10 +182,10 @@ func (h *Handler) evaluateAlertsOnce(ctx context.Context) {
 		}
 		if newState == a.State {
 			// no transition — record value but skip webhook
-			_ = h.store.UpdateAlertEvaluation(ctx, a.ID, val, "")
+			_ = h.Store.UpdateAlertEvaluation(ctx, a.ID, val, "")
 			continue
 		}
-		if err := h.store.UpdateAlertEvaluation(ctx, a.ID, val, newState); err != nil {
+		if err := h.Store.UpdateAlertEvaluation(ctx, a.ID, val, newState); err != nil {
 			slog.Warn("alerts: update state failed", "name", a.Name, "err", err)
 			continue
 		}
@@ -197,18 +198,18 @@ func (h *Handler) evaluateAlertsOnce(ctx context.Context) {
 func (h *Handler) readAlertMetric(ctx context.Context, metric string) (float64, error) {
 	switch metric {
 	case "ci_queue_depth":
-		if h.ci == nil {
+		if h.CI == nil {
 			return 0, fmt.Errorf("ci engine not initialized")
 		}
-		return float64(h.ci.Stats().QueueDepth), nil
+		return float64(h.CI.Stats().QueueDepth), nil
 	case "ci_active_jobs":
-		if h.ci == nil {
+		if h.CI == nil {
 			return 0, fmt.Errorf("ci engine not initialized")
 		}
-		return float64(h.ci.Stats().ActiveCancels), nil
+		return float64(h.CI.Stats().ActiveCancels), nil
 	case "disk_pct":
 		var st syscall.Statfs_t
-		if err := syscall.Statfs(h.dataDir, &st); err != nil {
+		if err := syscall.Statfs(h.DataDir, &st); err != nil {
 			return 0, err
 		}
 		total := float64(st.Blocks) * float64(st.Bsize)
@@ -218,10 +219,10 @@ func (h *Handler) readAlertMetric(ctx context.Context, metric string) (float64, 
 		}
 		return (1 - free/total) * 100, nil
 	case "webhook_pending":
-		n, _ := h.store.WebhookPendingCount(ctx)
+		n, _ := h.Store.WebhookPendingCount(ctx)
 		return float64(n), nil
 	case "failed_pushes_5m":
-		n, _ := h.store.FailedPushes(ctx, 5*time.Minute)
+		n, _ := h.Store.FailedPushes(ctx, 5*time.Minute)
 		return float64(n), nil
 	}
 	return 0, fmt.Errorf("unknown metric: %s", metric)

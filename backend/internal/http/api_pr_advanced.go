@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
-	"github.com/fengwenxuan/forged/internal/spdx"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -20,19 +19,19 @@ import (
 // =============================================================================
 
 func (h *Handler) handleListRepoTopics(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
-	topics, err := h.store.ListRepoTopics(r.Context(), repo.ID)
+	topics, err := h.Store.ListRepoTopics(r.Context(), repo.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if topics == nil {
 		topics = []string{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"topics": topics})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"topics": topics})
 }
 
 type setTopicsReq struct {
@@ -40,47 +39,47 @@ type setTopicsReq struct {
 }
 
 func (h *Handler) handleSetRepoTopics(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	var req setTopicsReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := h.store.SetRepoTopics(r.Context(), repo.ID, req.Topics); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.SetRepoTopics(r.Context(), repo.ID, req.Topics); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	topics, _ := h.store.ListRepoTopics(r.Context(), repo.ID)
+	topics, _ := h.Store.ListRepoTopics(r.Context(), repo.ID)
 	u := auth.FromContext(r.Context())
-	h.audit(r, "repo.topics.set", "repo", repo.ID, repo.OwnerUsername+"/"+repo.Name,
+	h.Audit(r, "repo.topics.set", "repo", repo.ID, repo.OwnerUsername+"/"+repo.Name,
 		map[string]any{"topics": topics, "actor": u.Username})
-	writeJSON(w, http.StatusOK, map[string]any{"topics": topics})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"topics": topics})
 }
 
 // /api/topics/popular — public list for explore/search.
 func (h *Handler) handlePopularTopics(w http.ResponseWriter, r *http.Request) {
-	limit := atoiDefault(r.URL.Query().Get("limit"), 30)
-	out, err := h.store.PopularTopics(r.Context(), limit)
+	limit := httpx.AtoiDefault(r.URL.Query().Get("limit"), 30)
+	out, err := h.Store.PopularTopics(r.Context(), limit)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if out == nil {
 		out = []store.TopicCount{}
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // /api/topics/{topic} — list public repos by topic.
 func (h *Handler) handleReposByTopic(w http.ResponseWriter, r *http.Request) {
 	topic := chi.URLParam(r, "topic")
-	limit := atoiDefault(r.URL.Query().Get("limit"), 50)
-	repos, err := h.store.ListReposByTopic(r.Context(), topic, limit)
+	limit := httpx.AtoiDefault(r.URL.Query().Get("limit"), 50)
+	repos, err := h.Store.ListReposByTopic(r.Context(), topic, limit)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]map[string]any, 0, len(repos))
@@ -90,7 +89,7 @@ func (h *Handler) handleReposByTopic(w http.ResponseWriter, r *http.Request) {
 			"description": r.Description, "updated_at": r.UpdatedAt,
 		})
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // =============================================================================
@@ -98,43 +97,30 @@ func (h *Handler) handleReposByTopic(w http.ResponseWriter, r *http.Request) {
 // =============================================================================
 
 func (h *Handler) handleGetRepoLicense(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
-	spdxID, path, err := h.store.GetRepoLicense(r.Context(), repo.ID)
+	spdxID, path, err := h.Store.GetRepoLicense(r.Context(), repo.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"spdx": spdxID, "path": path})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"spdx": spdxID, "path": path})
 }
 
 // /api/repos/{owner}/{name}/license/refresh — force a re-detect (e.g. after editing LICENSE).
 func (h *Handler) handleRefreshRepoLicense(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
-	spdxID, path, _ := h.detectLicenseAt(repo, repo.DefaultBranch)
-	if err := h.store.SetRepoLicense(r.Context(), repo.ID, spdxID, path); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	spdxID, path, _ := h.DetectLicenseAt(repo, repo.DefaultBranch)
+	if err := h.Store.SetRepoLicense(r.Context(), repo.ID, spdxID, path); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"spdx": spdxID, "path": path})
-}
-
-// detectLicenseAt is the shared detector used by both the manual endpoint and
-// the push hook. Returns (spdx, path, content). All empty if no LICENSE.
-func (h *Handler) detectLicenseAt(repo *store.Repo, ref string) (string, string, []byte) {
-	if ref == "" {
-		ref = repo.DefaultBranch
-	}
-	path, body, err := h.git.FindLicenseFile(repo.OwnerUsername, repo.Name, ref)
-	if err != nil || path == "" {
-		return "", "", nil
-	}
-	return spdx.Detect(body), path, body
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"spdx": spdxID, "path": path})
 }
 
 // =============================================================================
@@ -142,54 +128,34 @@ func (h *Handler) detectLicenseAt(repo *store.Repo, ref string) (string, string,
 // =============================================================================
 
 func (h *Handler) handleListContributors(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
-	limit := atoiDefault(r.URL.Query().Get("limit"), 100)
-	out, err := h.store.ListContributors(r.Context(), repo.ID, limit)
+	limit := httpx.AtoiDefault(r.URL.Query().Get("limit"), 100)
+	out, err := h.Store.ListContributors(r.Context(), repo.ID, limit)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if out == nil {
 		out = []store.Contributor{}
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // /api/repos/{owner}/{name}/contributors/refresh — re-aggregate from git log.
 func (h *Handler) handleRefreshContributors(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
-	if err := h.refreshContributorsForRepo(r, repo); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.RefreshContributorsForRepo(r, repo); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	out, _ := h.store.ListContributors(r.Context(), repo.ID, 200)
-	writeJSON(w, http.StatusOK, out)
-}
-
-func (h *Handler) refreshContributorsForRepo(r *http.Request, repo *store.Repo) error {
-	if empty, _ := h.git.IsEmpty(repo.OwnerUsername, repo.Name); empty {
-		return nil
-	}
-	agg, err := h.git.AggregateContributors(repo.OwnerUsername, repo.Name, repo.DefaultBranch, 50000)
-	if err != nil {
-		return err
-	}
-	rows := make([]store.Contributor, 0, len(agg))
-	for _, a := range agg {
-		rows = append(rows, store.Contributor{
-			Email:    a.Email,
-			Name:     a.Name,
-			Commits:  a.Commits,
-			LastSeen: a.LastSeen,
-		})
-	}
-	return h.store.ReplaceContributors(r.Context(), repo.ID, rows)
+	out, _ := h.Store.ListContributors(r.Context(), repo.ID, 200)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // =============================================================================
@@ -197,16 +163,16 @@ func (h *Handler) refreshContributorsForRepo(r *http.Request, repo *store.Repo) 
 // =============================================================================
 
 func (h *Handler) handleGlobalActivity(w http.ResponseWriter, r *http.Request) {
-	limit := atoiDefault(r.URL.Query().Get("limit"), 50)
-	rows, err := h.store.ListGlobalActivity(r.Context(), limit)
+	limit := httpx.AtoiDefault(r.URL.Query().Get("limit"), 50)
+	rows, err := h.Store.ListGlobalActivity(r.Context(), limit)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if rows == nil {
 		rows = []store.GlobalActivityRow{}
 	}
-	writeJSON(w, http.StatusOK, rows)
+	httpx.WriteJSON(w, http.StatusOK, rows)
 }
 
 // =============================================================================
@@ -222,17 +188,17 @@ type templateInfo struct {
 
 // /api/repos/{owner}/{name}/templates/issue — list available issue templates.
 func (h *Handler) handleListIssueTemplates(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	out := h.scanIssueTemplates(repo)
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // /api/repos/{owner}/{name}/templates/pr — return the single PR template if any.
 func (h *Handler) handleGetPRTemplate(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
@@ -242,12 +208,12 @@ func (h *Handler) handleGetPRTemplate(w http.ResponseWriter, r *http.Request) {
 		"PULL_REQUEST_TEMPLATE.md",
 		"docs/PULL_REQUEST_TEMPLATE.md",
 	} {
-		if body, found := h.git.FindFile(repo.OwnerUsername, repo.Name, repo.DefaultBranch, p); found {
-			writeJSON(w, http.StatusOK, templateInfo{Name: "default", Body: string(body), Filename: p})
+		if body, found := h.Git.FindFile(repo.OwnerUsername, repo.Name, repo.DefaultBranch, p); found {
+			httpx.WriteJSON(w, http.StatusOK, templateInfo{Name: "default", Body: string(body), Filename: p})
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, nil)
+	httpx.WriteJSON(w, http.StatusOK, nil)
 }
 
 func (h *Handler) scanIssueTemplates(repo *store.Repo) []templateInfo {
@@ -258,18 +224,18 @@ func (h *Handler) scanIssueTemplates(repo *store.Repo) []templateInfo {
 		".github/issue_template.md",
 		"ISSUE_TEMPLATE.md",
 	} {
-		if body, found := h.git.FindFile(repo.OwnerUsername, repo.Name, repo.DefaultBranch, p); found {
+		if body, found := h.Git.FindFile(repo.OwnerUsername, repo.Name, repo.DefaultBranch, p); found {
 			out = append(out, templateInfo{Name: "default", Body: string(body), Filename: p})
 		}
 	}
 	// Directory of templates: .github/ISSUE_TEMPLATE/*.md
 	for _, dir := range []string{".github/ISSUE_TEMPLATE", ".github/issue_template"} {
-		for _, name := range h.git.ListDir(repo.OwnerUsername, repo.Name, repo.DefaultBranch, dir) {
+		for _, name := range h.Git.ListDir(repo.OwnerUsername, repo.Name, repo.DefaultBranch, dir) {
 			lower := strings.ToLower(name)
 			if !strings.HasSuffix(lower, ".md") && !strings.HasSuffix(lower, ".markdown") {
 				continue
 			}
-			body, found := h.git.FindFile(repo.OwnerUsername, repo.Name, repo.DefaultBranch, dir+"/"+name)
+			body, found := h.Git.FindFile(repo.OwnerUsername, repo.Name, repo.DefaultBranch, dir+"/"+name)
 			if !found {
 				continue
 			}
@@ -319,7 +285,7 @@ func parseTemplateFrontmatter(body []byte) (name, title string) {
 // =============================================================================
 
 func (h *Handler) handleListForkSources(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
@@ -329,12 +295,12 @@ func (h *Handler) handleListForkSources(w http.ResponseWriter, r *http.Request) 
 	if repo.ParentID != nil {
 		rootID = *repo.ParentID
 	}
-	root, err := h.store.GetRepoByID(r.Context(), rootID)
+	root, err := h.Store.GetRepoByID(r.Context(), rootID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	forks, _ := h.store.ListForksOfRepo(r.Context(), rootID)
+	forks, _ := h.Store.ListForksOfRepo(r.Context(), rootID)
 	out := []map[string]any{
 		{"id": root.ID, "owner": root.OwnerUsername, "name": root.Name, "is_root": true},
 	}
@@ -345,7 +311,7 @@ func (h *Handler) handleListForkSources(w http.ResponseWriter, r *http.Request) 
 			if viewer == nil {
 				continue
 			}
-			if !h.store.CanWrite(r.Context(), f, viewer.ID, viewer.IsAdmin) && f.OwnerID != viewer.ID {
+			if !h.Store.CanWrite(r.Context(), f, viewer.ID, viewer.IsAdmin) && f.OwnerID != viewer.ID {
 				continue
 			}
 		}
@@ -353,7 +319,7 @@ func (h *Handler) handleListForkSources(w http.ResponseWriter, r *http.Request) 
 			"id": f.ID, "owner": f.OwnerUsername, "name": f.Name, "is_root": false,
 		})
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 type crossForkPRReq struct {
@@ -369,75 +335,75 @@ type crossForkPRReq struct {
 // lives in a different repo (the source must be a fork that shares lineage
 // with the target).
 func (h *Handler) handleCreateCrossForkPR(w http.ResponseWriter, r *http.Request) {
-	target, ok := h.loadRepo(w, r, false)
+	target, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
 	if u == nil {
-		writeError(w, http.StatusUnauthorized, "unauthorized")
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
 	var req crossForkPRReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if req.SourceOwner == "" || req.SourceName == "" || req.SourceBranch == "" {
-		writeError(w, http.StatusBadRequest, "source_owner + source_name + source_branch required")
+		httpx.WriteError(w, http.StatusBadRequest, "source_owner + source_name + source_branch required")
 		return
 	}
 	if req.TargetBranch == "" {
 		req.TargetBranch = target.DefaultBranch
 	}
-	source, err := h.store.GetRepo(r.Context(), req.SourceOwner, req.SourceName)
-	if err != nil || h.store.IsRepoDeleted(r.Context(), source.ID) {
-		writeError(w, http.StatusNotFound, "source repo not found")
+	source, err := h.Store.GetRepo(r.Context(), req.SourceOwner, req.SourceName)
+	if err != nil || h.Store.IsRepoDeleted(r.Context(), source.ID) {
+		httpx.WriteError(w, http.StatusNotFound, "source repo not found")
 		return
 	}
 	// Authorization: caller must be able to read the source.
 	if source.IsPrivate {
-		if !h.store.CanWrite(r.Context(), source, u.ID, u.IsAdmin) && source.OwnerID != u.ID {
-			writeError(w, http.StatusForbidden, "no read access to source repo")
+		if !h.Store.CanWrite(r.Context(), source, u.ID, u.IsAdmin) && source.OwnerID != u.ID {
+			httpx.WriteError(w, http.StatusForbidden, "no read access to source repo")
 			return
 		}
 	}
 	// Lineage check: source and target must share a root.
-	if !sharesLineage(r.Context(), h.store, source, target) {
-		writeError(w, http.StatusBadRequest, "source repo is not a fork of target (or its parent)")
+	if !sharesLineage(r.Context(), h.Store, source, target) {
+		httpx.WriteError(w, http.StatusBadRequest, "source repo is not a fork of target (or its parent)")
 		return
 	}
 	// Fetch source branch into target as refs/forks/<sourceID>/<branch>.
-	destRef := h.git.ForkRefNameFor(source.ID, req.SourceBranch)
-	if err := h.git.FetchFromRepo(target.OwnerUsername, target.Name,
+	destRef := h.Git.ForkRefNameFor(source.ID, req.SourceBranch)
+	if err := h.Git.FetchFromRepo(target.OwnerUsername, target.Name,
 		source.OwnerUsername, source.Name, req.SourceBranch, destRef); err != nil {
-		writeError(w, http.StatusBadRequest, "fetch source branch: "+err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, "fetch source branch: "+err.Error())
 		return
 	}
 	// Validate the resulting ref exists + we have a real diff.
-	if _, err := h.git.Compare(target.OwnerUsername, target.Name, req.TargetBranch, destRef); err != nil {
-		writeError(w, http.StatusBadRequest, "compare across forks: "+err.Error())
+	if _, err := h.Git.Compare(target.OwnerUsername, target.Name, req.TargetBranch, destRef); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "compare across forks: "+err.Error())
 		return
 	}
-	pr, err := h.store.CreatePR(r.Context(), target.ID, u.ID, req.Title, req.Description, destRef, req.TargetBranch)
+	pr, err := h.Store.CreatePR(r.Context(), target.ID, u.ID, req.Title, req.Description, destRef, req.TargetBranch)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := h.store.SetPRSourceRepo(r.Context(), pr.ID, source.ID); err != nil {
+	if err := h.Store.SetPRSourceRepo(r.Context(), pr.ID, source.ID); err != nil {
 		// Best-effort: PR was created, just log.
-		writeJSON(w, http.StatusCreated, map[string]any{
+		httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 			"pr_id": pr.ID, "warning": "source_repo_id not set: " + err.Error(),
 		})
 		return
 	}
-	h.audit(r, "pr.cross_fork_open", "repo", target.ID,
+	h.Audit(r, "pr.cross_fork_open", "repo", target.ID,
 		target.OwnerUsername+"/"+target.Name,
 		map[string]any{
 			"source": source.OwnerUsername + "/" + source.Name + ":" + req.SourceBranch,
 			"target": req.TargetBranch, "pr_number": pr.Number,
 		})
-	writeJSON(w, http.StatusCreated, map[string]any{
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"id": pr.ID, "number": pr.Number, "head_ref": destRef,
 		"source_repo": map[string]any{"id": source.ID, "owner": source.OwnerUsername, "name": source.Name},
 	})
@@ -468,17 +434,17 @@ func sharesLineage(ctx context.Context, st *store.Store, a, b *store.Repo) bool 
 // =============================================================================
 
 func (h *Handler) handleListAuditEvents(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	q := r.URL.Query()
 	f := store.AuditFilter{
 		Action:     q.Get("action"),
-		ActorID:    int64(atoiDefault(q.Get("actor_id"), 0)),
+		ActorID:    int64(httpx.AtoiDefault(q.Get("actor_id"), 0)),
 		TargetType: q.Get("target_type"),
-		TargetID:   int64(atoiDefault(q.Get("target_id"), 0)),
-		Limit:      atoiDefault(q.Get("limit"), 100),
-		Cursor:     int64(atoiDefault(q.Get("cursor"), 0)),
+		TargetID:   int64(httpx.AtoiDefault(q.Get("target_id"), 0)),
+		Limit:      httpx.AtoiDefault(q.Get("limit"), 100),
+		Cursor:     int64(httpx.AtoiDefault(q.Get("cursor"), 0)),
 	}
 	if v := q.Get("since"); v != "" {
 		if t, err := time.Parse(time.RFC3339, v); err == nil {
@@ -490,99 +456,13 @@ func (h *Handler) handleListAuditEvents(w http.ResponseWriter, r *http.Request) 
 			f.Until = t
 		}
 	}
-	rows, err := h.store.ListAuditEvents(r.Context(), f)
+	rows, err := h.Store.ListAuditEvents(r.Context(), f)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if rows == nil {
 		rows = []store.AuditEvent{}
 	}
-	writeJSON(w, http.StatusOK, rows)
+	httpx.WriteJSON(w, http.StatusOK, rows)
 }
-
-// audit is a convenience helper used across handlers to record an event.
-// Records to the local audit_events table AND fans out to configured sinks
-// (file / syslog / webhook) via auditSink. Both are best-effort; never blocks.
-func (h *Handler) audit(r *http.Request, action, targetType string, targetID int64, targetName string, detail map[string]any) {
-	u := auth.FromContext(r.Context())
-	var actorID int64
-	var actorName string
-	if u != nil {
-		actorID = u.ID
-		actorName = u.Username
-	}
-	var detailJSON string
-	if detail != nil {
-		if b, err := json.Marshal(detail); err == nil {
-			detailJSON = string(b)
-		}
-	}
-	ev := store.AuditEvent{
-		TS:      time.Now().UTC(),
-		ActorID: actorID, ActorName: actorName,
-		Action:     action,
-		TargetType: targetType, TargetID: targetID, TargetName: targetName,
-		IP: clientIPSafe(r), UserAgent: r.UserAgent(),
-		Detail: detailJSON,
-	}
-	h.store.RecordAudit(r.Context(), ev)
-	if h.auditSink != nil {
-		h.auditSink.Emit(ev)
-	}
-}
-
-// =============================================================================
-// Push-hook refresh: re-detect license + recompute contributors after each
-// push. Called by the existing push hook chain (see git.go / ssh server).
-// =============================================================================
-
-// RefreshAfterPush is exported so the push-hook closures in cmd/forged/servers.go
-// (HTTP smart-protocol + SSH) can call it without import cycles.
-func (h *Handler) RefreshAfterPush(repoID int64) {
-	repo, err := h.store.GetRepoByID(contextBackground(), repoID)
-	if err != nil {
-		return
-	}
-	if empty, _ := h.git.IsEmpty(repo.OwnerUsername, repo.Name); empty {
-		return
-	}
-	// License
-	spdxID, path, _ := h.detectLicenseAt(repo, repo.DefaultBranch)
-	_ = h.store.SetRepoLicense(contextBackground(), repo.ID, spdxID, path)
-	// Contributors (best-effort, bounded by AggregateContributors cap)
-	if agg, err := h.git.AggregateContributors(repo.OwnerUsername, repo.Name, repo.DefaultBranch, 50000); err == nil {
-		rows := make([]store.Contributor, 0, len(agg))
-		for _, a := range agg {
-			rows = append(rows, store.Contributor{
-				Email: a.Email, Name: a.Name, Commits: a.Commits, LastSeen: a.LastSeen,
-			})
-		}
-		_ = h.store.ReplaceContributors(contextBackground(), repo.ID, rows)
-	}
-}
-
-// helpers
-
-func atoiDefault(s string, def int) int {
-	if s == "" {
-		return def
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		return def
-	}
-	return n
-}
-
-func clientIPSafe(r *http.Request) string {
-	if ip := r.Header.Get("X-Forwarded-For"); ip != "" {
-		if i := strings.Index(ip, ","); i >= 0 {
-			ip = ip[:i]
-		}
-		return strings.TrimSpace(ip)
-	}
-	return strings.SplitN(r.RemoteAddr, ":", 2)[0]
-}
-
-func contextBackground() context.Context { return context.Background() }

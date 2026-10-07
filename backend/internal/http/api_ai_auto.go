@@ -46,7 +46,7 @@ func (h *Handler) maybeAutoAIReview(repo *store.Repo, pr *store.PullRequest, prA
 	if !envFlag("FORGED_AI_AUTO_REVIEW_PRS") {
 		return
 	}
-	if !h.ai.Enabled() {
+	if !h.AI.Enabled() {
 		return
 	}
 	// Don't auto-review drafts. The author is still iterating; reviewing now
@@ -61,7 +61,7 @@ func (h *Handler) maybeAutoAIReview(repo *store.Repo, pr *store.PullRequest, prA
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	cd, err := h.git.Compare(repo.OwnerUsername, repo.Name, pr.TargetBranch, pr.SourceBranch)
+	cd, err := h.Git.Compare(repo.OwnerUsername, repo.Name, pr.TargetBranch, pr.SourceBranch)
 	if err != nil {
 		slog.Info("ai auto-review: compare failed", "pr", pr.ID, "err", err)
 		return
@@ -78,7 +78,7 @@ func (h *Handler) maybeAutoAIReview(repo *store.Repo, pr *store.PullRequest, prA
 		return
 	}
 
-	comments, err := h.ai.ReviewPR(ctx, pr.Title, pr.Description, diff.String())
+	comments, err := h.AI.ReviewPR(ctx, pr.Title, pr.Description, diff.String())
 	if err != nil {
 		slog.Info("ai auto-review: AI call failed", "pr", pr.ID, "err", err)
 		return
@@ -98,20 +98,20 @@ func (h *Handler) maybeAutoAIReview(repo *store.Repo, pr *store.PullRequest, prA
 	wrote := 0
 	for _, c := range comments {
 		body := "**🤖 AI review** [" + c.Severity + "]\n\n" + c.Body
-		if _, err := h.store.AddReviewComment(ctx, pr.ID, prAuthor.ID, c.File, c.Line, "new", body); err != nil {
+		if _, err := h.Store.AddReviewComment(ctx, pr.ID, prAuthor.ID, c.File, c.Line, "new", body); err != nil {
 			slog.Info("ai auto-review: persist comment failed", "pr", pr.ID, "err", err)
 			continue
 		}
 		wrote++
 	}
-	slog.Info("ai auto-review: posted", "pr", pr.ID, "comments", wrote, "model", h.ai.Model())
+	slog.Info("ai auto-review: posted", "pr", pr.ID, "comments", wrote, "model", h.AI.Model())
 
 	// Emit a webhook event so external systems can react (e.g., a Slack
 	// integration could announce "AI reviewed PR #N — N findings").
-	h.events.Emit(ctx, repo.ID, "pr.ai_review", map[string]any{
+	h.Events.Emit(ctx, repo.ID, "pr.ai_review", map[string]any{
 		"pr":       toPRDTO(pr),
 		"comments": wrote,
-		"model":    h.ai.Model(),
+		"model":    h.AI.Model(),
 		"repo": map[string]any{
 			"id": repo.ID, "owner": repo.OwnerUsername, "name": repo.Name,
 		},

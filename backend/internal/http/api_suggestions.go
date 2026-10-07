@@ -1,7 +1,6 @@
 package http
 
 import (
-	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -9,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 )
 
 // PR review "suggested change" blocks.
@@ -55,28 +55,28 @@ func ParseSuggestion(body string) (string, bool) {
 // for cross-fork PRs is the FORK, not the upstream — open question for v1, see
 // note inside).
 func (h *Handler) handleApplySuggestion(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	num, err := strconv.Atoi(chi.URLParam(r, "number"))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad number")
+		httpx.WriteError(w, http.StatusBadRequest, "bad number")
 		return
 	}
 	commentID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad comment id")
+		httpx.WriteError(w, http.StatusBadRequest, "bad comment id")
 		return
 	}
-	pr, err := h.store.GetPR(r.Context(), repo.ID, num)
+	pr, err := h.Store.GetPR(r.Context(), repo.ID, num)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "PR not found")
+		httpx.WriteError(w, http.StatusNotFound, "PR not found")
 		return
 	}
-	comments, err := h.store.ListReviewComments(r.Context(), pr.ID)
+	comments, err := h.Store.ListReviewComments(r.Context(), pr.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	var c *struct {
@@ -99,16 +99,16 @@ func (h *Handler) handleApplySuggestion(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if c == nil {
-		writeError(w, http.StatusNotFound, "review comment not found on this PR")
+		httpx.WriteError(w, http.StatusNotFound, "review comment not found on this PR")
 		return
 	}
 	suggestion, ok := ParseSuggestion(c.Body)
 	if !ok {
-		writeError(w, http.StatusBadRequest, "comment has no ```suggestion block")
+		httpx.WriteError(w, http.StatusBadRequest, "comment has no ```suggestion block")
 		return
 	}
 	if c.File == "" || c.Line <= 0 {
-		writeError(w, http.StatusBadRequest, "review comment lacks file/line context")
+		httpx.WriteError(w, http.StatusBadRequest, "review comment lacks file/line context")
 		return
 	}
 
@@ -116,20 +116,20 @@ func (h *Handler) handleApplySuggestion(w http.ResponseWriter, r *http.Request) 
 	// directly to the FORK from upstream's bare repo without an extra fetch
 	// dance. For now, reject and tell the user to apply locally.
 	if strings.HasPrefix(pr.SourceBranch, "refs/forks/") {
-		writeError(w, http.StatusBadRequest,
+		httpx.WriteError(w, http.StatusBadRequest,
 			"apply-suggestion not supported for cross-fork PRs yet — apply locally and push")
 		return
 	}
 
 	// Read the current file content at the source-branch tip.
-	current, err := h.git.Blob(repo.OwnerUsername, repo.Name, pr.SourceBranch, c.File)
+	current, err := h.Git.Blob(repo.OwnerUsername, repo.Name, pr.SourceBranch, c.File)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "read file at source branch: "+err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, "read file at source branch: "+err.Error())
 		return
 	}
 	lines := strings.Split(string(current), "\n")
 	if c.Line < 1 || c.Line > len(lines) {
-		writeError(w, http.StatusBadRequest, "comment line is out of range for current file")
+		httpx.WriteError(w, http.StatusBadRequest, "comment line is out of range for current file")
 		return
 	}
 	// Replace the single line. (GitHub also supports multi-line ranges via
@@ -146,21 +146,18 @@ func (h *Handler) handleApplySuggestion(w http.ResponseWriter, r *http.Request) 
 	u := auth.FromContext(r.Context())
 	msg := "Apply suggestion from " + c.Author + " (PR #" + strconv.Itoa(num) + ")\n\n" +
 		"Co-authored-by: " + c.Author + " <" + c.Author + "@users.noreply." + repo.OwnerUsername + ">"
-	sha, err := h.git.FileEdit(repo.OwnerUsername, repo.Name, pr.SourceBranch, c.File, newContent,
+	sha, err := h.Git.FileEdit(repo.OwnerUsername, repo.Name, pr.SourceBranch, c.File, newContent,
 		u.Username, u.Email, msg)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "commit suggestion: "+err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, "commit suggestion: "+err.Error())
 		return
 	}
-	h.audit(r, "pr.suggestion.apply", "repo", repo.ID, repo.OwnerUsername+"/"+repo.Name,
+	h.Audit(r, "pr.suggestion.apply", "repo", repo.ID, repo.OwnerUsername+"/"+repo.Name,
 		map[string]any{"pr": num, "comment_id": commentID, "file": c.File, "line": c.Line, "sha": sha})
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"applied":    true,
 		"commit_sha": sha,
 		"file":       c.File,
 		"line":       c.Line,
 	})
 }
-
-// keep encoding/json import alive even if response shapes change later
-var _ = json.RawMessage{}

@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -39,7 +40,7 @@ func toIssueDTO(i *store.Issue) issueDTO {
 }
 
 func (h *Handler) handleListIssues(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
@@ -47,16 +48,16 @@ func (h *Handler) handleListIssues(w http.ResponseWriter, r *http.Request) {
 	if state == "" {
 		state = "open"
 	}
-	is, err := h.store.ListIssues(r.Context(), repo.ID, state)
+	is, err := h.Store.ListIssues(r.Context(), repo.ID, state)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]issueDTO, 0, len(is))
 	for _, i := range is {
 		out = append(out, toIssueDTO(i))
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 type createIssueReq struct {
@@ -65,79 +66,79 @@ type createIssueReq struct {
 }
 
 func (h *Handler) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
 	var req createIssueReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	issue, err := h.store.CreateIssue(r.Context(), repo.ID, u.ID, req.Title, req.Description)
+	issue, err := h.Store.CreateIssue(r.Context(), repo.ID, u.ID, req.Title, req.Description)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	go h.events.Emit(context.Background(), repo.ID, "issue.opened", map[string]any{
+	go h.Events.Emit(context.Background(), repo.ID, "issue.opened", map[string]any{
 		"issue": toIssueDTO(issue),
 		"repo":  map[string]any{"id": repo.ID, "owner": repo.OwnerUsername, "name": repo.Name},
 	})
-	writeJSON(w, http.StatusCreated, toIssueDTO(issue))
+	httpx.WriteJSON(w, http.StatusCreated, toIssueDTO(issue))
 }
 
 func (h *Handler) handleGetIssue(w http.ResponseWriter, r *http.Request) {
-	issue, _, ok := h.loadIssue(w, r)
+	issue, _, ok := h.LoadIssue(w, r)
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, toIssueDTO(issue))
+	httpx.WriteJSON(w, http.StatusOK, toIssueDTO(issue))
 }
 
 func (h *Handler) handleListIssueComments(w http.ResponseWriter, r *http.Request) {
-	issue, _, ok := h.loadIssue(w, r)
+	issue, _, ok := h.LoadIssue(w, r)
 	if !ok {
 		return
 	}
-	cs, err := h.store.ListIssueComments(r.Context(), issue.ID)
+	cs, err := h.Store.ListIssueComments(r.Context(), issue.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	out := make([]prCommentDTO, 0, len(cs))
+	out := make([]httpx.PRCommentDTO, 0, len(cs))
 	for _, c := range cs {
-		out = append(out, prCommentDTO{
+		out = append(out, httpx.PRCommentDTO{
 			ID: c.ID, Author: c.AuthorName, Body: c.Body,
 			CreatedAt: c.CreatedAt.Format("2006-01-02T15:04:05Z"),
 		})
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
-	issue, _, ok := h.loadIssue(w, r)
+	issue, _, ok := h.LoadIssue(w, r)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	var req addCommentReq
+	var req httpx.AddCommentReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	c, err := h.store.AddIssueComment(r.Context(), issue.ID, u.ID, req.Body)
+	c, err := h.Store.AddIssueComment(r.Context(), issue.ID, u.ID, req.Body)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if h.notify != nil {
+	if h.Notify != nil {
 		urlPath := "/" + chi.URLParam(r, "owner") + "/" + chi.URLParam(r, "name") + "/issues/" + strconv.Itoa(issue.Number)
-		summary := u.Username + " commented on issue #" + strconv.Itoa(issue.Number) + ": " + truncate(req.Body, 80)
+		summary := u.Username + " commented on issue #" + strconv.Itoa(issue.Number) + ": " + httpx.Truncate(req.Body, 80)
 		repoID := issue.RepoID
-		go h.notify.NotifyMentions(context.Background(), req.Body, &repoID, "mention", summary, urlPath, u.ID)
+		go h.Notify.NotifyMentions(context.Background(), req.Body, &repoID, "mention", summary, urlPath, u.ID)
 	}
-	writeJSON(w, http.StatusCreated, prCommentDTO{
+	httpx.WriteJSON(w, http.StatusCreated, httpx.PRCommentDTO{
 		ID: c.ID, Author: c.AuthorName, Body: c.Body,
 		CreatedAt: c.CreatedAt.Format("2006-01-02T15:04:05Z"),
 	})
@@ -148,52 +149,34 @@ type issueActionReq struct {
 }
 
 func (h *Handler) handleIssueAction(w http.ResponseWriter, r *http.Request) {
-	issue, repo, ok := h.loadIssue(w, r)
+	issue, repo, ok := h.LoadIssue(w, r)
 	if !ok {
 		return
 	}
 	var req issueActionReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	switch req.Action {
 	case "close":
-		if err := h.store.UpdateIssueState(r.Context(), issue.ID, "closed"); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		if err := h.Store.UpdateIssueState(r.Context(), issue.ID, "closed"); err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		go h.events.Emit(context.Background(), repo.ID, "issue.closed", map[string]any{
+		go h.Events.Emit(context.Background(), repo.ID, "issue.closed", map[string]any{
 			"issue": toIssueDTO(issue),
 			"repo":  map[string]any{"id": repo.ID, "owner": repo.OwnerUsername, "name": repo.Name},
 		})
 	case "reopen":
-		if err := h.store.UpdateIssueState(r.Context(), issue.ID, "open"); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		if err := h.Store.UpdateIssueState(r.Context(), issue.ID, "open"); err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 	default:
-		writeError(w, http.StatusBadRequest, "unknown action")
+		httpx.WriteError(w, http.StatusBadRequest, "unknown action")
 		return
 	}
-	out, _ := h.store.GetIssueByID(r.Context(), issue.ID)
-	writeJSON(w, http.StatusOK, toIssueDTO(out))
-}
-
-func (h *Handler) loadIssue(w http.ResponseWriter, r *http.Request) (*store.Issue, *store.Repo, bool) {
-	repo, ok := h.loadRepo(w, r, false)
-	if !ok {
-		return nil, nil, false
-	}
-	num, err := strconv.Atoi(chi.URLParam(r, "number"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid number")
-		return nil, nil, false
-	}
-	issue, err := h.store.GetIssue(r.Context(), repo.ID, num)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "issue not found")
-		return nil, nil, false
-	}
-	return issue, repo, true
+	out, _ := h.Store.GetIssueByID(r.Context(), issue.ID)
+	httpx.WriteJSON(w, http.StatusOK, toIssueDTO(out))
 }

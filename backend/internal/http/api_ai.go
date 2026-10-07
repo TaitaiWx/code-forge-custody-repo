@@ -13,15 +13,16 @@ import (
 
 	"github.com/fengwenxuan/forged/internal/ai"
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
 // --- AI ---
 
 func (h *Handler) handleAIStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled": h.ai != nil && h.ai.Enabled(),
-		"model":   modelOrEmpty(h.ai),
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"enabled": h.AI != nil && h.AI.Enabled(),
+		"model":   modelOrEmpty(h.AI),
 	})
 }
 
@@ -33,17 +34,17 @@ func modelOrEmpty(p *ai.Provider) string {
 }
 
 func (h *Handler) handleAIReviewPR(w http.ResponseWriter, r *http.Request) {
-	if h.ai == nil || !h.ai.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "AI not configured")
+	if h.AI == nil || !h.AI.Enabled() {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
 	}
-	pr, repo, ok := h.loadPR(w, r)
+	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
-	cd, err := h.git.Compare(repo.OwnerUsername, repo.Name, pr.TargetBranch, pr.SourceBranch)
+	cd, err := h.Git.Compare(repo.OwnerUsername, repo.Name, pr.TargetBranch, pr.SourceBranch)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	// Concatenate file diffs into one unified blob for the model.
@@ -53,27 +54,27 @@ func (h *Handler) handleAIReviewPR(w http.ResponseWriter, r *http.Request) {
 		diff.WriteString(f.Patch)
 		diff.WriteString("\n")
 	}
-	comments, err := h.ai.ReviewPR(r.Context(), pr.Title, pr.Description, diff.String())
+	comments, err := h.AI.ReviewPR(r.Context(), pr.Title, pr.Description, diff.String())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	// Persist as PR review comments authored by the current user.
 	u := auth.FromContext(r.Context())
-	out := []reviewDTO{}
+	out := []httpx.ReviewDTO{}
 	for _, c := range comments {
 		body := "**🤖 AI review** [" + c.Severity + "]\n\n" + c.Body
-		stored, err := h.store.AddReviewComment(r.Context(), pr.ID, u.ID, c.File, c.Line, "new", body)
+		stored, err := h.Store.AddReviewComment(r.Context(), pr.ID, u.ID, c.File, c.Line, "new", body)
 		if err != nil {
 			continue
 		}
-		out = append(out, reviewDTO{
+		out = append(out, httpx.ReviewDTO{
 			ID: stored.ID, Author: stored.AuthorName, File: stored.File,
 			Line: stored.Line, Side: stored.Side, Body: stored.Body,
 			CreatedAt: stored.CreatedAt.Format("2006-01-02T15:04:05Z"),
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"comments": out, "model": h.ai.Model()})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"comments": out, "model": h.AI.Model()})
 }
 
 type aiExplainReq struct {
@@ -82,50 +83,50 @@ type aiExplainReq struct {
 }
 
 func (h *Handler) handleAIExplain(w http.ResponseWriter, r *http.Request) {
-	if h.ai == nil || !h.ai.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "AI not configured")
+	if h.AI == nil || !h.AI.Enabled() {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
 	}
 	var req aiExplainReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if len(req.Code) == 0 {
-		writeError(w, http.StatusBadRequest, "code required")
+		httpx.WriteError(w, http.StatusBadRequest, "code required")
 		return
 	}
 	if len(req.Code) > 20000 {
 		req.Code = req.Code[:20000] + "\n... (truncated)"
 	}
-	out, err := h.ai.ExplainCode(r.Context(), req.Language, req.Code)
+	out, err := h.AI.ExplainCode(r.Context(), req.Language, req.Code)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"explanation": out, "model": h.ai.Model()})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"explanation": out, "model": h.AI.Model()})
 }
 
 func (h *Handler) handleAIDiagnosePipeline(w http.ResponseWriter, r *http.Request) {
-	if h.ai == nil || !h.ai.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "AI not configured")
+	if h.AI == nil || !h.AI.Enabled() {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
 	}
-	_, ok := h.loadRepo(w, r, false)
+	_, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	pid, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	pipe, err := h.store.GetPipeline(r.Context(), pid)
+	pipe, err := h.Store.GetPipeline(r.Context(), pid)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "pipeline not found")
+		httpx.WriteError(w, http.StatusNotFound, "pipeline not found")
 		return
 	}
-	jobs, _ := h.store.ListJobs(r.Context(), pid)
+	jobs, _ := h.Store.ListJobs(r.Context(), pid)
 	var summary strings.Builder
 	summary.WriteString("Status: " + pipe.Status + " · Ref: " + pipe.Ref + " · Commit: " + pipe.CommitSHA[:7] + "\n")
 	for _, j := range jobs {
@@ -135,7 +136,7 @@ func (h *Handler) handleAIDiagnosePipeline(w http.ResponseWriter, r *http.Reques
 	var logTail strings.Builder
 	for _, j := range jobs {
 		if j.Status == "failure" {
-			logs, _ := h.store.ListJobLogs(r.Context(), j.ID, 0)
+			logs, _ := h.Store.ListJobLogs(r.Context(), j.ID, 0)
 			start := 0
 			if len(logs) > 100 {
 				start = len(logs) - 100
@@ -147,15 +148,15 @@ func (h *Handler) handleAIDiagnosePipeline(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	if logTail.Len() == 0 {
-		writeError(w, http.StatusBadRequest, "no failed job to diagnose")
+		httpx.WriteError(w, http.StatusBadRequest, "no failed job to diagnose")
 		return
 	}
-	out, err := h.ai.DiagnosePipeline(r.Context(), summary.String(), logTail.String())
+	out, err := h.AI.DiagnosePipeline(r.Context(), summary.String(), logTail.String())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"diagnosis": out, "model": h.ai.Model()})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"diagnosis": out, "model": h.AI.Model()})
 }
 
 type aiCommitMsgReq struct {
@@ -163,21 +164,21 @@ type aiCommitMsgReq struct {
 }
 
 func (h *Handler) handleAICommitMessage(w http.ResponseWriter, r *http.Request) {
-	if h.ai == nil || !h.ai.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "AI not configured")
+	if h.AI == nil || !h.AI.Enabled() {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
 	}
 	var req aiCommitMsgReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	out, err := h.ai.SuggestCommitMessage(r.Context(), req.Diff)
+	out, err := h.AI.SuggestCommitMessage(r.Context(), req.Diff)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"message": out, "model": h.ai.Model()})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"message": out, "model": h.AI.Model()})
 }
 
 // --- AI: stale PR nudge ---
@@ -208,22 +209,22 @@ type stalePRStats struct {
 }
 
 func (h *Handler) handleAINudgePR(w http.ResponseWriter, r *http.Request) {
-	if h.ai == nil || !h.ai.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "AI not configured")
+	if h.AI == nil || !h.AI.Enabled() {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
 	}
-	pr, repo, ok := h.loadPR(w, r)
+	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
 	if pr.State != "open" {
-		writeError(w, http.StatusBadRequest, "PR is not open")
+		httpx.WriteError(w, http.StatusBadRequest, "PR is not open")
 		return
 	}
 	var req aiLangReq
 	if r.ContentLength != 0 {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid json")
+			httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 			return
 		}
 	}
@@ -246,25 +247,25 @@ func (h *Handler) handleAINudgePR(w http.ResponseWriter, r *http.Request) {
 			last, lastWhat = t, what
 		}
 	}
-	if cs, err := h.store.ListPRComments(ctx, pr.ID); err == nil {
+	if cs, err := h.Store.ListPRComments(ctx, pr.ID); err == nil {
 		in.CommentCount = len(cs)
 		for _, c := range cs {
 			bump(c.CreatedAt, "comment by @"+c.AuthorName)
 		}
 	}
-	if rcs, err := h.store.ListReviewComments(ctx, pr.ID); err == nil {
+	if rcs, err := h.Store.ListReviewComments(ctx, pr.ID); err == nil {
 		for _, c := range rcs {
 			bump(c.CreatedAt, "inline review comment by @"+c.AuthorName+" on "+c.File)
 		}
 	}
-	if revs, err := h.store.ListPRReviews(ctx, pr.ID); err == nil {
+	if revs, err := h.Store.ListPRReviews(ctx, pr.ID); err == nil {
 		for _, rv := range revs {
 			if t, err := time.Parse(time.RFC3339, rv.SubmittedAt); err == nil {
 				bump(t, "review submitted ("+rv.Verdict+")")
 			}
 		}
 	}
-	if rs, err := h.store.ListReviewers(ctx, pr.ID); err == nil {
+	if rs, err := h.Store.ListReviewers(ctx, pr.ID); err == nil {
 		for _, rv := range rs {
 			in.Reviewers = append(in.Reviewers, ai.PRReviewerState{Username: rv.Username, State: rv.State})
 			bump(rv.RequestedAt, "review requested from @"+rv.Username)
@@ -279,7 +280,7 @@ func (h *Handler) handleAINudgePR(w http.ResponseWriter, r *http.Request) {
 
 	// Diff stats + CI state are best-effort: a PR whose branch was deleted
 	// can still be nudged, the model just gets less context.
-	if cd, err := h.git.Compare(repo.OwnerUsername, repo.Name, pr.TargetBranch, pr.SourceBranch); err == nil {
+	if cd, err := h.Git.Compare(repo.OwnerUsername, repo.Name, pr.TargetBranch, pr.SourceBranch); err == nil {
 		for _, f := range cd.Files {
 			p := f.To
 			if p == "" {
@@ -290,21 +291,21 @@ func (h *Handler) handleAINudgePR(w http.ResponseWriter, r *http.Request) {
 			in.Additions += add
 			in.Deletions += del
 		}
-		if ps, err := h.store.ListPipelinesForCommit(ctx, repo.ID, cd.HeadSHA); err == nil && len(ps) > 0 {
+		if ps, err := h.Store.ListPipelinesForCommit(ctx, repo.ID, cd.HeadSHA); err == nil && len(ps) > 0 {
 			in.PipelineState = ps[0].Status
 		}
 	}
 
-	out, err := h.ai.NudgeStalePR(ctx, in)
+	out, err := h.AI.NudgeStalePR(ctx, in)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if u := auth.FromContext(ctx); u != nil {
-		h.store.RecordActivity(ctx, repo.ID, u.ID, "ai.pr_nudge",
+		h.Store.RecordActivity(ctx, repo.ID, u.ID, "ai.pr_nudge",
 			map[string]any{"pr": pr.Number, "days_idle": in.DaysIdle})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"headline":       out.Headline,
 		"blocked_on":     out.BlockedOn,
 		"review_comment": out.ReviewComment,
@@ -315,7 +316,7 @@ func (h *Handler) handleAINudgePR(w http.ResponseWriter, r *http.Request) {
 			CommentCount: in.CommentCount, FilesChanged: len(in.FilesChanged),
 			Additions: in.Additions, Deletions: in.Deletions, PipelineState: in.PipelineState,
 		},
-		"model": h.ai.Model(),
+		"model": h.AI.Model(),
 	})
 }
 
@@ -356,18 +357,18 @@ const (
 )
 
 func (h *Handler) handleAIRiskFiles(w http.ResponseWriter, r *http.Request) {
-	if h.ai == nil || !h.ai.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "AI not configured")
+	if h.AI == nil || !h.AI.Enabled() {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
 	}
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	var req aiRiskFilesReq
 	if r.ContentLength != 0 {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid json")
+			httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 			return
 		}
 	}
@@ -378,11 +379,11 @@ func (h *Handler) handleAIRiskFiles(w http.ResponseWriter, r *http.Request) {
 		req.Days = 365
 	}
 	files := []ai.RiskFileInput{}
-	if empty, _ := h.git.IsEmpty(repo.OwnerUsername, repo.Name); !empty {
+	if empty, _ := h.Git.IsEmpty(repo.OwnerUsername, repo.Name); !empty {
 		since := time.Now().UTC().AddDate(0, 0, -req.Days)
-		churn, err := h.git.FileChurn(repo.OwnerUsername, repo.Name, repo.DefaultBranch, since, riskFilesMaxCommits)
+		churn, err := h.Git.FileChurn(repo.OwnerUsername, repo.Name, repo.DefaultBranch, since, riskFilesMaxCommits)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		for _, c := range churn {
@@ -393,7 +394,7 @@ func (h *Handler) handleAIRiskFiles(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			// Drop files deleted since — refactoring them is moot.
-			if _, exists := h.git.FindFile(repo.OwnerUsername, repo.Name, repo.DefaultBranch, c.Path); !exists {
+			if _, exists := h.Git.FindFile(repo.OwnerUsername, repo.Name, repo.DefaultBranch, c.Path); !exists {
 				continue
 			}
 			files = append(files, ai.RiskFileInput{
@@ -404,30 +405,30 @@ func (h *Handler) handleAIRiskFiles(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(files) == 0 {
-		writeJSON(w, http.StatusOK, map[string]any{
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"headline":      "Not enough commit history in the window to assess risk.",
 			"picks":         []ai.RiskPick{},
 			"files":         files,
 			"lookback_days": req.Days,
-			"model":         h.ai.Model(),
+			"model":         h.AI.Model(),
 		})
 		return
 	}
-	report, err := h.ai.RankRiskFiles(r.Context(), repo.OwnerUsername+"/"+repo.Name, req.Days, files, req.Lang)
+	report, err := h.AI.RankRiskFiles(r.Context(), repo.OwnerUsername+"/"+repo.Name, req.Days, files, req.Lang)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if u := auth.FromContext(r.Context()); u != nil {
-		h.store.RecordActivity(r.Context(), repo.ID, u.ID, "ai.risk_files",
+		h.Store.RecordActivity(r.Context(), repo.ID, u.ID, "ai.risk_files",
 			map[string]any{"days": req.Days, "files": len(files), "picks": len(report.Picks)})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"headline":      report.Headline,
 		"picks":         report.Picks,
 		"files":         files,
 		"lookback_days": req.Days,
-		"model":         h.ai.Model(),
+		"model":         h.AI.Model(),
 	})
 }
 
@@ -484,7 +485,7 @@ func testPairCandidates(p string) []string {
 
 func (h *Handler) hasTestPair(repo *store.Repo, p string) bool {
 	for _, c := range testPairCandidates(p) {
-		if _, ok := h.git.FindFile(repo.OwnerUsername, repo.Name, repo.DefaultBranch, c); ok {
+		if _, ok := h.Git.FindFile(repo.OwnerUsername, repo.Name, repo.DefaultBranch, c); ok {
 			return true
 		}
 	}
@@ -505,20 +506,20 @@ func toLabelDTO(l *store.Label) labelDTO {
 }
 
 func (h *Handler) handleListLabels(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
-	ls, err := h.store.ListLabels(r.Context(), repo.ID)
+	ls, err := h.Store.ListLabels(r.Context(), repo.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]labelDTO, 0, len(ls))
 	for _, l := range ls {
 		out = append(out, toLabelDTO(l))
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 type createLabelReq struct {
@@ -528,45 +529,45 @@ type createLabelReq struct {
 }
 
 func (h *Handler) handleCreateLabel(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 	var req createLabelReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	id, err := h.store.CreateLabel(r.Context(), repo.ID, req.Name, req.Color, req.Description)
+	id, err := h.Store.CreateLabel(r.Context(), repo.ID, req.Name, req.Color, req.Description)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": id})
 }
 
 func (h *Handler) handleDeleteLabel(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	if err := h.store.DeleteLabel(r.Context(), repo.ID, id); err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+	if err := h.Store.DeleteLabel(r.Context(), repo.ID, id); err != nil {
+		httpx.WriteError(w, http.StatusNotFound, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -577,44 +578,44 @@ type setLabelsReq struct {
 }
 
 func (h *Handler) handleSetIssueLabels(w http.ResponseWriter, r *http.Request) {
-	issue, repo, ok := h.loadIssue(w, r)
+	issue, repo, ok := h.LoadIssue(w, r)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 	var req setLabelsReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := h.store.SetIssueLabels(r.Context(), issue.ID, req.LabelIDs); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.SetIssueLabels(r.Context(), issue.ID, req.LabelIDs); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) handleSetPRLabels(w http.ResponseWriter, r *http.Request) {
-	pr, repo, ok := h.loadPR(w, r)
+	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 	var req setLabelsReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := h.store.SetPRLabels(r.Context(), pr.ID, req.LabelIDs); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.SetPRLabels(r.Context(), pr.ID, req.LabelIDs); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -644,21 +645,21 @@ func toMilestoneDTO(m *store.Milestone) milestoneDTO {
 }
 
 func (h *Handler) handleListMilestones(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	state := r.URL.Query().Get("state")
-	ms, err := h.store.ListMilestones(r.Context(), repo.ID, state)
+	ms, err := h.Store.ListMilestones(r.Context(), repo.ID, state)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]milestoneDTO, 0, len(ms))
 	for _, m := range ms {
 		out = append(out, toMilestoneDTO(m))
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 type createMilestoneReq struct {
@@ -668,18 +669,18 @@ type createMilestoneReq struct {
 }
 
 func (h *Handler) handleCreateMilestone(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 	var req createMilestoneReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	var dueAt *time.Time
@@ -688,12 +689,12 @@ func (h *Handler) handleCreateMilestone(w http.ResponseWriter, r *http.Request) 
 			dueAt = &t
 		}
 	}
-	id, err := h.store.CreateMilestone(r.Context(), repo.ID, req.Title, req.Description, dueAt)
+	id, err := h.Store.CreateMilestone(r.Context(), repo.ID, req.Title, req.Description, dueAt)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": id})
 }
 
 // --- Reviewers ---
@@ -706,13 +707,13 @@ type reviewerDTO struct {
 }
 
 func (h *Handler) handleListReviewers(w http.ResponseWriter, r *http.Request) {
-	pr, _, ok := h.loadPR(w, r)
+	pr, _, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
-	rs, err := h.store.ListReviewers(r.Context(), pr.ID)
+	rs, err := h.Store.ListReviewers(r.Context(), pr.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]reviewerDTO, 0, len(rs))
@@ -724,7 +725,7 @@ func (h *Handler) handleListReviewers(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, d)
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 type requestReviewerReq struct {
@@ -732,52 +733,52 @@ type requestReviewerReq struct {
 }
 
 func (h *Handler) handleRequestReviewer(w http.ResponseWriter, r *http.Request) {
-	pr, repo, ok := h.loadPR(w, r)
+	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 	var req requestReviewerReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	rev, err := h.store.GetUserByUsername(r.Context(), req.Username)
+	rev, err := h.Store.GetUserByUsername(r.Context(), req.Username)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "user not found")
+		httpx.WriteError(w, http.StatusNotFound, "user not found")
 		return
 	}
-	if err := h.store.RequestReviewer(r.Context(), pr.ID, rev.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.RequestReviewer(r.Context(), pr.ID, rev.ID); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.store.Notify(r.Context(), rev.ID, &repo.ID, "review_requested",
+	h.Store.Notify(r.Context(), rev.ID, &repo.ID, "review_requested",
 		"Review requested on PR #"+strconv.Itoa(pr.Number)+": "+pr.Title,
 		"/"+repo.OwnerUsername+"/"+repo.Name+"/prs/"+strconv.Itoa(pr.Number))
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) handleRemoveReviewer(w http.ResponseWriter, r *http.Request) {
-	pr, repo, ok := h.loadPR(w, r)
+	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 	uid, err := strconv.ParseInt(chi.URLParam(r, "user_id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid user_id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid user_id")
 		return
 	}
-	if err := h.store.RemoveReviewer(r.Context(), pr.ID, uid); err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+	if err := h.Store.RemoveReviewer(r.Context(), pr.ID, uid); err != nil {
+		httpx.WriteError(w, http.StatusNotFound, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -788,22 +789,22 @@ type reviewActionReq struct {
 }
 
 func (h *Handler) handleReviewerAction(w http.ResponseWriter, r *http.Request) {
-	pr, _, ok := h.loadPR(w, r)
+	pr, _, ok := h.LoadPR(w, r)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
 	var req reviewActionReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	state := "approved"
 	if req.Action == "request_changes" {
 		state = "changes_requested"
 	}
-	if err := h.store.SetReviewerState(r.Context(), pr.ID, u.ID, state); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	if err := h.Store.SetReviewerState(r.Context(), pr.ID, u.ID, state); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -818,25 +819,25 @@ type secretDTO struct {
 }
 
 func (h *Handler) handleListSecrets(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "admin only")
+	if !h.Store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "admin only")
 		return
 	}
-	ss, err := h.store.ListSecrets(r.Context(), repo.ID)
+	ss, err := h.Store.ListSecrets(r.Context(), repo.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]secretDTO, 0, len(ss))
 	for _, s := range ss {
 		out = append(out, secretDTO{ID: s.ID, Name: s.Name, UpdatedAt: s.UpdatedAt.Format("2006-01-02T15:04:05Z")})
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 type putSecretReq struct {
@@ -845,58 +846,58 @@ type putSecretReq struct {
 }
 
 func (h *Handler) handlePutSecret(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "admin only")
+	if !h.Store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "admin only")
 		return
 	}
 	var req putSecretReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if !validSecretName(req.Name) {
-		writeError(w, http.StatusBadRequest, "name must be UPPER_SNAKE_CASE")
+		httpx.WriteError(w, http.StatusBadRequest, "name must be UPPER_SNAKE_CASE")
 		return
 	}
-	if h.secretKey == nil {
-		writeError(w, http.StatusServiceUnavailable, "secret key not configured")
+	if h.SecretKey == nil {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "secret key not configured")
 		return
 	}
-	enc, err := store.EncryptSecret(h.secretKey, req.Value)
+	enc, err := store.EncryptSecret(h.SecretKey, req.Value)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	id, err := h.store.PutSecret(r.Context(), repo.ID, req.Name, enc)
+	id, err := h.Store.PutSecret(r.Context(), repo.ID, req.Name, enc)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"id": id})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"id": id})
 }
 
 func (h *Handler) handleDeleteSecret(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "admin only")
+	if !h.Store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "admin only")
 		return
 	}
 	name := chi.URLParam(r, "secret_name")
-	if err := h.store.DeleteSecret(r.Context(), repo.ID, name); err != nil {
+	if err := h.Store.DeleteSecret(r.Context(), repo.ID, name); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not found")
+			httpx.WriteError(w, http.StatusNotFound, "not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -919,7 +920,7 @@ func validSecretName(name string) bool {
 // --- Watch + Notifications ---
 
 func (h *Handler) handleWatchStatus(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
@@ -928,42 +929,42 @@ func (h *Handler) handleWatchStatus(w http.ResponseWriter, r *http.Request) {
 	if u != nil {
 		uid = u.ID
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"watching": h.store.IsWatching(r.Context(), uid, repo.ID)})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"watching": h.Store.IsWatching(r.Context(), uid, repo.ID)})
 }
 
 func (h *Handler) handleWatch(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if err := h.store.Watch(r.Context(), u.ID, repo.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.Watch(r.Context(), u.ID, repo.ID); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"watching": true})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"watching": true})
 }
 
 func (h *Handler) handleUnwatch(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if err := h.store.Unwatch(r.Context(), u.ID, repo.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.Unwatch(r.Context(), u.ID, repo.ID); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"watching": false})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"watching": false})
 }
 
 func (h *Handler) handleListNotifications(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	unreadOnly := r.URL.Query().Get("unread") == "1"
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	ns, err := h.store.ListNotifications(r.Context(), u.ID, unreadOnly, limit)
+	ns, err := h.Store.ListNotifications(r.Context(), u.ID, unreadOnly, limit)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]map[string]any, 0, len(ns))
@@ -981,23 +982,23 @@ func (h *Handler) handleListNotifications(w http.ResponseWriter, r *http.Request
 		}
 		out = append(out, row)
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) handleUnreadCount(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
-	writeJSON(w, http.StatusOK, map[string]any{"unread": h.store.UnreadNotificationCount(r.Context(), u.ID)})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"unread": h.Store.UnreadNotificationCount(r.Context(), u.ID)})
 }
 
 func (h *Handler) handleMarkRead(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	if err := h.store.MarkNotificationRead(r.Context(), u.ID, id); err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+	if err := h.Store.MarkNotificationRead(r.Context(), u.ID, id); err != nil {
+		httpx.WriteError(w, http.StatusNotFound, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -1005,8 +1006,8 @@ func (h *Handler) handleMarkRead(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleMarkAllRead(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
-	if err := h.store.MarkAllNotificationsRead(r.Context(), u.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.MarkAllNotificationsRead(r.Context(), u.ID); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

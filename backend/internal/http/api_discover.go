@@ -16,8 +16,8 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/importer"
-	"github.com/fengwenxuan/forged/internal/notify"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -31,40 +31,40 @@ type fileEditReq struct {
 }
 
 func (h *Handler) handleFileEdit(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 	if repo.IsArchived {
-		writeError(w, http.StatusForbidden, "repo is archived")
+		httpx.WriteError(w, http.StatusForbidden, "repo is archived")
 		return
 	}
 	var req fileEditReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if req.Branch == "" {
 		req.Branch = repo.DefaultBranch
 	}
-	sha, err := h.git.FileEdit(repo.OwnerUsername, repo.Name, req.Branch, req.Path, req.Content, u.Username, u.Email, req.Message)
+	sha, err := h.Git.FileEdit(repo.OwnerUsername, repo.Name, req.Branch, req.Path, req.Content, u.Username, u.Email, req.Message)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	// Trigger same post-push pipeline as a regular git push.
 	go func() {
 		before := map[string]string{"refs/heads/" + req.Branch: "(via web edit)"}
-		after, _ := h.git.Snapshot(repo.OwnerUsername, repo.Name)
+		after, _ := h.Git.Snapshot(repo.OwnerUsername, repo.Name)
 		_ = before // we only care about firing the hook for this branch
-		h.runPushHook(context.Background(), repo, map[string]string{}, after, u.Username)
+		h.RunPushHook(context.Background(), repo, map[string]string{}, after, u.Username)
 	}()
-	writeJSON(w, http.StatusOK, map[string]any{"sha": sha, "branch": req.Branch})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"sha": sha, "branch": req.Branch})
 }
 
 type fileDeleteReq struct {
@@ -74,33 +74,33 @@ type fileDeleteReq struct {
 }
 
 func (h *Handler) handleFileDelete(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 	if repo.IsArchived {
-		writeError(w, http.StatusForbidden, "repo is archived")
+		httpx.WriteError(w, http.StatusForbidden, "repo is archived")
 		return
 	}
 	var req fileDeleteReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if req.Branch == "" {
 		req.Branch = repo.DefaultBranch
 	}
-	sha, err := h.git.FileDelete(repo.OwnerUsername, repo.Name, req.Branch, req.Path, u.Username, u.Email, req.Message)
+	sha, err := h.Git.FileDelete(repo.OwnerUsername, repo.Name, req.Branch, req.Path, u.Username, u.Email, req.Message)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sha": sha, "branch": req.Branch})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"sha": sha, "branch": req.Branch})
 }
 
 // --- Reactions ---
@@ -114,40 +114,40 @@ func (h *Handler) reactionRoute(targetKind string) http.HandlerFunc {
 		u := auth.FromContext(r.Context())
 		id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid id")
+			httpx.WriteError(w, http.StatusBadRequest, "invalid id")
 			return
 		}
 		switch r.Method {
 		case http.MethodGet:
-			summaries, err := h.store.ListReactions(r.Context(), targetKind, id, u.ID)
+			summaries, err := h.Store.ListReactions(r.Context(), targetKind, id, u.ID)
 			if err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
+				httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			writeJSON(w, http.StatusOK, summaries)
+			httpx.WriteJSON(w, http.StatusOK, summaries)
 		case http.MethodPost:
 			var req reactionReq
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-				writeError(w, http.StatusBadRequest, "invalid json")
+				httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 				return
 			}
-			if _, err := h.store.AddReaction(r.Context(), targetKind, id, u.ID, req.Emoji); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
+			if _, err := h.Store.AddReaction(r.Context(), targetKind, id, u.ID, req.Emoji); err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			summaries, _ := h.store.ListReactions(r.Context(), targetKind, id, u.ID)
-			writeJSON(w, http.StatusOK, summaries)
+			summaries, _ := h.Store.ListReactions(r.Context(), targetKind, id, u.ID)
+			httpx.WriteJSON(w, http.StatusOK, summaries)
 		case http.MethodDelete:
 			emoji := r.URL.Query().Get("emoji")
-			if err := h.store.RemoveReaction(r.Context(), targetKind, id, u.ID, emoji); err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
+			if err := h.Store.RemoveReaction(r.Context(), targetKind, id, u.ID, emoji); err != nil {
+				httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			summaries, _ := h.store.ListReactions(r.Context(), targetKind, id, u.ID)
-			writeJSON(w, http.StatusOK, summaries)
+			summaries, _ := h.Store.ListReactions(r.Context(), targetKind, id, u.ID)
+			httpx.WriteJSON(w, http.StatusOK, summaries)
 		default:
 			w.Header().Set("Allow", "GET, POST, DELETE")
-			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			httpx.WriteError(w, http.StatusMethodNotAllowed, "method not allowed")
 		}
 	}
 }
@@ -155,12 +155,12 @@ func (h *Handler) reactionRoute(targetKind string) http.HandlerFunc {
 // --- Audit log CSV export ---
 
 func (h *Handler) handleAuditExport(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
-	acts, err := h.store.ExportActivity(r.Context(), nil)
+	acts, err := h.Store.ExportActivity(r.Context(), nil)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -200,22 +200,22 @@ type discoverDTO struct {
 func (h *Handler) handleDiscover(w http.ResponseWriter, r *http.Request) {
 	sortBy := r.URL.Query().Get("sort") // "stars" | "recent"
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	repos, err := h.store.DiscoverPublicRepos(r.Context(), sortBy, limit)
+	repos, err := h.Store.DiscoverPublicRepos(r.Context(), sortBy, limit)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]discoverDTO, 0, len(repos))
 	for _, dr := range repos {
-		topics, _ := h.store.ListRepoTopics(r.Context(), dr.Repo.ID)
-		spdx, _, _ := h.store.GetRepoLicense(r.Context(), dr.Repo.ID)
+		topics, _ := h.Store.ListRepoTopics(r.Context(), dr.Repo.ID)
+		spdx, _, _ := h.Store.GetRepoLicense(r.Context(), dr.Repo.ID)
 		out = append(out, discoverDTO{
 			Owner: dr.Repo.OwnerUsername, Name: dr.Repo.Name, Description: dr.Repo.Description,
 			Stars: dr.StarCount, UpdatedAt: dr.Repo.UpdatedAt.Format("2006-01-02T15:04:05Z"),
 			Topics: topics, License: spdx,
 		})
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // --- GitHub / generic git URL import ---
@@ -230,32 +230,32 @@ func (h *Handler) handleImportStart(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req importReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if req.URL == "" {
-		writeError(w, http.StatusBadRequest, "url required")
+		httpx.WriteError(w, http.StatusBadRequest, "url required")
 		return
 	}
 	name := req.Name
 	if name == "" {
 		name = importer.SuggestNameFromURL(req.URL)
 	}
-	if !validRepoName(name) {
-		writeError(w, http.StatusBadRequest, "invalid name (couldn't infer; pass `name`)")
+	if !httpx.ValidRepoName(name) {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid name (couldn't infer; pass `name`)")
 		return
 	}
-	if _, err := h.store.GetRepo(r.Context(), u.Username, name); err == nil {
-		writeError(w, http.StatusConflict, "you already have a repo with that name")
+	if _, err := h.Store.GetRepo(r.Context(), u.Username, name); err == nil {
+		httpx.WriteError(w, http.StatusConflict, "you already have a repo with that name")
 		return
 	}
-	id, err := h.store.CreateImport(r.Context(), u.ID, req.URL)
+	id, err := h.Store.CreateImport(r.Context(), u.ID, req.URL)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	go h.runImport(id, u, req.URL, name, req.Token)
-	writeJSON(w, http.StatusAccepted, map[string]any{"import_id": id})
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"import_id": id})
 }
 
 func (h *Handler) runImport(importID int64, u *store.User, sourceURL, name, token string) {
@@ -263,8 +263,8 @@ func (h *Handler) runImport(importID int64, u *store.User, sourceURL, name, toke
 	// customer should see a real error instead of a job that hangs forever.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	_ = h.store.UpdateImport(ctx, importID, "running", "", nil)
-	dest := h.git.Path(u.Username, name)
+	_ = h.Store.UpdateImport(ctx, importID, "running", "", nil)
+	dest := h.Git.Path(u.Username, name)
 	res, err := importer.CloneAny(ctx, sourceURL, dest, token)
 	if err != nil {
 		// If the on-disk dir was partially created by git, clean it up so
@@ -274,24 +274,24 @@ func (h *Handler) runImport(importID int64, u *store.User, sourceURL, name, toke
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			msg = "import timed out after 30m (network stall or repo too large): " + msg
 		}
-		_ = h.store.UpdateImport(ctx, importID, "failure", msg, nil)
+		_ = h.Store.UpdateImport(ctx, importID, "failure", msg, nil)
 		return
 	}
 	defaultBranch := strings.TrimPrefix(res.HEAD, "refs/heads/")
 	if defaultBranch == "" {
 		defaultBranch = "main"
 	}
-	repoID, err := h.store.CreateRepo(ctx, u.ID, name, "Imported from "+sourceURL, false)
+	repoID, err := h.Store.CreateRepo(ctx, u.ID, name, "Imported from "+sourceURL, false)
 	if err != nil {
-		_ = h.store.UpdateImport(ctx, importID, "failure", "create repo row: "+err.Error(), nil)
+		_ = h.Store.UpdateImport(ctx, importID, "failure", "create repo row: "+err.Error(), nil)
 		return
 	}
-	_ = h.git.WritePreReceiveHook(dest)
-	_ = h.store.IndexEntity(ctx, "repo", repoID, u.Username+"/"+name, "Imported from "+sourceURL)
-	h.store.RecordActivity(ctx, repoID, u.ID, "repo.imported", map[string]any{
+	_ = h.Git.WritePreReceiveHook(dest)
+	_ = h.Store.IndexEntity(ctx, "repo", repoID, u.Username+"/"+name, "Imported from "+sourceURL)
+	h.Store.RecordActivity(ctx, repoID, u.ID, "repo.imported", map[string]any{
 		"source_url": sourceURL, "branches": res.BranchCount,
 	})
-	_ = h.store.UpdateImport(ctx, importID, "success", "", &repoID)
+	_ = h.Store.UpdateImport(ctx, importID, "success", "", &repoID)
 	slog.Info("import complete", "user", u.Username, "name", name, "branches", res.BranchCount)
 }
 
@@ -299,16 +299,16 @@ func (h *Handler) handleImportStatus(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	im, err := h.store.GetImport(r.Context(), id)
+	im, err := h.Store.GetImport(r.Context(), id)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "import not found")
+		httpx.WriteError(w, http.StatusNotFound, "import not found")
 		return
 	}
 	if im.UserID != u.ID && !u.IsAdmin {
-		writeError(w, http.StatusForbidden, "not yours")
+		httpx.WriteError(w, http.StatusForbidden, "not yours")
 		return
 	}
 	out := map[string]any{
@@ -321,14 +321,14 @@ func (h *Handler) handleImportStatus(w http.ResponseWriter, r *http.Request) {
 	if im.FinishedAt != nil {
 		out["finished_at"] = im.FinishedAt.Format("2006-01-02T15:04:05Z")
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) handleImportList(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
-	ims, err := h.store.ListImports(r.Context(), u.ID, 30)
+	ims, err := h.Store.ListImports(r.Context(), u.ID, 30)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]map[string]any, 0, len(ims))
@@ -342,24 +342,24 @@ func (h *Handler) handleImportList(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, row)
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // --- MCP server endpoint ---
 
 func (h *Handler) handleMCP(w http.ResponseWriter, r *http.Request) {
-	if h.mcp == nil {
-		writeError(w, http.StatusServiceUnavailable, "mcp not initialized")
+	if h.MCP == nil {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "mcp not initialized")
 		return
 	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "read body: "+err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, "read body: "+err.Error())
 		return
 	}
-	resp, err := h.mcp.Handle(r.Context(), auth.FromContext(r.Context()), body)
+	resp, err := h.MCP.Handle(r.Context(), auth.FromContext(r.Context()), body)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if resp == nil {
@@ -370,7 +370,3 @@ func (h *Handler) handleMCP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(resp)
 }
-
-// helper to silence imports if any code is later trimmed
-var _ = errors.New
-var _ = notify.ExtractMentions

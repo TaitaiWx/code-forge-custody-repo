@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/registry"
 	"github.com/fengwenxuan/forged/internal/store"
 )
@@ -26,12 +27,12 @@ type createRegistryTokenReq struct {
 func (h *Handler) handleListRegistryTokens(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
-		writeError(w, http.StatusUnauthorized, "unauthorized")
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	toks, err := h.store.ListRegistryTokens(r.Context(), u.ID)
+	toks, err := h.Store.ListRegistryTokens(r.Context(), u.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := []map[string]any{}
@@ -41,30 +42,30 @@ func (h *Handler) handleListRegistryTokens(w http.ResponseWriter, r *http.Reques
 			"created_at": t.CreatedAt, "last_used_at": t.LastUsedAt,
 		})
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) handleCreateRegistryToken(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
-		writeError(w, http.StatusUnauthorized, "unauthorized")
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
 	var req createRegistryTokenReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if req.Name == "" {
 		req.Name = "default"
 	}
-	plain, tok, err := h.store.CreateRegistryToken(r.Context(), u.ID, req.Name, req.Scope)
+	plain, tok, err := h.Store.CreateRegistryToken(r.Context(), u.ID, req.Name, req.Scope)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "registry_token.create", "user", u.ID, u.Username, map[string]any{"token_id": tok.ID, "name": tok.Name})
-	writeJSON(w, http.StatusCreated, map[string]any{
+	h.Audit(r, "registry_token.create", "user", u.ID, u.Username, map[string]any{"token_id": tok.ID, "name": tok.Name})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"id": tok.ID, "name": tok.Name, "scope": tok.Scope,
 		"token": plain,
 		"hint":  "Save this token now — it won't be shown again. Use as 'docker login -u <username> -p <token>' or 'npm config set //host/:_authToken=<token>'.",
@@ -74,20 +75,20 @@ func (h *Handler) handleCreateRegistryToken(w http.ResponseWriter, r *http.Reque
 func (h *Handler) handleDeleteRegistryToken(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
-		writeError(w, http.StatusUnauthorized, "unauthorized")
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
 	idStr := chi.URLParam(r, "id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad id")
+		httpx.WriteError(w, http.StatusBadRequest, "bad id")
 		return
 	}
-	if err := h.store.DeleteRegistryToken(r.Context(), u.ID, id); err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+	if err := h.Store.DeleteRegistryToken(r.Context(), u.ID, id); err != nil {
+		httpx.WriteError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	h.audit(r, "registry_token.delete", "user", u.ID, u.Username, map[string]any{"token_id": id})
+	h.Audit(r, "registry_token.delete", "user", u.ID, u.Username, map[string]any{"token_id": id})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -102,7 +103,7 @@ func (h *Handler) handleDeleteRegistryToken(w http.ResponseWriter, r *http.Reque
 func (h *Handler) registryAuth(r *http.Request) (*store.User, bool) {
 	// Session first (web UI).
 	if u := auth.FromContext(r.Context()); u != nil {
-		su, err := h.store.GetUserByID(r.Context(), u.ID)
+		su, err := h.Store.GetUserByID(r.Context(), u.ID)
 		if err == nil {
 			return su, true
 		}
@@ -119,16 +120,16 @@ func (h *Handler) registryAuth(r *http.Request) (*store.User, bool) {
 		}
 		_, password := parts[0], parts[1]
 		// Treat the password as a registry token first.
-		if u, _, err := h.store.FindUserByRegistryToken(r.Context(), password); err == nil {
+		if u, _, err := h.Store.FindUserByRegistryToken(r.Context(), password); err == nil {
 			return u, true
 		}
 		// Fall back to plaintext password (interactive `docker login`).
 		// We can't check it here without auth.Service injecting itself, but
 		// the auth service is on h.auth.
-		if h.auth != nil {
-			if sess, _, _, err := h.auth.Login(r.Context(), parts[0], password, "", ""); err == nil {
+		if h.Auth != nil {
+			if sess, _, _, err := h.Auth.Login(r.Context(), parts[0], password, "", ""); err == nil {
 				_ = sess
-				if u, err := h.store.GetUserByUsername(r.Context(), parts[0]); err == nil {
+				if u, err := h.Store.GetUserByUsername(r.Context(), parts[0]); err == nil {
 					return u, true
 				}
 			}
@@ -137,7 +138,7 @@ func (h *Handler) registryAuth(r *http.Request) (*store.User, bool) {
 	}
 	if strings.HasPrefix(authz, "Bearer ") {
 		token := strings.TrimPrefix(authz, "Bearer ")
-		if u, _, err := h.store.FindUserByRegistryToken(r.Context(), token); err == nil {
+		if u, _, err := h.Store.FindUserByRegistryToken(r.Context(), token); err == nil {
 			return u, true
 		}
 	}
@@ -153,14 +154,14 @@ func (h *Handler) handleListPackages(w http.ResponseWriter, r *http.Request) {
 	if owner == "" {
 		u := auth.FromContext(r.Context())
 		if u == nil {
-			writeError(w, http.StatusBadRequest, "owner required")
+			httpx.WriteError(w, http.StatusBadRequest, "owner required")
 			return
 		}
 		owner = u.Username
 	}
-	pkgs, err := h.store.ListPackagesByOwner(r.Context(), owner)
+	pkgs, err := h.Store.ListPackagesByOwner(r.Context(), owner)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := []map[string]any{}
@@ -172,14 +173,14 @@ func (h *Handler) handleListPackages(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		versions, _ := h.store.ListPackageVersions(r.Context(), p.ID)
+		versions, _ := h.Store.ListPackageVersions(r.Context(), p.ID)
 		out = append(out, map[string]any{
 			"id": p.ID, "registry": p.Registry, "scope": p.Scope, "name": p.Name,
 			"owner": p.OwnerLogin, "visibility": p.Visibility, "description": p.Description,
 			"updated_at": p.UpdatedAt, "version_count": len(versions),
 		})
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) handleGetPackage(w http.ResponseWriter, r *http.Request) {
@@ -187,20 +188,20 @@ func (h *Handler) handleGetPackage(w http.ResponseWriter, r *http.Request) {
 	registryName := chi.URLParam(r, "registry")
 	scope := r.URL.Query().Get("scope")
 	name := chi.URLParam(r, "name")
-	pkg, err := h.store.GetPackage(r.Context(), owner, registryName, scope, name)
+	pkg, err := h.Store.GetPackage(r.Context(), owner, registryName, scope, name)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "not found")
+		httpx.WriteError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if pkg.Visibility == "private" {
 		u := auth.FromContext(r.Context())
 		if u == nil || (u.ID != pkg.OwnerID && !u.IsAdmin) {
-			writeError(w, http.StatusUnauthorized, "auth required")
+			httpx.WriteError(w, http.StatusUnauthorized, "auth required")
 			return
 		}
 	}
-	versions, _ := h.store.ListPackageVersions(r.Context(), pkg.ID)
-	writeJSON(w, http.StatusOK, map[string]any{
+	versions, _ := h.Store.ListPackageVersions(r.Context(), pkg.ID)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"package":  pkg,
 		"versions": versions,
 	})
@@ -211,10 +212,10 @@ func (h *Handler) handleGetPackage(w http.ResponseWriter, r *http.Request) {
 // =============================================================================
 
 func (h *Handler) wireRegistryRoutes(r chi.Router, bs *registry.BlobStore) {
-	docker := registry.NewDockerHandler(bs, h.store, h.registryAuth)
-	npm := registry.NewNpmHandler(bs, h.store, h.registryAuth)
-	mvn := registry.NewMavenHandler(bs, h.store, h.registryAuth)
-	pypi := registry.NewPyPIHandler(bs, h.store, h.registryAuth)
+	docker := registry.NewDockerHandler(bs, h.Store, h.registryAuth)
+	npm := registry.NewNpmHandler(bs, h.Store, h.registryAuth)
+	mvn := registry.NewMavenHandler(bs, h.Store, h.registryAuth)
+	pypi := registry.NewPyPIHandler(bs, h.Store, h.registryAuth)
 	// Docker uses the special /v2/* root that the docker CLI hard-codes.
 	r.Handle("/v2", docker)
 	r.Handle("/v2/*", docker)

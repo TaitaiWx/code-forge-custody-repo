@@ -12,6 +12,7 @@ import (
 
 	"github.com/fengwenxuan/forged/internal/auth"
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -24,29 +25,29 @@ type updateRepoReq struct {
 }
 
 func (h *Handler) handleUpdateRepo(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "owner or admin only")
+	if !h.Store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "owner or admin only")
 		return
 	}
 	var req updateRepoReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if req.DefaultBranch == "" {
 		req.DefaultBranch = repo.DefaultBranch
 	}
-	if err := h.store.UpdateRepo(r.Context(), repo.ID, req.Description, req.IsPrivate, req.DefaultBranch); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.UpdateRepo(r.Context(), repo.ID, req.Description, req.IsPrivate, req.DefaultBranch); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	out, _ := h.store.GetRepo(r.Context(), repo.OwnerUsername, repo.Name)
-	writeJSON(w, http.StatusOK, toRepoDTO(out))
+	out, _ := h.Store.GetRepo(r.Context(), repo.OwnerUsername, repo.Name)
+	httpx.WriteJSON(w, http.StatusOK, httpx.ToRepoDTO(out))
 }
 
 // handleDeleteRepo soft-deletes the repo (Round 24). The trash worker
@@ -54,35 +55,35 @@ func (h *Handler) handleUpdateRepo(w http.ResponseWriter, r *http.Request) {
 // Use ?hard=1 to skip the trash and delete immediately (admin-only,
 // requires confirmation in the UI).
 func (h *Handler) handleDeleteRepo(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "owner or admin only")
+	if !h.Store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "owner or admin only")
 		return
 	}
 	hard := r.URL.Query().Get("hard") == "1"
 	if hard {
 		if !u.IsAdmin {
-			writeError(w, http.StatusForbidden, "?hard=1 requires admin")
+			httpx.WriteError(w, http.StatusForbidden, "?hard=1 requires admin")
 			return
 		}
-		if err := h.store.DeleteRepo(r.Context(), repo.ID); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		if err := h.Store.DeleteRepo(r.Context(), repo.ID); err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		_ = os.RemoveAll(h.git.Path(repo.OwnerUsername, repo.Name))
-		h.audit(r, "repo.delete.hard", "repo", repo.ID, repo.OwnerUsername+"/"+repo.Name, nil)
+		_ = os.RemoveAll(h.Git.Path(repo.OwnerUsername, repo.Name))
+		h.Audit(r, "repo.delete.hard", "repo", repo.ID, repo.OwnerUsername+"/"+repo.Name, nil)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if err := h.store.SoftDeleteRepo(r.Context(), repo.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.SoftDeleteRepo(r.Context(), repo.ID); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "repo.delete.soft", "repo", repo.ID, repo.OwnerUsername+"/"+repo.Name, nil)
+	h.Audit(r, "repo.delete.soft", "repo", repo.ID, repo.OwnerUsername+"/"+repo.Name, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -95,20 +96,20 @@ type collaboratorDTO struct {
 }
 
 func (h *Handler) handleListCollaborators(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
-	cs, err := h.store.ListCollaborators(r.Context(), repo.ID)
+	cs, err := h.Store.ListCollaborators(r.Context(), repo.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]collaboratorDTO, 0, len(cs))
 	for _, c := range cs {
 		out = append(out, collaboratorDTO{UserID: c.UserID, Username: c.Username, Perm: c.Perm})
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // addCollabReq accepts the permission via any of `perm`, `permission`
@@ -143,62 +144,62 @@ func (r *addCollabReq) effectivePerm() (string, bool) {
 }
 
 func (h *Handler) handleAddCollaborator(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	me := auth.FromContext(r.Context())
-	if !h.store.CanAdminRepo(repo, me.ID, me.IsAdmin) {
-		writeError(w, http.StatusForbidden, "owner or admin only")
+	if !h.Store.CanAdminRepo(repo, me.ID, me.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "owner or admin only")
 		return
 	}
 	var req addCollabReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	user, err := h.store.GetUserByUsername(r.Context(), strings.TrimSpace(req.Username))
+	user, err := h.Store.GetUserByUsername(r.Context(), strings.TrimSpace(req.Username))
 	if err != nil {
-		writeError(w, http.StatusNotFound, "user not found")
+		httpx.WriteError(w, http.StatusNotFound, "user not found")
 		return
 	}
 	if user.ID == repo.OwnerID {
-		writeError(w, http.StatusBadRequest, "owner is implicit")
+		httpx.WriteError(w, http.StatusBadRequest, "owner is implicit")
 		return
 	}
 	perm, ok := req.effectivePerm()
 	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid permission: must be 'read', 'write', or 'admin'")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid permission: must be 'read', 'write', or 'admin'")
 		return
 	}
-	if err := h.store.AddCollaborator(r.Context(), repo.ID, user.ID, perm); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.AddCollaborator(r.Context(), repo.ID, user.ID, perm); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, collaboratorDTO{UserID: user.ID, Username: user.Username, Perm: perm})
+	httpx.WriteJSON(w, http.StatusCreated, collaboratorDTO{UserID: user.ID, Username: user.Username, Perm: perm})
 }
 
 func (h *Handler) handleRemoveCollaborator(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	me := auth.FromContext(r.Context())
-	if !h.store.CanAdminRepo(repo, me.ID, me.IsAdmin) {
-		writeError(w, http.StatusForbidden, "owner or admin only")
+	if !h.Store.CanAdminRepo(repo, me.ID, me.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "owner or admin only")
 		return
 	}
 	uid, err := strconv.ParseInt(chi.URLParam(r, "user_id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid user_id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid user_id")
 		return
 	}
-	if err := h.store.RemoveCollaborator(r.Context(), repo.ID, uid); err != nil {
+	if err := h.Store.RemoveCollaborator(r.Context(), repo.ID, uid); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not a collaborator")
+			httpx.WriteError(w, http.StatusNotFound, "not a collaborator")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -207,38 +208,38 @@ func (h *Handler) handleRemoveCollaborator(w http.ResponseWriter, r *http.Reques
 // --- commit detail ---
 
 func (h *Handler) handleCommitDetail(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	hash := chi.URLParam(r, "hash")
-	detail, err := h.git.CommitDiff(repo.OwnerUsername, repo.Name, hash)
+	detail, err := h.Git.CommitDiff(repo.OwnerUsername, repo.Name, hash)
 	if err != nil {
 		if errors.Is(err, gitsvc.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "commit not found")
+			httpx.WriteError(w, http.StatusNotFound, "commit not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, detail)
+	httpx.WriteJSON(w, http.StatusOK, detail)
 }
 
 func (h *Handler) handleCompare(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	base := r.URL.Query().Get("base")
 	head := r.URL.Query().Get("head")
 	if base == "" || head == "" {
-		writeError(w, http.StatusBadRequest, "base and head query params required")
+		httpx.WriteError(w, http.StatusBadRequest, "base and head query params required")
 		return
 	}
-	cd, err := h.git.Compare(repo.OwnerUsername, repo.Name, base, head)
+	cd, err := h.Git.Compare(repo.OwnerUsername, repo.Name, base, head)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, cd)
+	httpx.WriteJSON(w, http.StatusOK, cd)
 }

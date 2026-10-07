@@ -12,30 +12,31 @@ import (
 
 	"github.com/fengwenxuan/forged/internal/ai"
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
 // ---------- Admin: per-user actions ----------
 
 func (h *Handler) handleAdminResetPassword(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	username := chi.URLParam(r, "username")
-	u, err := h.store.GetUserByUsername(r.Context(), username)
+	u, err := h.Store.GetUserByUsername(r.Context(), username)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "user not found")
+		httpx.WriteError(w, http.StatusNotFound, "user not found")
 		return
 	}
 	pw := randomPassword()
-	if err := h.store.SetUserPassword(r.Context(), u.ID, pw); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.SetUserPassword(r.Context(), u.ID, pw); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.store.RecordActivity(r.Context(), 0, auth.FromContext(r.Context()).ID,
+	h.Store.RecordActivity(r.Context(), 0, auth.FromContext(r.Context()).ID,
 		"admin.reset_password", map[string]any{"target": username})
-	h.audit(r, "user.reset_password", "user", u.ID, username, nil)
-	writeJSON(w, http.StatusOK, map[string]any{
+	h.Audit(r, "user.reset_password", "user", u.ID, username, nil)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"username":           username,
 		"generated_password": pw,
 	})
@@ -46,47 +47,47 @@ type adminToggleAdminReq struct {
 }
 
 func (h *Handler) handleAdminToggleAdmin(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	username := chi.URLParam(r, "username")
-	u, err := h.store.GetUserByUsername(r.Context(), username)
+	u, err := h.Store.GetUserByUsername(r.Context(), username)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "user not found")
+		httpx.WriteError(w, http.StatusNotFound, "user not found")
 		return
 	}
 	var req adminToggleAdminReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := h.store.SetUserAdmin(r.Context(), u.ID, req.Admin); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	if err := h.Store.SetUserAdmin(r.Context(), u.ID, req.Admin); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	h.store.RecordActivity(r.Context(), 0, auth.FromContext(r.Context()).ID,
+	h.Store.RecordActivity(r.Context(), 0, auth.FromContext(r.Context()).ID,
 		"admin.set_admin", map[string]any{"target": username, "admin": req.Admin})
-	h.audit(r, "user.set_admin", "user", u.ID, username, map[string]any{"admin": req.Admin})
-	writeJSON(w, http.StatusOK, map[string]any{"username": username, "is_admin": req.Admin})
+	h.Audit(r, "user.set_admin", "user", u.ID, username, map[string]any{"admin": req.Admin})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"username": username, "is_admin": req.Admin})
 }
 
 func (h *Handler) handleAdminDisableTOTP(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	username := chi.URLParam(r, "username")
-	u, err := h.store.GetUserByUsername(r.Context(), username)
+	u, err := h.Store.GetUserByUsername(r.Context(), username)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "user not found")
+		httpx.WriteError(w, http.StatusNotFound, "user not found")
 		return
 	}
-	if err := h.store.DisableTOTP(r.Context(), u.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.DisableTOTP(r.Context(), u.ID); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.store.RecordActivity(r.Context(), 0, auth.FromContext(r.Context()).ID,
+	h.Store.RecordActivity(r.Context(), 0, auth.FromContext(r.Context()).ID,
 		"admin.disable_totp", map[string]any{"target": username})
-	h.audit(r, "user.disable_2fa", "user", u.ID, username, nil)
+	h.Audit(r, "user.disable_2fa", "user", u.ID, username, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -101,19 +102,19 @@ type userSearchHit struct {
 func (h *Handler) handleUserSearch(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
-		writeJSON(w, http.StatusOK, []userSearchHit{})
+		httpx.WriteJSON(w, http.StatusOK, []userSearchHit{})
 		return
 	}
-	users, err := h.store.SearchUsers(r.Context(), q, 10)
+	users, err := h.Store.SearchUsers(r.Context(), q, 10)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]userSearchHit, 0, len(users))
 	for _, u := range users {
 		out = append(out, userSearchHit{Username: u.Username, Email: u.Email, IsAdmin: u.IsAdmin})
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // ---------- AI codebase Q&A (the differentiator) ----------
@@ -140,22 +141,22 @@ type askRespSource struct {
 }
 
 func (h *Handler) handleRepoAsk(w http.ResponseWriter, r *http.Request) {
-	if h.ai == nil || !h.ai.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "AI provider not configured on this instance")
+	if h.AI == nil || !h.AI.Enabled() {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "AI provider not configured on this instance")
 		return
 	}
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	var req askReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	q := strings.TrimSpace(req.Question)
 	if q == "" {
-		writeError(w, http.StatusBadRequest, "question is empty")
+		httpx.WriteError(w, http.StatusBadRequest, "question is empty")
 		return
 	}
 	if len(q) > 1000 {
@@ -168,9 +169,9 @@ func (h *Handler) handleRepoAsk(w http.ResponseWriter, r *http.Request) {
 
 	// Retrieval: top-5 FTS5 hits + their first 4KB. Words that look like
 	// code identifiers (CamelCase, snake_case) make the best query terms.
-	hits, err := h.store.SearchFilesInRepo(r.Context(), repo.ID, ref, extractKeywords(q), 5, 4000)
+	hits, err := h.Store.SearchFilesInRepo(r.Context(), repo.ID, ref, extractKeywords(q), 5, 4000)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
@@ -192,12 +193,12 @@ func (h *Handler) handleRepoAsk(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	answer, err := h.ai.Chat(ctx, []ai.Message{
+	answer, err := h.AI.Chat(ctx, []ai.Message{
 		{Role: "system", Content: "You answer software-engineering questions strictly grounded in the user-supplied code excerpts. When the answer is not in the excerpts, reply: 'I can't find that in this repo.'"},
 		{Role: "user", Content: b.String()},
 	})
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		httpx.WriteError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 
@@ -205,11 +206,11 @@ func (h *Handler) handleRepoAsk(w http.ResponseWriter, r *http.Request) {
 	for _, h := range hits {
 		sources = append(sources, askRespSource{Path: h.Path, Snippet: h.Snippet})
 	}
-	writeJSON(w, http.StatusOK, askResp{Answer: answer, Sources: sources, Model: h.ai.Model()})
+	httpx.WriteJSON(w, http.StatusOK, askResp{Answer: answer, Sources: sources, Model: h.AI.Model()})
 
 	// Activity audit (light — useful when AI cost matters).
 	if u := auth.FromContext(r.Context()); u != nil {
-		h.store.RecordActivity(r.Context(), repo.ID, u.ID, "ai.ask", map[string]any{"q_len": len(q), "hits": len(hits)})
+		h.Store.RecordActivity(r.Context(), repo.ID, u.ID, "ai.ask", map[string]any{"q_len": len(q), "hits": len(hits)})
 	}
 	_ = store.SearchHit{} // keep store import (RepoFileHit is used elsewhere)
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -56,22 +57,22 @@ type cacheLookupReq struct {
 // matches are returned with hit=true but a flag the caller can read to
 // decide whether to refresh.
 func (h *Handler) handleCacheLookup(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanRead(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "read access required")
+	if !h.Store.CanRead(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "read access required")
 		return
 	}
 	var req cacheLookupReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if strings.TrimSpace(req.Key) == "" {
-		writeError(w, http.StatusBadRequest, "key required")
+		httpx.WriteError(w, http.StatusBadRequest, "key required")
 		return
 	}
 	if req.OS == "" {
@@ -83,8 +84,8 @@ func (h *Handler) handleCacheLookup(w http.ResponseWriter, r *http.Request) {
 	version := store.CacheVersionHash(req.OS, req.Arch, req.Extra)
 
 	// Exact match.
-	if c, err := h.store.LookupCache(r.Context(), repo.ID, req.Key, version); err == nil && c != nil {
-		writeJSON(w, http.StatusOK, cacheHitDTO(c, false))
+	if c, err := h.Store.LookupCache(r.Context(), repo.ID, req.Key, version); err == nil && c != nil {
+		httpx.WriteJSON(w, http.StatusOK, cacheHitDTO(c, false))
 		return
 	}
 
@@ -99,30 +100,30 @@ func (h *Handler) handleCacheLookup(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(rk) == "" {
 			continue
 		}
-		if c, err := h.store.LookupCache(r.Context(), repo.ID, rk, version); err == nil && c != nil {
-			writeJSON(w, http.StatusOK, cacheHitDTO(c, true))
+		if c, err := h.Store.LookupCache(r.Context(), repo.ID, rk, version); err == nil && c != nil {
+			httpx.WriteJSON(w, http.StatusOK, cacheHitDTO(c, true))
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"hit": false})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"hit": false})
 }
 
 // handleCacheUpload writes the body to disk and records the row.
 func (h *Handler) handleCacheUpload(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 
 	q := r.URL.Query()
 	key := strings.TrimSpace(q.Get("key"))
 	if key == "" {
-		writeError(w, http.StatusBadRequest, "?key= required")
+		httpx.WriteError(w, http.StatusBadRequest, "?key= required")
 		return
 	}
 	osv := q.Get("os")
@@ -138,9 +139,9 @@ func (h *Handler) handleCacheUpload(w http.ResponseWriter, r *http.Request) {
 	// Cap blob size before we touch disk.
 	r.Body = http.MaxBytesReader(w, r.Body, maxCacheBlobBytes)
 
-	dir := filepath.Join(h.dataDir, cacheBlobSubdir, fmt.Sprintf("%d", repo.ID))
+	dir := filepath.Join(h.DataDir, cacheBlobSubdir, fmt.Sprintf("%d", repo.ID))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	// Use the version hash as the filename so different (os, arch) versions
@@ -153,7 +154,7 @@ func (h *Handler) handleCacheUpload(w http.ResponseWriter, r *http.Request) {
 	tmp := path + ".tmp"
 	f, err := os.Create(tmp)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	hasher := sha256.New()
@@ -168,21 +169,21 @@ func (h *Handler) handleCacheUpload(w http.ResponseWriter, r *http.Request) {
 		// clean 413 in that case.
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			writeError(w, http.StatusRequestEntityTooLarge,
+			httpx.WriteError(w, http.StatusRequestEntityTooLarge,
 				fmt.Sprintf("cache blob exceeded %d bytes", maxCacheBlobBytes))
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
 	relPath := filepath.Join(cacheBlobSubdir, fmt.Sprintf("%d", repo.ID), filename)
-	row, err := h.store.CreateCache(r.Context(), store.CIBlobCache{
+	row, err := h.Store.CreateCache(r.Context(), store.CIBlobCache{
 		RepoID:      repo.ID,
 		CacheKey:    key,
 		VersionHash: version,
@@ -192,10 +193,10 @@ func (h *Handler) handleCacheUpload(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		_ = os.Remove(path)
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"id":     row.ID,
 		"size":   row.BlobSize,
 		"sha256": row.SHA256,
@@ -214,7 +215,7 @@ func (h *Handler) handleCacheDownload(w http.ResponseWriter, r *http.Request) {
 	var id int64
 	_, err := fmt.Sscanf(idStr, "%d", &id)
 	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "invalid id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
 	// We don't have a GetCacheByID — fetch via list is wasteful. Inline a
@@ -224,16 +225,16 @@ func (h *Handler) handleCacheDownload(w http.ResponseWriter, r *http.Request) {
 		size   int64
 		digest string
 	)
-	row := h.store.DB().QueryRowContext(r.Context(),
+	row := h.Store.DB().QueryRowContext(r.Context(),
 		`SELECT blob_path, blob_size, sha256 FROM ci_cache WHERE id = ?`, id)
 	if err := row.Scan(&path, &size, &digest); err != nil {
-		writeError(w, http.StatusNotFound, "cache not found")
+		httpx.WriteError(w, http.StatusNotFound, "cache not found")
 		return
 	}
-	full := filepath.Join(h.dataDir, path)
+	full := filepath.Join(h.DataDir, path)
 	f, err := os.Open(full)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "cache blob missing on disk")
+		httpx.WriteError(w, http.StatusNotFound, "cache blob missing on disk")
 		return
 	}
 	defer f.Close()

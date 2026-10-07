@@ -3,7 +3,6 @@ package http
 import (
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -37,13 +37,13 @@ type forkReq struct {
 }
 
 func (h *Handler) handleFork(w http.ResponseWriter, r *http.Request) {
-	src, ok := h.loadRepo(w, r, false)
+	src, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
 	if src.OwnerID == u.ID {
-		writeError(w, http.StatusBadRequest, "cannot fork your own repo into the same namespace")
+		httpx.WriteError(w, http.StatusBadRequest, "cannot fork your own repo into the same namespace")
 		return
 	}
 	var req forkReq
@@ -52,31 +52,31 @@ func (h *Handler) handleFork(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = src.Name
 	}
-	if !validRepoName(name) {
-		writeError(w, http.StatusBadRequest, "invalid name")
+	if !httpx.ValidRepoName(name) {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid name")
 		return
 	}
 	// Make sure user doesn't already have a repo with that name.
-	if _, err := h.store.GetRepo(r.Context(), u.Username, name); err == nil {
-		writeError(w, http.StatusConflict, "you already have a repo with that name")
+	if _, err := h.Store.GetRepo(r.Context(), u.Username, name); err == nil {
+		httpx.WriteError(w, http.StatusConflict, "you already have a repo with that name")
 		return
 	}
 	// Create DB row first so we have an ID for the on-disk path lookup.
-	id, err := h.store.CreateForkRow(r.Context(), src.ID, u.ID, name, src.Description, src.IsPrivate, src.DefaultBranch)
+	id, err := h.Store.CreateForkRow(r.Context(), src.ID, u.ID, name, src.Description, src.IsPrivate, src.DefaultBranch)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "create fork row: "+err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, "create fork row: "+err.Error())
 		return
 	}
-	if _, err := h.git.CloneBareTo(src.OwnerUsername, src.Name, u.Username, name); err != nil {
-		_ = h.store.DeleteRepo(r.Context(), id)
-		writeError(w, http.StatusInternalServerError, "clone: "+err.Error())
+	if _, err := h.Git.CloneBareTo(src.OwnerUsername, src.Name, u.Username, name); err != nil {
+		_ = h.Store.DeleteRepo(r.Context(), id)
+		httpx.WriteError(w, http.StatusInternalServerError, "clone: "+err.Error())
 		return
 	}
-	h.store.RecordActivity(r.Context(), id, u.ID, "repo.forked", map[string]any{
+	h.Store.RecordActivity(r.Context(), id, u.ID, "repo.forked", map[string]any{
 		"parent": map[string]any{"owner": src.OwnerUsername, "name": src.Name},
 	})
-	out, _ := h.store.GetRepoByID(r.Context(), id)
-	writeJSON(w, http.StatusCreated, toRepoDTO(out))
+	out, _ := h.Store.GetRepoByID(r.Context(), id)
+	httpx.WriteJSON(w, http.StatusCreated, httpx.ToRepoDTO(out))
 }
 
 // --- Wiki ---
@@ -88,34 +88,34 @@ type wikiPageDTO struct {
 }
 
 func (h *Handler) handleListWikiPages(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
-	pages, err := h.git.ListWikiPages(repo.OwnerUsername, repo.Name)
+	pages, err := h.Git.ListWikiPages(repo.OwnerUsername, repo.Name)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]wikiPageDTO, 0, len(pages))
 	for _, p := range pages {
 		out = append(out, wikiPageDTO{Name: p.Name, UpdatedAt: p.UpdatedAt, UpdatedBy: p.UpdatedBy})
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) handleGetWikiPage(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, false)
+	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
 	}
 	page := chi.URLParam(r, "page")
-	content, err := h.git.ReadWikiPage(repo.OwnerUsername, repo.Name, page)
+	content, err := h.Git.ReadWikiPage(repo.OwnerUsername, repo.Name, page)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "page not found")
+		httpx.WriteError(w, http.StatusNotFound, "page not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"name": page, "content": content})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"name": page, "content": content})
 }
 
 type writeWikiReq struct {
@@ -124,47 +124,47 @@ type writeWikiReq struct {
 }
 
 func (h *Handler) handleWriteWikiPage(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 	if repo.IsArchived {
-		writeError(w, http.StatusForbidden, "repo is archived")
+		httpx.WriteError(w, http.StatusForbidden, "repo is archived")
 		return
 	}
 	page := chi.URLParam(r, "page")
 	var req writeWikiReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	sha, err := h.git.WriteWikiPage(repo.OwnerUsername, repo.Name, page, req.Content, u.Username, u.Email, req.Message)
+	sha, err := h.Git.WriteWikiPage(repo.OwnerUsername, repo.Name, page, req.Content, u.Username, u.Email, req.Message)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	h.store.RecordActivity(r.Context(), repo.ID, u.ID, "wiki.updated", map[string]any{"page": page, "sha": sha})
-	writeJSON(w, http.StatusOK, map[string]any{"sha": sha})
+	h.Store.RecordActivity(r.Context(), repo.ID, u.ID, "wiki.updated", map[string]any{"page": page, "sha": sha})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"sha": sha})
 }
 
 func (h *Handler) handleDeleteWikiPage(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 	page := chi.URLParam(r, "page")
-	if err := h.git.DeleteWikiPage(repo.OwnerUsername, repo.Name, page, u.Username, u.Email); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Git.DeleteWikiPage(repo.OwnerUsername, repo.Name, page, u.Username, u.Email); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -177,18 +177,18 @@ type dispatchReq struct {
 }
 
 func (h *Handler) handleWorkflowDispatch(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required")
 		return
 	}
 	var req dispatchReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	branch := strings.TrimSpace(req.Branch)
@@ -196,7 +196,7 @@ func (h *Handler) handleWorkflowDispatch(w http.ResponseWriter, r *http.Request)
 		branch = repo.DefaultBranch
 	}
 	// Resolve branch -> commit SHA
-	branches, _ := h.git.Branches(repo.OwnerUsername, repo.Name)
+	branches, _ := h.Git.Branches(repo.OwnerUsername, repo.Name)
 	var sha string
 	for _, b := range branches {
 		if b.Name == branch {
@@ -205,30 +205,19 @@ func (h *Handler) handleWorkflowDispatch(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	if sha == "" {
-		writeError(w, http.StatusNotFound, "branch not found")
+		httpx.WriteError(w, http.StatusNotFound, "branch not found")
 		return
 	}
-	pid, err := h.ci.TriggerManual(r.Context(), repo, "refs/heads/"+branch, sha, u.Username)
+	pid, err := h.CI.TriggerManual(r.Context(), repo, "refs/heads/"+branch, sha, u.Username)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if pid == 0 {
-		writeError(w, http.StatusNotFound, "no workflow file found at this commit")
+		httpx.WriteError(w, http.StatusNotFound, "no workflow file found at this commit")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"pipeline_id": pid})
-}
-
-// --- Admin (site admin only) ---
-
-func (h *Handler) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
-	u := auth.FromContext(r.Context())
-	if u == nil || !u.IsAdmin {
-		writeError(w, http.StatusForbidden, "site admin only")
-		return false
-	}
-	return true
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"pipeline_id": pid})
 }
 
 // pageParams reads ?limit=...&offset=... with sane caps.
@@ -251,17 +240,17 @@ func pageParams(r *http.Request, defaultLimit, maxLimit int) (limit, offset int)
 }
 
 func (h *Handler) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	limit, offset := pageParams(r, 50, 200)
 	var total int
-	_ = h.store.DB().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM users`).Scan(&total)
-	rows, err := h.store.DB().QueryContext(r.Context(),
+	_ = h.Store.DB().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM users`).Scan(&total)
+	rows, err := h.Store.DB().QueryContext(r.Context(),
 		`SELECT id, username, email, is_admin, created_at, COALESCE(last_login_at, '') FROM users ORDER BY id LIMIT ? OFFSET ?`,
 		limit, offset)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	defer rows.Close()
@@ -280,17 +269,17 @@ func (h *Handler) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			"last_login_at": lastLogin,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
 }
 
 func (h *Handler) handleAdminRepos(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	limit, offset := pageParams(r, 50, 200)
 	var total int
-	_ = h.store.DB().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM repos`).Scan(&total)
-	rows, err := h.store.DB().QueryContext(r.Context(), `
+	_ = h.Store.DB().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM repos`).Scan(&total)
+	rows, err := h.Store.DB().QueryContext(r.Context(), `
 		SELECT r.id, r.owner_id, COALESCE(o.name, u.username) AS namespace, r.org_id,
 		       r.name, r.description, r.is_private, r.is_archived, r.wiki_enabled,
 		       r.parent_id, r.default_branch, r.created_at, r.updated_at
@@ -299,11 +288,11 @@ func (h *Handler) handleAdminRepos(w http.ResponseWriter, r *http.Request) {
 		LEFT JOIN orgs o ON o.id = r.org_id
 		ORDER BY r.updated_at DESC LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	defer rows.Close()
-	items := []repoDTO{}
+	items := []httpx.RepoDTO{}
 	for rows.Next() {
 		var rp store.Repo
 		var orgID sql.NullInt64
@@ -327,25 +316,25 @@ func (h *Handler) handleAdminRepos(w http.ResponseWriter, r *http.Request) {
 			rp.ParentID = &v
 		}
 		rp.UpdatedAt = parseTimeOrZero(updated)
-		items = append(items, toRepoDTO(&rp))
+		items = append(items, httpx.ToRepoDTO(&rp))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
 }
 
 func (h *Handler) handleAdminActivity(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	limit, offset := pageParams(r, 100, 500)
 	var total int
-	_ = h.store.DB().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM activity_log`).Scan(&total)
-	rows, err := h.store.DB().QueryContext(r.Context(), `
+	_ = h.Store.DB().QueryRowContext(r.Context(), `SELECT COUNT(*) FROM activity_log`).Scan(&total)
+	rows, err := h.Store.DB().QueryContext(r.Context(), `
 		SELECT a.id, a.repo_id, a.actor_id, COALESCE(u.username, ''), a.kind, a.payload, a.created_at
 		FROM activity_log a
 		LEFT JOIN users u ON u.id = a.actor_id
 		ORDER BY a.created_at DESC LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	defer rows.Close()
@@ -367,25 +356,25 @@ func (h *Handler) handleAdminActivity(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal([]byte(payload), &r.Payload)
 		items = append(items, r)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
 }
 
 func (h *Handler) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	username := chi.URLParam(r, "username")
-	u, err := h.store.GetUserByUsername(r.Context(), username)
+	u, err := h.Store.GetUserByUsername(r.Context(), username)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "not found")
+		httpx.WriteError(w, http.StatusNotFound, "not found")
 		return
 	}
-	_, err = h.store.DB().ExecContext(r.Context(), `DELETE FROM users WHERE id = ?`, u.ID)
+	_, err = h.Store.DB().ExecContext(r.Context(), `DELETE FROM users WHERE id = ?`, u.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "user.delete", "user", u.ID, username, nil)
+	h.Audit(r, "user.delete", "user", u.ID, username, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -399,22 +388,22 @@ func (h *Handler) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req updateAccountReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if req.Email == "" || !strings.Contains(req.Email, "@") {
-		writeError(w, http.StatusBadRequest, "valid email required")
+		httpx.WriteError(w, http.StatusBadRequest, "valid email required")
 		return
 	}
-	_, err := h.store.DB().ExecContext(r.Context(),
+	_, err := h.Store.DB().ExecContext(r.Context(),
 		`UPDATE users SET email = ?, updated_at = ? WHERE id = ?`,
 		req.Email, nowUTCStr(), u.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	out, _ := h.store.GetUserByID(r.Context(), u.ID)
-	writeJSON(w, http.StatusOK, map[string]any{
+	out, _ := h.Store.GetUserByID(r.Context(), u.ID)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"id": out.ID, "username": out.Username, "email": out.Email, "is_admin": out.IsAdmin,
 	})
 }
@@ -428,27 +417,27 @@ func (h *Handler) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req changePasswordReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if !store.VerifyPassword(req.Current, u.PasswordHash) {
-		writeError(w, http.StatusForbidden, "current password incorrect")
+		httpx.WriteError(w, http.StatusForbidden, "current password incorrect")
 		return
 	}
 	if len(req.New) < 8 {
-		writeError(w, http.StatusBadRequest, "new password must be at least 8 chars")
+		httpx.WriteError(w, http.StatusBadRequest, "new password must be at least 8 chars")
 		return
 	}
 	hash, err := store.HashPassword(req.New)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_, err = h.store.DB().ExecContext(r.Context(),
+	_, err = h.Store.DB().ExecContext(r.Context(),
 		`UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`,
 		hash, nowUTCStr(), u.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -458,16 +447,16 @@ func (h *Handler) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req changePasswordReq // reuse struct: 'current' = password
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if !store.VerifyPassword(req.Current, u.PasswordHash) {
-		writeError(w, http.StatusForbidden, "password incorrect")
+		httpx.WriteError(w, http.StatusForbidden, "password incorrect")
 		return
 	}
 	if u.IsAdmin {
 		// Disallow deleting last admin (basic safety)
-		users, _ := h.store.ListUsers(r.Context())
+		users, _ := h.Store.ListUsers(r.Context())
 		admins := 0
 		for _, x := range users {
 			if x.IsAdmin {
@@ -475,13 +464,13 @@ func (h *Handler) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if admins <= 1 {
-			writeError(w, http.StatusBadRequest, "cannot delete the only admin")
+			httpx.WriteError(w, http.StatusBadRequest, "cannot delete the only admin")
 			return
 		}
 	}
-	_, err := h.store.DB().ExecContext(r.Context(), `DELETE FROM users WHERE id = ?`, u.ID)
+	_, err := h.Store.DB().ExecContext(r.Context(), `DELETE FROM users WHERE id = ?`, u.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	auth.ClearCookie(w, r)
@@ -493,6 +482,3 @@ func (h *Handler) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 func nowUTCStr() string {
 	return store.NowUTCExternal()
 }
-
-// errors.Is reference so unused imports don't complain when we trim.
-var _ = errors.Is

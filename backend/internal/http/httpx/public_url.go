@@ -1,4 +1,4 @@
-package http
+package httpx
 
 import (
 	"net/http"
@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-// normalizePublicURL trims a trailing slash and rejects junk so callers can
+// NormalizePublicURL trims a trailing slash and rejects junk so callers can
 // safely string-concatenate. Returns "" if input is "" or unparseable.
-func normalizePublicURL(s string) string {
+func NormalizePublicURL(s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return ""
@@ -23,7 +23,7 @@ func normalizePublicURL(s string) string {
 	return u.String()
 }
 
-// publicBaseURL returns the externally-visible base URL of this forged
+// PublicBaseURL returns the externally-visible base URL of this forged
 // instance, with no trailing slash. Resolution order:
 //
 //  1. FORGED_PUBLIC_URL (set in config) — wins unconditionally.
@@ -33,9 +33,9 @@ func normalizePublicURL(s string) string {
 //
 // This is the function to call when generating any URL that will be shown
 // to a user (clone URLs, email links, OAuth redirects).
-func (h *Handler) publicBaseURL(r *http.Request) string {
-	if h.publicBase != "" {
-		return h.publicBase
+func (h *Server) PublicBaseURL(r *http.Request) string {
+	if h.PublicBase != "" {
+		return h.PublicBase
 	}
 	scheme := "http"
 	if r.TLS != nil {
@@ -60,24 +60,24 @@ func (h *Handler) publicBaseURL(r *http.Request) string {
 	return scheme + "://" + host
 }
 
-// publicSSHHost returns the host[:port] users should use for ssh:// clones.
+// PublicSSHHost returns the host[:port] users should use for ssh:// clones.
 // Resolution order:
 //
 //  1. FORGED_SSH_PUBLIC_HOST — explicit override.
 //  2. host portion of FORGED_PUBLIC_URL + sshAddr port (e.g. forge.example.com:2222).
 //  3. host portion of the request + sshAddr port — for direct/dev access.
-func (h *Handler) publicSSHHost(r *http.Request) string {
-	if h.sshPublicHost != "" {
-		return h.sshPublicHost
+func (h *Server) PublicSSHHost(r *http.Request) string {
+	if h.SSHPublicHost != "" {
+		return h.SSHPublicHost
 	}
 	port := ""
-	if h.sshAddr != "" {
-		if i := strings.LastIndex(h.sshAddr, ":"); i >= 0 {
-			port = h.sshAddr[i:]
+	if h.SSHAddr != "" {
+		if i := strings.LastIndex(h.SSHAddr, ":"); i >= 0 {
+			port = h.SSHAddr[i:]
 		}
 	}
-	if h.publicBase != "" {
-		if u, err := url.Parse(h.publicBase); err == nil && u.Host != "" {
+	if h.PublicBase != "" {
+		if u, err := url.Parse(h.PublicBase); err == nil && u.Host != "" {
 			host := u.Hostname()
 			return host + port
 		}
@@ -95,9 +95,9 @@ func (h *Handler) publicSSHHost(r *http.Request) string {
 	return host + port
 }
 
-// repoCloneURLs returns (httpURL, sshURL) for a given repo, ready to display.
-func (h *Handler) repoCloneURLs(r *http.Request, owner, name string) (string, string) {
-	httpURL := h.publicBaseURL(r) + "/" + owner + "/" + name + ".git"
-	sshURL := "ssh://git@" + h.publicSSHHost(r) + "/" + owner + "/" + name + ".git"
+// RepoCloneURLs returns (httpURL, sshURL) for a given repo, ready to display.
+func (h *Server) RepoCloneURLs(r *http.Request, owner, name string) (string, string) {
+	httpURL := h.PublicBaseURL(r) + "/" + owner + "/" + name + ".git"
+	sshURL := "ssh://git@" + h.PublicSSHHost(r) + "/" + owner + "/" + name + ".git"
 	return httpURL, sshURL
 }

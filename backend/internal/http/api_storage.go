@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
@@ -16,50 +17,50 @@ import (
 // =============================================================================
 
 func (h *Handler) handleListTrash(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
-	retain := h.trashRetain
+	retain := h.TrashRetain
 	if retain <= 0 {
 		retain = 30
 	}
-	items, err := h.store.ListTrash(r.Context(), retain)
+	items, err := h.Store.ListTrash(r.Context(), retain)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if items == nil {
 		items = []store.TrashItem{}
 	}
-	writeJSON(w, http.StatusOK, items)
+	httpx.WriteJSON(w, http.StatusOK, items)
 }
 
 func (h *Handler) handleRestoreTrash(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	kind := chi.URLParam(r, "kind")
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad id")
+		httpx.WriteError(w, http.StatusBadRequest, "bad id")
 		return
 	}
 	switch kind {
 	case "repo":
-		err = h.store.RestoreRepo(r.Context(), id)
+		err = h.Store.RestoreRepo(r.Context(), id)
 	case "user":
-		err = h.store.RestoreUser(r.Context(), id)
+		err = h.Store.RestoreUser(r.Context(), id)
 	case "package":
-		err = h.store.RestorePackage(r.Context(), id)
+		err = h.Store.RestorePackage(r.Context(), id)
 	default:
-		writeError(w, http.StatusBadRequest, "unknown kind")
+		httpx.WriteError(w, http.StatusBadRequest, "unknown kind")
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	h.audit(r, "trash.restore", kind, id, "", nil)
+	h.Audit(r, "trash.restore", kind, id, "", nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -68,24 +69,24 @@ func (h *Handler) handleRestoreTrash(w http.ResponseWriter, r *http.Request) {
 // =============================================================================
 
 func (h *Handler) handleStorageOverview(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
-	jobs, _ := h.store.ListStorageJobs(r.Context(), 50)
-	mirrors, _ := h.store.ListMirrorRuns(r.Context(), 20)
-	unhealthy, _ := h.store.ListUnhealthyRepos(r.Context())
+	jobs, _ := h.Store.ListStorageJobs(r.Context(), 50)
+	mirrors, _ := h.Store.ListMirrorRuns(r.Context(), 20)
+	unhealthy, _ := h.Store.ListUnhealthyRepos(r.Context())
 	// Last-known status for each well-known job kind.
 	kinds := []string{"scrub", "orphan_gc", "log_prune", "artifact_prune", "trash_purge", "repo_size", "fsck", "backup_mirror"}
 	last := map[string]any{}
 	for _, k := range kinds {
-		j, err := h.store.LastStorageJob(r.Context(), k)
+		j, err := h.Store.LastStorageJob(r.Context(), k)
 		if err == nil {
 			last[k] = j
 		} else {
 			last[k] = nil
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"recent_jobs":     jobs,
 		"backup_mirrors":  mirrors,
 		"unhealthy_repos": unhealthy,
@@ -100,39 +101,39 @@ type setQuotaReq struct {
 }
 
 func (h *Handler) handleSetUserQuota(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad id")
+		httpx.WriteError(w, http.StatusBadRequest, "bad id")
 		return
 	}
 	var req setQuotaReq
 	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := h.store.SetUserQuota(r.Context(), id, req.QuotaBytes); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.SetUserQuota(r.Context(), id, req.QuotaBytes); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "quota.user.set", "user", id, "", map[string]any{"quota_bytes": req.QuotaBytes})
+	h.Audit(r, "quota.user.set", "user", id, "", map[string]any{"quota_bytes": req.QuotaBytes})
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) handleGetMyQuota(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
-		writeError(w, http.StatusUnauthorized, "unauthorized")
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	used, limit, err := h.store.UserQuotaUsage(r.Context(), u.ID)
+	used, limit, err := h.Store.UserQuotaUsage(r.Context(), u.ID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"used_bytes":  used,
 		"limit_bytes": limit,
 		"unlimited":   limit == 0,
@@ -141,19 +142,19 @@ func (h *Handler) handleGetMyQuota(w http.ResponseWriter, r *http.Request) {
 
 // Clear the needs_attention flag after admin verifies the repo is fine.
 func (h *Handler) handleClearRepoHealth(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	if !h.RequireAdmin(w, r) {
 		return
 	}
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad id")
+		httpx.WriteError(w, http.StatusBadRequest, "bad id")
 		return
 	}
-	if err := h.store.ClearRepoHealthFlag(r.Context(), id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.Store.ClearRepoHealthFlag(r.Context(), id); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit(r, "repo.health.clear", "repo", id, "", nil)
+	h.Audit(r, "repo.health.clear", "repo", id, "", nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 

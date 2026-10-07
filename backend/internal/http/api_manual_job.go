@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/fengwenxuan/forged/internal/auth"
-	"github.com/fengwenxuan/forged/internal/store"
 	"github.com/go-chi/chi/v5"
+
+	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
+	"github.com/fengwenxuan/forged/internal/store"
 )
 
 // POST /api/repos/{owner}/{name}/pipelines/{pid}/jobs/{jid}/trigger
@@ -20,42 +22,42 @@ import (
 // Permission: repo write. Manual jobs are typically used for "deploy to prod"
 // where you DON'T want every CI viewer to be able to fire them.
 func (h *Handler) handleTriggerManualJob(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.loadRepo(w, r, true)
+	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
 	}
 	u := auth.FromContext(r.Context())
-	if !h.store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
-		writeError(w, http.StatusForbidden, "write access required to trigger a manual job")
+	if !h.Store.CanWrite(r.Context(), repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "write access required to trigger a manual job")
 		return
 	}
 
 	pid, err := strconv.ParseInt(chi.URLParam(r, "pipeline_id"), 10, 64)
 	if err != nil || pid <= 0 {
-		writeError(w, http.StatusBadRequest, "invalid pipeline_id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid pipeline_id")
 		return
 	}
 	jid, err := strconv.ParseInt(chi.URLParam(r, "job_id"), 10, 64)
 	if err != nil || jid <= 0 {
-		writeError(w, http.StatusBadRequest, "invalid job_id")
+		httpx.WriteError(w, http.StatusBadRequest, "invalid job_id")
 		return
 	}
 
-	if err := h.store.TriggerManualJob(r.Context(), jid); err != nil {
+	if err := h.Store.TriggerManualJob(r.Context(), jid); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusConflict, "job is not in manual_pending state (already triggered, running, or finished)")
+			httpx.WriteError(w, http.StatusConflict, "job is not in manual_pending state (already triggered, running, or finished)")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
 	// Re-enqueue the parent pipeline so the scheduler picks up the job.
-	if h.ci != nil {
-		h.ci.Enqueue(pid)
+	if h.CI != nil {
+		h.CI.Enqueue(pid)
 	}
 
-	go h.events.Emit(context.Background(), repo.ID, "ci.manual_triggered", map[string]any{
+	go h.Events.Emit(context.Background(), repo.ID, "ci.manual_triggered", map[string]any{
 		"pipeline_id":  pid,
 		"job_id":       jid,
 		"triggered_by": u.Username,
