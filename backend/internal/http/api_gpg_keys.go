@@ -2,26 +2,7 @@ package http
 
 import (
 	"net/http"
-	"strings"
-
-	"github.com/fengwenxuan/forged/internal/http/httpx"
 )
-
-// --- Site-wide entity search (users + repos) — extends /api/search ---
-
-func (h *Handler) handleEntitySearch(w http.ResponseWriter, r *http.Request) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if q == "" {
-		httpx.WriteJSON(w, http.StatusOK, []any{})
-		return
-	}
-	hits, err := h.Store.SearchEntities(r.Context(), q, 20)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, hits)
-}
 
 // --- OpenAPI docs ---
 

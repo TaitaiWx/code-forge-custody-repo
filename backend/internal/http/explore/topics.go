@@ -1,4 +1,4 @@
-package http
+package explore
 
 import (
 	"net/http"
@@ -10,7 +10,7 @@ import (
 )
 
 // /api/topics/popular — public list for explore/search.
-func (h *Handler) handlePopularTopics(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) PopularTopics(w http.ResponseWriter, r *http.Request) {
 	limit := httpx.AtoiDefault(r.URL.Query().Get("limit"), 30)
 	out, err := h.Store.PopularTopics(r.Context(), limit)
 	if err != nil {
@@ -24,7 +24,7 @@ func (h *Handler) handlePopularTopics(w http.ResponseWriter, r *http.Request) {
 }
 
 // /api/topics/{topic} — list public repos by topic.
-func (h *Handler) handleReposByTopic(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ReposByTopic(w http.ResponseWriter, r *http.Request) {
 	topic := chi.URLParam(r, "topic")
 	limit := httpx.AtoiDefault(r.URL.Query().Get("limit"), 50)
 	repos, err := h.Store.ListReposByTopic(r.Context(), topic, limit)
@@ -46,7 +46,7 @@ func (h *Handler) handleReposByTopic(w http.ResponseWriter, r *http.Request) {
 // Global activity timeline
 // =============================================================================
 
-func (h *Handler) handleGlobalActivity(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GlobalActivity(w http.ResponseWriter, r *http.Request) {
 	limit := httpx.AtoiDefault(r.URL.Query().Get("limit"), 50)
 	rows, err := h.Store.ListGlobalActivity(r.Context(), limit)
 	if err != nil {

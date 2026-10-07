@@ -1,4 +1,4 @@
-package http
+package explore
 
 import (
 	"context"
@@ -12,7 +12,33 @@ import (
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
-func (h *Handler) handleUserProfile(w http.ResponseWriter, r *http.Request) {
+// ---------- User search (autocomplete for reviewers / collaborators) ----------
+
+type userSearchHit struct {
+	Username string `json:"username"`
+	Email    string `json:"email"`
+	IsAdmin  bool   `json:"is_admin"`
+}
+
+func (h *Handler) UserSearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		httpx.WriteJSON(w, http.StatusOK, []userSearchHit{})
+		return
+	}
+	users, err := h.Store.SearchUsers(r.Context(), q, 10)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := make([]userSearchHit, 0, len(users))
+	for _, u := range users {
+		out = append(out, userSearchHit{Username: u.Username, Email: u.Email, IsAdmin: u.IsAdmin})
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) UserProfile(w http.ResponseWriter, r *http.Request) {
 	username := chi.URLParam(r, "username")
 	user, err := h.Store.GetUserByUsername(r.Context(), username)
 	if err != nil {
@@ -99,27 +125,4 @@ func (h *Handler) formatActivities(acts []*store.Activity) []map[string]any {
 		})
 	}
 	return out
-}
-
-// --- Search ---
-
-func (h *Handler) handleSearch(w http.ResponseWriter, r *http.Request) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if q == "" {
-		httpx.WriteJSON(w, http.StatusOK, []any{})
-		return
-	}
-	user := auth.FromContext(r.Context())
-	uid := int64(0)
-	isAdmin := false
-	if user != nil {
-		uid = user.ID
-		isAdmin = user.IsAdmin
-	}
-	results, err := h.Store.SearchFiles(r.Context(), q, uid, isAdmin, 50)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, results)
 }

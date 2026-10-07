@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -19,39 +18,6 @@ import (
 	"github.com/fengwenxuan/forged/internal/importer"
 	"github.com/fengwenxuan/forged/internal/store"
 )
-
-// --- Discover (public repos sorted by stars/recency) ---
-
-type discoverDTO struct {
-	Owner       string   `json:"owner"`
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Stars       int      `json:"stars"`
-	UpdatedAt   string   `json:"updated_at"`
-	Topics      []string `json:"topics,omitempty"`
-	License     string   `json:"license,omitempty"`
-}
-
-func (h *Handler) handleDiscover(w http.ResponseWriter, r *http.Request) {
-	sortBy := r.URL.Query().Get("sort") // "stars" | "recent"
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	repos, err := h.Store.DiscoverPublicRepos(r.Context(), sortBy, limit)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	out := make([]discoverDTO, 0, len(repos))
-	for _, dr := range repos {
-		topics, _ := h.Store.ListRepoTopics(r.Context(), dr.Repo.ID)
-		spdx, _, _ := h.Store.GetRepoLicense(r.Context(), dr.Repo.ID)
-		out = append(out, discoverDTO{
-			Owner: dr.Repo.OwnerUsername, Name: dr.Repo.Name, Description: dr.Repo.Description,
-			Stars: dr.StarCount, UpdatedAt: dr.Repo.UpdatedAt.Format("2006-01-02T15:04:05Z"),
-			Topics: topics, License: spdx,
-		})
-	}
-	httpx.WriteJSON(w, http.StatusOK, out)
-}
 
 // --- GitHub / generic git URL import ---
 
@@ -178,30 +144,4 @@ func (h *Handler) handleImportList(w http.ResponseWriter, r *http.Request) {
 		out = append(out, row)
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
-}
-
-// --- MCP server endpoint ---
-
-func (h *Handler) handleMCP(w http.ResponseWriter, r *http.Request) {
-	if h.MCP == nil {
-		httpx.WriteError(w, http.StatusServiceUnavailable, "mcp not initialized")
-		return
-	}
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, "read body: "+err.Error())
-		return
-	}
-	resp, err := h.MCP.Handle(r.Context(), auth.FromContext(r.Context()), body)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if resp == nil {
-		// JSON-RPC notification: no response body (MCP Streamable HTTP → 202).
-		w.WriteHeader(http.StatusAccepted)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Write(resp)
 }

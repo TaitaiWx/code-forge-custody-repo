@@ -17,6 +17,7 @@ import (
 	"github.com/fengwenxuan/forged/internal/http/account"
 	"github.com/fengwenxuan/forged/internal/http/admin"
 	"github.com/fengwenxuan/forged/internal/http/aiapi"
+	"github.com/fengwenxuan/forged/internal/http/explore"
 	"github.com/fengwenxuan/forged/internal/http/githttp"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/http/issue"
@@ -116,6 +117,7 @@ type Handler struct {
 
 	// Domain handlers; each embeds the same *httpx.Server.
 	gitHTTP       *githttp.Handler
+	explore       *explore.Handler
 	aiAPI         *aiapi.Handler
 	notifications *notification.Handler
 	orgs          *org.Handler
@@ -178,6 +180,7 @@ func NewHandler(d Deps) *Handler {
 	h := &Handler{
 		Server:        srv,
 		gitHTTP:       githttp.New(srv),
+		explore:       explore.New(srv),
 		aiAPI:         aiapi.New(srv),
 		notifications: notification.New(srv),
 		orgs:          org.New(srv),
@@ -252,19 +255,19 @@ func (h *Handler) routes() http.Handler {
 	// OpenAPI docs (no auth — convenient for tooling)
 	r.Get("/api/openapi.json", h.handleOpenAPI)
 	r.Get("/api/docs", h.handleOpenAPIUI)
-	r.Get("/api/search/entities", h.handleEntitySearch)
+	r.Get("/api/search/entities", h.explore.EntitySearch)
 	// Discover (no auth — public listing)
-	r.Get("/api/discover", h.handleDiscover)
+	r.Get("/api/discover", h.explore.Discover)
 	// Round 23: public OSS browsing
-	r.Get("/api/topics/popular", h.handlePopularTopics)
-	r.Get("/api/topics/{topic}", h.handleReposByTopic)
-	r.Get("/api/activity/global", h.handleGlobalActivity)
+	r.Get("/api/topics/popular", h.explore.PopularTopics)
+	r.Get("/api/topics/{topic}", h.explore.ReposByTopic)
+	r.Get("/api/activity/global", h.explore.GlobalActivity)
 	// Round 23: package registries (mounted at root because docker hard-codes /v2)
 	if h.Registry != nil {
 		h.packages.WireRoutes(r, h.Registry)
 	}
 	// MCP server endpoint (auth optional; enforced per-tool by checking canRead)
-	r.Post("/api/mcp/v1", h.handleMCP)
+	r.Post("/api/mcp/v1", h.explore.HandleMCP)
 
 	// CI artifact upload (job token auth, called by running jobs).
 	r.Put("/api/ci/artifacts/{name}", h.pipelines.CIArtifactUpload)
@@ -304,8 +307,8 @@ func (h *Handler) routes() http.Handler {
 		r.Post("/auth/forgot-password", h.account.ForgotPassword)
 		r.Post("/auth/reset-password", h.account.ResetPassword)
 		r.Post("/auth/verify-email", h.account.ConfirmEmailVerify)
-		r.Get("/users/{username}", h.handleUserProfile)
-		r.Get("/search", h.handleSearch)
+		r.Get("/users/{username}", h.explore.UserProfile)
+		r.Get("/search", h.explore.Search)
 
 		// PUBLIC-REPO READS — these endpoints serve public repos to anonymous
 		// callers (matches GitHub/GitLab; a public repo's web page must not
@@ -458,7 +461,7 @@ func (h *Handler) routes() http.Handler {
 			r.Post("/admin/users/{username}/admin", h.admin.AdminToggleAdmin)
 			r.Post("/admin/users/{username}/disable-totp", h.admin.AdminDisableTOTP)
 			// User autocomplete (any signed-in user)
-			r.Get("/users/search", h.handleUserSearch)
+			r.Get("/users/search", h.explore.UserSearch)
 			// AI codebase Q&A (read perms checked per-repo)
 			r.Post("/repos/{owner}/{name}/ai/ask", h.aiAPI.RepoAsk)
 			r.Post("/repos/{owner}/{name}/ai/ask/stream", h.aiAPI.RepoAskStream)
