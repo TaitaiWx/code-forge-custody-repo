@@ -1,4 +1,4 @@
-package http
+package repo
 
 import (
 	"net/http"
@@ -42,7 +42,7 @@ type languageEntry struct {
 	Pct   int    `json:"pct"`
 }
 
-func (h *Handler) handleRepoInsights(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) RepoInsights(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return

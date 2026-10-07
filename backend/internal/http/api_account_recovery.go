@@ -3,7 +3,6 @@ package http
 import (
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -230,59 +229,6 @@ func (h *Handler) handleRevokeOtherSessions(w http.ResponseWriter, r *http.Reque
 	}
 	h.Audit(r, "session.revoke_all_others", "user", u.ID, u.Username, map[string]any{"count": n})
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"revoked": n})
-}
-
-// ---------- Webhook deliveries ----------
-
-type deliveryDTO struct {
-	ID         int64  `json:"id"`
-	Event      string `json:"event"`
-	Status     string `json:"status"`
-	Attempts   int    `json:"attempts"`
-	AttemptMax int    `json:"attempt_max"`
-	LastStatus int    `json:"last_status"`
-	LastError  string `json:"last_error"`
-	NextRunAt  string `json:"next_run_at"`
-	CreatedAt  string `json:"created_at"`
-	FinishedAt string `json:"finished_at,omitempty"`
-}
-
-func (h *Handler) handleListDeliveries(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, true) // requires write to see
-	if !ok {
-		return
-	}
-	idStr := chi.URLParam(r, "id")
-	id, _ := strconv.ParseInt(idStr, 10, 64)
-	if id == 0 {
-		httpx.WriteError(w, http.StatusBadRequest, "bad webhook id")
-		return
-	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 || limit > 100 {
-		limit = 30
-	}
-	rows, err := h.Store.ListDeliveriesForWebhook(r.Context(), id, limit)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	out := make([]deliveryDTO, 0, len(rows))
-	for _, d := range rows {
-		dto := deliveryDTO{
-			ID: d.ID, Event: d.Event, Status: d.Status,
-			Attempts: d.Attempts, AttemptMax: d.AttemptMax,
-			LastStatus: d.LastStatus, LastError: d.LastError,
-			NextRunAt: d.NextRunAt.Format(time.RFC3339),
-			CreatedAt: d.CreatedAt.Format(time.RFC3339),
-		}
-		if d.FinishedAt != nil {
-			dto.FinishedAt = d.FinishedAt.Format(time.RFC3339)
-		}
-		out = append(out, dto)
-	}
-	_ = repo // silence
-	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func min(a, b int) int {

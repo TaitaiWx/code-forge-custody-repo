@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -13,51 +12,6 @@ import (
 	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
-
-// =============================================================================
-// Repo topics
-// =============================================================================
-
-func (h *Handler) handleListRepoTopics(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, false)
-	if !ok {
-		return
-	}
-	topics, err := h.Store.ListRepoTopics(r.Context(), repo.ID)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if topics == nil {
-		topics = []string{}
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"topics": topics})
-}
-
-type setTopicsReq struct {
-	Topics []string `json:"topics"`
-}
-
-func (h *Handler) handleSetRepoTopics(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, true)
-	if !ok {
-		return
-	}
-	var req setTopicsReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
-		return
-	}
-	if err := h.Store.SetRepoTopics(r.Context(), repo.ID, req.Topics); err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	topics, _ := h.Store.ListRepoTopics(r.Context(), repo.ID)
-	u := auth.FromContext(r.Context())
-	h.Audit(r, "repo.topics.set", "repo", repo.ID, repo.OwnerUsername+"/"+repo.Name,
-		map[string]any{"topics": topics, "actor": u.Username})
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"topics": topics})
-}
 
 // /api/topics/popular — public list for explore/search.
 func (h *Handler) handlePopularTopics(w http.ResponseWriter, r *http.Request) {
@@ -93,72 +47,6 @@ func (h *Handler) handleReposByTopic(w http.ResponseWriter, r *http.Request) {
 }
 
 // =============================================================================
-// License (auto-detected via push hook; this is the read API + a manual refresh)
-// =============================================================================
-
-func (h *Handler) handleGetRepoLicense(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, false)
-	if !ok {
-		return
-	}
-	spdxID, path, err := h.Store.GetRepoLicense(r.Context(), repo.ID)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"spdx": spdxID, "path": path})
-}
-
-// /api/repos/{owner}/{name}/license/refresh — force a re-detect (e.g. after editing LICENSE).
-func (h *Handler) handleRefreshRepoLicense(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, true)
-	if !ok {
-		return
-	}
-	spdxID, path, _ := h.DetectLicenseAt(repo, repo.DefaultBranch)
-	if err := h.Store.SetRepoLicense(r.Context(), repo.ID, spdxID, path); err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"spdx": spdxID, "path": path})
-}
-
-// =============================================================================
-// Contributors
-// =============================================================================
-
-func (h *Handler) handleListContributors(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, false)
-	if !ok {
-		return
-	}
-	limit := httpx.AtoiDefault(r.URL.Query().Get("limit"), 100)
-	out, err := h.Store.ListContributors(r.Context(), repo.ID, limit)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if out == nil {
-		out = []store.Contributor{}
-	}
-	httpx.WriteJSON(w, http.StatusOK, out)
-}
-
-// /api/repos/{owner}/{name}/contributors/refresh — re-aggregate from git log.
-func (h *Handler) handleRefreshContributors(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, true)
-	if !ok {
-		return
-	}
-	if err := h.RefreshContributorsForRepo(r, repo); err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	out, _ := h.Store.ListContributors(r.Context(), repo.ID, 200)
-	httpx.WriteJSON(w, http.StatusOK, out)
-}
-
-// =============================================================================
 // Global activity timeline
 // =============================================================================
 
@@ -173,110 +61,6 @@ func (h *Handler) handleGlobalActivity(w http.ResponseWriter, r *http.Request) {
 		rows = []store.GlobalActivityRow{}
 	}
 	httpx.WriteJSON(w, http.StatusOK, rows)
-}
-
-// =============================================================================
-// Issue / PR templates (parse on demand from .github/ + ISSUE_TEMPLATE/)
-// =============================================================================
-
-type templateInfo struct {
-	Name     string `json:"name"`
-	Title    string `json:"title,omitempty"`
-	Body     string `json:"body"`
-	Filename string `json:"filename"`
-}
-
-// /api/repos/{owner}/{name}/templates/issue — list available issue templates.
-func (h *Handler) handleListIssueTemplates(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, false)
-	if !ok {
-		return
-	}
-	out := h.scanIssueTemplates(repo)
-	httpx.WriteJSON(w, http.StatusOK, out)
-}
-
-// /api/repos/{owner}/{name}/templates/pr — return the single PR template if any.
-func (h *Handler) handleGetPRTemplate(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, false)
-	if !ok {
-		return
-	}
-	for _, p := range []string{
-		".github/PULL_REQUEST_TEMPLATE.md",
-		".github/pull_request_template.md",
-		"PULL_REQUEST_TEMPLATE.md",
-		"docs/PULL_REQUEST_TEMPLATE.md",
-	} {
-		if body, found := h.Git.FindFile(repo.OwnerUsername, repo.Name, repo.DefaultBranch, p); found {
-			httpx.WriteJSON(w, http.StatusOK, templateInfo{Name: "default", Body: string(body), Filename: p})
-			return
-		}
-	}
-	httpx.WriteJSON(w, http.StatusOK, nil)
-}
-
-func (h *Handler) scanIssueTemplates(repo *store.Repo) []templateInfo {
-	out := []templateInfo{}
-	// Single-file templates first.
-	for _, p := range []string{
-		".github/ISSUE_TEMPLATE.md",
-		".github/issue_template.md",
-		"ISSUE_TEMPLATE.md",
-	} {
-		if body, found := h.Git.FindFile(repo.OwnerUsername, repo.Name, repo.DefaultBranch, p); found {
-			out = append(out, templateInfo{Name: "default", Body: string(body), Filename: p})
-		}
-	}
-	// Directory of templates: .github/ISSUE_TEMPLATE/*.md
-	for _, dir := range []string{".github/ISSUE_TEMPLATE", ".github/issue_template"} {
-		for _, name := range h.Git.ListDir(repo.OwnerUsername, repo.Name, repo.DefaultBranch, dir) {
-			lower := strings.ToLower(name)
-			if !strings.HasSuffix(lower, ".md") && !strings.HasSuffix(lower, ".markdown") {
-				continue
-			}
-			body, found := h.Git.FindFile(repo.OwnerUsername, repo.Name, repo.DefaultBranch, dir+"/"+name)
-			if !found {
-				continue
-			}
-			info := templateInfo{Filename: dir + "/" + name, Body: string(body)}
-			info.Name, info.Title = parseTemplateFrontmatter(body)
-			if info.Name == "" {
-				info.Name = strings.TrimSuffix(name, ".md")
-			}
-			out = append(out, info)
-		}
-	}
-	return out
-}
-
-// parseTemplateFrontmatter handles the leading YAML block GitHub uses to give
-// templates a display name + default title. Very forgiving: returns "" on parse
-// errors so the body still renders.
-func parseTemplateFrontmatter(body []byte) (name, title string) {
-	s := string(body)
-	if !strings.HasPrefix(s, "---") {
-		return "", ""
-	}
-	end := strings.Index(s[3:], "\n---")
-	if end < 0 {
-		return "", ""
-	}
-	header := s[3 : 3+end]
-	for _, line := range strings.Split(header, "\n") {
-		line = strings.TrimSpace(line)
-		if i := strings.Index(line, ":"); i > 0 {
-			key := strings.ToLower(strings.TrimSpace(line[:i]))
-			val := strings.Trim(strings.TrimSpace(line[i+1:]), `"'`)
-			switch key {
-			case "name":
-				name = val
-			case "title":
-				title = val
-			}
-		}
-	}
-	return name, title
 }
 
 // =============================================================================

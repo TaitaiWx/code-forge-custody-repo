@@ -1,4 +1,4 @@
-package http
+package repo
 
 import (
 	"crypto/rand"
@@ -23,7 +23,7 @@ import (
 
 // --- tags ---
 
-func (h *Handler) handleListTags(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListTags(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -64,7 +64,7 @@ type assetDTO struct {
 	CreatedAt     string `json:"created_at"`
 }
 
-func (h *Handler) handleListReleases(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListReleases(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -92,7 +92,7 @@ type createReleaseReq struct {
 	IsPrerelease bool   `json:"is_prerelease"`
 }
 
-func (h *Handler) handleCreateRelease(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateRelease(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -116,7 +116,7 @@ func (h *Handler) handleCreateRelease(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, toReleaseDTO(rel))
 }
 
-func (h *Handler) handleGetRelease(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetRelease(w http.ResponseWriter, r *http.Request) {
 	rel, _, ok := h.loadRelease(w, r)
 	if !ok {
 		return
@@ -137,7 +137,7 @@ type updateReleaseReq struct {
 	IsPrerelease bool   `json:"is_prerelease"`
 }
 
-func (h *Handler) handleUpdateRelease(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) UpdateRelease(w http.ResponseWriter, r *http.Request) {
 	rel, repo, ok := h.loadRelease(w, r)
 	if !ok {
 		return
@@ -160,7 +160,7 @@ func (h *Handler) handleUpdateRelease(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, toReleaseDTO(out))
 }
 
-func (h *Handler) handleDeleteRelease(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DeleteRelease(w http.ResponseWriter, r *http.Request) {
 	rel, repo, ok := h.loadRelease(w, r)
 	if !ok {
 		return
@@ -179,7 +179,7 @@ func (h *Handler) handleDeleteRelease(w http.ResponseWriter, r *http.Request) {
 
 // PUT /api/repos/{owner}/{name}/releases/{tag}/assets/{filename}
 // raw body = file content
-func (h *Handler) handleUploadAsset(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) UploadAsset(w http.ResponseWriter, r *http.Request) {
 	rel, repo, ok := h.loadRelease(w, r)
 	if !ok {
 		return
@@ -230,7 +230,7 @@ func (h *Handler) handleUploadAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 // GET /<owner>/<name>/releases/{tag}/{filename} → asset download (public-ish; respects repo perms)
-func (h *Handler) handleDownloadAsset(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DownloadAsset(w http.ResponseWriter, r *http.Request) {
 	owner := chi.URLParam(r, "owner")
 	name := chi.URLParam(r, "name")
 	tag := chi.URLParam(r, "tag")

@@ -3,7 +3,6 @@ package http
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,110 +14,9 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
-	gitsvc "github.com/fengwenxuan/forged/internal/git"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
-
-// --- Branch protection ---
-
-type protectionDTO struct {
-	ID             int64  `json:"id"`
-	Pattern        string `json:"pattern"`
-	RequirePR      bool   `json:"require_pr"`
-	BlockForcePush bool   `json:"block_force_push"`
-	BlockDeletion  bool   `json:"block_deletion"`
-	CreatedAt      string `json:"created_at"`
-}
-
-func (h *Handler) handleListProtections(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, true)
-	if !ok {
-		return
-	}
-	u := auth.FromContext(r.Context())
-	if !h.Store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
-		httpx.WriteError(w, http.StatusForbidden, "owner or admin only")
-		return
-	}
-	ps, err := h.Store.ListProtections(r.Context(), repo.ID)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	out := make([]protectionDTO, 0, len(ps))
-	for _, p := range ps {
-		out = append(out, protectionDTO{
-			ID: p.ID, Pattern: p.Pattern,
-			RequirePR: p.RequirePR, BlockForcePush: p.BlockForcePush, BlockDeletion: p.BlockDeletion,
-			CreatedAt: p.CreatedAt.Format("2006-01-02T15:04:05Z"),
-		})
-	}
-	httpx.WriteJSON(w, http.StatusOK, out)
-}
-
-type createProtectionReq struct {
-	Pattern        string `json:"pattern"`
-	RequirePR      bool   `json:"require_pr"`
-	BlockForcePush bool   `json:"block_force_push"`
-	BlockDeletion  bool   `json:"block_deletion"`
-}
-
-func (h *Handler) handleCreateProtection(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, true)
-	if !ok {
-		return
-	}
-	u := auth.FromContext(r.Context())
-	if !h.Store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
-		httpx.WriteError(w, http.StatusForbidden, "owner or admin only")
-		return
-	}
-	var req createProtectionReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
-		return
-	}
-	if req.Pattern == "" {
-		httpx.WriteError(w, http.StatusBadRequest, "pattern required")
-		return
-	}
-	id, err := h.Store.CreateProtection(r.Context(), repo.ID, req.Pattern, req.RequirePR, req.BlockForcePush, req.BlockDeletion)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	h.Audit(r, "protection.create", "repo", repo.ID, repo.OwnerUsername+"/"+repo.Name,
-		map[string]any{"id": id, "pattern": req.Pattern, "require_pr": req.RequirePR, "block_force_push": req.BlockForcePush, "block_deletion": req.BlockDeletion})
-	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": id})
-}
-
-func (h *Handler) handleDeleteProtection(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, true)
-	if !ok {
-		return
-	}
-	u := auth.FromContext(r.Context())
-	if !h.Store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
-		httpx.WriteError(w, http.StatusForbidden, "owner or admin only")
-		return
-	}
-	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, "invalid id")
-		return
-	}
-	if err := h.Store.DeleteProtection(r.Context(), repo.ID, id); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			httpx.WriteError(w, http.StatusNotFound, "not found")
-			return
-		}
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	h.Audit(r, "protection.delete", "repo", repo.ID, repo.OwnerUsername+"/"+repo.Name, map[string]any{"id": id})
-	w.WriteHeader(http.StatusNoContent)
-}
 
 func (h *Handler) handleListReviewComments(w http.ResponseWriter, r *http.Request) {
 	pr, _, ok := h.LoadPR(w, r)
@@ -161,121 +59,6 @@ func (h *Handler) handleAddReviewComment(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, httpx.ToReviewDTO(c))
-}
-
-// --- File history + blame + language stats ---
-
-func (h *Handler) handleFileHistory(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, false)
-	if !ok {
-		return
-	}
-	ref := chi.URLParam(r, "ref")
-	path := chi.URLParam(r, "*")
-	commits, err := h.Git.FileHistory(repo.OwnerUsername, repo.Name, ref, path, 100)
-	if err != nil {
-		if errors.Is(err, gitsvc.ErrNotFound) {
-			httpx.WriteError(w, http.StatusNotFound, "not found")
-			return
-		}
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, commits)
-}
-
-func (h *Handler) handleBlame(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, false)
-	if !ok {
-		return
-	}
-	ref := chi.URLParam(r, "ref")
-	path := chi.URLParam(r, "*")
-	lines, err := h.Git.Blame(repo.OwnerUsername, repo.Name, ref, path)
-	if err != nil {
-		if errors.Is(err, gitsvc.ErrNotFound) {
-			httpx.WriteError(w, http.StatusNotFound, "not found")
-			return
-		}
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, lines)
-}
-
-func (h *Handler) handleLanguageStats(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, false)
-	if !ok {
-		return
-	}
-	stats, total, err := h.Git.LanguageStats(repo.OwnerUsername, repo.Name, repo.DefaultBranch)
-	if err != nil {
-		// Soft fail: callers (badges, charts) want an empty result, not a 5xx.
-		// Previously we wrote `writeError` THEN `writeJSON`, producing two JSON
-		// documents concatenated in the body — invalid wire format that broke
-		// strict JSON parsers downstream.
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"languages": map[string]int64{}, "total": 0})
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"languages": stats, "total": total})
-}
-
-// --- Stars + Activity ---
-
-func (h *Handler) handleStarStatus(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, false)
-	if !ok {
-		return
-	}
-	u := auth.FromContext(r.Context())
-	uid := int64(0)
-	if u != nil {
-		uid = u.ID
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"starred": h.Store.IsStarred(r.Context(), uid, repo.ID),
-		"count":   h.Store.StarCount(r.Context(), repo.ID),
-	})
-}
-
-func (h *Handler) handleStar(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, false)
-	if !ok {
-		return
-	}
-	u := auth.FromContext(r.Context())
-	if err := h.Store.Star(r.Context(), u.ID, repo.ID); err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"starred": true, "count": h.Store.StarCount(r.Context(), repo.ID)})
-}
-
-func (h *Handler) handleUnstar(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, false)
-	if !ok {
-		return
-	}
-	u := auth.FromContext(r.Context())
-	if err := h.Store.Unstar(r.Context(), u.ID, repo.ID); err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"starred": false, "count": h.Store.StarCount(r.Context(), repo.ID)})
-}
-
-func (h *Handler) handleRepoActivity(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, false)
-	if !ok {
-		return
-	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	acts, err := h.Store.ListRepoActivity(r.Context(), repo.ID, limit)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, formatActivities(acts))
 }
 
 func (h *Handler) handleUserProfile(w http.ResponseWriter, r *http.Request) {
@@ -365,51 +148,6 @@ func (h *Handler) formatActivities(acts []*store.Activity) []map[string]any {
 		})
 	}
 	return out
-}
-
-// formatActivities is the package-level alias kept for callers that don't have a Handler.
-// Same behavior but without the repo backfill.
-func formatActivities(acts []*store.Activity) []map[string]any {
-	out := make([]map[string]any, 0, len(acts))
-	for _, a := range acts {
-		out = append(out, map[string]any{
-			"id":         a.ID,
-			"actor":      a.ActorName,
-			"kind":       a.Kind,
-			"payload":    a.Payload,
-			"created_at": a.CreatedAt.Format("2006-01-02T15:04:05Z"),
-		})
-	}
-	return out
-}
-
-// --- Archive toggle ---
-
-type archiveReq struct {
-	Archived bool `json:"archived"`
-}
-
-func (h *Handler) handleArchive(w http.ResponseWriter, r *http.Request) {
-	repo, ok := h.LoadRepo(w, r, true)
-	if !ok {
-		return
-	}
-	u := auth.FromContext(r.Context())
-	if !h.Store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
-		httpx.WriteError(w, http.StatusForbidden, "admin only")
-		return
-	}
-	var req archiveReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
-		return
-	}
-	if err := h.Store.SetArchived(r.Context(), repo.ID, req.Archived); err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	out, _ := h.Store.GetRepoByID(r.Context(), repo.ID)
-	httpx.WriteJSON(w, http.StatusOK, httpx.ToRepoDTO(out))
 }
 
 // --- CI controls (cancel + retry + artifacts) ---

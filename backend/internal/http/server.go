@@ -17,6 +17,7 @@ import (
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
 	"github.com/fengwenxuan/forged/internal/http/githttp"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
+	"github.com/fengwenxuan/forged/internal/http/repo"
 	"github.com/fengwenxuan/forged/internal/mcp"
 	"github.com/fengwenxuan/forged/internal/notify"
 	"github.com/fengwenxuan/forged/internal/oidc"
@@ -109,6 +110,7 @@ type Handler struct {
 
 	// Domain handlers; each embeds the same *httpx.Server.
 	gitHTTP *githttp.Handler
+	repos   *repo.Handler
 
 	// runnerJobTokens maps jobID → one-shot token issued at POST /claim and
 	// required by POST /jobs/{id}/log + /status. In-memory only — on forged
@@ -167,6 +169,7 @@ func NewHandler(d Deps) *Handler {
 		rateLimitRPS:   rps,
 		rateLimitBurst: burst,
 		gitHTTP:        githttp.New(srv),
+		repos:          repo.New(srv),
 	}
 	h.mux = h.routes()
 	// Fail-fast: scan the route table for duplicate (method, path) pairs.
@@ -264,7 +267,7 @@ func (h *Handler) routes() http.Handler {
 	r.Post("/api/runners/jobs/{id}/status", h.handleRunnerJobStatus)
 
 	// Asset download (public-ish; respects repo perms inline)
-	r.Get("/{owner}/{name}/releases/download/{tag}/{filename}", h.handleDownloadAsset)
+	r.Get("/{owner}/{name}/releases/download/{tag}/{filename}", h.repos.DownloadAsset)
 
 	// Source archive download — the URL pnpm / npm / yarn point at when you
 	// write `"foo": "https://<host>/<owner>/<repo>/tar.gz/<sha>"` in
@@ -296,25 +299,25 @@ func (h *Handler) routes() http.Handler {
 		// must appear on a logged-out user's view of a public repo, register
 		// it here. Writes + private operations stay in the RequireUser group
 		// below.
-		r.Get("/repos/{owner}/{name}", h.handleGetRepo)
-		r.Get("/repos/{owner}/{name}/branches", h.handleListBranches)
-		r.Get("/repos/{owner}/{name}/commits", h.handleListCommits)
-		r.Get("/repos/{owner}/{name}/commits/{hash}", h.handleCommitDetail)
-		r.Get("/repos/{owner}/{name}/compare", h.handleCompare)
-		r.Get("/repos/{owner}/{name}/tree/{ref}/*", h.handleTree)
-		r.Get("/repos/{owner}/{name}/blob/{ref}/*", h.handleBlob)
-		r.Get("/repos/{owner}/{name}/history/{ref}/*", h.handleFileHistory)
-		r.Get("/repos/{owner}/{name}/blame/{ref}/*", h.handleBlame)
-		r.Get("/repos/{owner}/{name}/languages", h.handleLanguageStats)
-		r.Get("/repos/{owner}/{name}/tags", h.handleListTags)
-		r.Get("/repos/{owner}/{name}/releases", h.handleListReleases)
-		r.Get("/repos/{owner}/{name}/releases/{tag}", h.handleGetRelease)
-		r.Get("/repos/{owner}/{name}/topics", h.handleListRepoTopics)
-		r.Get("/repos/{owner}/{name}/license", h.handleGetRepoLicense)
-		r.Get("/repos/{owner}/{name}/contributors", h.handleListContributors)
-		r.Get("/repos/{owner}/{name}/templates/issue", h.handleListIssueTemplates)
-		r.Get("/repos/{owner}/{name}/templates/pr", h.handleGetPRTemplate)
-		r.Get("/repos/{owner}/{name}/activity", h.handleRepoActivity)
+		r.Get("/repos/{owner}/{name}", h.repos.GetRepo)
+		r.Get("/repos/{owner}/{name}/branches", h.repos.ListBranches)
+		r.Get("/repos/{owner}/{name}/commits", h.repos.ListCommits)
+		r.Get("/repos/{owner}/{name}/commits/{hash}", h.repos.CommitDetail)
+		r.Get("/repos/{owner}/{name}/compare", h.repos.Compare)
+		r.Get("/repos/{owner}/{name}/tree/{ref}/*", h.repos.Tree)
+		r.Get("/repos/{owner}/{name}/blob/{ref}/*", h.repos.Blob)
+		r.Get("/repos/{owner}/{name}/history/{ref}/*", h.repos.FileHistory)
+		r.Get("/repos/{owner}/{name}/blame/{ref}/*", h.repos.Blame)
+		r.Get("/repos/{owner}/{name}/languages", h.repos.LanguageStats)
+		r.Get("/repos/{owner}/{name}/tags", h.repos.ListTags)
+		r.Get("/repos/{owner}/{name}/releases", h.repos.ListReleases)
+		r.Get("/repos/{owner}/{name}/releases/{tag}", h.repos.GetRelease)
+		r.Get("/repos/{owner}/{name}/topics", h.repos.ListRepoTopics)
+		r.Get("/repos/{owner}/{name}/license", h.repos.GetRepoLicense)
+		r.Get("/repos/{owner}/{name}/contributors", h.repos.ListContributors)
+		r.Get("/repos/{owner}/{name}/templates/issue", h.repos.ListIssueTemplates)
+		r.Get("/repos/{owner}/{name}/templates/pr", h.repos.GetPRTemplate)
+		r.Get("/repos/{owner}/{name}/activity", h.repos.RepoActivity)
 		// Issues + PRs on public repos are visible without login (mirrors GH/GL).
 		r.Get("/repos/{owner}/{name}/prs", h.handleListPRs)
 		r.Get("/repos/{owner}/{name}/prs/{number}", h.handleGetPR)
@@ -338,15 +341,15 @@ func (h *Handler) routes() http.Handler {
 			r.Use(auth.RequireUser)
 
 			// repo CRUD
-			r.Get("/repos", h.handleListRepos)
-			r.Post("/repos", h.handleCreateRepo)
-			r.Patch("/repos/{owner}/{name}", h.handleUpdateRepo)
-			r.Delete("/repos/{owner}/{name}", h.handleDeleteRepo)
+			r.Get("/repos", h.repos.ListRepos)
+			r.Post("/repos", h.repos.CreateRepo)
+			r.Patch("/repos/{owner}/{name}", h.repos.UpdateRepo)
+			r.Delete("/repos/{owner}/{name}", h.repos.DeleteRepo)
 
 			// collaborators
-			r.Get("/repos/{owner}/{name}/collaborators", h.handleListCollaborators)
-			r.Post("/repos/{owner}/{name}/collaborators", h.handleAddCollaborator)
-			r.Delete("/repos/{owner}/{name}/collaborators/{user_id}", h.handleRemoveCollaborator)
+			r.Get("/repos/{owner}/{name}/collaborators", h.repos.ListCollaborators)
+			r.Post("/repos/{owner}/{name}/collaborators", h.repos.AddCollaborator)
+			r.Delete("/repos/{owner}/{name}/collaborators/{user_id}", h.repos.RemoveCollaborator)
 
 			// pull requests (writes; reads are public — see top of /api block).
 			r.Post("/repos/{owner}/{name}/prs", h.handleCreatePR)
@@ -362,12 +365,12 @@ func (h *Handler) routes() http.Handler {
 			r.Post("/repos/{owner}/{name}/issues/{number}/action", h.handleIssueAction)
 
 			// webhooks. Both /webhooks and /hooks (GitHub-compat) are accepted.
-			r.Get("/repos/{owner}/{name}/webhooks", h.handleListWebhooks)
-			r.Post("/repos/{owner}/{name}/webhooks", h.handleCreateWebhook)
-			r.Delete("/repos/{owner}/{name}/webhooks/{id}", h.handleDeleteWebhook)
-			r.Get("/repos/{owner}/{name}/hooks", h.handleListWebhooks)
-			r.Post("/repos/{owner}/{name}/hooks", h.handleCreateWebhook)
-			r.Delete("/repos/{owner}/{name}/hooks/{id}", h.handleDeleteWebhook)
+			r.Get("/repos/{owner}/{name}/webhooks", h.repos.ListWebhooks)
+			r.Post("/repos/{owner}/{name}/webhooks", h.repos.CreateWebhook)
+			r.Delete("/repos/{owner}/{name}/webhooks/{id}", h.repos.DeleteWebhook)
+			r.Get("/repos/{owner}/{name}/hooks", h.repos.ListWebhooks)
+			r.Post("/repos/{owner}/{name}/hooks", h.repos.CreateWebhook)
+			r.Delete("/repos/{owner}/{name}/hooks/{id}", h.repos.DeleteWebhook)
 
 			// CI
 			r.Get("/repos/{owner}/{name}/pipelines", h.handleListPipelines)
@@ -379,9 +382,9 @@ func (h *Handler) routes() http.Handler {
 			r.Get("/repos/{owner}/{name}/jobs/{job_id}/logs/stream", h.handleJobLogsStream)
 
 			// branch protection
-			r.Get("/repos/{owner}/{name}/protections", h.handleListProtections)
-			r.Post("/repos/{owner}/{name}/protections", h.handleCreateProtection)
-			r.Delete("/repos/{owner}/{name}/protections/{id}", h.handleDeleteProtection)
+			r.Get("/repos/{owner}/{name}/protections", h.repos.ListProtections)
+			r.Post("/repos/{owner}/{name}/protections", h.repos.CreateProtection)
+			r.Delete("/repos/{owner}/{name}/protections/{id}", h.repos.DeleteProtection)
 
 			// PR review (inline) comments — writes only; listing is public above.
 			r.Post("/repos/{owner}/{name}/prs/{number}/reviews", h.handleAddReviewComment)
@@ -405,25 +408,25 @@ func (h *Handler) routes() http.Handler {
 			r.Delete("/repos/{owner}/{name}/pulls/{number}/reviewers/{user_id}/verdict", h.handleDismissReview)
 
 			// tags + releases (writes; reads are public)
-			r.Post("/repos/{owner}/{name}/releases", h.handleCreateRelease)
-			r.Patch("/repos/{owner}/{name}/releases/{tag}", h.handleUpdateRelease)
-			r.Delete("/repos/{owner}/{name}/releases/{tag}", h.handleDeleteRelease)
-			r.Put("/repos/{owner}/{name}/releases/{tag}/assets/{filename}", h.handleUploadAsset)
+			r.Post("/repos/{owner}/{name}/releases", h.repos.CreateRelease)
+			r.Patch("/repos/{owner}/{name}/releases/{tag}", h.repos.UpdateRelease)
+			r.Delete("/repos/{owner}/{name}/releases/{tag}", h.repos.DeleteRelease)
+			r.Put("/repos/{owner}/{name}/releases/{tag}/assets/{filename}", h.repos.UploadAsset)
 
 			// stars + archive (writes; activity feed is public)
-			r.Get("/repos/{owner}/{name}/star", h.handleStarStatus)
-			r.Post("/repos/{owner}/{name}/star", h.handleStar)
-			r.Delete("/repos/{owner}/{name}/star", h.handleUnstar)
-			r.Post("/repos/{owner}/{name}/archive", h.handleArchive)
+			r.Get("/repos/{owner}/{name}/star", h.repos.StarStatus)
+			r.Post("/repos/{owner}/{name}/star", h.repos.Star)
+			r.Delete("/repos/{owner}/{name}/star", h.repos.Unstar)
+			r.Post("/repos/{owner}/{name}/archive", h.repos.Archive)
 
 			// fork
-			r.Post("/repos/{owner}/{name}/fork", h.handleFork)
+			r.Post("/repos/{owner}/{name}/fork", h.repos.Fork)
 
 			// wiki
-			r.Get("/repos/{owner}/{name}/wiki/pages", h.handleListWikiPages)
-			r.Get("/repos/{owner}/{name}/wiki/pages/{page}", h.handleGetWikiPage)
-			r.Put("/repos/{owner}/{name}/wiki/pages/{page}", h.handleWriteWikiPage)
-			r.Delete("/repos/{owner}/{name}/wiki/pages/{page}", h.handleDeleteWikiPage)
+			r.Get("/repos/{owner}/{name}/wiki/pages", h.repos.ListWikiPages)
+			r.Get("/repos/{owner}/{name}/wiki/pages/{page}", h.repos.GetWikiPage)
+			r.Put("/repos/{owner}/{name}/wiki/pages/{page}", h.repos.WriteWikiPage)
+			r.Delete("/repos/{owner}/{name}/wiki/pages/{page}", h.repos.DeleteWikiPage)
 
 			// workflow_dispatch
 			r.Post("/repos/{owner}/{name}/pipelines/dispatch", h.handleWorkflowDispatch)
@@ -490,13 +493,13 @@ func (h *Handler) routes() http.Handler {
 			r.Post("/account/sessions/revoke-others", h.handleRevokeOtherSessions)
 
 			// R11: webhook deliveries history
-			r.Get("/repos/{owner}/{name}/webhooks/{id}/deliveries", h.handleListDeliveries)
+			r.Get("/repos/{owner}/{name}/webhooks/{id}/deliveries", h.repos.ListDeliveries)
 
 			// PR draft toggle
 			r.Post("/repos/{owner}/{name}/prs/{number}/draft", h.handlePRSetDraft)
 
 			// commit signature verification (public — read-only metadata)
-			r.Get("/repos/{owner}/{name}/commits/{hash}/verify", h.handleVerifyCommit)
+			r.Get("/repos/{owner}/{name}/commits/{hash}/verify", h.repos.VerifyCommit)
 
 			// admin: maintenance mode (GET status, POST toggle)
 			r.Get("/admin/maintenance", h.handleMaintenance)
@@ -513,9 +516,9 @@ func (h *Handler) routes() http.Handler {
 			// R16: admin sanity tests + empty-repo onboarding init
 			r.Post("/admin/test-smtp", h.handleTestSMTP)
 			r.Post("/admin/test-ai", h.handleTestAI)
-			r.Get("/repos/{owner}/{name}/empty-state", h.handleRepoEmptyState)
-			r.Get("/repos/{owner}/{name}/clone-urls", h.handleRepoCloneURLs)
-			r.Get("/repos/{owner}/{name}/insights", h.handleRepoInsights)
+			r.Get("/repos/{owner}/{name}/empty-state", h.repos.RepoEmptyState)
+			r.Get("/repos/{owner}/{name}/clone-urls", h.repos.GetCloneURLs)
+			r.Get("/repos/{owner}/{name}/insights", h.repos.RepoInsights)
 
 			// Round 29: Environments + Deployments
 			r.Get("/repos/{owner}/{name}/environments", h.handleListEnvironments)
@@ -557,9 +560,9 @@ func (h *Handler) routes() http.Handler {
 			// public top-level block so anonymous visitors can see a public
 			// repo's topics / license / contributors / templates without
 			// signing in).
-			r.Put("/repos/{owner}/{name}/topics", h.handleSetRepoTopics)
-			r.Post("/repos/{owner}/{name}/license/refresh", h.handleRefreshRepoLicense)
-			r.Post("/repos/{owner}/{name}/contributors/refresh", h.handleRefreshContributors)
+			r.Put("/repos/{owner}/{name}/topics", h.repos.SetRepoTopics)
+			r.Post("/repos/{owner}/{name}/license/refresh", h.repos.RefreshRepoLicense)
+			r.Post("/repos/{owner}/{name}/contributors/refresh", h.repos.RefreshContributors)
 			r.Get("/repos/{owner}/{name}/fork-sources", h.handleListForkSources)
 			r.Post("/repos/{owner}/{name}/cross-fork-prs", h.handleCreateCrossForkPR)
 			// Audit log (admin-only enforced inside the handler)
@@ -581,7 +584,7 @@ func (h *Handler) routes() http.Handler {
 			r.Get("/packages", h.handleListPackages)
 			r.Get("/packages/{owner}", h.handleListPackages)
 			r.Get("/packages/{owner}/{registry}/{name}", h.handleGetPackage)
-			r.Post("/repos/{owner}/{name}/init", h.handleInitRepoREADME)
+			r.Post("/repos/{owner}/{name}/init", h.repos.InitRepoREADME)
 
 			r.Get("/admin/system/backups", h.handleSystemBackupList)
 			r.Post("/admin/system/backups", h.handleSystemBackupCreate)
@@ -590,8 +593,8 @@ func (h *Handler) routes() http.Handler {
 			r.Delete("/admin/system/backups/{file}", h.handleSystemBackupDelete)
 
 			// File edit / delete via web UI
-			r.Put("/repos/{owner}/{name}/files", h.handleFileEdit)
-			r.Delete("/repos/{owner}/{name}/files", h.handleFileDelete)
+			r.Put("/repos/{owner}/{name}/files", h.repos.FileEdit)
+			r.Delete("/repos/{owner}/{name}/files", h.repos.FileDelete)
 
 			// Reactions (polymorphic on comment kind)
 			r.Get("/comments/pr/{id}/reactions", h.reactionRoute(store.ReactionPRComment))
@@ -623,7 +626,7 @@ func (h *Handler) routes() http.Handler {
 			r.Get("/my/orgs", h.handleMyOrgs)
 
 			// Repo transfer
-			r.Post("/repos/{owner}/{name}/transfer", h.handleTransferRepo)
+			r.Post("/repos/{owner}/{name}/transfer", h.repos.TransferRepo)
 
 			// Body reactions
 			r.Get("/repos/{owner}/{name}/prs/{number}/reactions", h.bodyReactionRoute("pr"))

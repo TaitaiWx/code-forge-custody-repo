@@ -1,4 +1,4 @@
-package http
+package repo
 
 import (
 	"encoding/json"
@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -13,6 +14,59 @@ import (
 	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/store"
 )
+
+// ---------- Webhook deliveries ----------
+
+type deliveryDTO struct {
+	ID         int64  `json:"id"`
+	Event      string `json:"event"`
+	Status     string `json:"status"`
+	Attempts   int    `json:"attempts"`
+	AttemptMax int    `json:"attempt_max"`
+	LastStatus int    `json:"last_status"`
+	LastError  string `json:"last_error"`
+	NextRunAt  string `json:"next_run_at"`
+	CreatedAt  string `json:"created_at"`
+	FinishedAt string `json:"finished_at,omitempty"`
+}
+
+func (h *Handler) ListDeliveries(w http.ResponseWriter, r *http.Request) {
+	repo, ok := h.LoadRepo(w, r, true) // requires write to see
+	if !ok {
+		return
+	}
+	idStr := chi.URLParam(r, "id")
+	id, _ := strconv.ParseInt(idStr, 10, 64)
+	if id == 0 {
+		httpx.WriteError(w, http.StatusBadRequest, "bad webhook id")
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	rows, err := h.Store.ListDeliveriesForWebhook(r.Context(), id, limit)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := make([]deliveryDTO, 0, len(rows))
+	for _, d := range rows {
+		dto := deliveryDTO{
+			ID: d.ID, Event: d.Event, Status: d.Status,
+			Attempts: d.Attempts, AttemptMax: d.AttemptMax,
+			LastStatus: d.LastStatus, LastError: d.LastError,
+			NextRunAt: d.NextRunAt.Format(time.RFC3339),
+			CreatedAt: d.CreatedAt.Format(time.RFC3339),
+		}
+		if d.FinishedAt != nil {
+			dto.FinishedAt = d.FinishedAt.Format(time.RFC3339)
+		}
+		out = append(out, dto)
+	}
+	_ = repo // silence
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
 
 type webhookDTO struct {
 	ID          int64   `json:"id"`
@@ -39,7 +93,7 @@ func toWebhookDTO(w *store.Webhook) webhookDTO {
 	return d
 }
 
-func (h *Handler) handleListWebhooks(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListWebhooks(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -89,7 +143,7 @@ func (r createWebhookReq) EventsString() string {
 	return ""
 }
 
-func (h *Handler) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateWebhook(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -118,7 +172,7 @@ func (h *Handler) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": id})
 }
 
-func (h *Handler) handleDeleteWebhook(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DeleteWebhook(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return

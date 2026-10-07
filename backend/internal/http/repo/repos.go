@@ -1,4 +1,4 @@
-package http
+package repo
 
 import (
 	"encoding/json"
@@ -15,7 +15,7 @@ import (
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
-func (h *Handler) handleListRepos(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListRepos(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	repos, err := h.Store.ListAccessibleRepos(r.Context(), u.ID, u.IsAdmin)
 	if err != nil {
@@ -38,7 +38,7 @@ type createRepoReq struct {
 	Owner     string `json:"owner"` // optional: org name. defaults to current user.
 }
 
-func (h *Handler) handleCreateRepo(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateRepo(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req createRepoReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -114,7 +114,7 @@ func (h *Handler) handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, httpx.ToRepoDTO(repo))
 }
 
-func (h *Handler) handleGetRepo(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetRepo(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -122,7 +122,7 @@ func (h *Handler) handleGetRepo(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, httpx.ToRepoDTO(repo))
 }
 
-func (h *Handler) handleListBranches(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListBranches(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -138,7 +138,7 @@ func (h *Handler) handleListBranches(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, bs)
 }
 
-func (h *Handler) handleListCommits(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListCommits(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -163,7 +163,7 @@ func (h *Handler) handleListCommits(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, cs)
 }
 
-func (h *Handler) handleTree(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Tree(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -182,7 +182,7 @@ func (h *Handler) handleTree(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, entries)
 }
 
-func (h *Handler) handleBlob(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Blob(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return

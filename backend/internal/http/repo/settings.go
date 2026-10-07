@@ -1,4 +1,4 @@
-package http
+package repo
 
 import (
 	"encoding/json"
@@ -16,6 +16,35 @@ import (
 	"github.com/fengwenxuan/forged/internal/store"
 )
 
+// --- Archive toggle ---
+
+type archiveReq struct {
+	Archived bool `json:"archived"`
+}
+
+func (h *Handler) Archive(w http.ResponseWriter, r *http.Request) {
+	repo, ok := h.LoadRepo(w, r, true)
+	if !ok {
+		return
+	}
+	u := auth.FromContext(r.Context())
+	if !h.Store.CanAdminRepo(repo, u.ID, u.IsAdmin) {
+		httpx.WriteError(w, http.StatusForbidden, "admin only")
+		return
+	}
+	var req archiveReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := h.Store.SetArchived(r.Context(), repo.ID, req.Archived); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out, _ := h.Store.GetRepoByID(r.Context(), repo.ID)
+	httpx.WriteJSON(w, http.StatusOK, httpx.ToRepoDTO(out))
+}
+
 // --- repo settings (owner/admin only) ---
 
 type updateRepoReq struct {
@@ -24,7 +53,7 @@ type updateRepoReq struct {
 	DefaultBranch string `json:"default_branch"`
 }
 
-func (h *Handler) handleUpdateRepo(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) UpdateRepo(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -50,11 +79,11 @@ func (h *Handler) handleUpdateRepo(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, httpx.ToRepoDTO(out))
 }
 
-// handleDeleteRepo soft-deletes the repo (Round 24). The trash worker
+// DeleteRepo soft-deletes the repo (Round 24). The trash worker
 // hard-deletes it (DB row + on-disk repo) after FORGED_TRASH_RETAIN_DAYS.
 // Use ?hard=1 to skip the trash and delete immediately (admin-only,
 // requires confirmation in the UI).
-func (h *Handler) handleDeleteRepo(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DeleteRepo(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -95,7 +124,7 @@ type collaboratorDTO struct {
 	Perm     string `json:"perm"`
 }
 
-func (h *Handler) handleListCollaborators(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListCollaborators(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -143,7 +172,7 @@ func (r *addCollabReq) effectivePerm() (string, bool) {
 	return "", false
 }
 
-func (h *Handler) handleAddCollaborator(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AddCollaborator(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -179,7 +208,7 @@ func (h *Handler) handleAddCollaborator(w http.ResponseWriter, r *http.Request) 
 	httpx.WriteJSON(w, http.StatusCreated, collaboratorDTO{UserID: user.ID, Username: user.Username, Perm: perm})
 }
 
-func (h *Handler) handleRemoveCollaborator(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) RemoveCollaborator(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return
@@ -207,7 +236,7 @@ func (h *Handler) handleRemoveCollaborator(w http.ResponseWriter, r *http.Reques
 
 // --- commit detail ---
 
-func (h *Handler) handleCommitDetail(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CommitDetail(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -225,7 +254,7 @@ func (h *Handler) handleCommitDetail(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, detail)
 }
 
-func (h *Handler) handleCompare(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Compare(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return

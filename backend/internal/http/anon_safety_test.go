@@ -1,6 +1,7 @@
 package http
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,28 +10,34 @@ import (
 )
 
 // publicHandlerSources returns a map from handler name → its full function
-// body, scanned from every *.go file in this package. Used by the style
-// test below.
+// body, scanned from every non-test *.go file in this package and its domain
+// sub-packages. Keys are "<subpkg>.<Method>" for handlers in a sub-package
+// (e.g. "repo.GetRepo") and the bare method name for the root package. Used
+// by the style test below.
 func publicHandlerSources() (map[string]string, error) {
 	out := map[string]string{}
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		return nil, err
-	}
 	funcRe := regexp.MustCompile(`(?ms)^func \(h \*Handler\) (\w+)\(.*?\n\}\n`)
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(filepath.Join(".", e.Name()))
+	err := filepath.WalkDir(".", func(path string, e fs.DirEntry, err error) error {
 		if err != nil {
-			return nil, err
+			return err
+		}
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			return nil
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		prefix := ""
+		if dir := filepath.Dir(path); dir != "." {
+			prefix = filepath.ToSlash(dir) + "."
 		}
 		for _, m := range funcRe.FindAllSubmatch(src, -1) {
-			out[string(m[1])] = string(m[0])
+			out[prefix+string(m[1])] = string(m[0])
 		}
-	}
-	return out, nil
+		return nil
+	})
+	return out, err
 }
 
 // containsBareU returns true when the handler body has `u := auth.FromContext(...)`
@@ -57,9 +64,9 @@ func containsBareU(body string) bool {
 }
 
 // Style test: list every handler that we register in the public-route block
-// of server.go (lines 305-334), then assert their Go source does NOT
+// of server.go, then assert their Go source does NOT
 // dereference `auth.FromContext(...).ID` directly. Public handlers must use
-// the nil-safe `uidFromAuth` helper.
+// the nil-safe `httpx.UIDFromAuth` helper.
 //
 // This catches the future PR where someone adds a new public route and
 // reaches for u.ID out of habit — before the scenario suite (or worse, a
@@ -70,25 +77,25 @@ func TestPublicHandlers_DoNotDereferenceUIDDirectly(t *testing.T) {
 	// Handlers wired into the public-route block (see server.go comments
 	// "PUBLIC-REPO READS"). Add to this list when you add a public route.
 	publicHandlers := []string{
-		"handleGetRepo",
-		"handleListBranches",
-		"handleListCommits",
-		"handleCommitDetail",
-		"handleCompare",
-		"handleTree",
-		"handleBlob",
-		"handleFileHistory",
-		"handleBlame",
-		"handleLanguageStats",
-		"handleListTags",
-		"handleListReleases",
-		"handleGetRelease",
-		"handleListRepoTopics",
-		"handleGetRepoLicense",
-		"handleListContributors",
-		"handleListIssueTemplates",
-		"handleGetPRTemplate",
-		"handleRepoActivity",
+		"repo.GetRepo",
+		"repo.ListBranches",
+		"repo.ListCommits",
+		"repo.CommitDetail",
+		"repo.Compare",
+		"repo.Tree",
+		"repo.Blob",
+		"repo.FileHistory",
+		"repo.Blame",
+		"repo.LanguageStats",
+		"repo.ListTags",
+		"repo.ListReleases",
+		"repo.GetRelease",
+		"repo.ListRepoTopics",
+		"repo.GetRepoLicense",
+		"repo.ListContributors",
+		"repo.ListIssueTemplates",
+		"repo.GetPRTemplate",
+		"repo.RepoActivity",
 		"handleListPRs",
 		"handleGetPR",
 		"handleGetPRDiff",
