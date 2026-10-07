@@ -21,13 +21,13 @@ func (s *Store) CreateSavedReply(ctx context.Context, userID int64, title, body 
 	if title == "" || body == "" {
 		return 0, fmt.Errorf("title and body required")
 	}
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO saved_replies (user_id, title, body, created_at) VALUES (?, ?, ?, ?)`,
 		userID, title, body, nowUTC())
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) ListSavedReplies(ctx context.Context, userID int64) ([]*SavedReply, error) {
@@ -82,14 +82,13 @@ func (s *Store) AddReviewCommentRange(ctx context.Context, prID, authorID int64,
 		startLine, endLine = endLine, startLine
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO pr_review_comments (pr_id, author_id, file, line, start_line, side, body, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		prID, authorID, file, endLine, startLine, side, body, now)
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
 	row := s.db.QueryRowContext(ctx, `
 		SELECT c.id, c.pr_id, c.author_id, u.username, c.file, c.line, c.side, c.body, c.created_at
 		FROM pr_review_comments c JOIN users u ON u.id = c.author_id WHERE c.id = ?`, id)

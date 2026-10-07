@@ -41,13 +41,12 @@ func (s *Store) CreateToken(ctx context.Context, userID int64, name, scopes stri
 	plaintext = TokenPrefix + base64.RawURLEncoding.EncodeToString(raw)
 	hash := hashToken(plaintext)
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO tokens (user_id, name, token_hash, scopes, created_at) VALUES (?, ?, ?, ?, ?)`,
 		userID, name, hash, scopes, now)
 	if err != nil {
 		return "", nil, fmt.Errorf("insert token: %w", err)
 	}
-	id, _ := res.LastInsertId()
 	created, _ := time.Parse(time.RFC3339Nano, now)
 	return plaintext, &Token{ID: id, UserID: userID, Name: name, Scopes: scopes, CreatedAt: created}, nil
 }

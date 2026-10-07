@@ -57,13 +57,12 @@ func (s *Store) CreateOrg(ctx context.Context, name, description string, creator
 	now := nowUTC()
 	// path = name for top-level orgs (migration 0027). Subgroups go through
 	// CreateSubgroup which computes path = parent.path + "/" + name.
-	res, err := tx.ExecContext(ctx,
+	id, err := insertID(ctx, tx,
 		`INSERT INTO orgs (name, description, creator_id, path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
 		name, description, creatorID, name, now, now)
 	if err != nil {
 		return nil, fmt.Errorf("insert org: %w", err)
 	}
-	id, _ := res.LastInsertId()
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO org_members (org_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)`,
 		id, creatorID, now); err != nil {
@@ -247,7 +246,7 @@ func (s *Store) ListOrgsForUser(ctx context.Context, userID int64) ([]*Org, erro
 
 func (s *Store) ListReposByOrg(ctx context.Context, orgID int64) ([]*Repo, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT r.id, r.owner_id, COALESCE(o.name, u.username) AS namespace, r.name, r.description, r.is_private, r.is_archived,
+		SELECT r.id, r.owner_id, COALESCE(o.name, u.username) AS namespace, r.org_id, r.name, r.description, r.is_private, r.is_archived,
 		       r.wiki_enabled, r.parent_id, r.default_branch, r.created_at, r.updated_at
 		FROM repos r
 		JOIN users u ON u.id = r.owner_id

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // normalizeFTSQuery sanitizes user input for SQLite FTS5 MATCH. FTS5 has its
@@ -30,6 +31,23 @@ func normalizeFTSQuery(s string) string {
 		parts = append(parts, `"`+tok+`"*`)
 	}
 	return strings.Join(parts, " ")
+}
+
+// pgTSQuery is the Postgres counterpart of normalizeFTSQuery: it turns free
+// user input into a to_tsquery('simple', ...) expression with prefix matching
+// on every token, joined by op ("&" for all-terms, "|" for any-term). Input is
+// split on anything that is not a letter or digit, so tsquery operators and
+// quotes in user input can never reach the parser. Returns "" when no
+// searchable token remains; callers treat that as "no hits".
+func pgTSQuery(s, op string) string {
+	tokens := strings.FieldsFunc(s, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_'
+	})
+	parts := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		parts = append(parts, "'"+tok+"':*")
+	}
+	return strings.Join(parts, " "+op+" ")
 }
 
 // SearchHit is one result from SearchFiles / SearchFilesInRepo. It carries
@@ -82,6 +100,11 @@ func (s *Store) SearchFiles(ctx context.Context, query string, userID int64, isA
 		limit = 50
 	}
 	q := normalizeFTSQuery(query)
+	if s.isPostgres() {
+		if q = pgTSQuery(query, "&"); q == "" {
+			return []SearchHit{}, nil
+		}
+	}
 	visibility := `r.is_private = 0`
 	args := []any{q}
 	if !isAdmin && userID != 0 {
@@ -93,15 +116,32 @@ func (s *Store) SearchFiles(ctx context.Context, query string, userID int64, isA
 		args = append(args, userID, userID)
 	}
 	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, `
+	sqlText := `
 		SELECT f.repo_id, u.username, r.name, f.ref, f.path,
 		       snippet(file_index, 3, '<<', '>>', '…', 12)
 		FROM file_index f
 		JOIN repos r ON r.id = f.repo_id
 		JOIN users u ON u.id = r.owner_id
-		WHERE file_index MATCH ? AND `+visibility+`
+		WHERE file_index MATCH ? AND ` + visibility + `
 		ORDER BY rank
-		LIMIT ?`, args...)
+		LIMIT ?`
+	if s.isPostgres() {
+		// tsvector twin of the FTS5 query (see migrations/postgres/0003).
+		// The tsquery is bound first, in the FROM clause, so the argument
+		// order matches the SQLite statement.
+		sqlText = `
+		SELECT f.repo_id, u.username, r.name, f.ref, f.path,
+		       ts_headline('simple', f.content, tq.q,
+		                   'StartSel=<<, StopSel=>>, MaxWords=12, MinWords=4, MaxFragments=1, FragmentDelimiter=…')
+		FROM to_tsquery('simple', ?) AS tq(q)
+		JOIN file_index f ON f.fts @@ tq.q
+		JOIN repos r ON r.id = f.repo_id
+		JOIN users u ON u.id = r.owner_id
+		WHERE ` + visibility + `
+		ORDER BY ts_rank(f.fts, tq.q) DESC
+		LIMIT ?`
+	}
+	rows, err := s.db.QueryContext(ctx, sqlText, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +181,11 @@ func (s *Store) SearchFilesInRepo(ctx context.Context, repoID int64, ref string,
 		parts = append(parts, `"`+k+`"*`)
 	}
 	q := strings.Join(parts, " OR ")
+	if s.isPostgres() {
+		if q = pgTSQuery(keywords, "|"); q == "" {
+			return []SearchHit{}, nil
+		}
+	}
 
 	args := []any{repoID, q, limit}
 	refClause := ""
@@ -148,14 +193,30 @@ func (s *Store) SearchFilesInRepo(ctx context.Context, repoID int64, ref string,
 		refClause = "AND f.ref = ? "
 		args = []any{repoID, ref, q, limit}
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	sqlText := `
 		SELECT f.repo_id, u.username, r.name, f.ref, f.path, f.content
 		FROM file_index f
 		JOIN repos r ON r.id = f.repo_id
 		JOIN users u ON u.id = r.owner_id
-		WHERE f.repo_id = ? `+refClause+` AND file_index MATCH ?
+		WHERE f.repo_id = ? ` + refClause + ` AND file_index MATCH ?
 		ORDER BY rank
-		LIMIT ?`, args...)
+		LIMIT ?`
+	if s.isPostgres() {
+		sqlText = `
+		SELECT f.repo_id, u.username, r.name, f.ref, f.path, f.content
+		FROM to_tsquery('simple', ?) AS tq(q)
+		JOIN file_index f ON f.fts @@ tq.q
+		JOIN repos r ON r.id = f.repo_id
+		JOIN users u ON u.id = r.owner_id
+		WHERE f.repo_id = ? ` + refClause + `
+		ORDER BY ts_rank(f.fts, tq.q) DESC
+		LIMIT ?`
+		args = []any{q, repoID, limit}
+		if ref != "" {
+			args = []any{q, repoID, ref, limit}
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, sqlText, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -206,9 +267,20 @@ func (s *Store) SearchEntities(ctx context.Context, query string, limit int) ([]
 		limit = 20
 	}
 	q := normalizeFTSQuery(query)
-	rows, err := s.db.QueryContext(ctx, `
+	sqlText := `
 		SELECT kind, id, name, description FROM entity_index
-		WHERE entity_index MATCH ? ORDER BY rank LIMIT ?`, q, limit)
+		WHERE entity_index MATCH ? ORDER BY rank LIMIT ?`
+	if s.isPostgres() {
+		if q = pgTSQuery(query, "&"); q == "" {
+			return []EntityHit{}, nil
+		}
+		sqlText = `
+		SELECT e.kind, e.id, e.name, e.description
+		FROM to_tsquery('simple', ?) AS tq(q)
+		JOIN entity_index e ON e.fts @@ tq.q
+		ORDER BY ts_rank(e.fts, tq.q) DESC LIMIT ?`
+	}
+	rows, err := s.db.QueryContext(ctx, sqlText, q, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -353,14 +425,14 @@ func (s *Store) AddGPGKey(ctx context.Context, userID int64, keyID, fingerprint,
 	if keyID == "" || fingerprint == "" || pubKey == "" {
 		return 0, fmt.Errorf("key_id, fingerprint, public_key required")
 	}
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO gpg_keys (user_id, key_id, fingerprint, public_key, emails, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		userID, keyID, fingerprint, pubKey, emails, nowUTC())
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) ListGPGKeys(ctx context.Context, userID int64) ([]*GPGKey, error) {
@@ -399,7 +471,7 @@ func (s *Store) DeleteGPGKey(ctx context.Context, userID, id int64) error {
 func (s *Store) FindGPGKeyByID(ctx context.Context, keyID string) (*GPGKey, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, user_id, key_id, fingerprint, public_key, emails, created_at
-		FROM gpg_keys WHERE key_id = ? OR fingerprint = ? OR fingerprint LIKE ?
+		FROM gpg_keys WHERE key_id = ? OR fingerprint = ? OR LOWER(fingerprint) LIKE LOWER(?)
 		LIMIT 1`, keyID, keyID, "%"+keyID)
 	var g GPGKey
 	var created string

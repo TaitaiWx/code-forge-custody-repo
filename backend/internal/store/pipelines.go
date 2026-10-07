@@ -46,14 +46,13 @@ func (s *Store) CreatePipeline(ctx context.Context, repoID int64, commitSHA, ref
 		workflow = "workflow.yaml"
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO pipelines (repo_id, commit_sha, ref, workflow, status, trigger, created_at)
 		 VALUES (?, ?, ?, ?, 'pending', ?, ?)`,
 		repoID, commitSHA, ref, workflow, trigger, now)
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
 	return s.GetPipeline(ctx, id)
 }
 
@@ -135,14 +134,14 @@ func (s *Store) CreateJob(ctx context.Context, pipelineID int64, name, image str
 // for self-hosted ones so the runner /claim query can match against the
 // runner's own label set without re-parsing the workflow.
 func (s *Store) CreateJobFull(ctx context.Context, pipelineID int64, name, image, needs, matrixKey, labelsCSV string) (int64, error) {
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO jobs (pipeline_id, name, image, status, needs, matrix_key, labels)
 		 VALUES (?, ?, ?, 'pending', ?, ?, ?)`,
 		pipelineID, name, image, needs, matrixKey, labelsCSV)
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 // SetJobStatus updates only the status column, without touching started_at /
@@ -240,6 +239,16 @@ func (s *Store) AppendJobLogAutoSeq(ctx context.Context, jobID int64, stream, li
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if s.isPostgres() {
+		// SQLite serializes this tx behind its single writer connection.
+		// Postgres runs transactions concurrently, so take the parent job's
+		// row lock first; otherwise two appenders read the same MAX(seq).
+		var locked int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT id FROM jobs WHERE id = ? FOR UPDATE`, jobID).Scan(&locked); err != nil {
+			return err
+		}
+	}
 	var next int64
 	if err := tx.QueryRowContext(ctx,
 		`SELECT COALESCE(MAX(seq) + 1, 0) FROM job_logs WHERE job_id = ?`, jobID,
@@ -318,14 +327,14 @@ func scanJob(rs rowScanner) (*Job, error) {
 
 // AddArtifact registers an uploaded artifact for a job.
 func (s *Store) AddArtifact(ctx context.Context, pipelineID, jobID int64, name, storagePath string, size int64) (int64, error) {
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO ci_artifacts (pipeline_id, job_id, name, size_bytes, storage_path, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		pipelineID, jobID, name, size, storagePath, nowUTC())
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 type Artifact struct {

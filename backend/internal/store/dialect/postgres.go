@@ -15,9 +15,7 @@ import (
 // NOTE: forged still defaults to SQLite for the 30-200-person single-
 // binary case. Postgres support is an opt-in for deployments that
 // outgrow a single writer or need to consolidate onto an existing
-// Postgres cluster. The store package's call sites that hardcode
-// SQLite-specific syntax are being converted file-by-file; see
-// migrations/postgres/ for the corresponding schema scripts.
+// Postgres cluster. Schema lives in store/migrations/postgres/.
 type Postgres struct{}
 
 // Compile-time check that Postgres satisfies Dialect.

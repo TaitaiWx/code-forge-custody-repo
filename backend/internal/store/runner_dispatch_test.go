@@ -16,11 +16,10 @@ func seedJobWithLabels(t *testing.T, st *Store, ctx context.Context, labels stri
 	t.Helper()
 	uid, _ := st.CreateUser(ctx, "u", "u@x.com", "password1234", false)
 	repoID, _ := st.CreateRepo(ctx, uid, "r", "", false)
-	res, _ := st.DB().ExecContext(ctx,
+	pipelineID, _ = insertID(ctx, st.DB(),
 		`INSERT INTO pipelines (repo_id, ref, commit_sha, status, trigger, created_at)
 		 VALUES (?, 'refs/heads/main', 'abc123', 'running', 'push', ?)`,
 		repoID, nowUTC())
-	pipelineID, _ = res.LastInsertId()
 	jid, err := st.CreateJobFull(ctx, pipelineID, "build", "alpine:3.20", "", "", labels)
 	if err != nil {
 		t.Fatalf("CreateJobFull: %v", err)

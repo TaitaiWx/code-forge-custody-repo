@@ -106,14 +106,13 @@ func TestPipelineDiagnoses_AddAndList(t *testing.T) {
 
 	// pipelines / jobs schema requires a parent pipeline row; insert by hand
 	// because the public helper requires more context than this test needs.
-	res, err := st.DB().ExecContext(ctx,
+	pid, err := insertID(ctx, st.DB(),
 		`INSERT INTO pipelines (repo_id, ref, commit_sha, status, trigger, created_at)
 		 VALUES (?, 'refs/heads/main', 'abc123', 'failure', 'push', ?)`,
 		repoID, nowUTC())
 	if err != nil {
 		t.Fatalf("seed pipeline: %v", err)
 	}
-	pid, _ := res.LastInsertId()
 
 	d, err := st.AddPipelineDiagnosis(ctx, pid, nil, "Looks like the docker image was missing.", "deepseek-chat")
 	if err != nil {

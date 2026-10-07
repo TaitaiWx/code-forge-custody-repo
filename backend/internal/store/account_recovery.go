@@ -223,7 +223,7 @@ type WebhookDelivery struct {
 // by the dispatcher worker. payload is the raw JSON body to POST.
 func (s *Store) EnqueueWebhookDelivery(ctx context.Context, webhookID, repoID int64, event, payload string) (int64, error) {
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO webhook_deliveries
 		   (webhook_id, repo_id, event, payload, status, attempts, attempt_max, next_run_at, created_at)
 		 VALUES (?, ?, ?, ?, 'pending', 0, 5, ?, ?)`,
@@ -231,7 +231,7 @@ func (s *Store) EnqueueWebhookDelivery(ctx context.Context, webhookID, repoID in
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 // PickPendingDeliveries returns up to N deliveries whose next_run_at <= now.

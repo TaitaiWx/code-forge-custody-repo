@@ -282,13 +282,13 @@ type StorageJob struct {
 
 // StartStorageJob inserts a "running" row and returns its ID.
 func (s *Store) StartStorageJob(ctx context.Context, kind string) (int64, error) {
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO storage_jobs (kind, started_at, status) VALUES (?, ?, 'running')`,
 		kind, nowUTC())
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) FinishStorageJob(ctx context.Context, id int64, status string, seen, acted int64, notes string) error {
@@ -546,13 +546,13 @@ func (s *Store) DeleteArtifactByID(ctx context.Context, id int64) error {
 // =============================================================================
 
 func (s *Store) StartMirrorRun(ctx context.Context, target, file string) (int64, error) {
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO backup_mirror_runs (target, backup_file, started_at, status) VALUES (?, ?, ?, 'running')`,
 		target, file, nowUTC())
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) FinishMirrorRun(ctx context.Context, id int64, status string, bytes int64, notes string) error {

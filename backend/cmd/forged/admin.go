@@ -62,7 +62,7 @@ func openStore() (*store.Store, *config.Config, error) {
 	if dd := peekDataDir(); dd != "" {
 		cfg.DataDir = dd
 	}
-	st, err := store.Open(cfg.DBPath())
+	st, err := openConfiguredStore(cfg)
 	if err != nil {
 		return nil, nil, err
 	}

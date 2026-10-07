@@ -106,13 +106,13 @@ type Import struct {
 }
 
 func (s *Store) CreateImport(ctx context.Context, userID int64, sourceURL string) (int64, error) {
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO imports (user_id, source_url, status, created_at) VALUES (?, ?, 'pending', ?)`,
 		userID, sourceURL, nowUTC())
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) UpdateImport(ctx context.Context, id int64, status string, errMsg string, repoID *int64) error {

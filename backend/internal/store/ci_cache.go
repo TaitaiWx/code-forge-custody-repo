@@ -75,7 +75,7 @@ func (s *Store) CreateCache(ctx context.Context, c CIBlobCache) (*CIBlobCache, e
 		return nil, fmt.Errorf("cache_key, version_hash, blob_path required")
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO ci_cache (repo_id, cache_key, version_hash, blob_path, blob_size, sha256, created_at, last_used_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (repo_id, cache_key, version_hash) DO UPDATE SET
@@ -87,7 +87,6 @@ func (s *Store) CreateCache(ctx context.Context, c CIBlobCache) (*CIBlobCache, e
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
 	c.ID = id
 	c.CreatedAt = parseTime(now)
 	c.LastUsedAt = c.CreatedAt

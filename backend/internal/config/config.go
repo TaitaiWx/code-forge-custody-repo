@@ -22,6 +22,13 @@ type Config struct {
 	CIDocker  bool // if false, CI runs steps via os/exec instead of docker
 	CIWorkers int
 
+	// Database backend. Default is the embedded SQLite file at DBPath().
+	// FORGED_DB_DRIVER=postgres + FORGED_DATABASE_URL=postgres://... switches
+	// to an external Postgres (pgx, pure Go — still no CGO). Setting only a
+	// postgres:// FORGED_DATABASE_URL is enough; the driver is inferred.
+	DBDriver    string // "sqlite" | "postgres" ("" = infer from DatabaseURL)
+	DatabaseURL string
+
 	AIBaseURL string
 	AIAPIKey  string
 	AIModel   string
@@ -107,6 +114,8 @@ func FromEnv() *Config {
 	if v := os.Getenv("FORGED_DATA_DIR"); v != "" {
 		c.DataDir = v
 	}
+	c.DBDriver = strings.ToLower(strings.TrimSpace(os.Getenv("FORGED_DB_DRIVER")))
+	c.DatabaseURL = strings.TrimSpace(os.Getenv("FORGED_DATABASE_URL"))
 	if v := os.Getenv("FORGED_HTTP_ADDR"); v != "" {
 		c.HTTPAddr = v
 	}
@@ -250,6 +259,9 @@ func (c *Config) Validate() error {
 	if c.CIWorkers < 1 {
 		errs = append(errs, fmt.Errorf("ci workers must be >= 1, got %d", c.CIWorkers))
 	}
+	if _, err := c.DBDSN(); err != nil {
+		errs = append(errs, err)
+	}
 	if c.SMTPHost != "" && (c.SMTPPort < 1 || c.SMTPPort > 65535) {
 		errs = append(errs, fmt.Errorf("smtp port out of range: %d", c.SMTPPort))
 	}
@@ -342,7 +354,40 @@ func (c *Config) SAMLProviderEnv(name string) (metadataURL, metadataXML, entityI
 		os.Getenv(prefix + "KEY_PATH")
 }
 
-func (c *Config) DBPath() string            { return filepath.Join(c.DataDir, "forged.db") }
+func (c *Config) DBPath() string { return filepath.Join(c.DataDir, "forged.db") }
+
+// UsesPostgres reports whether the configured backend is Postgres.
+func (c *Config) UsesPostgres() bool {
+	switch c.DBDriver {
+	case "postgres", "postgresql", "pg":
+		return true
+	case "":
+		return isPostgresURL(c.DatabaseURL)
+	}
+	return false
+}
+
+// DBDSN returns what store.Open expects: the SQLite file path by default, or
+// the Postgres URL when the Postgres backend is selected.
+func (c *Config) DBDSN() (string, error) {
+	switch c.DBDriver {
+	case "", "sqlite", "sqlite3", "postgres", "postgresql", "pg":
+	default:
+		return "", fmt.Errorf("FORGED_DB_DRIVER=%q: must be sqlite or postgres", c.DBDriver)
+	}
+	if !c.UsesPostgres() {
+		return c.DBPath(), nil
+	}
+	if !isPostgresURL(c.DatabaseURL) {
+		return "", errors.New("FORGED_DB_DRIVER=postgres requires FORGED_DATABASE_URL=postgres://user:pass@host:5432/db")
+	}
+	return c.DatabaseURL, nil
+}
+
+func isPostgresURL(s string) bool {
+	l := strings.ToLower(s)
+	return strings.HasPrefix(l, "postgres://") || strings.HasPrefix(l, "postgresql://")
+}
 func (c *Config) ReposDir() string          { return filepath.Join(c.DataDir, "repos") }
 func (c *Config) HostKeyPath() string       { return filepath.Join(c.DataDir, "ssh_host_ed25519") }
 func (c *Config) CIWorkDir() string         { return filepath.Join(c.DataDir, "ci-cache") }

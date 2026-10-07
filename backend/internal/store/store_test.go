@@ -2,16 +2,15 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 )
 
 // newTestStore returns an open Store with all migrations applied, backed by a
-// fresh sqlite db in a per-test temp dir.
+// fresh sqlite db in a per-test temp dir (or a fresh Postgres schema when
+// FORGED_TEST_POSTGRES_URL is set; see testdb_test.go).
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
-	dir := t.TempDir()
-	st, err := Open(filepath.Join(dir, "test.db"))
+	st, err := Open(testDSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

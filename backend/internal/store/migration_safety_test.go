@@ -41,8 +41,7 @@ import (
 
 func openTestDB(t *testing.T) (*Store, string) {
 	t.Helper()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "test.db")
+	path := testDSN(t)
 	s, err := Open(path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -164,6 +163,7 @@ func TestMigration_CanaryDataSurvives(t *testing.T) {
 // Migrate() uses, replicating its loop. If the production Migrate() ever
 // changes how it applies a single migration, mirror that change here.
 func TestMigration_StepByStepApply(t *testing.T) {
+	skipOnPostgres(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "stepwise.db")
 	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?_pragma=foreign_keys(ON)", path))
@@ -249,4 +249,29 @@ func listMigrations(t *testing.T) []migInfo {
 func countMigrationFiles(t *testing.T) int {
 	t.Helper()
 	return len(listMigrations(t))
+}
+
+// TestMigrations_PostgresParity: every SQLite migration must have a Postgres
+// twin with the same file name (and therefore the same version number), so
+// schema_version means the same thing on both engines. Runs without a
+// Postgres server; the twin's SQL itself is exercised by the whole suite
+// when FORGED_TEST_POSTGRES_URL is set.
+func TestMigrations_PostgresParity(t *testing.T) {
+	pg, err := fs.ReadDir(migrationsFS, "migrations/postgres")
+	if err != nil {
+		t.Fatalf("read migrations/postgres: %v", err)
+	}
+	have := map[string]bool{}
+	for _, e := range pg {
+		have[e.Name()] = true
+	}
+	for _, m := range listMigrations(t) {
+		if !have[m.name] {
+			t.Errorf("missing Postgres twin: migrations/postgres/%s", m.name)
+		}
+		delete(have, m.name)
+	}
+	for name := range have {
+		t.Errorf("Postgres migration without SQLite counterpart: %s", name)
+	}
 }

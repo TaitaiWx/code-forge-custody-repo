@@ -245,14 +245,14 @@ type AuditSink struct {
 }
 
 func (s *Store) CreateAuditSink(ctx context.Context, sink AuditSink) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `
+	id, err := insertID(ctx, s.db, `
 		INSERT INTO audit_sinks (kind, target, enabled, secret, filter, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)`,
 		sink.Kind, sink.Target, boolToInt(sink.Enabled), sink.Secret, sink.Filter, nowUTC())
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) ListAuditSinks(ctx context.Context) ([]AuditSink, error) {

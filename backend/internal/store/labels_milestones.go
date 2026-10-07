@@ -25,14 +25,14 @@ func (s *Store) CreateLabel(ctx context.Context, repoID int64, name, color, desc
 	if color == "" {
 		color = "#7aa2ff"
 	}
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO labels (repo_id, name, color, description, created_at)
 		 VALUES (?, ?, ?, ?, ?)`,
 		repoID, name, color, desc, nowUTC())
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) ListLabels(ctx context.Context, repoID int64) ([]*Label, error) {
@@ -89,7 +89,7 @@ func (s *Store) SetIssueLabels(ctx context.Context, issueID int64, labelIDs []in
 		return err
 	}
 	for _, lid := range labelIDs {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO issue_labels (issue_id, label_id) VALUES (?, ?)`, issueID, lid); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO issue_labels (issue_id, label_id) VALUES (?, ?) ON CONFLICT DO NOTHING`, issueID, lid); err != nil {
 			return err
 		}
 	}
@@ -106,7 +106,7 @@ func (s *Store) SetPRLabels(ctx context.Context, prID int64, labelIDs []int64) e
 		return err
 	}
 	for _, lid := range labelIDs {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO pr_labels (pr_id, label_id) VALUES (?, ?)`, prID, lid); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO pr_labels (pr_id, label_id) VALUES (?, ?) ON CONFLICT DO NOTHING`, prID, lid); err != nil {
 			return err
 		}
 	}
@@ -167,14 +167,14 @@ func (s *Store) CreateMilestone(ctx context.Context, repoID int64, title, desc s
 	if dueAt != nil {
 		dueStr = sql.NullString{Valid: true, String: dueAt.UTC().Format(time.RFC3339Nano)}
 	}
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO milestones (repo_id, title, description, state, due_at, created_at)
 		 VALUES (?, ?, ?, 'open', ?, ?)`,
 		repoID, title, desc, dueStr, nowUTC())
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) ListMilestones(ctx context.Context, repoID int64, state string) ([]*Milestone, error) {

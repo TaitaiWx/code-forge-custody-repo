@@ -35,14 +35,13 @@ func (s *Store) CreateSubgroup(ctx context.Context, parentID int64, name, descri
 	path := parentPath + "/" + name
 	now := nowUTC()
 
-	res, err := tx.ExecContext(ctx,
+	id, err := insertID(ctx, tx,
 		`INSERT INTO orgs (name, description, creator_id, parent_id, path, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		path, description, creatorID, parentID, path, now, now)
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
 
 	// Creator becomes the owner.
 	if _, err := tx.ExecContext(ctx,
