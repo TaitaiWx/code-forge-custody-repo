@@ -17,6 +17,7 @@ import (
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
 	"github.com/fengwenxuan/forged/internal/http/githttp"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
+	"github.com/fengwenxuan/forged/internal/http/pull"
 	"github.com/fengwenxuan/forged/internal/http/repo"
 	"github.com/fengwenxuan/forged/internal/mcp"
 	"github.com/fengwenxuan/forged/internal/notify"
@@ -110,6 +111,7 @@ type Handler struct {
 
 	// Domain handlers; each embeds the same *httpx.Server.
 	gitHTTP *githttp.Handler
+	pulls   *pull.Handler
 	repos   *repo.Handler
 
 	// runnerJobTokens maps jobID → one-shot token issued at POST /claim and
@@ -169,6 +171,7 @@ func NewHandler(d Deps) *Handler {
 		rateLimitRPS:   rps,
 		rateLimitBurst: burst,
 		gitHTTP:        githttp.New(srv),
+		pulls:          pull.New(srv),
 		repos:          repo.New(srv),
 	}
 	h.mux = h.routes()
@@ -319,23 +322,23 @@ func (h *Handler) routes() http.Handler {
 		r.Get("/repos/{owner}/{name}/templates/pr", h.repos.GetPRTemplate)
 		r.Get("/repos/{owner}/{name}/activity", h.repos.RepoActivity)
 		// Issues + PRs on public repos are visible without login (mirrors GH/GL).
-		r.Get("/repos/{owner}/{name}/prs", h.handleListPRs)
-		r.Get("/repos/{owner}/{name}/prs/{number}", h.handleGetPR)
-		r.Get("/repos/{owner}/{name}/prs/{number}/diff", h.handleGetPRDiff)
-		r.Get("/repos/{owner}/{name}/prs/{number}/comments", h.handleListPRComments)
-		r.Get("/repos/{owner}/{name}/pulls", h.handleListPRs)
-		r.Get("/repos/{owner}/{name}/pulls/{number}", h.handleGetPR)
-		r.Get("/repos/{owner}/{name}/pulls/{number}/diff", h.handleGetPRDiff)
-		r.Get("/repos/{owner}/{name}/pulls/{number}/comments", h.handleListPRComments)
+		r.Get("/repos/{owner}/{name}/prs", h.pulls.ListPRs)
+		r.Get("/repos/{owner}/{name}/prs/{number}", h.pulls.GetPR)
+		r.Get("/repos/{owner}/{name}/prs/{number}/diff", h.pulls.GetPRDiff)
+		r.Get("/repos/{owner}/{name}/prs/{number}/comments", h.pulls.ListPRComments)
+		r.Get("/repos/{owner}/{name}/pulls", h.pulls.ListPRs)
+		r.Get("/repos/{owner}/{name}/pulls/{number}", h.pulls.GetPR)
+		r.Get("/repos/{owner}/{name}/pulls/{number}/diff", h.pulls.GetPRDiff)
+		r.Get("/repos/{owner}/{name}/pulls/{number}/comments", h.pulls.ListPRComments)
 		r.Get("/repos/{owner}/{name}/issues", h.handleListIssues)
 		r.Get("/repos/{owner}/{name}/issues/{number}", h.handleGetIssue)
 		r.Get("/repos/{owner}/{name}/issues/{number}/comments", h.handleListIssueComments)
 		r.Get("/repos/{owner}/{name}/labels", h.handleListLabels)
 		r.Get("/repos/{owner}/{name}/milestones", h.handleListMilestones)
-		r.Get("/repos/{owner}/{name}/prs/{number}/reviews", h.handleListReviewComments)
-		r.Get("/repos/{owner}/{name}/pulls/{number}/reviews", h.handleListReviewComments)
-		r.Get("/repos/{owner}/{name}/prs/{number}/reviews/list", h.handleListReviews)
-		r.Get("/repos/{owner}/{name}/pulls/{number}/reviews/list", h.handleListReviews)
+		r.Get("/repos/{owner}/{name}/prs/{number}/reviews", h.pulls.ListReviewComments)
+		r.Get("/repos/{owner}/{name}/pulls/{number}/reviews", h.pulls.ListReviewComments)
+		r.Get("/repos/{owner}/{name}/prs/{number}/reviews/list", h.pulls.ListReviews)
+		r.Get("/repos/{owner}/{name}/pulls/{number}/reviews/list", h.pulls.ListReviews)
 
 		r.Group(func(r chi.Router) {
 			r.Use(auth.RequireUser)
@@ -352,12 +355,12 @@ func (h *Handler) routes() http.Handler {
 			r.Delete("/repos/{owner}/{name}/collaborators/{user_id}", h.repos.RemoveCollaborator)
 
 			// pull requests (writes; reads are public — see top of /api block).
-			r.Post("/repos/{owner}/{name}/prs", h.handleCreatePR)
-			r.Post("/repos/{owner}/{name}/prs/{number}/comments", h.handleAddPRComment)
-			r.Post("/repos/{owner}/{name}/prs/{number}/action", h.handlePRAction)
-			r.Post("/repos/{owner}/{name}/pulls", h.handleCreatePR)
-			r.Post("/repos/{owner}/{name}/pulls/{number}/comments", h.handleAddPRComment)
-			r.Post("/repos/{owner}/{name}/pulls/{number}/action", h.handlePRAction)
+			r.Post("/repos/{owner}/{name}/prs", h.pulls.CreatePR)
+			r.Post("/repos/{owner}/{name}/prs/{number}/comments", h.pulls.AddPRComment)
+			r.Post("/repos/{owner}/{name}/prs/{number}/action", h.pulls.PRAction)
+			r.Post("/repos/{owner}/{name}/pulls", h.pulls.CreatePR)
+			r.Post("/repos/{owner}/{name}/pulls/{number}/comments", h.pulls.AddPRComment)
+			r.Post("/repos/{owner}/{name}/pulls/{number}/action", h.pulls.PRAction)
 
 			// issues (writes; reads are public)
 			r.Post("/repos/{owner}/{name}/issues", h.handleCreateIssue)
@@ -387,25 +390,25 @@ func (h *Handler) routes() http.Handler {
 			r.Delete("/repos/{owner}/{name}/protections/{id}", h.repos.DeleteProtection)
 
 			// PR review (inline) comments — writes only; listing is public above.
-			r.Post("/repos/{owner}/{name}/prs/{number}/reviews", h.handleAddReviewComment)
-			r.Post("/repos/{owner}/{name}/prs/{number}/reviews/{id}/apply", h.handleApplySuggestion)
+			r.Post("/repos/{owner}/{name}/prs/{number}/reviews", h.pulls.AddReviewComment)
+			r.Post("/repos/{owner}/{name}/prs/{number}/reviews/{id}/apply", h.pulls.ApplySuggestion)
 
 			// Batch review: one submit groups a verdict + body + N inline
 			// comments under a single pr_reviews row. (Added in migration
 			// 0020.) Listing is public above; submit needs auth.
-			r.Post("/repos/{owner}/{name}/prs/{number}/reviews/submit", h.handleSubmitReview)
-			r.Post("/repos/{owner}/{name}/pulls/{number}/reviews/submit", h.handleSubmitReview)
+			r.Post("/repos/{owner}/{name}/prs/{number}/reviews/submit", h.pulls.SubmitReview)
+			r.Post("/repos/{owner}/{name}/pulls/{number}/reviews/submit", h.pulls.SubmitReview)
 
 			// Thread resolve / unresolve. The "Resolve conversation" /
 			// "Unresolve" buttons. Body: {file, line}.
-			r.Post("/repos/{owner}/{name}/prs/{number}/threads/resolve", h.handleResolveThread)
-			r.Post("/repos/{owner}/{name}/prs/{number}/threads/unresolve", h.handleUnresolveThread)
-			r.Post("/repos/{owner}/{name}/pulls/{number}/threads/resolve", h.handleResolveThread)
-			r.Post("/repos/{owner}/{name}/pulls/{number}/threads/unresolve", h.handleUnresolveThread)
+			r.Post("/repos/{owner}/{name}/prs/{number}/threads/resolve", h.pulls.ResolveThread)
+			r.Post("/repos/{owner}/{name}/prs/{number}/threads/unresolve", h.pulls.UnresolveThread)
+			r.Post("/repos/{owner}/{name}/pulls/{number}/threads/resolve", h.pulls.ResolveThread)
+			r.Post("/repos/{owner}/{name}/pulls/{number}/threads/unresolve", h.pulls.UnresolveThread)
 
 			// Dismiss a reviewer's verdict (requires write access).
-			r.Delete("/repos/{owner}/{name}/prs/{number}/reviewers/{user_id}/verdict", h.handleDismissReview)
-			r.Delete("/repos/{owner}/{name}/pulls/{number}/reviewers/{user_id}/verdict", h.handleDismissReview)
+			r.Delete("/repos/{owner}/{name}/prs/{number}/reviewers/{user_id}/verdict", h.pulls.DismissReview)
+			r.Delete("/repos/{owner}/{name}/pulls/{number}/reviewers/{user_id}/verdict", h.pulls.DismissReview)
 
 			// tags + releases (writes; reads are public)
 			r.Post("/repos/{owner}/{name}/releases", h.repos.CreateRelease)
@@ -496,7 +499,7 @@ func (h *Handler) routes() http.Handler {
 			r.Get("/repos/{owner}/{name}/webhooks/{id}/deliveries", h.repos.ListDeliveries)
 
 			// PR draft toggle
-			r.Post("/repos/{owner}/{name}/prs/{number}/draft", h.handlePRSetDraft)
+			r.Post("/repos/{owner}/{name}/prs/{number}/draft", h.pulls.PRSetDraft)
 
 			// commit signature verification (public — read-only metadata)
 			r.Get("/repos/{owner}/{name}/commits/{hash}/verify", h.repos.VerifyCommit)
@@ -563,8 +566,8 @@ func (h *Handler) routes() http.Handler {
 			r.Put("/repos/{owner}/{name}/topics", h.repos.SetRepoTopics)
 			r.Post("/repos/{owner}/{name}/license/refresh", h.repos.RefreshRepoLicense)
 			r.Post("/repos/{owner}/{name}/contributors/refresh", h.repos.RefreshContributors)
-			r.Get("/repos/{owner}/{name}/fork-sources", h.handleListForkSources)
-			r.Post("/repos/{owner}/{name}/cross-fork-prs", h.handleCreateCrossForkPR)
+			r.Get("/repos/{owner}/{name}/fork-sources", h.pulls.ListForkSources)
+			r.Post("/repos/{owner}/{name}/cross-fork-prs", h.pulls.CreateCrossForkPR)
 			// Audit log (admin-only enforced inside the handler)
 			r.Get("/admin/audit", h.handleListAuditEvents)
 
@@ -664,18 +667,18 @@ func (h *Handler) routes() http.Handler {
 			r.Post("/repos/{owner}/{name}/milestones", h.handleCreateMilestone)
 
 			// Reviewers
-			r.Get("/repos/{owner}/{name}/prs/{number}/reviewers", h.handleListReviewers)
-			r.Post("/repos/{owner}/{name}/prs/{number}/reviewers", h.handleRequestReviewer)
-			r.Delete("/repos/{owner}/{name}/prs/{number}/reviewers/{user_id}", h.handleRemoveReviewer)
-			r.Post("/repos/{owner}/{name}/prs/{number}/review-action", h.handleReviewerAction)
+			r.Get("/repos/{owner}/{name}/prs/{number}/reviewers", h.pulls.ListReviewers)
+			r.Post("/repos/{owner}/{name}/prs/{number}/reviewers", h.pulls.RequestReviewer)
+			r.Delete("/repos/{owner}/{name}/prs/{number}/reviewers/{user_id}", h.pulls.RemoveReviewer)
+			r.Post("/repos/{owner}/{name}/prs/{number}/review-action", h.pulls.ReviewerAction)
 
 			// Auto-merge (migration 0024): arm a PR so the engine merges it
 			// the moment the next pipeline goes green + the merge gate is
 			// satisfied. Disarms automatically on source-branch push.
-			r.Put("/repos/{owner}/{name}/pulls/{number}/auto-merge", h.handleEnableAutoMerge)
-			r.Delete("/repos/{owner}/{name}/pulls/{number}/auto-merge", h.handleDisableAutoMerge)
-			r.Put("/repos/{owner}/{name}/prs/{number}/auto-merge", h.handleEnableAutoMerge)
-			r.Delete("/repos/{owner}/{name}/prs/{number}/auto-merge", h.handleDisableAutoMerge)
+			r.Put("/repos/{owner}/{name}/pulls/{number}/auto-merge", h.pulls.EnableAutoMerge)
+			r.Delete("/repos/{owner}/{name}/pulls/{number}/auto-merge", h.pulls.DisableAutoMerge)
+			r.Put("/repos/{owner}/{name}/prs/{number}/auto-merge", h.pulls.EnableAutoMerge)
+			r.Delete("/repos/{owner}/{name}/prs/{number}/auto-merge", h.pulls.DisableAutoMerge)
 
 			// Manual job trigger (workflow YAML `when: manual`): flip a job
 			// out of manual_pending so the engine runs it. Used for gated

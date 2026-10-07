@@ -1,4 +1,4 @@
-package http
+package pull
 
 import (
 	"net/http"
@@ -54,7 +54,7 @@ func ParseSuggestion(body string) (string, bool) {
 // on the PR's source branch. Caller must have write on the source repo (which
 // for cross-fork PRs is the FORK, not the upstream — open question for v1, see
 // note inside).
-func (h *Handler) handleApplySuggestion(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ApplySuggestion(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return

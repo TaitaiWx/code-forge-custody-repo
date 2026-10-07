@@ -1,4 +1,4 @@
-package http
+package pull
 
 import (
 	"context"
@@ -32,7 +32,7 @@ type enableAutoMergeReq struct {
 	Body  string `json:"body"`  // squash commit body (optional)
 }
 
-func (h *Handler) handleEnableAutoMerge(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) EnableAutoMerge(w http.ResponseWriter, r *http.Request) {
 	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
@@ -98,7 +98,7 @@ func (h *Handler) handleEnableAutoMerge(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-func (h *Handler) handleDisableAutoMerge(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DisableAutoMerge(w http.ResponseWriter, r *http.Request) {
 	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return

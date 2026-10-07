@@ -1,4 +1,4 @@
-package http
+package pull
 
 import (
 	"context"
@@ -66,7 +66,7 @@ func toPRDTO(p *store.PullRequest) prDTO {
 	return d
 }
 
-func (h *Handler) handleListPRs(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListPRs(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -112,7 +112,7 @@ func (r *createPRReq) normalize() {
 	}
 }
 
-func (h *Handler) handleCreatePR(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreatePR(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return
@@ -216,7 +216,7 @@ func (h *Handler) assignCodeowners(repo *store.Repo, pr *store.PullRequest) {
 	}
 }
 
-func (h *Handler) handleGetPR(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetPR(w http.ResponseWriter, r *http.Request) {
 	pr, _, ok := h.LoadPR(w, r)
 	if !ok {
 		return
@@ -239,7 +239,7 @@ func (h *Handler) handleGetPR(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, dto)
 }
 
-func (h *Handler) handleGetPRDiff(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetPRDiff(w http.ResponseWriter, r *http.Request) {
 	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
@@ -252,7 +252,7 @@ func (h *Handler) handleGetPRDiff(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, cd)
 }
 
-func (h *Handler) handleListPRComments(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListPRComments(w http.ResponseWriter, r *http.Request) {
 	pr, _, ok := h.LoadPR(w, r)
 	if !ok {
 		return
@@ -272,7 +272,7 @@ func (h *Handler) handleListPRComments(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) handleAddPRComment(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AddPRComment(w http.ResponseWriter, r *http.Request) {
 	pr, _, ok := h.LoadPR(w, r)
 	if !ok {
 		return
@@ -307,7 +307,7 @@ type prActionReq struct {
 	Body   string `json:"body"`   // squash commit body
 }
 
-func (h *Handler) handlePRAction(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) PRAction(w http.ResponseWriter, r *http.Request) {
 	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return

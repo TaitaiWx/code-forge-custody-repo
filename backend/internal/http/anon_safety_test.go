@@ -96,17 +96,17 @@ func TestPublicHandlers_DoNotDereferenceUIDDirectly(t *testing.T) {
 		"repo.ListIssueTemplates",
 		"repo.GetPRTemplate",
 		"repo.RepoActivity",
-		"handleListPRs",
-		"handleGetPR",
-		"handleGetPRDiff",
-		"handleListPRComments",
+		"pull.ListPRs",
+		"pull.GetPR",
+		"pull.GetPRDiff",
+		"pull.ListPRComments",
 		"handleListIssues",
 		"handleGetIssue",
 		"handleListIssueComments",
 		"handleListLabels",
 		"handleListMilestones",
-		"handleListReviewComments",
-		"handleListReviews",
+		"pull.ListReviewComments",
+		"pull.ListReviews",
 	}
 
 	files, err := publicHandlerSources()

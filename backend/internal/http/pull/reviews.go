@@ -1,4 +1,4 @@
-package http
+package pull
 
 import (
 	"context"
@@ -104,11 +104,11 @@ type submitReviewCommentReq struct {
 	Body      string `json:"body"`
 }
 
-// handleSubmitReview persists a batch review: one pr_reviews row, N
+// SubmitReview persists a batch review: one pr_reviews row, N
 // pr_review_comments rows, and (if verdict != "comment") an upsert into
 // pr_reviewers for the reviewer's new decision. The whole thing is one
 // transaction; partial success is not possible.
-func (h *Handler) handleSubmitReview(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SubmitReview(w http.ResponseWriter, r *http.Request) {
 	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
@@ -222,10 +222,10 @@ type threadActionReq struct {
 	Line int    `json:"line"`
 }
 
-// handleResolveThread marks every comment with (file, line) as resolved.
+// ResolveThread marks every comment with (file, line) as resolved.
 // Any participant in the PR (reader+) can resolve. Idempotent: resolving
 // an already-resolved thread is a 200 with affected=0, not an error.
-func (h *Handler) handleResolveThread(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ResolveThread(w http.ResponseWriter, r *http.Request) {
 	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
@@ -252,8 +252,8 @@ func (h *Handler) handleResolveThread(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"affected": n, "resolved": true})
 }
 
-// handleUnresolveThread is the inverse of handleResolveThread.
-func (h *Handler) handleUnresolveThread(w http.ResponseWriter, r *http.Request) {
+// UnresolveThread is the inverse of handleResolveThread.
+func (h *Handler) UnresolveThread(w http.ResponseWriter, r *http.Request) {
 	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
@@ -282,11 +282,11 @@ func (h *Handler) handleUnresolveThread(w http.ResponseWriter, r *http.Request) 
 
 // ---- list batch reviews -----------------------------------------------------
 
-// handleListReviews returns the chronological batch-review log for a PR.
+// ListReviews returns the chronological batch-review log for a PR.
 // Each entry collects one reviewer's submission: verdict, body, head_sha,
 // and submission timestamp. Inline comments are reachable via
 // /repos/.../prs/{n}/reviews (the existing handleListReviewComments).
-func (h *Handler) handleListReviews(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListReviews(w http.ResponseWriter, r *http.Request) {
 	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
@@ -326,11 +326,11 @@ type dismissReviewReq struct {
 	Reason string `json:"reason"`
 }
 
-// handleDismissReview clears a reviewer's verdict (forcing it back to pending)
+// DismissReview clears a reviewer's verdict (forcing it back to pending)
 // and records an audit row. Only repo writers + admins can dismiss; the
 // dismisser may or may not be the reviewer themselves (a reviewer can dismiss
 // their own prior verdict — that's how "rescind my approval" works).
-func (h *Handler) handleDismissReview(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DismissReview(w http.ResponseWriter, r *http.Request) {
 	pr, repo, ok := h.LoadPR(w, r)
 	if !ok {
 		return
