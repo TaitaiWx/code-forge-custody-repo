@@ -1,12 +1,8 @@
-package http
+package account
 
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
-	"time"
-
-	"github.com/go-chi/chi/v5"
 
 	"github.com/fengwenxuan/forged/internal/auth"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
@@ -20,7 +16,7 @@ type forgotReq struct {
 	Email    string `json:"email"` // optional; either field works
 }
 
-func (h *Handler) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	var req forgotReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
@@ -56,7 +52,7 @@ type resetReq struct {
 	NewPassword string `json:"new_password"`
 }
 
-func (h *Handler) handleResetPassword(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	var req resetReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
@@ -75,7 +71,7 @@ func (h *Handler) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 
 // ---------- Email verification ----------
 
-func (h *Handler) handleSendEmailVerify(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SendEmailVerify(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
@@ -99,7 +95,7 @@ func (h *Handler) handleSendEmailVerify(w http.ResponseWriter, r *http.Request) 
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"sent": true})
 }
 
-func (h *Handler) handleConfirmEmailVerify(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ConfirmEmailVerify(w http.ResponseWriter, r *http.Request) {
 	tok := r.URL.Query().Get("token")
 	if tok == "" {
 		var body struct {
@@ -117,7 +113,7 @@ func (h *Handler) handleConfirmEmailVerify(w http.ResponseWriter, r *http.Reques
 
 // ---------- TOTP recovery codes ----------
 
-func (h *Handler) handleGenerateRecoveryCodes(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GenerateRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
@@ -136,7 +132,7 @@ func (h *Handler) handleGenerateRecoveryCodes(w http.ResponseWriter, r *http.Req
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"codes": codes})
 }
 
-func (h *Handler) handleRecoveryCodeStatus(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) RecoveryCodeStatus(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
@@ -144,96 +140,4 @@ func (h *Handler) handleRecoveryCodeStatus(w http.ResponseWriter, r *http.Reques
 	}
 	unused, total := h.Store.CountTOTPRecoveryCodes(r.Context(), u.ID)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"unused": unused, "total": total})
-}
-
-// ---------- Active sessions ----------
-
-type sessionDTO struct {
-	ID         string `json:"id"` // truncated token (first 8 hex chars)
-	Current    bool   `json:"current"`
-	IP         string `json:"ip"`
-	UserAgent  string `json:"user_agent"`
-	CreatedAt  string `json:"created_at"`
-	LastSeenAt string `json:"last_seen_at"`
-	ExpiresAt  string `json:"expires_at"`
-}
-
-func (h *Handler) handleListSessions(w http.ResponseWriter, r *http.Request) {
-	u := auth.FromContext(r.Context())
-	if u == nil {
-		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-	sessions, err := h.Store.ListSessionsForUser(r.Context(), u.ID)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	current := auth.SessionToken(r)
-	out := make([]sessionDTO, 0, len(sessions))
-	for _, s := range sessions {
-		out = append(out, sessionDTO{
-			ID:         s.Token[:min(8, len(s.Token))],
-			Current:    s.Token == current,
-			IP:         s.IP,
-			UserAgent:  s.UserAgent,
-			CreatedAt:  s.CreatedAt.Format(time.RFC3339),
-			LastSeenAt: s.LastSeenAt.Format(time.RFC3339),
-			ExpiresAt:  s.ExpiresAt.Format(time.RFC3339),
-		})
-	}
-	httpx.WriteJSON(w, http.StatusOK, out)
-}
-
-func (h *Handler) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
-	u := auth.FromContext(r.Context())
-	if u == nil {
-		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-	prefix := chi.URLParam(r, "prefix")
-	if len(prefix) < 4 {
-		httpx.WriteError(w, http.StatusBadRequest, "session id too short")
-		return
-	}
-	sessions, err := h.Store.ListSessionsForUser(r.Context(), u.ID)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	for _, s := range sessions {
-		if strings.HasPrefix(s.Token, prefix) {
-			if err := h.Store.DeleteSession(r.Context(), s.Token); err != nil {
-				httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
-			h.Audit(r, "session.revoke", "user", u.ID, u.Username, map[string]any{"prefix": prefix})
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-	}
-	httpx.WriteError(w, http.StatusNotFound, "no session matches that id")
-}
-
-func (h *Handler) handleRevokeOtherSessions(w http.ResponseWriter, r *http.Request) {
-	u := auth.FromContext(r.Context())
-	if u == nil {
-		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-	current := auth.SessionToken(r)
-	n, err := h.Store.DeleteUserSessionsExcept(r.Context(), u.ID, current)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	h.Audit(r, "session.revoke_all_others", "user", u.ID, u.Username, map[string]any{"count": n})
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"revoked": n})
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

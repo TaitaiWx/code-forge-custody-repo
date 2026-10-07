@@ -14,6 +14,7 @@ import (
 	"github.com/fengwenxuan/forged/internal/ci"
 	"github.com/fengwenxuan/forged/internal/events"
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
+	"github.com/fengwenxuan/forged/internal/http/account"
 	"github.com/fengwenxuan/forged/internal/http/admin"
 	"github.com/fengwenxuan/forged/internal/http/githttp"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
@@ -112,6 +113,7 @@ type Handler struct {
 
 	// Domain handlers; each embeds the same *httpx.Server.
 	gitHTTP   *githttp.Handler
+	account   *account.Handler
 	admin     *admin.Handler
 	packages  *packages.Handler
 	pipelines *pipeline.Handler
@@ -170,6 +172,7 @@ func NewHandler(d Deps) *Handler {
 	h := &Handler{
 		Server:    srv,
 		gitHTTP:   githttp.New(srv),
+		account:   account.New(srv),
 		admin:     admin.New(srv),
 		packages:  packages.New(srv),
 		pipelines: pipeline.New(srv),
@@ -227,16 +230,16 @@ func (h *Handler) routes() http.Handler {
 	// Public site settings — login/register pages need to know if registration is open
 	r.Get("/api/site-settings", h.admin.PublicSiteSettings)
 	// Public registration (rejected with 403 unless site_settings.allow_registration)
-	r.Post("/api/auth/register", h.handleRegister)
+	r.Post("/api/auth/register", h.account.Register)
 	// OIDC SSO (Casdoor / Keycloak / Authentik / Auth0 / Google)
-	r.Get("/api/auth/oidc/providers", h.handleOIDCProviders)
-	r.Get("/api/auth/oidc/{name}/start", h.handleOIDCStart)
-	r.Get("/api/auth/oidc/{name}/callback", h.handleOIDCCallback)
+	r.Get("/api/auth/oidc/providers", h.account.OIDCProviders)
+	r.Get("/api/auth/oidc/{name}/start", h.account.OIDCStart)
+	r.Get("/api/auth/oidc/{name}/callback", h.account.OIDCCallback)
 	// SAML 2.0 SP — same shape as OIDC, but with SP metadata + ACS POST.
-	r.Get("/api/auth/saml/providers", h.handleSAMLProviders)
-	r.Get("/api/auth/saml/{name}/metadata", h.handleSAMLMetadata)
-	r.Get("/api/auth/saml/{name}/start", h.handleSAMLStart)
-	r.Post("/api/auth/saml/{name}/acs", h.handleSAMLACS)
+	r.Get("/api/auth/saml/providers", h.account.SAMLProviders)
+	r.Get("/api/auth/saml/{name}/metadata", h.account.SAMLMetadata)
+	r.Get("/api/auth/saml/{name}/start", h.account.SAMLStart)
+	r.Post("/api/auth/saml/{name}/acs", h.account.SAMLACS)
 	// OpenAPI docs (no auth — convenient for tooling)
 	r.Get("/api/openapi.json", h.handleOpenAPI)
 	r.Get("/api/docs", h.handleOpenAPIUI)
@@ -285,13 +288,13 @@ func (h *Handler) routes() http.Handler {
 
 	r.Route("/api", func(r chi.Router) {
 		// public
-		r.Post("/auth/login", h.handleLogin)
-		r.Post("/auth/login/totp", h.handleLoginTOTP)
-		r.Post("/auth/logout", h.handleLogout)
-		r.Get("/auth/me", h.handleMe)
-		r.Post("/auth/forgot-password", h.handleForgotPassword)
-		r.Post("/auth/reset-password", h.handleResetPassword)
-		r.Post("/auth/verify-email", h.handleConfirmEmailVerify)
+		r.Post("/auth/login", h.account.Login)
+		r.Post("/auth/login/totp", h.account.LoginTOTP)
+		r.Post("/auth/logout", h.account.Logout)
+		r.Get("/auth/me", h.account.Me)
+		r.Post("/auth/forgot-password", h.account.ForgotPassword)
+		r.Post("/auth/reset-password", h.account.ResetPassword)
+		r.Post("/auth/verify-email", h.account.ConfirmEmailVerify)
 		r.Get("/users/{username}", h.handleUserProfile)
 		r.Get("/search", h.handleSearch)
 
@@ -466,23 +469,23 @@ func (h *Handler) routes() http.Handler {
 			r.Post("/admin/alerts/{id}/test", h.admin.TestAlert)
 
 			// account settings
-			r.Patch("/account", h.handleUpdateAccount)
-			r.Post("/account/password", h.handleChangePassword)
-			r.Post("/account/delete", h.handleDeleteAccount)
-			r.Get("/account/totp", h.handleTOTPStatus)
-			r.Post("/account/totp/enroll", h.handleTOTPEnroll)
-			r.Post("/account/totp/verify", h.handleTOTPVerify)
-			r.Post("/account/totp/disable", h.handleTOTPDisable)
-			r.Get("/account/gpg-keys", h.handleListGPGKeys)
-			r.Post("/account/gpg-keys", h.handleAddGPGKey)
-			r.Delete("/account/gpg-keys/{id}", h.handleDeleteGPGKey)
+			r.Patch("/account", h.account.UpdateAccount)
+			r.Post("/account/password", h.account.ChangePassword)
+			r.Post("/account/delete", h.account.DeleteAccount)
+			r.Get("/account/totp", h.account.TOTPStatus)
+			r.Post("/account/totp/enroll", h.account.TOTPEnroll)
+			r.Post("/account/totp/verify", h.account.TOTPVerify)
+			r.Post("/account/totp/disable", h.account.TOTPDisable)
+			r.Get("/account/gpg-keys", h.account.ListGPGKeys)
+			r.Post("/account/gpg-keys", h.account.AddGPGKey)
+			r.Delete("/account/gpg-keys/{id}", h.account.DeleteGPGKey)
 
 			// R11: account recovery
-			r.Post("/account/email/send-verification", h.handleSendEmailVerify)
-			r.Post("/account/totp/recovery-codes", h.handleGenerateRecoveryCodes)
-			r.Get("/account/totp/recovery-codes", h.handleRecoveryCodeStatus)
-			r.Get("/account/sessions", h.handleListSessions)
-			r.Get("/account/login-history", h.handleListMyLoginHistory)
+			r.Post("/account/email/send-verification", h.account.SendEmailVerify)
+			r.Post("/account/totp/recovery-codes", h.account.GenerateRecoveryCodes)
+			r.Get("/account/totp/recovery-codes", h.account.RecoveryCodeStatus)
+			r.Get("/account/sessions", h.account.ListSessions)
+			r.Get("/account/login-history", h.account.ListMyLoginHistory)
 			r.Get("/account/notif-prefs", h.handleGetNotifPrefs)
 			r.Put("/account/notif-prefs", h.handleSetNotifPrefs)
 			// Org policies
@@ -495,8 +498,8 @@ func (h *Handler) routes() http.Handler {
 			r.Delete("/admin/audit-sinks/{id}", h.admin.DeleteAuditSink)
 			// Site-wide 2FA
 			r.Put("/admin/site/require-2fa", h.admin.Set2FAGlobal)
-			r.Delete("/account/sessions/{prefix}", h.handleRevokeSession)
-			r.Post("/account/sessions/revoke-others", h.handleRevokeOtherSessions)
+			r.Delete("/account/sessions/{prefix}", h.account.RevokeSession)
+			r.Post("/account/sessions/revoke-others", h.account.RevokeOtherSessions)
 
 			// R11: webhook deliveries history
 			r.Get("/repos/{owner}/{name}/webhooks/{id}/deliveries", h.repos.ListDeliveries)
@@ -580,7 +583,7 @@ func (h *Handler) routes() http.Handler {
 			r.Post("/admin/trash/{kind}/{id}/restore", h.admin.RestoreTrash)
 			r.Put("/admin/users/{id}/quota", h.admin.SetUserQuota)
 			r.Post("/admin/repos/{id}/health/clear", h.admin.ClearRepoHealth)
-			r.Get("/account/quota", h.handleGetMyQuota)
+			r.Get("/account/quota", h.account.GetMyQuota)
 
 			// Registry token management (per-user)
 			r.Get("/registry/tokens", h.packages.ListRegistryTokens)
@@ -643,9 +646,9 @@ func (h *Handler) routes() http.Handler {
 			r.Delete("/repos/{owner}/{name}/issues/{number}/reactions", h.issues.BodyReactionRoute("issue"))
 
 			// Saved replies
-			r.Get("/account/saved-replies", h.handleListSavedReplies)
-			r.Post("/account/saved-replies", h.handleCreateSavedReply)
-			r.Delete("/account/saved-replies/{id}", h.handleDeleteSavedReply)
+			r.Get("/account/saved-replies", h.account.ListSavedReplies)
+			r.Post("/account/saved-replies", h.account.CreateSavedReply)
+			r.Delete("/account/saved-replies/{id}", h.account.DeleteSavedReply)
 
 			// AI
 			r.Get("/ai/status", h.handleAIStatus)
@@ -723,13 +726,13 @@ func (h *Handler) routes() http.Handler {
 			r.Post("/notifications/read-all", h.handleMarkAllRead)
 
 			// user-scoped
-			r.Get("/user/keys", h.handleListKeys)
-			r.Post("/user/keys", h.handleAddKey)
-			r.Delete("/user/keys/{id}", h.handleDeleteKey)
+			r.Get("/user/keys", h.account.ListKeys)
+			r.Post("/user/keys", h.account.AddKey)
+			r.Delete("/user/keys/{id}", h.account.DeleteKey)
 
-			r.Get("/user/tokens", h.handleListTokens)
-			r.Post("/user/tokens", h.handleCreateToken)
-			r.Delete("/user/tokens/{id}", h.handleDeleteToken)
+			r.Get("/user/tokens", h.account.ListTokens)
+			r.Post("/user/tokens", h.account.CreateToken)
+			r.Delete("/user/tokens/{id}", h.account.DeleteToken)
 		})
 	})
 

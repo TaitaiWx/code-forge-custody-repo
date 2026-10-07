@@ -1,4 +1,4 @@
-package http
+package account
 
 import (
 	"net/http"
@@ -7,7 +7,7 @@ import (
 	"github.com/fengwenxuan/forged/internal/http/httpx"
 )
 
-func (h *Handler) handleGetMyQuota(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetMyQuota(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")

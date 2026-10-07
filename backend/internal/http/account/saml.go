@@ -1,4 +1,4 @@
-package http
+package account
 
 import (
 	"errors"
@@ -22,7 +22,7 @@ import (
 //   POST /api/auth/saml/{name}/acs      — IdP posts SAMLResponse here
 // =============================================================================
 
-func (h *Handler) handleSAMLProviders(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SAMLProviders(w http.ResponseWriter, r *http.Request) {
 	if h.SAML == nil {
 		httpx.WriteJSON(w, http.StatusOK, []samlauth.ProviderInfo{})
 		return
@@ -30,7 +30,7 @@ func (h *Handler) handleSAMLProviders(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, h.SAML.List())
 }
 
-func (h *Handler) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SAMLMetadata(w http.ResponseWriter, r *http.Request) {
 	if h.SAML == nil {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "no SAML providers configured")
 		return
@@ -50,7 +50,7 @@ func (h *Handler) handleSAMLMetadata(w http.ResponseWriter, r *http.Request) {
 	w.Write(xml)
 }
 
-func (h *Handler) handleSAMLStart(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SAMLStart(w http.ResponseWriter, r *http.Request) {
 	if h.SAML == nil {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "no SAML providers configured")
 		return
@@ -67,7 +67,7 @@ func (h *Handler) handleSAMLStart(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Handler) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SAMLACS(w http.ResponseWriter, r *http.Request) {
 	if h.SAML == nil {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "no SAML providers configured")
 		return

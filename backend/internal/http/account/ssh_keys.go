@@ -1,4 +1,4 @@
-package http
+package account
 
 import (
 	"encoding/json"
@@ -22,7 +22,7 @@ type sshKeyDTO struct {
 	LastUsedAt  *string `json:"last_used_at,omitempty"`
 }
 
-func (h *Handler) handleListKeys(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListKeys(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	keys, err := h.Store.ListSSHKeysForUser(r.Context(), u.ID)
 	if err != nil {
@@ -52,7 +52,7 @@ type addKeyReq struct {
 	PublicKey string `json:"public_key"`
 }
 
-func (h *Handler) handleAddKey(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AddKey(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req addKeyReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -67,7 +67,7 @@ func (h *Handler) handleAddKey(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": id})
 }
 
-func (h *Handler) handleDeleteKey(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DeleteKey(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	idStr := chi.URLParam(r, "id")
 	id, err := strconv.ParseInt(idStr, 10, 64)

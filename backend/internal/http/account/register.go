@@ -1,4 +1,4 @@
-package http
+package account
 
 import (
 	"encoding/json"
@@ -17,7 +17,7 @@ type registerReq struct {
 	Password string `json:"password"`
 }
 
-func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	ss, err := h.Store.GetSiteSettings(r.Context())
 	if err != nil || !ss.AllowRegistration {
 		httpx.WriteError(w, http.StatusForbidden, "registration is disabled on this instance")

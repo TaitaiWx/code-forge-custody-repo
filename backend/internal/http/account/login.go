@@ -1,4 +1,4 @@
-package http
+package account
 
 import (
 	"encoding/json"
@@ -14,7 +14,7 @@ type loginReq struct {
 	Password string `json:"password"`
 }
 
-func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	var req loginReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
@@ -74,7 +74,7 @@ type totpReq struct {
 	Code      string `json:"code"`
 }
 
-func (h *Handler) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) LoginTOTP(w http.ResponseWriter, r *http.Request) {
 	var req totpReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
@@ -110,7 +110,7 @@ func finishLogin(h *Handler, w http.ResponseWriter, r *http.Request, sess *store
 	})
 }
 
-func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(auth.CookieName); err == nil && c.Value != "" {
 		_ = h.Auth.Logout(r.Context(), c.Value)
 	}
@@ -118,7 +118,7 @@ func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *Handler) handleMe(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
 		httpx.WriteError(w, http.StatusUnauthorized, "not signed in")

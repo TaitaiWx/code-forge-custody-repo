@@ -1,4 +1,4 @@
-package http
+package account
 
 import (
 	"context"
@@ -37,7 +37,7 @@ func (h *Handler) oidcRedirectURI(r *http.Request, name string) string {
 }
 
 // /api/auth/oidc/providers — public list for the login page's SSO button.
-func (h *Handler) handleOIDCProviders(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) OIDCProviders(w http.ResponseWriter, r *http.Request) {
 	if h.OIDC == nil {
 		httpx.WriteJSON(w, http.StatusOK, []oidc.ProviderInfo{})
 		return
@@ -45,7 +45,7 @@ func (h *Handler) handleOIDCProviders(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, h.OIDC.List())
 }
 
-func (h *Handler) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) OIDCStart(w http.ResponseWriter, r *http.Request) {
 	if h.OIDC == nil {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "no OIDC providers configured")
 		return
@@ -82,7 +82,7 @@ func (h *Handler) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, prov.AuthURL(h.oidcRedirectURI(r, name), ar), http.StatusFound)
 }
 
-func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 	if h.OIDC == nil {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "no OIDC providers configured")
 		return

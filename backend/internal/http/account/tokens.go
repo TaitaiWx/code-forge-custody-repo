@@ -1,4 +1,4 @@
-package http
+package account
 
 import (
 	"encoding/json"
@@ -53,7 +53,7 @@ type createTokenResp struct {
 	Plain string   `json:"plain"`
 }
 
-func (h *Handler) handleListTokens(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListTokens(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	tokens, err := h.Store.ListTokens(r.Context(), u.ID)
 	if err != nil {
@@ -67,7 +67,7 @@ func (h *Handler) handleListTokens(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (h *Handler) handleCreateToken(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateToken(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req createTokenReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -82,7 +82,7 @@ func (h *Handler) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, createTokenResp{Token: toTokenDTO(t), Plain: plain})
 }
 
-func (h *Handler) handleDeleteToken(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DeleteToken(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {

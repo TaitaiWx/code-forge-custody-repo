@@ -1,6 +1,8 @@
 package http
 
-import "context"
+import (
+	"context"
+)
 
 // Lifecycle hooks called by cmd/forged after NewHandler. They forward to the
 // domain package that owns the behavior so the binary only depends on the

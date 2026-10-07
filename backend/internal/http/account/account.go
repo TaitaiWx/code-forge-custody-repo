@@ -1,4 +1,4 @@
-package http
+package account
 
 import (
 	"encoding/json"
@@ -16,7 +16,7 @@ type updateAccountReq struct {
 	Email string `json:"email"`
 }
 
-func (h *Handler) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) UpdateAccount(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req updateAccountReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -45,7 +45,7 @@ type changePasswordReq struct {
 	New     string `json:"new"`
 }
 
-func (h *Handler) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req changePasswordReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -75,7 +75,7 @@ func (h *Handler) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *Handler) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req changePasswordReq // reuse struct: 'current' = password
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {

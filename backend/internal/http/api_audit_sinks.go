@@ -80,33 +80,3 @@ func (h *Handler) loadOrgForPolicy(w http.ResponseWriter, r *http.Request, requi
 	}
 	return org, true
 }
-
-// =============================================================================
-// Sessions: list current user's, revoke single, revoke-all-others
-// =============================================================================
-
-// Sessions: handlers live in api_round11.go (handleListSessions / handleRevokeSession
-// / handleRevokeOtherSessions). R25 added audit logging to all three by chaining
-// through h.audit().
-
-// =============================================================================
-// Login history
-// =============================================================================
-
-func (h *Handler) handleListMyLoginHistory(w http.ResponseWriter, r *http.Request) {
-	u := auth.FromContext(r.Context())
-	if u == nil {
-		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-	limit := httpx.AtoiDefault(r.URL.Query().Get("limit"), 50)
-	rows, err := h.Store.ListLoginHistory(r.Context(), u.ID, limit)
-	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if rows == nil {
-		rows = []store.LoginHistoryRow{}
-	}
-	httpx.WriteJSON(w, http.StatusOK, rows)
-}
