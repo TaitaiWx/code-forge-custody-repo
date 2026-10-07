@@ -82,3 +82,6 @@ backend/coverage.out
 .spec-workflow/
 .claude/
 agents.md
+
+# --- Agent worktrees ---
+.claude/worktrees/
