@@ -1,4 +1,4 @@
-package http
+package aiapi
 
 import (
 	"context"
@@ -45,7 +45,7 @@ type commitMsgFromDiffReq struct {
 	Head string `json:"head"`
 }
 
-func (h *Handler) handleAICommitMessageFromDiff(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AICommitMessageFromDiff(w http.ResponseWriter, r *http.Request) {
 	if !h.AI.Enabled() {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "AI disabled (set FORGED_AI_API_KEY)")
 		return
@@ -104,7 +104,7 @@ type semanticSearchReq struct {
 	TopK  int    `json:"top_k"`
 }
 
-func (h *Handler) handleSemanticSearch(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SemanticSearch(w http.ResponseWriter, r *http.Request) {
 	if !h.AI.Enabled() {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "AI disabled (set FORGED_AI_API_KEY)")
 		return
@@ -173,10 +173,10 @@ func (h *Handler) handleSemanticSearch(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleReindex triggers a background indexing pass. Async because indexing
+// Reindex triggers a background indexing pass. Async because indexing
 // can take many seconds; the API returns immediately so the user isn't stuck
 // waiting on a long-running request.
-func (h *Handler) handleReindex(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Reindex(w http.ResponseWriter, r *http.Request) {
 	if !h.AI.Enabled() {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "AI disabled (set FORGED_AI_API_KEY)")
 		return
@@ -359,7 +359,7 @@ func looksLikeText(data []byte) bool {
 
 // ---- C3: pipeline diagnoses listing -----------------------------------------
 
-func (h *Handler) handleListPipelineDiagnoses(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListPipelineDiagnoses(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, false)
 	if !ok {
 		return

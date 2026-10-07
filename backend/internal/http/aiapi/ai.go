@@ -1,4 +1,4 @@
-package http
+package aiapi
 
 import (
 	"encoding/json"
@@ -18,7 +18,7 @@ import (
 
 // --- AI ---
 
-func (h *Handler) handleAIStatus(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AIStatus(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"enabled": h.AI != nil && h.AI.Enabled(),
 		"model":   modelOrEmpty(h.AI),
@@ -32,7 +32,7 @@ func modelOrEmpty(p *ai.Provider) string {
 	return p.Model()
 }
 
-func (h *Handler) handleAIReviewPR(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AIReviewPR(w http.ResponseWriter, r *http.Request) {
 	if h.AI == nil || !h.AI.Enabled() {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
@@ -81,7 +81,7 @@ type aiExplainReq struct {
 	Code     string `json:"code"`
 }
 
-func (h *Handler) handleAIExplain(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AIExplain(w http.ResponseWriter, r *http.Request) {
 	if h.AI == nil || !h.AI.Enabled() {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
@@ -106,7 +106,7 @@ func (h *Handler) handleAIExplain(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"explanation": out, "model": h.AI.Model()})
 }
 
-func (h *Handler) handleAIDiagnosePipeline(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AIDiagnosePipeline(w http.ResponseWriter, r *http.Request) {
 	if h.AI == nil || !h.AI.Enabled() {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
@@ -162,7 +162,7 @@ type aiCommitMsgReq struct {
 	Diff string `json:"diff"`
 }
 
-func (h *Handler) handleAICommitMessage(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AICommitMessage(w http.ResponseWriter, r *http.Request) {
 	if h.AI == nil || !h.AI.Enabled() {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
@@ -207,7 +207,7 @@ type stalePRStats struct {
 	PipelineState string               `json:"pipeline_state,omitempty"`
 }
 
-func (h *Handler) handleAINudgePR(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AINudgePR(w http.ResponseWriter, r *http.Request) {
 	if h.AI == nil || !h.AI.Enabled() {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
@@ -355,7 +355,7 @@ const (
 	riskFilesTopN       = 20
 )
 
-func (h *Handler) handleAIRiskFiles(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AIRiskFiles(w http.ResponseWriter, r *http.Request) {
 	if h.AI == nil || !h.AI.Enabled() {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return

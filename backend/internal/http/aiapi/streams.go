@@ -1,4 +1,4 @@
-package http
+package aiapi
 
 import (
 	"context"
@@ -26,7 +26,7 @@ func sseSend(w http.ResponseWriter, f http.Flusher, payload any) {
 	f.Flush()
 }
 
-func (h *Handler) handleAICommitMsgStream(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AICommitMsgStream(w http.ResponseWriter, r *http.Request) {
 	if h.AI == nil || !h.AI.Enabled() {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
@@ -59,7 +59,7 @@ func (h *Handler) handleAICommitMsgStream(w http.ResponseWriter, r *http.Request
 	sseSend(w, flusher, final)
 }
 
-func (h *Handler) handleAIDiagnoseStream(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AIDiagnoseStream(w http.ResponseWriter, r *http.Request) {
 	if h.AI == nil || !h.AI.Enabled() {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return
@@ -126,7 +126,7 @@ func (h *Handler) handleAIDiagnoseStream(w http.ResponseWriter, r *http.Request)
 	}
 }
 
-func (h *Handler) handleAIExplainStream(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AIExplainStream(w http.ResponseWriter, r *http.Request) {
 	if h.AI == nil || !h.AI.Enabled() {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "AI not configured")
 		return

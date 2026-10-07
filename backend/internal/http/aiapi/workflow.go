@@ -1,4 +1,4 @@
-package http
+package aiapi
 
 import (
 	"context"
@@ -18,7 +18,7 @@ import (
 // SSE stream: each delta arrives as `data: {"chunk": "..."}` and the final
 // frame is `data: {"sources":[...], "model": "...", "done": true}`.
 
-func (h *Handler) handleRepoAskStream(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) RepoAskStream(w http.ResponseWriter, r *http.Request) {
 	if h.AI == nil || !h.AI.Enabled() {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "AI provider not configured on this instance")
 		return
@@ -135,7 +135,7 @@ jobs:
         run: echo "all good"
 `
 
-func (h *Handler) handleInitWorkflow(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) InitWorkflow(w http.ResponseWriter, r *http.Request) {
 	repo, ok := h.LoadRepo(w, r, true)
 	if !ok {
 		return

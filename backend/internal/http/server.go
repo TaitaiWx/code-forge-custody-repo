@@ -16,6 +16,7 @@ import (
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
 	"github.com/fengwenxuan/forged/internal/http/account"
 	"github.com/fengwenxuan/forged/internal/http/admin"
+	"github.com/fengwenxuan/forged/internal/http/aiapi"
 	"github.com/fengwenxuan/forged/internal/http/githttp"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/http/issue"
@@ -115,6 +116,7 @@ type Handler struct {
 
 	// Domain handlers; each embeds the same *httpx.Server.
 	gitHTTP       *githttp.Handler
+	aiAPI         *aiapi.Handler
 	notifications *notification.Handler
 	orgs          *org.Handler
 	account       *account.Handler
@@ -176,6 +178,7 @@ func NewHandler(d Deps) *Handler {
 	h := &Handler{
 		Server:        srv,
 		gitHTTP:       githttp.New(srv),
+		aiAPI:         aiapi.New(srv),
 		notifications: notification.New(srv),
 		orgs:          org.New(srv),
 		account:       account.New(srv),
@@ -457,9 +460,9 @@ func (h *Handler) routes() http.Handler {
 			// User autocomplete (any signed-in user)
 			r.Get("/users/search", h.handleUserSearch)
 			// AI codebase Q&A (read perms checked per-repo)
-			r.Post("/repos/{owner}/{name}/ai/ask", h.handleRepoAsk)
-			r.Post("/repos/{owner}/{name}/ai/ask/stream", h.handleRepoAskStream)
-			r.Post("/repos/{owner}/{name}/init-workflow", h.handleInitWorkflow)
+			r.Post("/repos/{owner}/{name}/ai/ask", h.aiAPI.RepoAsk)
+			r.Post("/repos/{owner}/{name}/ai/ask/stream", h.aiAPI.RepoAskStream)
+			r.Post("/repos/{owner}/{name}/init-workflow", h.aiAPI.InitWorkflow)
 			r.Get("/admin/site-settings", h.admin.AdminSiteSettings)
 			r.Patch("/admin/site-settings", h.admin.AdminSiteSettings)
 			r.Get("/admin/repos", h.admin.AdminRepos)
@@ -566,10 +569,10 @@ func (h *Handler) routes() http.Handler {
 			//   pipelines/{id}/diagnoses: list AI-generated job failure
 			//     diagnoses (written by the engine auto-diagnose hook when
 			//     FORGED_AI_AUTO_DIAGNOSE_FAILURES is on)
-			r.Post("/repos/{owner}/{name}/ai/commit-msg-from-diff", h.handleAICommitMessageFromDiff)
-			r.Post("/repos/{owner}/{name}/search/semantic", h.handleSemanticSearch)
-			r.Post("/repos/{owner}/{name}/ai/reindex", h.handleReindex)
-			r.Get("/repos/{owner}/{name}/pipelines/{id}/diagnoses", h.handleListPipelineDiagnoses)
+			r.Post("/repos/{owner}/{name}/ai/commit-msg-from-diff", h.aiAPI.AICommitMessageFromDiff)
+			r.Post("/repos/{owner}/{name}/search/semantic", h.aiAPI.SemanticSearch)
+			r.Post("/repos/{owner}/{name}/ai/reindex", h.aiAPI.Reindex)
+			r.Get("/repos/{owner}/{name}/pipelines/{id}/diagnoses", h.aiAPI.ListPipelineDiagnoses)
 
 			// Round 23: OSS-collab features (writes only; reads moved to the
 			// public top-level block so anonymous visitors can see a public
@@ -657,17 +660,17 @@ func (h *Handler) routes() http.Handler {
 			r.Delete("/account/saved-replies/{id}", h.account.DeleteSavedReply)
 
 			// AI
-			r.Get("/ai/status", h.handleAIStatus)
-			r.Post("/repos/{owner}/{name}/prs/{number}/ai-review", h.handleAIReviewPR)
-			r.Post("/repos/{owner}/{name}/prs/{number}/ai-nudge", h.handleAINudgePR)
-			r.Post("/repos/{owner}/{name}/ai/risk-files", h.handleAIRiskFiles)
+			r.Get("/ai/status", h.aiAPI.AIStatus)
+			r.Post("/repos/{owner}/{name}/prs/{number}/ai-review", h.aiAPI.AIReviewPR)
+			r.Post("/repos/{owner}/{name}/prs/{number}/ai-nudge", h.aiAPI.AINudgePR)
+			r.Post("/repos/{owner}/{name}/ai/risk-files", h.aiAPI.AIRiskFiles)
 			// R19 streaming AI variants
-			r.Post("/ai/commit-msg/stream", h.handleAICommitMsgStream)
-			r.Post("/ai/explain/stream", h.handleAIExplainStream)
-			r.Post("/repos/{owner}/{name}/pipelines/{id}/ai-diagnose/stream", h.handleAIDiagnoseStream)
-			r.Post("/ai/explain", h.handleAIExplain)
-			r.Post("/ai/commit-msg", h.handleAICommitMessage)
-			r.Post("/repos/{owner}/{name}/pipelines/{id}/ai-diagnose", h.handleAIDiagnosePipeline)
+			r.Post("/ai/commit-msg/stream", h.aiAPI.AICommitMsgStream)
+			r.Post("/ai/explain/stream", h.aiAPI.AIExplainStream)
+			r.Post("/repos/{owner}/{name}/pipelines/{id}/ai-diagnose/stream", h.aiAPI.AIDiagnoseStream)
+			r.Post("/ai/explain", h.aiAPI.AIExplain)
+			r.Post("/ai/commit-msg", h.aiAPI.AICommitMessage)
+			r.Post("/repos/{owner}/{name}/pipelines/{id}/ai-diagnose", h.aiAPI.AIDiagnosePipeline)
 
 			// Labels (writes; list moved to the public top-level block)
 			r.Post("/repos/{owner}/{name}/labels", h.issues.CreateLabel)
