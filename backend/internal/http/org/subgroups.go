@@ -1,4 +1,4 @@
-package http
+package org
 
 import (
 	"encoding/json"
@@ -29,7 +29,7 @@ type createSubgroupReq struct {
 	Description string `json:"description"`
 }
 
-func (h *Handler) handleCreateSubgroup(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateSubgroup(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
 		httpx.WriteError(w, http.StatusUnauthorized, "auth required")
@@ -74,7 +74,7 @@ func (h *Handler) handleCreateSubgroup(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, sub)
 }
 
-func (h *Handler) handleListSubgroups(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListSubgroups(w http.ResponseWriter, r *http.Request) {
 	parentPath := strings.Trim(r.URL.Query().Get("parent_path"), "/")
 	if parentPath == "" {
 		httpx.WriteError(w, http.StatusBadRequest, "parent_path query param required")
@@ -97,7 +97,7 @@ func (h *Handler) handleListSubgroups(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, subs)
 }
 
-func (h *Handler) handleResolveGroupByPath(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ResolveGroupByPath(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(r.URL.Query().Get("path"), "/")
 	if path == "" {
 		httpx.WriteError(w, http.StatusBadRequest, "path query param required")

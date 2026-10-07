@@ -19,6 +19,8 @@ import (
 	"github.com/fengwenxuan/forged/internal/http/githttp"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/http/issue"
+	"github.com/fengwenxuan/forged/internal/http/notification"
+	"github.com/fengwenxuan/forged/internal/http/org"
 	"github.com/fengwenxuan/forged/internal/http/packages"
 	"github.com/fengwenxuan/forged/internal/http/pipeline"
 	"github.com/fengwenxuan/forged/internal/http/pull"
@@ -112,14 +114,16 @@ type Handler struct {
 	mux http.Handler
 
 	// Domain handlers; each embeds the same *httpx.Server.
-	gitHTTP   *githttp.Handler
-	account   *account.Handler
-	admin     *admin.Handler
-	packages  *packages.Handler
-	pipelines *pipeline.Handler
-	issues    *issue.Handler
-	pulls     *pull.Handler
-	repos     *repo.Handler
+	gitHTTP       *githttp.Handler
+	notifications *notification.Handler
+	orgs          *org.Handler
+	account       *account.Handler
+	admin         *admin.Handler
+	packages      *packages.Handler
+	pipelines     *pipeline.Handler
+	issues        *issue.Handler
+	pulls         *pull.Handler
+	repos         *repo.Handler
 }
 
 func NewHandler(d Deps) *Handler {
@@ -170,15 +174,17 @@ func NewHandler(d Deps) *Handler {
 		RateLimitBurst: burst,
 	}
 	h := &Handler{
-		Server:    srv,
-		gitHTTP:   githttp.New(srv),
-		account:   account.New(srv),
-		admin:     admin.New(srv),
-		packages:  packages.New(srv),
-		pipelines: pipeline.New(srv),
-		issues:    issue.New(srv),
-		pulls:     pull.New(srv),
-		repos:     repo.New(srv),
+		Server:        srv,
+		gitHTTP:       githttp.New(srv),
+		notifications: notification.New(srv),
+		orgs:          org.New(srv),
+		account:       account.New(srv),
+		admin:         admin.New(srv),
+		packages:      packages.New(srv),
+		pipelines:     pipeline.New(srv),
+		issues:        issue.New(srv),
+		pulls:         pull.New(srv),
+		repos:         repo.New(srv),
 	}
 	h.mux = h.routes()
 	// Fail-fast: scan the route table for duplicate (method, path) pairs.
@@ -486,11 +492,11 @@ func (h *Handler) routes() http.Handler {
 			r.Get("/account/totp/recovery-codes", h.account.RecoveryCodeStatus)
 			r.Get("/account/sessions", h.account.ListSessions)
 			r.Get("/account/login-history", h.account.ListMyLoginHistory)
-			r.Get("/account/notif-prefs", h.handleGetNotifPrefs)
-			r.Put("/account/notif-prefs", h.handleSetNotifPrefs)
+			r.Get("/account/notif-prefs", h.notifications.GetNotifPrefs)
+			r.Put("/account/notif-prefs", h.notifications.SetNotifPrefs)
 			// Org policies
-			r.Get("/orgs/{name}/policy", h.handleGetOrgPolicy)
-			r.Put("/orgs/{name}/policy", h.handleUpdateOrgPolicy)
+			r.Get("/orgs/{name}/policy", h.orgs.GetOrgPolicy)
+			r.Put("/orgs/{name}/policy", h.orgs.UpdateOrgPolicy)
 			// Audit sinks (admin)
 			r.Get("/admin/audit-sinks", h.admin.ListAuditSinks)
 			r.Post("/admin/audit-sinks", h.admin.CreateAuditSink)
@@ -627,12 +633,12 @@ func (h *Handler) routes() http.Handler {
 			r.Post("/import-from-github", h.handleImportFromGitHub)
 
 			// Orgs
-			r.Post("/orgs", h.handleCreateOrg)
-			r.Get("/orgs/{name}", h.handleGetOrg)
-			r.Patch("/orgs/{name}", h.handleUpdateOrg)
-			r.Post("/orgs/{name}/members", h.handleAddOrgMember)
-			r.Delete("/orgs/{name}/members/{username}", h.handleRemoveOrgMember)
-			r.Get("/my/orgs", h.handleMyOrgs)
+			r.Post("/orgs", h.orgs.CreateOrg)
+			r.Get("/orgs/{name}", h.orgs.GetOrg)
+			r.Patch("/orgs/{name}", h.orgs.UpdateOrg)
+			r.Post("/orgs/{name}/members", h.orgs.AddOrgMember)
+			r.Delete("/orgs/{name}/members/{username}", h.orgs.RemoveOrgMember)
+			r.Get("/my/orgs", h.orgs.MyOrgs)
 
 			// Repo transfer
 			r.Post("/repos/{owner}/{name}/transfer", h.repos.TransferRepo)
@@ -696,9 +702,9 @@ func (h *Handler) routes() http.Handler {
 			// "novel-isr/front" would confuse routing), so the group's
 			// hierarchical path is passed as a body field on POST and a
 			// query param on GET.
-			r.Post("/groups/subgroups", h.handleCreateSubgroup)
-			r.Get("/groups/subgroups", h.handleListSubgroups)
-			r.Get("/groups/by-path", h.handleResolveGroupByPath)
+			r.Post("/groups/subgroups", h.orgs.CreateSubgroup)
+			r.Get("/groups/subgroups", h.orgs.ListSubgroups)
+			r.Get("/groups/by-path", h.orgs.ResolveGroupByPath)
 
 			// Issue boards (migration 0026) — repo-scoped kanban on top of
 			// existing issues + labels.
@@ -717,13 +723,13 @@ func (h *Handler) routes() http.Handler {
 			r.Delete("/repos/{owner}/{name}/secrets/{secret_name}", h.pipelines.DeleteSecret)
 
 			// Watch + Notifications
-			r.Get("/repos/{owner}/{name}/watch", h.handleWatchStatus)
-			r.Post("/repos/{owner}/{name}/watch", h.handleWatch)
-			r.Delete("/repos/{owner}/{name}/watch", h.handleUnwatch)
-			r.Get("/notifications", h.handleListNotifications)
-			r.Get("/notifications/unread-count", h.handleUnreadCount)
-			r.Post("/notifications/{id}/read", h.handleMarkRead)
-			r.Post("/notifications/read-all", h.handleMarkAllRead)
+			r.Get("/repos/{owner}/{name}/watch", h.notifications.WatchStatus)
+			r.Post("/repos/{owner}/{name}/watch", h.notifications.Watch)
+			r.Delete("/repos/{owner}/{name}/watch", h.notifications.Unwatch)
+			r.Get("/notifications", h.notifications.ListNotifications)
+			r.Get("/notifications/unread-count", h.notifications.UnreadCount)
+			r.Post("/notifications/{id}/read", h.notifications.MarkRead)
+			r.Post("/notifications/read-all", h.notifications.MarkAllRead)
 
 			// user-scoped
 			r.Get("/user/keys", h.account.ListKeys)

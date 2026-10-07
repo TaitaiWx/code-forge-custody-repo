@@ -1,4 +1,4 @@
-package http
+package org
 
 import (
 	"encoding/json"
@@ -16,7 +16,7 @@ import (
 // =============================================================================
 
 // GET /api/orgs/{name}/policy — owner/member can read; only owner can write.
-func (h *Handler) handleGetOrgPolicy(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetOrgPolicy(w http.ResponseWriter, r *http.Request) {
 	org, ok := h.loadOrgForPolicy(w, r, false)
 	if !ok {
 		return
@@ -29,7 +29,7 @@ func (h *Handler) handleGetOrgPolicy(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, p)
 }
 
-func (h *Handler) handleUpdateOrgPolicy(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) UpdateOrgPolicy(w http.ResponseWriter, r *http.Request) {
 	org, ok := h.loadOrgForPolicy(w, r, true)
 	if !ok {
 		return

@@ -1,4 +1,4 @@
-package http
+package notification
 
 import (
 	"encoding/json"
@@ -13,7 +13,7 @@ import (
 // Notification preferences
 // =============================================================================
 
-func (h *Handler) handleGetNotifPrefs(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetNotifPrefs(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
@@ -27,7 +27,7 @@ func (h *Handler) handleGetNotifPrefs(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, p)
 }
 
-func (h *Handler) handleSetNotifPrefs(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) SetNotifPrefs(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	if u == nil {
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")

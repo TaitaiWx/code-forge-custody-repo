@@ -1,4 +1,4 @@
-package http
+package org
 
 import (
 	"encoding/json"
@@ -32,7 +32,7 @@ type createOrgReq struct {
 	Description string `json:"description"`
 }
 
-func (h *Handler) handleCreateOrg(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateOrg(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	var req createOrgReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -49,7 +49,7 @@ func (h *Handler) handleCreateOrg(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, toOrgDTO(o))
 }
 
-func (h *Handler) handleGetOrg(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetOrg(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	o, err := h.Store.GetOrgByName(r.Context(), name)
 	if err != nil {
@@ -86,7 +86,7 @@ func (h *Handler) handleGetOrg(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) handleUpdateOrg(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) UpdateOrg(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
 	o, err := h.Store.GetOrgByName(r.Context(), name)
 	if err != nil {
@@ -117,7 +117,7 @@ type addOrgMemberReq struct {
 	Role     string `json:"role"`
 }
 
-func (h *Handler) handleAddOrgMember(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AddOrgMember(w http.ResponseWriter, r *http.Request) {
 	o, ok := h.loadOrgForAdmin(w, r)
 	if !ok {
 		return
@@ -139,7 +139,7 @@ func (h *Handler) handleAddOrgMember(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *Handler) handleRemoveOrgMember(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) RemoveOrgMember(w http.ResponseWriter, r *http.Request) {
 	o, ok := h.loadOrgForAdmin(w, r)
 	if !ok {
 		return
@@ -175,7 +175,7 @@ func (h *Handler) loadOrgForAdmin(w http.ResponseWriter, r *http.Request) (*stor
 	return o, true
 }
 
-func (h *Handler) handleMyOrgs(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) MyOrgs(w http.ResponseWriter, r *http.Request) {
 	u := auth.FromContext(r.Context())
 	orgs, err := h.Store.ListOrgsForUser(r.Context(), u.ID)
 	if err != nil {
