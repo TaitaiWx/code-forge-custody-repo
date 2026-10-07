@@ -37,7 +37,7 @@ export default function AuditLog() {
       </div>
       {error && <div className="text-sm text-red-400">{error}</div>}
 
-      <div className="flex gap-2 items-end">
+      <div className="flex flex-wrap gap-2 items-end">
         <div>
           <div className="text-xs text-fg-subtle mb-1">action</div>
           <input className="input text-xs w-48" placeholder="e.g. repo.delete"
@@ -60,13 +60,13 @@ export default function AuditLog() {
         {loading && <div className="p-3 text-xs text-fg-subtle">{t('common.loading')}</div>}
         {rows.length === 0 && !loading && <div className="p-3 text-xs text-fg-subtle">{t('audit.empty')}</div>}
         {rows.map((ev) => (
-          <div key={ev.id} className="px-3 py-2 grid grid-cols-12 gap-2">
-            <div className="col-span-3 text-xs text-fg-subtle font-mono">
+          <div key={ev.id} className="px-3 py-2 grid grid-cols-2 sm:grid-cols-12 gap-x-2 gap-y-1">
+            <div className="col-span-2 sm:col-span-3 text-xs text-fg-subtle font-mono">
               {new Date(ev.ts).toLocaleString()}
             </div>
-            <div className="col-span-2 text-xs">{ev.actor_name || '(system)'}</div>
-            <div className="col-span-2 text-xs font-mono">{ev.action}</div>
-            <div className="col-span-3 text-xs text-fg-muted">{ev.target_type}: {ev.target_name || ev.target_id}</div>
+            <div className="col-span-1 sm:col-span-2 text-xs">{ev.actor_name || '(system)'}</div>
+            <div className="col-span-1 sm:col-span-2 text-xs font-mono break-all">{ev.action}</div>
+            <div className="col-span-2 sm:col-span-3 text-xs text-fg-muted break-all">{ev.target_type}: {ev.target_name || ev.target_id}</div>
             <div className="col-span-2 text-xs text-fg-subtle font-mono truncate" title={ev.detail}>
               {ev.detail.slice(0, 30)}
             </div>

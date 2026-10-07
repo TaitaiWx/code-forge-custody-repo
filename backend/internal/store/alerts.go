@@ -91,7 +91,7 @@ func (s *Store) ListAlerts(ctx context.Context) ([]Alert, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Alert
+	out := []Alert{}
 	for rows.Next() {
 		a, err := scanAlertRow(rows)
 		if err != nil {

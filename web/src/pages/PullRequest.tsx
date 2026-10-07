@@ -299,11 +299,11 @@ export default function PullRequest() {
                 <div className="flex justify-end -mt-2">
                   <SavedReplyMenu onInsert={(t) => setBody((prev) => (prev ? prev + '\n\n' + t : t))} />
                 </div>
-                <div className="flex justify-between items-center gap-2">
-                  <div className="flex gap-2 items-center">
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <div className="flex flex-wrap gap-2 items-center">
                     <button
                       type="button"
-                      className="btn-secondary"
+                      className="btn-secondary whitespace-nowrap"
                       disabled={actionInProgress}
                       onClick={() => doAction('close')}
                     >
@@ -337,7 +337,7 @@ export default function PullRequest() {
                       />
                     )}
                   </div>
-                  <button type="submit" className="btn-secondary" disabled={!body.trim()}>
+                  <button type="submit" className="btn-secondary ml-auto" disabled={!body.trim()}>
                     Comment
                   </button>
                 </div>
@@ -578,7 +578,8 @@ function ReviewableFile({
                     'flex px-2 cursor-pointer hover:bg-bg-hover/50 ' +
                     (l.kind === 'add' ? 'bg-emerald-950/30 text-emerald-200' :
                      l.kind === 'del' ? 'bg-red-950/30 text-red-200' :
-                     l.kind === 'hunk' ? 'bg-bg-hover text-accent' : 'text-fg')
+                     l.kind === 'hunk' ? 'bg-bg-hover text-accent' :
+                     l.kind === 'meta' ? 'text-fg-subtle italic' : 'text-fg')
                   }
                 >
                   <span className="select-none text-fg-subtle inline-block w-10 text-right pr-2">{l.newLineNo || ''}</span>
@@ -587,14 +588,14 @@ function ReviewableFile({
                   </span>
                   <span className="flex-1">{l.text}</span>
                 </div>
-                {l.newLineNo && byLine.has(l.newLineNo) && (
+                {!!l.newLineNo && byLine.has(l.newLineNo) && (
                   <ThreadCluster
                     comments={byLine.get(l.newLineNo)!}
                     onResolve={() => onResolveThread(path, l.newLineNo!)}
                     onUnresolve={() => onUnresolveThread(path, l.newLineNo!)}
                   />
                 )}
-                {l.newLineNo && pendingByLine.has(l.newLineNo) && (
+                {!!l.newLineNo && pendingByLine.has(l.newLineNo) && (
                   <div className="m-2 p-1 space-y-1 rounded-md border border-amber-500/60 bg-amber-950/30">
                     {pendingByLine.get(l.newLineNo)!.map((p) => (
                       <div key={p.tempId} className="rounded px-3 py-2 text-xs even:bg-amber-900/20">
@@ -656,14 +657,23 @@ function parsePatchLines(patch: string): DLine[] {
   const out: DLine[] = []
   if (!patch) return out
   let oldNo = 0, newNo = 0
+  let inHunk = false
   for (const raw of patch.split('\n')) {
-    if (raw.startsWith('+++') || raw.startsWith('---')) {
+    // Everything before the first @@ (diff --git, index, mode, ---/+++) is
+    // file-header metadata; the file header row already shows the path.
+    if (raw.startsWith('diff --git')) inHunk = false
+    if (!inHunk && !raw.startsWith('@@')) continue
+    // A bare empty string only appears as the trailing newline of the patch;
+    // real blank context lines carry a leading space.
+    if (raw === '') continue
+    if (raw.startsWith('\\')) {
       out.push({ kind: 'meta', text: raw })
       continue
     }
     if (raw.startsWith('@@')) {
       const m = /@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(raw)
       if (m) { oldNo = parseInt(m[1], 10); newNo = parseInt(m[2], 10) }
+      inHunk = true
       out.push({ kind: 'hunk', text: raw })
       continue
     }
@@ -874,14 +884,14 @@ function ThreadCluster({
 }) {
   const resolved = comments.some((c) => c.resolved_at)
   return (
-    <div className={'m-2 p-1 space-y-1 rounded-md border ' + (resolved ? 'bg-bg-subtle border-emerald-600/60' : 'bg-bg-panel border-accent/60')}>
+    <div className={'m-2 p-1 space-y-1 rounded-md border font-sans whitespace-normal ' + (resolved ? 'bg-bg-subtle border-emerald-600/60' : 'bg-bg-panel border-accent/60')}>
       {comments.map((c) => (
         <div key={c.id} className="rounded px-3 py-2 text-xs even:bg-bg-hover/50">
           <div className="text-fg-subtle">
             <strong className="text-fg">{c.author}</strong> commented
             {c.resolved_at && <span className="ml-2 text-emerald-400">· resolved</span>}
           </div>
-          <div className="text-fg mt-1 whitespace-pre-wrap">{c.body}</div>
+          <div className="text-fg mt-1 text-sm"><Markdown>{c.body}</Markdown></div>
         </div>
       ))}
       <div className="px-3 py-1 flex justify-end">
@@ -946,7 +956,7 @@ function AutoMergeButton({
       type="button"
       onClick={toggle}
       disabled={busy}
-      className={armed ? 'btn-ghost text-xs' : 'btn-secondary text-xs'}
+      className={(armed ? 'btn-ghost' : 'btn-secondary') + ' text-xs whitespace-nowrap'}
       title={armed
         ? 'Cancel auto-merge'
         : 'Auto-merge when the next pipeline succeeds (using the merge style above)'}

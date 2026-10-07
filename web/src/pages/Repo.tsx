@@ -157,9 +157,12 @@ function RepoTab({ to, count, children }: { to: string; count?: number; children
   const cat = to.split('/').slice(0, 4).join('/') // /<owner>/<name>/<section>
   const path2 = loc.pathname.split('/').slice(0, 4).join('/')
   // For Code tab, treat "/<owner>/<name>" without further segs as Code too.
+  const repoRoot = to.split('/').slice(0, 3).join('/') // /<owner>/<name>
+  const section = loc.pathname.split('/')[3] || ''
+  const isCodeTab = cat.endsWith('/tree')
   const active = path2 === cat ||
-    (cat.endsWith('/tree') && (loc.pathname === path2.replace('/tree', '') || loc.pathname === path2.replace('/tree', '/'))) ||
-    (cat.endsWith('/tree') && loc.pathname.includes('/blob/'))
+    (isCodeTab && (loc.pathname === repoRoot || loc.pathname === repoRoot + '/')) ||
+    (isCodeTab && ['blob', 'blame', 'history', 'edit'].includes(section))
   return (
     <NavLink
       to={to}

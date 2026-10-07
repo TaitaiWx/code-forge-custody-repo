@@ -32,7 +32,7 @@ export default function AlertsAdminPage() {
 
   async function load() {
     try {
-      setRows(await Alerts.list())
+      setRows((await Alerts.list()) ?? [])
       setError(null)
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'load failed')
