@@ -21,8 +21,8 @@ func runDoctor(args []string) error {
 	_ = fs.Parse(args)
 
 	cfg := config.FromEnv()
-	if *dataDir != "" {
-		cfg.DataDir = *dataDir
+	if dd := resolveDataDir(*dataDir); dd != "" {
+		cfg.DataDir = dd
 	}
 
 	pass, fail, warn := 0, 0, 0

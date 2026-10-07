@@ -83,7 +83,7 @@ make run                   # 等价于 init + serve,数据在 ./_data
 
 ```bash
 # systemd
-sudo -u forged env FORGED_DATA_DIR=/var/lib/forged forged backup /backup/pre-upgrade-$(date +%F).tar.gz   # 先备份
+sudo -u forged forged backup --data-dir=/var/lib/forged /backup/pre-upgrade-$(date +%F).tar.gz   # 先备份
 sudo systemctl stop forged
 sudo install -m 0755 forged /usr/local/bin/forged
 sudo systemctl start forged
@@ -133,7 +133,7 @@ FORGED_SSH_PUBLIC_HOST=forge.example.com:2222   # 可选,默认取 PUBLIC_URL �
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `FORGED_DATA_DIR` | `.` | 数据目录(`serve`/`init` 也可用 `--data-dir`) |
+| `FORGED_DATA_DIR` | `.` | 数据目录(所有子命令也可用 `--data-dir`,flag 优先) |
 | `FORGED_HTTP_ADDR` | `:8080` | HTTP 监听 |
 | `FORGED_SSH_ADDR` | `:2222` | SSH 监听 |
 | `FORGED_PUBLIC_URL` | — | 对外 URL,见第 2 节 |
@@ -163,7 +163,7 @@ FORGED_SSH_PUBLIC_HOST=forge.example.com:2222   # 可选,默认取 PUBLIC_URL �
 |---|---|---|
 | `FORGED_BACKUP_SCHEDULE_HOURS` | `24` | 自动备份间隔,`0` 禁用 |
 | `FORGED_BACKUP_RETAIN` | `7` | 保留最近 N 份,`0` 全保留 |
-| `FORGED_BACKUP_PASSPHRASE` | — | 设置后自动备份加密为 `.tar.gz.enc`(见 OPERATE.md 的限制说明) |
+| `FORGED_BACKUP_PASSPHRASE` | — | 设置后自动/后台备份加密为 `.tar.gz.enc`;`forged restore` 和后台校验用它解密(见 OPERATE.md 第 2 节) |
 | `FORGED_BACKUP_TARGETS` | — | 逗号分隔,`rsync:user@host:/path` 或 `s3:bucket/prefix`;每小时把最新备份推送过去(s3 需宿主有 `aws` CLI) |
 | `FORGED_TRASH_RETAIN_DAYS` | `30` | 软删除仓库/用户的回收站保留期 |
 
@@ -276,7 +276,8 @@ forged serve
 
 已知限制:
 
-- `forged backup` / 自动备份只打包数据目录,**不含 Postgres 数据库** —— 数据库用 `pg_dump` 或云厂商 PITR。
+- `forged backup` / 自动备份只打包数据目录,**不含 Postgres 数据库** —— 数据库用 `pg_dump` 或云厂商 PITR
+  (`forged backup --pg-dump` 会顺带调用 PATH 中的 `pg_dump`,写出 `<out>.pgdump`)。
 - `forged replicate`(Litestream)只适用于 SQLite。
 - 管理后台的数据库大小只统计 SQLite 文件。
 - 部分「先读后写」事务在高并发下可能表现为唯一约束错误而非静默串行。

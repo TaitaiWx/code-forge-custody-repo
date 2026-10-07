@@ -31,8 +31,8 @@ forged audit tail -n=50 [-since=2026-10-01T00:00:00Z] [-action=repo.delete]
 forged doctor                           # 检查 DB、目录、端口、依赖
 ```
 
-user / repo / audit / doctor / replicate 接受 `--data-dir`;**`backup` / `restore` 只读 `FORGED_DATA_DIR`**
-(会忽略 `--data-dir`,未设置时作用于当前目录),见第 2 节。
+所有读写数据目录的子命令(user / repo / audit / admin quota / doctor / backup / restore / replicate /
+install)都接受 `--data-dir=DIR`,等价于 `FORGED_DATA_DIR`,两者同时存在时 flag 优先;都没设时为当前目录。
 
 ### 自助注册(`allow_registration`)
 
@@ -96,22 +96,29 @@ sudo systemctl start forged     # 自动生成新 key,然后通知用户 ssh-key
 - 每 `FORGED_BACKUP_SCHEDULE_HOURS`(默认 24)小时把整个数据目录(DB、repos、LFS、artifacts、
   `.internal_token`、SSH host key)打包到 `<data-dir>/backups/forged-<时间>.tar.gz`,保留最近
   `FORGED_BACKUP_RETAIN`(默认 7)份。
-- `/admin` → 系统 → 备份:立即创建、列表、下载、清理、SHA-256 完整性校验。
+- `/admin` → 系统 → 备份:立即创建、列表、下载、清理、完整性校验(完整读一遍 tar.gz;加密备份
+  用 `FORGED_BACKUP_PASSPHRASE` 解密后校验,口令错误会标记为不健康)。
 - `FORGED_BACKUP_TARGETS` 配置后,每小时把最新一份推送到 rsync / S3 目标;状态和 `last_err_msg`
   在 `/admin/storage` 的「备份镜像同步」。
-- Postgres 模式下 tarball 不含数据库,数据库需用 `pg_dump` / PITR 另行备份。
+- Postgres 模式下 tarball 不含数据库,数据库需用 `pg_dump` / PITR 另行备份(手工备份可加 `--pg-dump`)。
 - 秒级 RPO 用 Litestream,见 DEPLOY.md 第 6 节。
 
 ### 手工备份与恢复
 
 ```bash
-# 不依赖运行中的实例。backup/restore 只认 FORGED_DATA_DIR,务必显式设置
-sudo -u forged env FORGED_DATA_DIR=/var/lib/forged forged backup /backup/forged-$(date +%F).tar.gz
+# 不依赖运行中的实例
+sudo -u forged forged backup --data-dir=/var/lib/forged /backup/forged-$(date +%F).tar.gz
+#   --encrypt [--passphrase-file=FILE]  加密输出为 .tar.gz.enc
+#   --pg-dump                          Postgres 模式:同时调用 pg_dump 写 <out>.pgdump(需在 PATH 中)
 
 sudo systemctl stop forged                           # 或 docker compose down
-sudo -u forged env FORGED_DATA_DIR=/var/lib/forged forged restore /backup/forged-2026-10-01.tar.gz --force   # 非空目录需 --force
+sudo -u forged forged restore --data-dir=/var/lib/forged /backup/forged-2026-10-01.tar.gz --force   # 非空目录需 --force
 sudo systemctl start forged
 ```
+
+`backup -h` / `restore -h` 查看完整参数。Postgres 模式下 `forged backup` 会提示数据库不在归档里;
+数据库用 `pg_dump --format=custom` 备份(或加 `--pg-dump`),`pg_restore --clean --if-exists --no-owner
+-d "$FORGED_DATABASE_URL" forged.pgdump` 恢复。
 
 > `.internal_token` 是 CI secrets 加密的密钥来源,必须和数据库一起恢复。丢失 = 所有 CI secrets
 > 永久无法解密,只能重新录入。不要把 token 和数据库分开备份。
@@ -121,9 +128,15 @@ sudo systemctl start forged
 设置后自动备份会以 AES-GCM(Argon2id 派生密钥)加密为 `.tar.gz.enc`,文件头 8 字节为 `FORGEDB1`。
 **口令丢失 = 备份永久不可读**,请存入密码管理器。
 
-**限制**:`forged restore` 目前只接受未加密的 `.tar.gz`,CLI 没有解密子命令(解密函数
-`backup.DecryptFile` 已存在但未暴露)。启用加密前请确认你的恢复流程,或同时保留未加密的
-`forged backup` 手工备份存放在受控位置。
+恢复时 `forged restore` 按文件头自动识别加密归档(与扩展名无关),用 `FORGED_BACKUP_PASSPHRASE`
+或 `--passphrase-file=FILE`(取第一行)解密;未提供口令或口令错误会直接报错退出,不会写入半份数据:
+
+```bash
+sudo -u forged env FORGED_BACKUP_PASSPHRASE='...' \
+  forged restore --data-dir=/var/lib/forged /var/lib/forged/backups/forged-20261001-030000.tar.gz.enc --force
+```
+
+加密备份同样参与 `FORGED_BACKUP_RETAIN` 轮转,并可在 `/admin` 中下载、删除、校验。
 
 ---
 
@@ -145,6 +158,11 @@ forged_http_requests_total{class="2xx|4xx|5xx"}  forged_http_duration_ms_bucket/
 forged_ci_workers  forged_ci_queue_depth  forged_ci_active_jobs
 forged_users  forged_repos  forged_active_sessions
 forged_webhook_deliveries_failed_total
+forged_last_backup_seconds                # 最新本地备份的 unix 时间(0 = 还没有)
+forged_backup_mirror_failed_total         # FORGED_BACKUP_TARGETS 推送失败次数
+forged_login_attempts_failed_total        # 密码/2FA 登录被拒(401)或被限流(429)次数
+forged_audit_sink_last_ok_seconds{sink,kind}     # 每个启用的审计 sink 最近一次成功/失败投递时间
+forged_audit_sink_last_error_seconds{sink,kind}
 forged_go_goroutines  forged_go_gc_count_total  forged_go_memstats_heap_alloc_bytes  forged_go_memstats_heap_inuse_bytes
 ```
 
@@ -159,10 +177,10 @@ Grafana 大盘:`deploy/grafana-dashboard.json`(Grafana → Import)。
 
 ### 告警规则
 
-`deploy/prometheus-alerts.yml` 包含 forged 存活/readyz/错误率/延迟/CI 队列/磁盘、Litestream 等规则。
-注意其中 `BackupNotProducing`、`BackupMirrorRepeatedlyFailed`、`BurstOfFailedLogins`、`AuditSinkFailing`
-引用的指标(`forged_last_backup_seconds` 等)forged 目前**未导出**,这几条不会触发;备份和镜像状态请看
-`/admin/storage`。
+`deploy/prometheus-alerts.yml` 包含 forged 存活/readyz/错误率/延迟/CI 队列/磁盘、备份
+(`BackupNotProducing`、`BackupMirrorRepeatedlyFailed`)、安全(`BurstOfFailedLogins`、`AuditSinkFailing`)
+和 Litestream 等规则。告警和大盘引用的每个 `forged_*` 指标都有测试保证确实导出。`AuditSinkFailing`
+在某个 sink 最近一次投递失败且之后没有成功时触发(没有审计事件的安静时段不会误报)。
 
 Litestream 告警(需 `forged replicate --metrics-addr=:9090` 并抓取该端口;0.5 没有「上次同步时间」指标):
 

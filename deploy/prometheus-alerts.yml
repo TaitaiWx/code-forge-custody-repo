@@ -146,11 +146,14 @@ groups:
         annotations:
           summary: >50 failed logins in 10m — possible brute force
 
+      # Per sink: the latest delivery failed and nothing has succeeded since.
+      # (A plain "no success in N minutes" rule would fire on quiet nights
+      # with no audit events at all.)
       - alert: AuditSinkFailing
         expr: |
-          time() - forged_audit_sink_last_ok_seconds > 600
+          forged_audit_sink_last_error_seconds > forged_audit_sink_last_ok_seconds
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: An audit sink has not had a successful delivery in >10m
+          summary: Audit sink {{ $labels.sink }} ({{ $labels.kind }}) is failing deliveries for >15m. Check GET /api/admin/audit-sinks (last_err_msg)

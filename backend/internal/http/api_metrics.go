@@ -5,9 +5,12 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"strconv"
 	"sync/atomic"
 	"time"
 
+	"github.com/fengwenxuan/forged/internal/backup"
+	"github.com/fengwenxuan/forged/internal/metrics"
 	"github.com/fengwenxuan/forged/internal/version"
 )
 
@@ -67,6 +70,37 @@ func recordRequest(status int, dur time.Duration) {
 	if ms <= 5 {
 		globalCounters.bucket5.Add(1)
 	}
+}
+
+// recordLoginOutcome feeds forged_login_attempts_failed_total: any password
+// or 2FA-code login rejected with 401 (bad credentials / code) or 429
+// (throttled — still an attempt). Hooked from the request-log middleware so
+// the auth handlers stay metrics-agnostic.
+func recordLoginOutcome(r *http.Request, status int) {
+	if r.Method != http.MethodPost {
+		return
+	}
+	switch r.URL.Path {
+	case "/api/auth/login", "/api/auth/login/totp":
+	default:
+		return
+	}
+	if status == http.StatusUnauthorized || status == http.StatusTooManyRequests {
+		metrics.LoginFailed()
+	}
+}
+
+// unixOrZero parses a store timestamp (RFC 3339) into unix seconds; "" or
+// unparsable = 0 ("never").
+func unixOrZero(ts string) int64 {
+	if ts == "" {
+		return 0
+	}
+	t, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return 0
+	}
+	return t.Unix()
 }
 
 // handleMetrics is intentionally NOT admin-gated: ops needs scrape access.
@@ -160,7 +194,48 @@ func (h *Handler) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		out("# HELP forged_webhook_deliveries_failed_total Webhook deliveries that exhausted their retry budget.\n")
 		out("# TYPE forged_webhook_deliveries_failed_total counter\n")
 		out("forged_webhook_deliveries_failed_total %d\n", nWebhooksFailing)
+
+		// Audit sinks: per-sink last successful / failed delivery, persisted
+		// by internal/auditsink (MarkAuditSinkOK/Err) so restarts don't reset
+		// them. Alert when last_error > last_ok (latest delivery failed).
+		sinks, _ := h.store.ListAuditSinks(r.Context())
+		out("# HELP forged_audit_sink_last_ok_seconds Unix time of the last successful delivery per audit sink (0 = never).\n")
+		out("# TYPE forged_audit_sink_last_ok_seconds gauge\n")
+		for _, sk := range sinks {
+			if sk.Enabled {
+				out("forged_audit_sink_last_ok_seconds{sink=%q,kind=%q} %d\n",
+					strconv.FormatInt(sk.ID, 10), sk.Kind, unixOrZero(sk.LastOKAt))
+			}
+		}
+		out("# HELP forged_audit_sink_last_error_seconds Unix time of the last failed delivery per audit sink (0 = never).\n")
+		out("# TYPE forged_audit_sink_last_error_seconds gauge\n")
+		for _, sk := range sinks {
+			if sk.Enabled {
+				out("forged_audit_sink_last_error_seconds{sink=%q,kind=%q} %d\n",
+					strconv.FormatInt(sk.ID, 10), sk.Kind, unixOrZero(sk.LastErrAt))
+			}
+		}
 	}
+
+	// Backups: newest of (archive written by this process, newest archive
+	// on disk) so the gauge survives restarts and counts manual backups.
+	lastBackup := metrics.LastBackupUnix()
+	if files, _ := backup.List(h.backupsDir, false); len(files) > 0 {
+		if ts := files[0].CreatedAt.Unix(); ts > lastBackup {
+			lastBackup = ts
+		}
+	}
+	out("# HELP forged_last_backup_seconds Unix time of the newest local backup archive (0 = none yet).\n")
+	out("# TYPE forged_last_backup_seconds gauge\n")
+	out("forged_last_backup_seconds %d\n", lastBackup)
+	out("# HELP forged_backup_mirror_failed_total Off-site backup mirror uploads that failed (FORGED_BACKUP_TARGETS).\n")
+	out("# TYPE forged_backup_mirror_failed_total counter\n")
+	out("forged_backup_mirror_failed_total %d\n", metrics.BackupMirrorFailedTotal())
+
+	// Security
+	out("# HELP forged_login_attempts_failed_total Rejected password/2FA login attempts (401 or throttled 429).\n")
+	out("# TYPE forged_login_attempts_failed_total counter\n")
+	out("forged_login_attempts_failed_total %d\n", metrics.LoginFailedTotal())
 }
 
 var processStart = time.Now()

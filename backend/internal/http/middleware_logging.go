@@ -90,6 +90,7 @@ func requestLogMiddleware(next http.Handler) http.Handler {
 		}
 
 		recordRequest(rec.status, dur)
+		recordLoginOutcome(r, rec.status)
 		actor := ""
 		if u := auth.FromContext(r.Context()); u != nil {
 			actor = u.Username

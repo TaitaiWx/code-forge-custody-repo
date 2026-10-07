@@ -138,7 +138,7 @@ func (h *Handler) handleSystemBackupList(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	verify := r.URL.Query().Get("verify") == "1"
-	files, err := backup.List(h.backupsDir, verify)
+	files, err := backup.ListWithPassphrase(h.backupsDir, verify, h.backupPass)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

@@ -57,11 +57,30 @@ func peekDataDir() string {
 	return ""
 }
 
-func openStore() (*store.Store, *config.Config, error) {
+// resolveDataDir returns the data dir a CLI subcommand should use: its own
+// --data-dir flag value if set, else --data-dir anywhere on the command line
+// (main() strips it from the subcommand's args, so the FlagSet usually never
+// sees it), else "" meaning "use $FORGED_DATA_DIR / the default".
+func resolveDataDir(flagVal string) string {
+	if flagVal != "" {
+		return flagVal
+	}
+	return peekDataDir()
+}
+
+// cliConfig is config.FromEnv() with --data-dir applied. Every subcommand
+// that touches the data dir goes through this (or openStore) so the flag
+// and FORGED_DATA_DIR behave identically everywhere.
+func cliConfig() *config.Config {
 	cfg := config.FromEnv()
-	if dd := peekDataDir(); dd != "" {
+	if dd := resolveDataDir(""); dd != "" {
 		cfg.DataDir = dd
 	}
+	return cfg
+}
+
+func openStore() (*store.Store, *config.Config, error) {
+	cfg := cliConfig()
 	st, err := openConfiguredStore(cfg)
 	if err != nil {
 		return nil, nil, err

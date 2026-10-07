@@ -1,7 +1,8 @@
 // Package backup writes / verifies / prunes data-dir snapshots.
 //
 // A backup is a single .tar.gz file under <dataDir>/backups/, named
-// forged-YYYYMMDD-HHMMSS.tar.gz, containing the entire data dir except the
+// forged-YYYYMMDD-HHMMSS.tar.gz (or .tar.gz.enc when FORGED_BACKUP_PASSPHRASE
+// is set — see encrypt.go), containing the entire data dir except the
 // backups dir itself (no recursive snapshots).
 package backup
 
@@ -18,10 +19,21 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/fengwenxuan/forged/internal/metrics"
 )
 
 const NamePrefix = "forged-"
 const NameSuffix = ".tar.gz"
+
+// EncSuffix is appended to NameSuffix for passphrase-encrypted archives.
+const EncSuffix = ".enc"
+
+// isArchiveName reports whether name is a plain or encrypted backup archive.
+func isArchiveName(name string) bool {
+	return strings.HasPrefix(name, NamePrefix) &&
+		(strings.HasSuffix(name, NameSuffix) || strings.HasSuffix(name, NameSuffix+EncSuffix))
+}
 
 // File describes a single backup archive on disk.
 type File struct {
@@ -29,6 +41,7 @@ type File struct {
 	Bytes     int64     `json:"bytes"`
 	Entries   int       `json:"entries"`
 	CreatedAt time.Time `json:"created_at"`
+	Encrypted bool      `json:"encrypted"`
 	Healthy   bool      `json:"healthy"`
 	Error     string    `json:"error,omitempty"`
 }
@@ -42,13 +55,15 @@ func CreateEncrypted(ctx context.Context, dataDir, backupsDir, passphrase string
 		return "", err
 	}
 	if passphrase == "" {
+		metrics.BackupSucceeded(time.Now())
 		return plain, nil
 	}
-	enc := plain + ".enc"
+	enc := plain + EncSuffix
 	if err := EncryptFile(plain, enc, passphrase); err != nil {
 		_ = os.Remove(plain)
 		return "", err
 	}
+	metrics.BackupSucceeded(time.Now())
 	return enc, nil
 }
 
@@ -144,7 +159,15 @@ func Create(ctx context.Context, dataDir, backupsDir string) (string, error) {
 // List returns all backups in `backupsDir`, newest first.
 // Each entry's `Healthy` is set to false if the gzip header / tar parse fails;
 // `Entries` is filled when verify=true (slower but checks integrity).
+// Encrypted archives are listed but, without a passphrase, report
+// Healthy=false on verify; use ListWithPassphrase to verify them.
 func List(backupsDir string, verify bool) ([]File, error) {
+	return ListWithPassphrase(backupsDir, verify, "")
+}
+
+// ListWithPassphrase is List with the passphrase used to decrypt
+// .tar.gz.enc archives during verification.
+func ListWithPassphrase(backupsDir string, verify bool, passphrase string) ([]File, error) {
 	if backupsDir == "" {
 		return nil, nil
 	}
@@ -157,7 +180,7 @@ func List(backupsDir string, verify bool) ([]File, error) {
 	}
 	var out []File
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), NameSuffix) {
+		if e.IsDir() || !isArchiveName(e.Name()) {
 			continue
 		}
 		fi, err := e.Info()
@@ -168,10 +191,11 @@ func List(backupsDir string, verify bool) ([]File, error) {
 			Name:      e.Name(),
 			Bytes:     fi.Size(),
 			CreatedAt: fi.ModTime().UTC(),
+			Encrypted: strings.HasSuffix(e.Name(), EncSuffix),
 			Healthy:   true,
 		}
 		if verify {
-			n, err := countEntries(filepath.Join(backupsDir, e.Name()))
+			n, err := Verify(filepath.Join(backupsDir, e.Name()), passphrase)
 			if err != nil {
 				bf.Healthy = false
 				bf.Error = err.Error()
@@ -210,7 +234,7 @@ func Prune(backupsDir string, keep int) ([]string, error) {
 
 // SafeName validates a backup filename to defend against path traversal.
 func SafeName(name string) error {
-	if !strings.HasPrefix(name, NamePrefix) || !strings.HasSuffix(name, NameSuffix) {
+	if !isArchiveName(name) {
 		return errors.New("invalid backup name")
 	}
 	if strings.ContainsAny(name, "/\\") || strings.Contains(name, "..") {
@@ -219,8 +243,11 @@ func SafeName(name string) error {
 	return nil
 }
 
-func countEntries(path string) (int, error) {
-	f, err := os.Open(path)
+// Verify reads the whole archive (decrypting it first when encrypted) and
+// returns the number of tar entries. Any gzip/tar/AEAD error means the
+// archive cannot be restored.
+func Verify(path, passphrase string) (int, error) {
+	f, _, err := OpenArchive(path, passphrase)
 	if err != nil {
 		return 0, err
 	}

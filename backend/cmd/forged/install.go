@@ -37,6 +37,10 @@ func runInstall(args []string) error {
 	binaryDest := fs.String("binary", "/usr/local/bin/forged", "where to copy the forged binary")
 	yes := fs.Bool("yes", false, "skip confirmation prompt")
 	_ = fs.Parse(args)
+	// main() strips --data-dir before the FlagSet sees it; recover it here.
+	if dd := peekDataDir(); dd != "" {
+		*dataDir = dd
+	}
 
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("forged install is Linux-only (you're on %s); use docker compose or run `forged serve` directly", runtime.GOOS)

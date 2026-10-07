@@ -87,7 +87,7 @@
       "id": 10,
       "targets": [
         {"expr": "forged_ci_queue_depth", "legendFormat": "queued", "refId": "A"},
-        {"expr": "forged_ci_running", "legendFormat": "running", "refId": "B"}
+        {"expr": "forged_ci_active_jobs", "legendFormat": "running", "refId": "B"}
       ]
     }
   ],

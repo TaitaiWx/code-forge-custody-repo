@@ -22,6 +22,7 @@ import (
 	"time"
 
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
+	"github.com/fengwenxuan/forged/internal/metrics"
 	"github.com/fengwenxuan/forged/internal/registry"
 	"github.com/fengwenxuan/forged/internal/store"
 )
@@ -405,21 +406,28 @@ func (w *Worker) mirrorOnce(ctx context.Context, target, srcPath string) {
 		// Requires aws or s5cmd CLI; we use `aws s3 cp` if available, else fail gracefully.
 		dst := strings.TrimPrefix(target, "s3:")
 		if _, err := exec.LookPath("aws"); err != nil {
-			_ = w.st.FinishMirrorRun(ctx, jobID, "failed", 0, "aws CLI not found")
+			w.mirrorFailed(ctx, jobID, "aws CLI not found")
 			return
 		}
 		cmd = exec.CommandContext(ctx, "aws", "s3", "cp", srcPath, "s3://"+dst+"/")
 	default:
-		_ = w.st.FinishMirrorRun(ctx, jobID, "failed", 0, "unsupported target scheme")
+		w.mirrorFailed(ctx, jobID, "unsupported target scheme")
 		return
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		_ = w.st.FinishMirrorRun(ctx, jobID, "failed", 0,
-			fmt.Sprintf("%v: %s", err, strings.TrimSpace(string(out))))
+		w.mirrorFailed(ctx, jobID, fmt.Sprintf("%v: %s", err, strings.TrimSpace(string(out))))
 		return
 	}
 	_ = w.st.FinishMirrorRun(ctx, jobID, "ok", bytes, "")
+}
+
+// mirrorFailed records a failed mirror upload in the run history and bumps
+// forged_backup_mirror_failed_total.
+func (w *Worker) mirrorFailed(ctx context.Context, jobID int64, msg string) {
+	metrics.BackupMirrorFailed()
+	slog.Warn("backup mirror failed", "err", msg)
+	_ = w.st.FinishMirrorRun(ctx, jobID, "failed", 0, msg)
 }
 
 // =============================================================================

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	gitsvc "github.com/fengwenxuan/forged/internal/git"
+	"github.com/fengwenxuan/forged/internal/metrics"
 	"github.com/fengwenxuan/forged/internal/registry"
 	"github.com/fengwenxuan/forged/internal/store"
 )
@@ -618,6 +619,17 @@ func TestBackupMirror(t *testing.T) {
 	}
 	if awsErr != nil && !strings.Contains(status["s3:bucket/prefix"], "aws CLI not found") {
 		t.Errorf("s3 run: %q", status["s3:bucket/prefix"])
+	}
+}
+
+func TestBackupMirror_FailureBumpsMetric(t *testing.T) {
+	f := newFixture(t, Config{BackupTargets: []string{"ftp:nowhere"}})
+	src := filepath.Join(f.backupDir, "forged-20250102.tar.gz")
+	_ = os.WriteFile(src, []byte("x"), 0o600)
+	before := metrics.BackupMirrorFailedTotal()
+	f.w.mirrorOnce(context.Background(), "ftp:nowhere", src)
+	if got := metrics.BackupMirrorFailedTotal(); got != before+1 {
+		t.Fatalf("forged_backup_mirror_failed_total = %d, want %d", got, before+1)
 	}
 }
 

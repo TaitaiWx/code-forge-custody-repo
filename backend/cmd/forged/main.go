@@ -48,17 +48,21 @@ All commands:
   forged audit tail [-n=50]      Print recent audit events
   forged saml-keygen [--out=.]   Generate SP cert + key for SAML SSO
   forged replicate <url>         Wrap Litestream to replicate forged.db (HA)
-  forged backup <out.tar.gz>     Snapshot data dir (db + repos + assets) to a tar.gz
-  forged restore <in.tar.gz>     Restore from a backup (refuses non-empty data dir without --force)
+  forged backup <out.tar.gz>     Snapshot data dir (db + repos + assets) to a tar.gz (--encrypt, --pg-dump; see backup -h)
+  forged restore <in.tar.gz>     Restore from a backup, plain or .tar.gz.enc (refuses non-empty data dir without --force)
   forged doctor                  Sanity-check the install (DB, dirs, ports, deps)
   forged install                 Linux-only: install as a systemd service (sudo required)
   forged self-test               Smoke test: start, ping /api/health, exit
   forged version                 Print version
 
+Every command that reads the data dir accepts --data-dir=DIR (same as
+FORGED_DATA_DIR; the flag wins).
+
 Environment / flags (serve):
   FORGED_HTTP_ADDR    HTTP listen addr (default :8080)
   FORGED_SSH_ADDR     SSH listen addr (default :2222)
   FORGED_DATA_DIR     Data dir (default .)
+  FORGED_BACKUP_PASSPHRASE  Encrypts scheduled/admin backups; decrypts on restore
 `
 
 // version is now sourced from the version package so build-time -ldflags

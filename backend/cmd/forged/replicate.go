@@ -78,10 +78,7 @@ func runReplicate(args []string) error {
 	// main() strips --data-dir from args for every command except init/serve,
 	// so the flag above is normally empty — fall back to the raw os.Args value.
 	// (Before this, `forged replicate --data-dir=X` silently used the cwd.)
-	dd := *dataDir
-	if dd == "" {
-		dd = peekDataDir()
-	}
+	dd := resolveDataDir(*dataDir)
 	if dd == "" {
 		dd = config.FromEnv().DataDir
 	}
