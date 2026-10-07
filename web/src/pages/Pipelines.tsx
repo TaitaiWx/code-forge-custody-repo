@@ -338,7 +338,7 @@ function JobLog({ owner, name, jobID }: { owner: string; name: string; jobID: nu
           Auto-scroll
         </label>
       </div>
-      <div ref={ref} className="overflow-auto max-h-[60vh] bg-black/40">
+      <div ref={ref} className="overflow-auto max-h-[60vh] bg-bg">
         <pre className="text-xs font-mono leading-relaxed p-3">
           {lines.map((l, i) => (
             <div key={i} className={l.stream === 'stderr' ? 'text-red-300' : l.stream === 'system' ? 'text-accent' : 'text-fg'}>

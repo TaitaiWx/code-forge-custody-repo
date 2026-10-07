@@ -102,7 +102,15 @@
   }
   /* Segmented tab bar (replaces underline tabs). */
   .tabs {
-    @apply inline-flex max-w-full items-center gap-1 rounded-lg bg-bg-subtle p-1 ring-1 ring-line;
+    @apply inline-flex max-w-full items-center gap-1 rounded-lg bg-bg-subtle p-1 ring-1 ring-line
+           overflow-x-auto;
+    scrollbar-width: none;
+  }
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .tabs > * {
+    @apply shrink-0;
   }
   .tab {
     @apply rounded-md px-3 py-1.5 text-sm text-fg-muted transition-colors whitespace-nowrap
@@ -112,3 +120,55 @@
     @apply bg-bg-panel text-fg shadow-sm ring-1 ring-line hover:bg-bg-panel;
   }
 }
+
+/* Light-theme remap for status colors. Components use dark-tuned Tailwind
+   shades (text-*-200..400 on bg-*-950/xx tints); on a light surface those read
+   as pale text on muddy grey. Swap them for dark text on light tints. Only the
+   light shades of text / dark shades of bg+border are used in the codebase,
+   so substring matching on the family is safe. */
+:root.light [class*="text-emerald-"], :root.light [class*="text-green-"] { color: #1a7f37; }
+:root.light [class*="text-red-"], :root.light [class*="text-rose-"] { color: #cf222e; }
+:root.light [class*="text-amber-"], :root.light [class*="text-yellow-"] { color: #9a6700; }
+:root.light [class*="text-blue-"], :root.light [class*="text-sky-"] { color: #0969da; }
+:root.light [class*="text-violet-"], :root.light [class*="text-purple-"] { color: #8250df; }
+:root.light [class*="text-zinc-"] { color: rgb(var(--c-fg-muted)); }
+:root.light [class*="bg-emerald-950"], :root.light [class*="bg-emerald-900"] { background-color: rgb(26 127 55 / 0.10); }
+:root.light [class*="bg-red-950"], :root.light [class*="bg-red-900"] { background-color: rgb(207 34 46 / 0.08); }
+:root.light [class*="bg-amber-950"], :root.light [class*="bg-amber-900"], :root.light [class*="bg-amber-700"] { background-color: rgb(212 167 44 / 0.15); }
+:root.light [class*="bg-blue-950"] { background-color: rgb(9 105 218 / 0.08); }
+:root.light [class*="bg-violet-950"] { background-color: rgb(130 80 223 / 0.08); }
+:root.light [class*="bg-zinc-800"] { background-color: rgb(var(--c-bg-hover)); }
+:root.light [class*="border-emerald-"] { border-color: rgb(26 127 55 / 0.35); }
+:root.light [class*="border-red-"] { border-color: rgb(207 34 46 / 0.35); }
+:root.light [class*="border-amber-"] { border-color: rgb(154 103 0 / 0.35); }
+:root.light [class*="border-blue-"] { border-color: rgb(9 105 218 / 0.35); }
+:root.light [class*="border-violet-"] { border-color: rgb(130 80 223 / 0.35); }
+:root.light [class*="border-zinc-"] { border-color: rgb(var(--c-line)); }
+
+/* highlight.js: github-dark.css is imported globally for token colors. The
+   surrounding <pre> owns the surface, so drop hljs's own box, and swap token
+   colors for a GitHub-light palette when the light theme is active. */
+:root pre code.hljs {
+  background: transparent;
+  padding: 0;
+  color: rgb(var(--c-fg));
+}
+:root.light .hljs { color: rgb(var(--c-fg)); background: transparent; }
+:root.light .hljs-doctag, :root.light .hljs-keyword, :root.light .hljs-meta .hljs-keyword,
+:root.light .hljs-template-tag, :root.light .hljs-template-variable, :root.light .hljs-type,
+:root.light .hljs-variable.language_ { color: #cf222e; }
+:root.light .hljs-title, :root.light .hljs-title.class_, :root.light .hljs-title.class_.inherited__,
+:root.light .hljs-title.function_ { color: #8250df; }
+:root.light .hljs-attr, :root.light .hljs-attribute, :root.light .hljs-literal, :root.light .hljs-meta,
+:root.light .hljs-number, :root.light .hljs-operator, :root.light .hljs-selector-attr,
+:root.light .hljs-selector-class, :root.light .hljs-selector-id, :root.light .hljs-variable { color: #0550ae; }
+:root.light .hljs-meta .hljs-string, :root.light .hljs-regexp, :root.light .hljs-string { color: #0a3069; }
+:root.light .hljs-built_in, :root.light .hljs-symbol { color: #953800; }
+:root.light .hljs-code, :root.light .hljs-comment, :root.light .hljs-formula { color: #6e7781; }
+:root.light .hljs-name, :root.light .hljs-quote, :root.light .hljs-selector-pseudo,
+:root.light .hljs-selector-tag { color: #116329; }
+:root.light .hljs-subst, :root.light .hljs-emphasis, :root.light .hljs-strong { color: rgb(var(--c-fg)); }
+:root.light .hljs-section { color: #0550ae; }
+:root.light .hljs-bullet { color: #953800; }
+:root.light .hljs-addition { color: #116329; background-color: #dafbe1; }
+:root.light .hljs-deletion { color: #82071e; background-color: #ffebe9; }

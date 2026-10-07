@@ -34,7 +34,7 @@ export default function Landing() {
           <Link to="/register" className="btn-primary text-sm">{t('landing.cta.try')}</Link>
           <Link to="/discover" className="btn-secondary text-sm">{t('landing.cta.explore')}</Link>
         </div>
-        <div className="mt-4 text-xs text-fg-subtle font-mono">
+        <div className="mt-4 text-xs text-fg-subtle font-mono break-all">
           curl -fsSL https://github.com/fengwenxuan/forged/releases/latest/download/install.sh | sudo bash
         </div>
       </section>

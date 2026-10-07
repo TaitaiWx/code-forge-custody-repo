@@ -52,7 +52,8 @@ function SplitDiff({ patch }: { patch: string }) {
   const lines = useMemo(() => parsePatch(patch), [patch])
   if (!lines.length) return <div className="px-3 py-2 text-xs text-fg-subtle">No textual diff.</div>
   // Pair up del/add lines into rows; bare ctx lines occupy both columns.
-  const rows: { left?: { text: string; kind: 'del' | 'ctx' | 'meta' | 'hunk' }; right?: { text: string; kind: 'add' | 'ctx' | 'meta' | 'hunk' } }[] = []
+  type Cell = { text: string; kind: DLine['kind']; num?: number }
+  const rows: { left?: Cell; right?: Cell }[] = []
   let i = 0
   while (i < lines.length) {
     const l = lines[i]
@@ -61,39 +62,49 @@ function SplitDiff({ patch }: { patch: string }) {
       i++; continue
     }
     if (l.kind === 'ctx') {
-      rows.push({ left: { text: l.text, kind: 'ctx' }, right: { text: l.text, kind: 'ctx' } })
+      rows.push({ left: { text: l.text, kind: 'ctx', num: l.oldLine }, right: { text: l.text, kind: 'ctx', num: l.newLine } })
       i++; continue
     }
     if (l.kind === 'del') {
       // Look ahead: pair up consecutive dels with following adds.
-      const dels = []
-      while (i < lines.length && lines[i].kind === 'del') { dels.push(lines[i].text); i++ }
-      const adds = []
-      while (i < lines.length && lines[i].kind === 'add') { adds.push(lines[i].text); i++ }
+      const dels: DLine[] = []
+      while (i < lines.length && lines[i].kind === 'del') { dels.push(lines[i]); i++ }
+      const adds: DLine[] = []
+      while (i < lines.length && lines[i].kind === 'add') { adds.push(lines[i]); i++ }
       const max = Math.max(dels.length, adds.length)
       for (let j = 0; j < max; j++) {
+        const d = dels[j]
+        const a = adds[j]
         rows.push({
-          left: dels[j] !== undefined ? { text: dels[j], kind: 'del' } : undefined,
-          right: adds[j] !== undefined ? { text: adds[j], kind: 'add' } : undefined,
+          left: d ? { text: d.text, kind: 'del', num: d.oldLine } : undefined,
+          right: a ? { text: a.text, kind: 'add', num: a.newLine } : undefined,
         })
       }
       continue
     }
     if (l.kind === 'add') {
-      rows.push({ right: { text: l.text, kind: 'add' } })
+      rows.push({ right: { text: l.text, kind: 'add', num: l.newLine } })
       i++; continue
     }
   }
   return (
     <div className="overflow-x-auto text-xs font-mono leading-relaxed">
-      <table className="w-full table-fixed border-separate border-spacing-x-1 border-spacing-y-0">
+      <table className="w-full table-fixed border-collapse">
+        <colgroup>
+          <col className="w-10" />
+          <col />
+          <col className="w-10" />
+          <col />
+        </colgroup>
         <tbody>
           {rows.map((r, idx) => (
             <tr key={idx}>
-              <td className={'px-2 align-top whitespace-pre w-1/2 ' + bgFor(r.left?.kind)}>
+              <td className={'select-none text-right px-1 align-top text-fg-subtle/70 ' + bgFor(r.left?.kind)}>{r.left?.num ?? ''}</td>
+              <td className={'px-2 align-top whitespace-pre-wrap break-all ' + bgFor(r.left?.kind)}>
                 {r.left?.text || ''}
               </td>
-              <td className={'px-2 align-top whitespace-pre w-1/2 ' + bgFor(r.right?.kind)}>
+              <td className={'select-none text-right px-1 align-top text-fg-subtle/70 ' + bgFor(r.right?.kind)}>{r.right?.num ?? ''}</td>
+              <td className={'px-2 align-top whitespace-pre-wrap break-all ' + bgFor(r.right?.kind)}>
                 {r.right?.text || ''}
               </td>
             </tr>
@@ -167,12 +178,17 @@ function parsePatch(patch: string): DLine[] {
   if (!patch) return out
   let oldNum = 0
   let newNum = 0
+  let inHunk = false
   for (const raw of patch.split('\n')) {
-    if (raw.startsWith('+++') || raw.startsWith('---')) {
-      out.push({ kind: 'meta', text: raw })
-      continue
-    }
+    // File-header lines (diff --git, index, mode, ---/+++) precede the first
+    // @@; the file header row already shows the path, so drop them.
+    if (raw.startsWith('diff --git')) inHunk = false
+    if (!inHunk && !raw.startsWith('@@')) continue
+    // A bare empty string is the patch's trailing newline; blank context
+    // lines carry a leading space.
+    if (raw === '') continue
     if (raw.startsWith('@@')) {
+      inHunk = true
       // Parse "@@ -21,3 +21,4 @@ ..." → oldNum=21, newNum=21
       const m = /@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw)
       if (m) {

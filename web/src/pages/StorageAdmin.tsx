@@ -126,15 +126,15 @@ export default function StorageAdmin() {
       <div className="panel p-4">
         <div className="text-sm font-semibold mb-2">{t('storage.mirrors')}</div>
         {(!overview?.backup_mirrors || overview.backup_mirrors.length === 0) ? (
-          <div className="text-xs text-fg-subtle">{t('storage.mirrorsHelp')}</div>
+          <div className="text-xs text-fg-subtle break-words [overflow-wrap:anywhere]">{t('storage.mirrorsHelp')}</div>
         ) : (
           <div className="rows-inset text-sm">
             {overview.backup_mirrors.map((m) => (
-              <div key={m.id} className="py-2 grid grid-cols-12 gap-2">
-                <div className="col-span-4 text-xs font-mono">{m.target}</div>
-                <div className="col-span-3 text-xs">{m.backup_file}</div>
-                <div className={'col-span-2 text-xs ' + statusClass(m.status)}>{m.status}</div>
-                <div className="col-span-3 text-xs text-fg-subtle">{new Date(m.started_at).toLocaleString()}</div>
+              <div key={m.id} className="py-2 grid grid-cols-2 sm:grid-cols-12 gap-x-2 gap-y-1">
+                <div className="col-span-2 sm:col-span-4 text-xs font-mono break-all">{m.target}</div>
+                <div className="col-span-2 sm:col-span-3 text-xs break-all">{m.backup_file}</div>
+                <div className={'col-span-1 sm:col-span-2 text-xs ' + statusClass(m.status)}>{m.status}</div>
+                <div className="col-span-1 sm:col-span-3 text-xs text-fg-subtle">{new Date(m.started_at).toLocaleString()}</div>
               </div>
             ))}
           </div>
@@ -149,12 +149,12 @@ export default function StorageAdmin() {
         ) : (
           <div className="rows-inset text-sm">
             {overview.recent_jobs.slice(0, 30).map((j) => (
-              <div key={j.id} className="py-1.5 grid grid-cols-12 gap-2 text-[12px]">
-                <div className="col-span-3 font-mono text-fg-subtle">{j.kind}</div>
-                <div className={'col-span-1 ' + statusClass(j.status)}>{j.status}</div>
-                <div className="col-span-3 text-fg-subtle">{new Date(j.started_at).toLocaleString()}</div>
-                <div className="col-span-2 text-fg-subtle">seen {j.items_seen} / acted {j.items_acted}</div>
-                <div className="col-span-3 text-fg-subtle truncate" title={j.notes}>{j.notes}</div>
+              <div key={j.id} className="py-1.5 grid grid-cols-2 sm:grid-cols-12 gap-x-2 gap-y-0.5 text-[12px]">
+                <div className="col-span-1 sm:col-span-3 font-mono text-fg-subtle break-all">{j.kind}</div>
+                <div className={'col-span-1 text-right sm:text-left ' + statusClass(j.status)}>{j.status}</div>
+                <div className="col-span-1 sm:col-span-3 text-fg-subtle">{new Date(j.started_at).toLocaleString()}</div>
+                <div className="col-span-1 sm:col-span-2 text-fg-subtle text-right sm:text-left">seen {j.items_seen} / acted {j.items_acted}</div>
+                <div className="col-span-2 sm:col-span-3 text-fg-subtle truncate" title={j.notes}>{j.notes}</div>
               </div>
             ))}
           </div>

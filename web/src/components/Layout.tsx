@@ -56,7 +56,7 @@ export default function Layout({ user, onLogout, children }: Props) {
         to={to}
         onClick={() => setMenuOpen(false)}
         className={
-          'rounded-md px-2.5 py-1 text-sm transition-colors ' +
+          'rounded-md px-2.5 py-1 text-sm whitespace-nowrap transition-colors ' +
           (active ? 'bg-bg-hover text-fg' : 'text-fg-muted hover:text-fg hover:bg-bg-hover')
         }
       >
@@ -72,7 +72,7 @@ export default function Layout({ user, onLogout, children }: Props) {
       to="/orgs/new"
       onClick={() => setMenuOpen(false)}
       className={
-        'rounded-md px-2.5 py-1 text-sm transition-colors ' +
+        'rounded-md px-2.5 py-1 text-sm whitespace-nowrap transition-colors ' +
         (isOrgsActive ? 'bg-bg-hover text-fg' : 'text-fg-muted hover:text-fg hover:bg-bg-hover')
       }
     >
@@ -97,19 +97,19 @@ export default function Layout({ user, onLogout, children }: Props) {
           <Link to="/repos" className="font-semibold tracking-tight text-fg">
             forged
           </Link>
-          <span className="hidden sm:inline text-fg-subtle">/</span>
+          <span className="hidden sm:inline lg:hidden xl:inline text-fg-subtle">/</span>
           {/* Desktop nav */}
-          <nav className="hidden md:flex items-center gap-1">{navItems}</nav>
-          <form onSubmit={handleSearch} className="hidden md:block ml-auto">
+          <nav className="hidden lg:flex items-center gap-1">{navItems}</nav>
+          <form onSubmit={handleSearch} className="hidden lg:block ml-auto">
             <input
               ref={searchRef}
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder={t('nav.search.placeholder')}
-              className="input py-1 text-xs w-48 lg:w-64"
+              className="input py-1 text-xs w-32 xl:w-48"
             />
           </form>
-          <div className="hidden md:flex items-center gap-2 text-sm">
+          <div className="hidden lg:flex shrink-0 items-center gap-2 text-sm whitespace-nowrap">
             <button
               onClick={toggleTheme}
               className="btn-ghost text-xs px-2"
@@ -136,7 +136,7 @@ export default function Layout({ user, onLogout, children }: Props) {
           </div>
           {/* Mobile burger */}
           <button
-            className="md:hidden ml-auto btn-ghost px-2"
+            className="lg:hidden ml-auto btn-ghost px-2"
             aria-label="menu"
             onClick={() => setMenuOpen((v) => !v)}
           >
@@ -145,7 +145,7 @@ export default function Layout({ user, onLogout, children }: Props) {
         </div>
         {/* Mobile menu drawer */}
         {menuOpen && (
-          <div className="md:hidden bg-bg-panel">
+          <div className="lg:hidden bg-bg-panel">
             <div className="mx-auto max-w-6xl px-4 py-3 flex flex-col gap-2">
               <form onSubmit={handleSearch}>
                 <input
