@@ -43,13 +43,13 @@ func genRSACert(t *testing.T, commonName string) (*rsa.PrivateKey, *x509.Certifi
 		t.Fatalf("gen key: %v", err)
 	}
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: commonName},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
-		IsCA:         true,
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: commonName},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		IsCA:                  true,
 		BasicConstraintsValid: true,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
@@ -382,9 +382,9 @@ func TestNew_AcceptsInlineXML(t *testing.T) {
 
 	_, _, spCertPEM, spKeyPEM := genRSACert(t, "sp.example.com")
 	p, err := New(ProviderConfig{
-		Name:           "x",
-		PublicURL:      "https://sp.example.com",
-		SPCertPEM:      spCertPEM, SPKeyPEM: spKeyPEM,
+		Name:      "x",
+		PublicURL: "https://sp.example.com",
+		SPCertPEM: spCertPEM, SPKeyPEM: spKeyPEM,
 		IdPMetadataXML: metadataXML,
 	})
 	if err != nil {
@@ -398,9 +398,9 @@ func TestNew_AcceptsInlineXML(t *testing.T) {
 func TestNew_BadIdPMetadataXMLErrors(t *testing.T) {
 	_, _, spCertPEM, spKeyPEM := genRSACert(t, "sp.example.com")
 	_, err := New(ProviderConfig{
-		Name:           "x",
-		PublicURL:      "https://sp.example.com",
-		SPCertPEM:      spCertPEM, SPKeyPEM: spKeyPEM,
+		Name:      "x",
+		PublicURL: "https://sp.example.com",
+		SPCertPEM: spCertPEM, SPKeyPEM: spKeyPEM,
 		IdPMetadataXML: "not xml at all",
 	})
 	if err == nil {
@@ -458,9 +458,9 @@ func TestProvider_StartLogin_Redirects(t *testing.T) {
 	idp := newFakeIdP(t, "alice@example.com", "Alice")
 	_, _, spCert, spKey := genRSACert(t, "sp.example.com")
 	p, err := New(ProviderConfig{
-		Name:           "test",
-		PublicURL:      "https://sp.example.com",
-		SPCertPEM:      spCert, SPKeyPEM: spKey,
+		Name:      "test",
+		PublicURL: "https://sp.example.com",
+		SPCertPEM: spCert, SPKeyPEM: spKey,
 		IdPMetadataURL: idp.metadataURL(),
 	})
 	if err != nil {

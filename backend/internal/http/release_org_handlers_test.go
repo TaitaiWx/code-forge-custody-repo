@@ -28,10 +28,10 @@ func TestRelease_CRUDLifecycle(t *testing.T) {
 	// Create.
 	var out map[string]any
 	status := th.reqJSON("POST", "/api/repos/alice/rel1/releases", sess, map[string]any{
-		"tag":          "v1.0",
-		"name":         "First release",
-		"body":         "release notes",
-		"is_draft":     false,
+		"tag":           "v1.0",
+		"name":          "First release",
+		"body":          "release notes",
+		"is_draft":      false,
 		"is_prerelease": false,
 	}, &out)
 	if status != http.StatusCreated {
@@ -49,9 +49,9 @@ func TestRelease_CRUDLifecycle(t *testing.T) {
 
 	// PATCH update.
 	status = th.reqJSON("PATCH", "/api/repos/alice/rel1/releases/v1.0", sess, map[string]any{
-		"name":         "Updated name",
-		"body":         "new notes",
-		"is_draft":     true,
+		"name":          "Updated name",
+		"body":          "new notes",
+		"is_draft":      true,
 		"is_prerelease": true,
 	}, &out)
 	if status != http.StatusOK {

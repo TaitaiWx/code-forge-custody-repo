@@ -22,9 +22,9 @@ import (
 
 // fakeGit is a per-test minimal git.Service substitute.
 type fakeGit struct {
-	mu      sync.Mutex
-	blobs   map[string][]byte // key: "<owner>/<name>:<ref>:<path>"
-	dirs    map[string][]string
+	mu       sync.Mutex
+	blobs    map[string][]byte // key: "<owner>/<name>:<ref>:<path>"
+	dirs     map[string][]string
 	branches map[string][]gitsvc.Branch
 }
 

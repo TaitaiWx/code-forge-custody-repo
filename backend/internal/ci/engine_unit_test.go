@@ -21,7 +21,7 @@ func newEngine(t *testing.T, fs *fakeStore) *Engine {
 	t.Helper()
 	e := New(Deps{
 		Store:   fs,
-		Git:     nil,            // tests don't trigger git-touching paths
+		Git:     nil, // tests don't trigger git-touching paths
 		WorkDir: t.TempDir(),
 		Workers: 1,
 	})

@@ -156,10 +156,10 @@ func TestInitFirstCommit_InvalidPath(t *testing.T) {
 		t.Fatalf("init: %v", err)
 	}
 	cases := []string{
-		"",                     // empty
-		"/abs/path",            // absolute
-		"../escape",            // .. traversal
-		"some/../../escape",    // .. in middle
+		"",                  // empty
+		"/abs/path",         // absolute
+		"../escape",         // .. traversal
+		"some/../../escape", // .. in middle
 	}
 	for _, p := range cases {
 		_, err := svc.InitFirstCommit("alice", "ifc-bad", "main", p, "x", "n", "n@n", "msg")

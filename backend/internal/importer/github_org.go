@@ -19,7 +19,7 @@ import (
 
 type GHRepo struct {
 	Name        string `json:"name"`
-	FullName    string `json:"full_name"`    // "owner/name"
+	FullName    string `json:"full_name"` // "owner/name"
 	Description string `json:"description"`
 	Private     bool   `json:"private"`
 	Fork        bool   `json:"fork"`

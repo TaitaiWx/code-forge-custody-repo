@@ -111,10 +111,10 @@ func TestExtractSchedules_SingleMapForm(t *testing.T) {
 func TestExtractSchedules_IgnoresMalformedEntries(t *testing.T) {
 	on := map[string]any{
 		"schedule": []any{
-			"not a map",                                            // string entry — skipped
-			map[string]any{"cron": "0 9 * * 1"},                    // valid
-			map[string]any{"not-cron": "*/15 * * * *"},             // missing key
-			map[string]any{"cron": 123},                            // non-string — skipped
+			"not a map",                                // string entry — skipped
+			map[string]any{"cron": "0 9 * * 1"},        // valid
+			map[string]any{"not-cron": "*/15 * * * *"}, // missing key
+			map[string]any{"cron": 123},                // non-string — skipped
 		},
 	}
 	got := extractSchedules(on)

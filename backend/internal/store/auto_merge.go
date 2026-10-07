@@ -10,13 +10,13 @@ import (
 // AutoMergeArm captures the per-PR configuration for "merge this when CI
 // passes". Mirrors the columns added in migration 0024.
 type AutoMergeArm struct {
-	PRID      int64
-	Style     string // ff | squash | rebase
-	ByUserID  int64
-	Title     string // optional squash commit title
-	Body      string // optional squash commit body
-	ArmedAt   string
-	HeadSHA   string // head_sha at arm time
+	PRID     int64
+	Style    string // ff | squash | rebase
+	ByUserID int64
+	Title    string // optional squash commit title
+	Body     string // optional squash commit body
+	ArmedAt  string
+	HeadSHA  string // head_sha at arm time
 }
 
 // EnableAutoMerge arms auto-merge on a PR. Idempotent — re-arming with the
@@ -127,9 +127,9 @@ func (s *Store) ListArmedPRsForBranch(ctx context.Context, repoID int64, sourceB
 	for rows.Next() {
 		var p PullRequest
 		var (
-			isDraft               int
-			created, updated      string
-			closedAt              sql.NullString
+			isDraft          int
+			created, updated string
+			closedAt         sql.NullString
 		)
 		if err := rows.Scan(
 			&p.ID, &p.RepoID, &p.Number, &p.Title, &p.Description,

@@ -185,10 +185,10 @@ func (h *Handler) handleImportFromGitHub(w http.ResponseWriter, r *http.Request)
 	}(dispatch)
 
 	writeJSON(w, http.StatusAccepted, map[string]any{
-		"discovered":  len(repos),
-		"queued":      queued,
-		"items":       items,
-		"note":        "imports run in background; poll /api/imports/<id> for individual status",
+		"discovered": len(repos),
+		"queued":     queued,
+		"items":      items,
+		"note":       "imports run in background; poll /api/imports/<id> for individual status",
 	})
 }
 

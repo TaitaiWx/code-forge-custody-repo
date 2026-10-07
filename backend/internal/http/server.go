@@ -27,9 +27,9 @@ import (
 )
 
 type Deps struct {
-	Store          *store.Store
-	Auth           *auth.Service
-	ReposDir       string
+	Store    *store.Store
+	Auth     *auth.Service
+	ReposDir string
 	// Events is typed as events.Sink (interface) rather than *events.Emitter.
 	// *events.Emitter satisfies it; tests can pass a recording fake. This
 	// follows the same pattern as ci.PipelineStore — narrow the dependency

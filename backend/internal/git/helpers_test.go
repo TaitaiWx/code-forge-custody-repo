@@ -150,11 +150,11 @@ func TestValidPageName(t *testing.T) {
 		}
 	}
 	bad := []string{
-		"",                   // empty
-		"path/with/slash",    // path separator
-		"name.with.dots",     // dots
-		"q?ueery",            // special char
-		"hash#tag",           // hash
+		"",                       // empty
+		"path/with/slash",        // path separator
+		"name.with.dots",         // dots
+		"q?ueery",                // special char
+		"hash#tag",               // hash
 		strings.Repeat("a", 129), // too long
 	}
 	for _, name := range bad {

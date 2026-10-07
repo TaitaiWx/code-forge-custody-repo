@@ -29,7 +29,7 @@ type Engine struct {
 	// git is the narrow GitService interface (4 methods). `*git.Service`
 	// satisfies it in production; tests pass a fake to exercise the
 	// trigger / scheduler paths without a real git working tree.
-	git GitService
+	git         GitService
 	workDir     string
 	artifactDir string
 	workers     int
@@ -68,7 +68,7 @@ type Deps struct {
 	Store PipelineStore
 	// Git is the narrow GitService interface. Production passes
 	// `*git.Service`; tests pass a fake.
-	Git GitService
+	Git         GitService
 	WorkDir     string
 	ArtifactDir string
 	Workers     int
@@ -121,18 +121,18 @@ func New(d Deps) *Engine {
 		d.APIBaseURL = "http://localhost:8080"
 	}
 	return &Engine{
-		st:           d.Store,
-		git:          d.Git,
-		workDir:      d.WorkDir,
-		artifactDir:  d.ArtifactDir,
-		workers:      d.Workers,
-		useDocker:    useDocker,
-		apiBaseURL:   d.APIBaseURL,
-		secretKey:    d.SecretKey,
+		st:                 d.Store,
+		git:                d.Git,
+		workDir:            d.WorkDir,
+		artifactDir:        d.ArtifactDir,
+		workers:            d.Workers,
+		useDocker:          useDocker,
+		apiBaseURL:         d.APIBaseURL,
+		secretKey:          d.SecretKey,
 		onJobFailure:       d.OnJobFailure,
 		onPipelineComplete: d.OnPipelineComplete,
-		queue:        make(chan int64, 64),
-		stop:         make(chan struct{}),
+		queue:              make(chan int64, 64),
+		stop:               make(chan struct{}),
 	}
 }
 

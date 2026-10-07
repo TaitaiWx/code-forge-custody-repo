@@ -90,10 +90,10 @@ func (h *Handler) handleEnableAutoMerge(w http.ResponseWriter, r *http.Request) 
 	go h.tryFireAutoMerge(repo, pr)
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"armed":     true,
-		"style":     req.Style,
-		"armed_by":  u.Username,
-		"head_sha":  headSHA,
+		"armed":    true,
+		"style":    req.Style,
+		"armed_by": u.Username,
+		"head_sha": headSHA,
 	})
 }
 
@@ -116,9 +116,9 @@ func (h *Handler) handleDisableAutoMerge(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	go h.events.Emit(context.Background(), repo.ID, "pr.auto_merge.disabled", map[string]any{
-		"pr":           toPRDTO(pr),
-		"disabled_by":  u.Username,
-		"repo":         map[string]any{"id": repo.ID, "owner": repo.OwnerUsername, "name": repo.Name},
+		"pr":          toPRDTO(pr),
+		"disabled_by": u.Username,
+		"repo":        map[string]any{"id": repo.ID, "owner": repo.OwnerUsername, "name": repo.Name},
 	})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -160,8 +160,8 @@ func (h *Handler) OnPipelineComplete(ctx context.Context, pipelineID int64, stat
 //
 // Used in two places:
 //
-//   1. handleEnableAutoMerge (just after arming, in case CI is already green).
-//   2. The CI engine's OnPipelineComplete hook for the source branch.
+//  1. handleEnableAutoMerge (just after arming, in case CI is already green).
+//  2. The CI engine's OnPipelineComplete hook for the source branch.
 func (h *Handler) tryFireAutoMerge(repo *store.Repo, pr *store.PullRequest) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60_000_000_000) // 60s
 	defer cancel()

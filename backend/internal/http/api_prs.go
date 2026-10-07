@@ -37,10 +37,10 @@ type prDTO struct {
 }
 
 type autoMergeDTO struct {
-	Style    string `json:"style"`
-	ArmedBy  string `json:"armed_by"`
-	ArmedAt  string `json:"armed_at"`
-	HeadSHA  string `json:"head_sha"`
+	Style   string `json:"style"`
+	ArmedBy string `json:"armed_by"`
+	ArmedAt string `json:"armed_at"`
+	HeadSHA string `json:"head_sha"`
 }
 
 func toPRDTO(p *store.PullRequest) prDTO {

@@ -22,8 +22,8 @@ func TestPostgres_Placeholder(t *testing.T) {
 		want string
 	}{
 		{1, "$1"}, {2, "$2"}, {10, "$10"}, {99, "$99"},
-		{0, "$1"},   // defensive: 0 → $1
-		{-1, "$1"},  // defensive: negative → $1
+		{0, "$1"},  // defensive: 0 → $1
+		{-1, "$1"}, // defensive: negative → $1
 	}
 	for _, c := range cases {
 		if got := p.Placeholder(c.n); got != c.want {

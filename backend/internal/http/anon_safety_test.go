@@ -144,4 +144,3 @@ func TestPublicHandlers_DoNotDereferenceUIDDirectly(t *testing.T) {
 		}
 	}
 }
-
