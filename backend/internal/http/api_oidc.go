@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/fengwenxuan/forged/internal/auth"
 	"github.com/fengwenxuan/forged/internal/oidc"
+	"github.com/fengwenxuan/forged/internal/samlauth"
 )
 
 // OIDC flow:
@@ -52,20 +54,22 @@ func (h *Handler) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown provider: "+name)
 		return
 	}
-	state := oidc.NewState()
+	// State (CSRF), nonce (ID token replay) and PKCE verifier live in one
+	// short-lived HttpOnly cookie scoped to this provider's callback.
+	ar := oidc.NewAuthRequest()
 	http.SetCookie(w, &http.Cookie{
 		Name:     oidcStateCookie,
-		Value:    state,
+		Value:    ar.Encode(),
 		Path:     "/api/auth/oidc/" + name,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   r.TLS != nil,
 		MaxAge:   300, // 5 min
 	})
-	if rt := strings.TrimSpace(r.URL.Query().Get("return")); rt != "" && strings.HasPrefix(rt, "/") && !strings.HasPrefix(rt, "//") {
+	if rt := strings.TrimSpace(r.URL.Query().Get("return")); rt != "" && samlauth.SafeReturnPath(rt) == rt {
 		http.SetCookie(w, &http.Cookie{
 			Name:     oidcReturnCookie,
-			Value:    rt,
+			Value:    url.QueryEscape(rt),
 			Path:     "/api/auth/oidc/" + name,
 			HttpOnly: true,
 			SameSite: http.SameSiteLaxMode,
@@ -73,7 +77,7 @@ func (h *Handler) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 			MaxAge:   300,
 		})
 	}
-	http.Redirect(w, r, prov.AuthURL(h.oidcRedirectURI(r, name), state), http.StatusFound)
+	http.Redirect(w, r, prov.AuthURL(h.oidcRedirectURI(r, name), ar), http.StatusFound)
 }
 
 func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
@@ -99,17 +103,22 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cookie, err := r.Cookie(oidcStateCookie)
-	if err != nil || cookie.Value != state {
+	var ar oidc.AuthRequest
+	if err == nil {
+		ar, ok = oidc.DecodeAuthRequest(cookie.Value)
+	}
+	if err != nil || !ok || !ar.StateMatches(state) {
 		writeError(w, http.StatusForbidden, "state mismatch (possible CSRF or expired flow)")
 		return
 	}
-	// Clear the state cookie.
+	// Clear the state cookie: the flow is single-use.
 	http.SetCookie(w, &http.Cookie{Name: oidcStateCookie, Value: "", Path: "/api/auth/oidc/" + name, MaxAge: -1})
 
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	ui, err := prov.Exchange(ctx, code, h.oidcRedirectURI(r, name))
+	ui, err := prov.Exchange(ctx, code, h.oidcRedirectURI(r, name), ar)
 	if err != nil {
+		slog.Warn("oidc: login rejected", "provider", name, "ip", clientIP(r), "err", err)
 		writeError(w, http.StatusBadGateway, "token exchange: "+err.Error())
 		return
 	}
@@ -126,13 +135,13 @@ func (h *Handler) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.store.RecordLogin(r.Context(), u.ID, clientIP(r), r.UserAgent(), "oidc", true, "")
 	auth.SetCookie(w, r, sess.Token, sess.ExpiresAt)
-	_ = u
 	// Bounce to /repos by default; honor return cookie if present.
-	dest := "/repos"
+	dest := samlauth.DefaultReturnPath
 	if rc, err := r.Cookie(oidcReturnCookie); err == nil {
-		if v, err := url.QueryUnescape(rc.Value); err == nil && strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "//") {
-			dest = v
+		if v, err := url.QueryUnescape(rc.Value); err == nil {
+			dest = samlauth.SafeReturnPath(v)
 		}
 		http.SetCookie(w, &http.Cookie{Name: oidcReturnCookie, Value: "", Path: "/api/auth/oidc/" + name, MaxAge: -1})
 	}

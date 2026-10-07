@@ -1,6 +1,7 @@
 package http
 
 import (
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -58,11 +59,7 @@ func (h *Handler) handleSAMLStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown provider")
 		return
 	}
-	relayState := r.URL.Query().Get("return_to")
-	if relayState == "" {
-		relayState = "/repos"
-	}
-	if err := prov.StartLogin(w, r, relayState); err != nil {
+	if err := prov.StartLogin(w, r, r.URL.Query().Get("return_to")); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -81,7 +78,11 @@ func (h *Handler) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := prov.AssertionConsumer(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "saml: "+err.Error())
+		// The detailed reason (bad signature, wrong audience, replay, ...)
+		// goes to the server log for the admin; the browser gets a generic
+		// message so the ACS is not a validation oracle.
+		slog.Warn("saml: assertion rejected", "provider", name, "ip", clientIP(r), "err", err)
+		writeError(w, http.StatusBadRequest, "saml: authentication failed")
 		return
 	}
 	if id.NameID == "" {
@@ -99,12 +100,9 @@ func (h *Handler) handleSAMLACS(w http.ResponseWriter, r *http.Request) {
 	}
 	h.store.RecordLogin(r.Context(), u.ID, clientIP(r), r.UserAgent(), "saml", true, "")
 	auth.SetCookie(w, r, sess.Token, sess.ExpiresAt)
-	// Honor RelayState as the post-login destination.
-	dest := r.PostForm.Get("RelayState")
-	if dest == "" || !strings.HasPrefix(dest, "/") {
-		dest = "/repos"
-	}
-	http.Redirect(w, r, dest, http.StatusFound)
+	// ReturnTo is the path recorded at /start (SP-initiated) or the IdP's
+	// RelayState (IdP-initiated); SafeReturnPath blocks open redirects.
+	http.Redirect(w, r, samlauth.SafeReturnPath(id.ReturnTo), http.StatusFound)
 }
 
 // preferredUsernameFromSAML picks a sensible local username from SAML attrs.

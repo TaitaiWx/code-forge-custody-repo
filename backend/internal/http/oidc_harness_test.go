@@ -2,12 +2,19 @@ package http
 
 import (
 	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/fengwenxuan/forged/internal/auth"
 	"github.com/fengwenxuan/forged/internal/ci"
@@ -18,10 +25,13 @@ import (
 
 // mockOIDCServer is a tiny httptest.Server that implements just enough
 // of the OIDC protocol for the forged callback flow to complete:
-//   GET /.well-known/openid-configuration  → discovery doc
-//   GET /authorize                          → 302 back to redirect_uri w/ code
-//   POST /token                             → access_token + id_token
-//   GET /userinfo                           → fixed user claims
+//
+//	GET /.well-known/openid-configuration  → discovery doc
+//	GET /authorize                          → 302 back to redirect_uri w/ code
+//	POST /token                             → access_token + RS256 id_token
+//	                                          (verifies the PKCE verifier)
+//	GET /jwks                               → the signing key
+//	GET /userinfo                           → fixed user claims
 //
 // Use `mock.SetUser(...)` to control what the IdP returns for userinfo.
 // Use `mock.CodeFor(code)` after a successful auth flow to inspect what
@@ -31,12 +41,25 @@ type mockOIDCServer struct {
 	srv     *httptest.Server
 	wantSub string
 	user    oidc.Userinfo
-	codes   map[string]bool // active codes
+	codes   map[string]mockGrant // active codes
+	key     *rsa.PrivateKey
+}
+
+// mockGrant is what /authorize remembers for /token: the nonce to embed in
+// the ID token and the PKCE challenge the verifier must hash to.
+type mockGrant struct {
+	nonce     string
+	challenge string
 }
 
 func newMockOIDCServer() *mockOIDCServer {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
 	m := &mockOIDCServer{
-		codes: map[string]bool{},
+		key:   key,
+		codes: map[string]mockGrant{},
 		user: oidc.Userinfo{
 			Sub:               "user-12345",
 			Email:             "alice@external.example.com",
@@ -51,6 +74,7 @@ func newMockOIDCServer() *mockOIDCServer {
 	mux.HandleFunc("/authorize", m.handleAuthorize)
 	mux.HandleFunc("/token", m.handleToken)
 	mux.HandleFunc("/userinfo", m.handleUserinfo)
+	mux.HandleFunc("/jwks", m.handleJWKS)
 	m.srv = httptest.NewServer(mux)
 	return m
 }
@@ -89,7 +113,7 @@ func (m *mockOIDCServer) handleAuthorize(w http.ResponseWriter, r *http.Request)
 	}
 	code := "mock-code-" + state[:8]
 	m.mu.Lock()
-	m.codes[code] = true
+	m.codes[code] = mockGrant{nonce: q.Get("nonce"), challenge: q.Get("code_challenge")}
 	m.mu.Unlock()
 	http.Redirect(w, r, redirect+"?code="+code+"&state="+state, http.StatusFound)
 }
@@ -101,9 +125,14 @@ func (m *mockOIDCServer) handleToken(w http.ResponseWriter, r *http.Request) {
 	}
 	code := r.Form.Get("code")
 	m.mu.Lock()
-	ok := m.codes[code]
+	grant, ok := m.codes[code]
 	delete(m.codes, code) // codes are one-shot
+	u := m.user
 	m.mu.Unlock()
+	sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
+	if ok && base64.RawURLEncoding.EncodeToString(sum[:]) != grant.challenge {
+		ok = false // PKCE verifier does not match the challenge
+	}
 	if !ok {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(400)
@@ -114,9 +143,43 @@ func (m *mockOIDCServer) handleToken(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{
 		"access_token": "mock-access-" + code,
 		"token_type":   "Bearer",
-		"id_token":     "mock-id-" + code,
-		"expires_in":   3600,
+		"id_token": m.signIDToken(map[string]any{
+			"iss":                m.srv.URL,
+			"sub":                u.Sub,
+			"aud":                "test-client",
+			"exp":                time.Now().Add(time.Hour).Unix(),
+			"iat":                time.Now().Unix(),
+			"nonce":              grant.nonce,
+			"email":              u.Email,
+			"email_verified":     u.EmailVerified,
+			"preferred_username": u.PreferredUsername,
+		}),
+		"expires_in": 3600,
 	})
+}
+
+func (m *mockOIDCServer) signIDToken(claims map[string]any) string {
+	hdr, _ := json.Marshal(map[string]string{"alg": "RS256", "kid": "mock-key", "typ": "JWT"})
+	body, _ := json.Marshal(claims)
+	signed := base64.RawURLEncoding.EncodeToString(hdr) + "." + base64.RawURLEncoding.EncodeToString(body)
+	digest := sha256.Sum256([]byte(signed))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, m.key, crypto.SHA256, digest[:])
+	if err != nil {
+		panic(err)
+	}
+	return signed + "." + base64.RawURLEncoding.EncodeToString(sig)
+}
+
+func (m *mockOIDCServer) handleJWKS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
+		"kty": "RSA",
+		"kid": "mock-key",
+		"use": "sig",
+		"alg": "RS256",
+		"n":   base64.RawURLEncoding.EncodeToString(m.key.N.Bytes()),
+		"e":   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(m.key.E)).Bytes()),
+	}}})
 }
 
 func (m *mockOIDCServer) handleUserinfo(w http.ResponseWriter, r *http.Request) {

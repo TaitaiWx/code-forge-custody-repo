@@ -8,8 +8,11 @@ package ldap
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -27,7 +30,13 @@ type Config struct {
 	UsernameAttr          string // default "uid" (for stable username derivation)
 	StartTLS              bool
 	InsecureSkipTLSVerify bool
+	// RootCAs verifies the server certificate for ldaps:// and StartTLS.
+	// nil uses the system pool; set it when the directory uses a private CA.
+	RootCAs *x509.CertPool
 }
+
+// timeout bounds both the TCP dial and every LDAP request.
+const timeout = 10 * time.Second
 
 func (c Config) Enabled() bool {
 	return c.URL != "" && c.UserSearchBase != "" && c.UserFilter != ""
@@ -42,6 +51,12 @@ type User struct {
 	Name     string
 }
 
+// ErrInvalidCredentials is returned when the user exists but the password
+// bind fails.
+var ErrInvalidCredentials = errors.New("invalid credentials")
+
+var errAmbiguousFilter = errors.New("filter matched more than one user; tighten LDAP_USER_FILTER")
+
 // Authenticate binds as `bindDN`, searches for the login, then attempts to
 // bind as the matched user with their password. Returns the user metadata or
 // an error.
@@ -50,6 +65,8 @@ func Authenticate(cfg Config, login, password string) (*User, error) {
 		return nil, errors.New("ldap not configured")
 	}
 	if password == "" {
+		// An empty password would turn the user bind into an
+		// "unauthenticated bind" that many servers accept (RFC 4513 §5.1.2).
 		return nil, errors.New("empty password")
 	}
 	conn, err := dial(cfg)
@@ -81,26 +98,32 @@ func Authenticate(cfg Config, login, password string) (*User, error) {
 	req := ldp.NewSearchRequest(
 		cfg.UserSearchBase,
 		ldp.ScopeWholeSubtree, ldp.NeverDerefAliases,
-		2, 5, false,
+		2, int(timeout/time.Second), false,
 		filter,
-		[]string{"dn", emailAttr, nameAttr, usernameAttr},
+		[]string{emailAttr, nameAttr, usernameAttr},
 		nil,
 	)
 	res, err := conn.Search(req)
 	if err != nil {
+		// SizeLimit is 2 so an ambiguous filter is detected cheaply; the
+		// server reports that as sizeLimitExceeded rather than returning
+		// every match.
+		if ldp.IsErrorWithCode(err, ldp.LDAPResultSizeLimitExceeded) || errors.Is(err, ldp.ErrSizeLimitExceeded) {
+			return nil, errAmbiguousFilter
+		}
 		return nil, fmt.Errorf("search: %w", err)
 	}
 	if len(res.Entries) == 0 {
 		return nil, errors.New("user not found")
 	}
 	if len(res.Entries) > 1 {
-		return nil, fmt.Errorf("filter matched %d users; tighten LDAP_USER_FILTER", len(res.Entries))
+		return nil, errAmbiguousFilter
 	}
 	entry := res.Entries[0]
 
 	// Bind as the user to verify password.
 	if err := conn.Bind(entry.DN, password); err != nil {
-		return nil, errors.New("invalid credentials")
+		return nil, ErrInvalidCredentials
 	}
 
 	u := &User{
@@ -116,13 +139,26 @@ func Authenticate(cfg Config, login, password string) (*User, error) {
 }
 
 func dial(cfg Config) (*ldp.Conn, error) {
-	tlsCfg := &tls.Config{InsecureSkipVerify: cfg.InsecureSkipTLSVerify}
-	conn, err := ldp.DialURL(cfg.URL, ldp.DialWithTLSConfig(tlsCfg))
+	u, err := url.Parse(cfg.URL)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", cfg.URL, err)
+	}
+	// ServerName must be set explicitly: tls.Client (used by StartTLS)
+	// refuses to verify a certificate without it.
+	tlsCfg := &tls.Config{
+		ServerName:         u.Hostname(),
+		RootCAs:            cfg.RootCAs,
+		InsecureSkipVerify: cfg.InsecureSkipTLSVerify,
+		MinVersion:         tls.VersionTLS12,
+	}
+	conn, err := ldp.DialURL(cfg.URL,
+		ldp.DialWithTLSConfig(tlsCfg),
+		ldp.DialWithDialer(&net.Dialer{Timeout: timeout}))
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", cfg.URL, err)
 	}
-	conn.SetTimeout(10 * time.Second)
-	if cfg.StartTLS && strings.HasPrefix(cfg.URL, "ldap://") {
+	conn.SetTimeout(timeout)
+	if cfg.StartTLS && strings.EqualFold(u.Scheme, "ldap") {
 		if err := conn.StartTLS(tlsCfg); err != nil {
 			conn.Close()
 			return nil, fmt.Errorf("starttls: %w", err)
