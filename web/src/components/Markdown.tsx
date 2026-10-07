@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentPropsWithoutRef } from 'react'
+import { createContext, useContext, useEffect, useState, type ComponentPropsWithoutRef } from 'react'
 import ReactMarkdown, { type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import hljs from 'highlight.js/lib/core'
@@ -61,9 +61,24 @@ function escapeHTML(s: string) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 }
 
-// react-markdown v9 no longer passes `inline`; kept optional so the existing
-// branch type-checks without changing rendering.
-type MarkdownCodeProps = ComponentPropsWithoutRef<'code'> & ExtraProps & { inline?: boolean }
+// react-markdown v9 dropped the `inline` prop, so block vs inline code is
+// decided by whether the <code> sits inside a <pre> (fenced / indented block).
+const InPre = createContext(false)
+
+function MarkdownCode({ node, className, children, ...props }: ComponentPropsWithoutRef<'code'> & ExtraProps) {
+  const inPre = useContext(InPre)
+  if (!inPre) {
+    return (
+      <code className="px-1.5 py-0.5 rounded bg-bg-hover text-[0.92em] font-mono" {...props}>
+        {children}
+      </code>
+    )
+  }
+  const m = /language-([\w+-]+)/.exec(className || '')
+  const lang = (m && m[1]) || ''
+  const source = String(children).replace(/\n$/, '')
+  return <HighlightedCode language={lang} source={source} />
+}
 
 export default function Markdown({ children }: { children: string }) {
   const { theme } = useTheme()
@@ -95,23 +110,11 @@ export default function Markdown({ children }: { children: string }) {
           blockquote: ({ node, ...props }) => (
             <blockquote className="my-3 px-4 py-2 rounded-md bg-bg-subtle ring-1 ring-line text-fg-muted" {...props} />
           ),
-          code: ({ node, inline, className, children, ...props }: MarkdownCodeProps) => {
-            // Inline `code`
-            if (inline) {
-              return (
-                <code className="px-1.5 py-0.5 rounded bg-bg-hover text-[0.92em] font-mono" {...props}>
-                  {children}
-                </code>
-              )
-            }
-            // Fenced ```lang ... ```
-            const m = /language-([\w+-]+)/.exec(className || '')
-            const lang = (m && m[1]) || ''
-            const source = String(children).replace(/\n$/, '')
-            return <HighlightedCode language={lang} source={source} />
-          },
+          code: MarkdownCode,
           pre: ({ node, ...props }) => (
-            <pre className="my-3 p-3 rounded-md bg-bg-subtle border border-line overflow-x-auto text-xs" {...props} />
+            <InPre.Provider value={true}>
+              <pre className="my-3 p-3 rounded-md bg-bg-subtle border border-line overflow-x-auto text-xs" {...props} />
+            </InPre.Provider>
           ),
           table: ({ node, ...props }) => (
             <div className="overflow-x-auto my-3">

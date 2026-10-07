@@ -29,13 +29,48 @@ e2e/test-results/
 
 # --- Editor / OS ---
 .DS_Store
+**/.DS_Store
+._*
+.AppleDouble
+.LSOverride
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
 .vscode/
 .idea/
+*.iml
 *.swp
+*.swo
+*~
+.fleet/
+.zed/
+
+# --- Logs / temp ---
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.tmp
+*.pid
+tmp/
+.cache/
+.eslintcache
+coverage/
+*.out
+!backend/internal/**/testdata/**
+
+# --- Local tool scaffolding ---
+.spec-workflow/
+.claude/settings.local.json
 
 # --- Local dev override ---
 .env
 .env.local
+.env.*.local
 
 # --- Local binaries / coverage builds / test output ---
 /forge
@@ -43,3 +78,7 @@ e2e/test-results/
 /test-results/
 backend/coverage.out
 *.coverprofile
+
+.spec-workflow/
+.claude/
+agents.md
