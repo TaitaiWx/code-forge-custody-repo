@@ -17,6 +17,7 @@ import (
 	"github.com/fengwenxuan/forged/internal/http/account"
 	"github.com/fengwenxuan/forged/internal/http/admin"
 	"github.com/fengwenxuan/forged/internal/http/aiapi"
+	"github.com/fengwenxuan/forged/internal/http/apidocs"
 	"github.com/fengwenxuan/forged/internal/http/explore"
 	"github.com/fengwenxuan/forged/internal/http/githttp"
 	"github.com/fengwenxuan/forged/internal/http/httpx"
@@ -256,8 +257,8 @@ func (h *Handler) routes() http.Handler {
 	r.Get("/api/auth/saml/{name}/start", h.account.SAMLStart)
 	r.Post("/api/auth/saml/{name}/acs", h.account.SAMLACS)
 	// OpenAPI docs (no auth — convenient for tooling)
-	r.Get("/api/openapi.json", h.handleOpenAPI)
-	r.Get("/api/docs", h.handleOpenAPIUI)
+	r.Get("/api/openapi.json", apidocs.Spec)
+	r.Get("/api/docs", apidocs.UI)
 	r.Get("/api/search/entities", h.explore.EntitySearch)
 	// Discover (no auth — public listing)
 	r.Get("/api/discover", h.explore.Discover)

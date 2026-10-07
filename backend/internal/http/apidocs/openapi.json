@@ -1,22 +1,4 @@
-package http
-
-import (
-	"net/http"
-)
-
-// --- OpenAPI docs ---
-
-func (h *Handler) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Write([]byte(openAPISpec))
-}
-
-func (h *Handler) handleOpenAPIUI(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(swaggerUIHTML))
-}
-
-const openAPISpec = `{
+{
   "openapi": "3.0.0",
   "info": {"title": "forged API", "version": "1.0.0",
     "description": "Auto-generated reference. See https://github.com/forged/docs for tutorials."},
@@ -179,18 +161,4 @@ const openAPISpec = `{
     "/api/search": {"get": {"summary": "Code search (FTS5 over indexed default-branch files)", "responses": {"200": {"description":"hits"}}}},
     "/api/search/entities": {"get": {"summary": "Repos + users name search", "responses": {"200": {"description":"hits"}}}}
   }
-}`
-
-const swaggerUIHTML = `<!doctype html>
-<html><head>
-<meta charset="utf-8"/><title>forged API</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css"/>
-</head><body>
-<div id="swagger"></div>
-<script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
-<script>
-window.onload = () => {
-  SwaggerUIBundle({ url: "/api/openapi.json", dom_id: "#swagger", layout: "BaseLayout", deepLinking: true });
-};
-</script>
-</body></html>`
+}
