@@ -35,14 +35,13 @@ func (s *Store) AddReviewComment(ctx context.Context, prID, authorID int64, file
 		side = "new"
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO pr_review_comments (pr_id, author_id, file, line, side, body, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		prID, authorID, file, line, side, body, now)
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
 	row := s.db.QueryRowContext(ctx, `
 		SELECT c.id, c.pr_id, c.author_id, u.username, c.file, c.line, c.side, c.body, c.created_at
 		FROM pr_review_comments c JOIN users u ON u.id = c.author_id WHERE c.id = ?`, id)

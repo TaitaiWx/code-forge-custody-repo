@@ -614,7 +614,7 @@ func (s *Store) UpsertBlob(ctx context.Context, digest string, size int64, media
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO package_blobs (digest, size, media_type, refcount, created_at)
 		VALUES (?, ?, ?, 1, ?)
-		ON CONFLICT(digest) DO UPDATE SET refcount = refcount + 1`,
+		ON CONFLICT(digest) DO UPDATE SET refcount = package_blobs.refcount + 1`,
 		digest, size, mediaType, nowUTC())
 	return err
 }
@@ -676,13 +676,12 @@ func (s *Store) CreateRegistryToken(ctx context.Context, userID int64, name, sco
 		scope = "read:packages,write:packages"
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx, `
+	id, err := insertID(ctx, s.db, `
 		INSERT INTO registry_tokens (user_id, token_hash, name, scope, created_at)
 		VALUES (?, ?, ?, ?, ?)`, userID, hash, name, scope, now)
 	if err != nil {
 		return "", nil, err
 	}
-	id, _ := res.LastInsertId()
 	return plaintext, &RegistryToken{
 		ID: id, UserID: userID, TokenHash: hash, Name: name, Scope: scope, CreatedAt: now,
 	}, nil

@@ -1,177 +1,119 @@
-# Postgres support roadmap
+# Postgres support
 
-forged ships SQLite as its default and only persistence engine today.
-This document is the playbook for adding Postgres support — for the SaaS
-deployment path, or for operators who already have a managed Postgres
-cluster and want to consolidate.
+forged ships SQLite as its default persistence engine — a single file under
+the data dir, no external service, the right choice for 30–200 person teams.
+Postgres is a supported alternative backend for operators who already run a
+managed Postgres cluster, want point-in-time recovery from their DBA tooling,
+or need several app replicas against one database (future SaaS mode).
 
-**Status**: dialect scaffold complete (round 29). Conversion of call
-sites is incremental — Postgres works for everything that already goes
-through `Store.Dialect()`. Direct SQL strings with hardcoded `?` and
-SQLite-specific syntax still need conversion.
-
----
-
-## What's done
-
-- **`internal/store/dialect/`**: full SQLite + Postgres implementations
-  of the Dialect interface. 100% test coverage including cross-dialect
-  shape-parity tests.
-- **`Store.Dialect()`**: every Store call site can now reach the active
-  dialect and emit portable SQL.
-- **`dialect.FromDSN(dsn)`**: chooses SQLite or Postgres from a DSN
-  string. `postgres://...` and `postgresql://...` → Postgres; everything
-  else (file paths, `file:`, `sqlite:`, `:memory:`) → SQLite.
-- **`dialect.DriverName(d)`**: returns the `database/sql` driver name
-  (`sqlite` or `pgx`) for a given Dialect.
+**Status**: implemented. The whole store layer runs on both engines from one
+copy of the SQL, and the full store test suite passes on SQLite and on
+Postgres 16 (275 tests passed against Postgres, 1 SQLite-only test skipped,
+`go test -race`).
 
 ---
 
-## What's not done (conversion checklist)
+## Enabling Postgres
 
-Every place that emits SQL needs to be audited. Categories:
+```bash
+export FORGED_DB_DRIVER=postgres
+export FORGED_DATABASE_URL='postgres://forged:secret@db.internal:5432/forged?sslmode=require'
+forged serve
+```
 
-### Category A — already portable (no work needed)
+- `FORGED_DATABASE_URL` alone is enough if it starts with `postgres://` or
+  `postgresql://`; `FORGED_DB_DRIVER` is then inferred.
+- `FORGED_DB_DRIVER=postgres` without a valid postgres URL is a startup error
+  (no silent fallback to SQLite).
+- Unset / `FORGED_DB_DRIVER=sqlite`: unchanged behaviour, `<data-dir>/forged.db`.
+- Migrations run automatically on start (same as SQLite) and are tracked in
+  `schema_version` with the same version numbers on both engines.
+- Requirements: Postgres 13+ (generated columns, trusted `citext`). The
+  connecting role must be able to `CREATE EXTENSION citext` on first migrate
+  (database owners can, since `citext` is a trusted extension), or a DBA
+  can pre-create it.
+- Driver: `github.com/jackc/pgx/v5/stdlib` — pure Go, the binary stays
+  CGO-free and static.
 
-Static SQL with `?` placeholders against tables that exist in both
-dialects' schema. The SQLite driver accepts `?`; the pgx driver does
-NOT (use `$N`), so for Postgres these need rewriting via
-`dialect.Placeholder(n)`. But the SQL shape is otherwise fine.
+Git repositories, LFS objects, artifacts etc. still live under the data dir;
+only relational state moves to Postgres.
 
-### Category B — needs Dialect routing
+---
 
-These constructs are SQLite-specific and must call the Dialect:
+## How the code stays portable
 
-| SQLite syntax | Use this method instead |
-|---|---|
-| `INSERT ... ON CONFLICT(x) DO UPDATE` | `s.Dialect().UpsertSQL(...)` |
-| `INSERT OR IGNORE ...` | `s.Dialect().IgnoreConflictSQL()` |
-| `rowid IN (SELECT rowid FROM x_fts WHERE x_fts MATCH ?)` | `s.Dialect().FullTextSearchSQL(...)` |
-| `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` | `s.Dialect().CurrentTimestampSQL()` |
-| hardcoded `?` placeholders in dynamic queries | `s.Dialect().Placeholder(n)` |
+| Concern | SQLite | Postgres | Where |
+|---|---|---|---|
+| Placeholders | `?` | `$N` — rewritten per query by a connection wrapper (`dialect.RebindDollar`, skips literals/comments) | `store/postgres.go`, `store/dialect/rebind.go` |
+| New row id | `INSERT ... RETURNING id` (SQLite 3.35+) | same | `store.insertID` (replaced all 42 `LastInsertId` call sites) |
+| Upserts | `ON CONFLICT (...) DO UPDATE SET c = excluded.c` / `DO NOTHING` | same | `INSERT OR IGNORE` removed everywhere |
+| Booleans | `INTEGER` 0/1 | `BIGINT` 0/1; Go `bool` args mapped to 0/1 in the wrapper's `CheckNamedValue` | `store/postgres.go` |
+| Timestamps | `TEXT`, RFC 3339 formatted in Go | same | no `datetime()`/`strftime()` in queries |
+| Case-insensitive names | `COLLATE NOCASE` | `CITEXT` (users.username, users.email, orgs.name) | migrations |
+| Full-text search | FTS5 virtual tables, `MATCH`, `snippet()`, `rank` | plain tables + generated `tsvector` + GIN, `to_tsquery('simple', ...)` prefix match, `ts_headline`, `ts_rank` | `store/search.go` (3 queries branch on dialect) |
+| Concurrency | single writer connection serializes transactions | MVCC; read-then-write hot spots made explicit: counters use `UPDATE ... RETURNING`, job-log seq takes `SELECT ... FOR UPDATE`, runner claim is a compare-and-swap `UPDATE` | `repos.go`, `pipelines.go`, `runner_dispatch.go` |
+| Pools | 1 writer + 8-conn read-only pool | one pool (16 conns) | `store.Open` |
+| `PRAGMA optimize` | yes | no-op (autovacuum/autoanalyze) | `Store.Optimize` |
 
-### Category C — schema differences (needs migration variants)
+### Schema
 
-Some SQLite features don't map directly. These need parallel
-`migrations/postgres/NNNN_*.sql` files:
+```
+internal/store/migrations/NNNN_*.sql            # SQLite (historical location)
+internal/store/migrations/postgres/NNNN_*.sql   # Postgres twin, same NNNN
+```
 
-- `INTEGER PRIMARY KEY AUTOINCREMENT` → `BIGSERIAL PRIMARY KEY`
-- `TEXT` (defaults to UTF-8) → `TEXT` (same, but length-checks differ)
-- `JSON` (text in SQLite) → `JSONB` (native in Postgres) — affects
-  queries on `payload->>'key'`
-- `BLOB` → `BYTEA`
-- FTS5 virtual tables → `tsvector` generated columns + GIN indexes
-- `CREATE INDEX IF NOT EXISTS` — supported in both, no change
-- `WITHOUT ROWID` → drop (Postgres has no equivalent)
+Type mapping used for the Postgres set: `INTEGER → BIGINT`,
+`INTEGER PRIMARY KEY AUTOINCREMENT → BIGSERIAL PRIMARY KEY`, `BLOB → BYTEA`,
+`REAL → DOUBLE PRECISION`, `TEXT COLLATE NOCASE → CITEXT`. `file_index` and
+`entity_index` (FTS5 on SQLite) are regular tables with a generated `fts`
+column on Postgres.
 
-### Audit findings
+`TestMigrations_PostgresParity` fails if a SQLite migration has no Postgres
+twin (or vice versa). **When adding migration NNNN, add both files.**
 
-Run this to find call sites that need conversion:
+---
+
+## Running the tests against Postgres
+
+The store suite runs on SQLite by default. Point it at any Postgres database
+to run the identical suite there; each test gets its own throwaway schema
+(no `CREATE DATABASE` privilege needed):
 
 ```bash
 cd backend
-# SQLite-specific INSERT idioms
-rg -n 'INSERT OR IGNORE|INSERT OR REPLACE' internal/store/
-
-# strftime is SQLite-only
-rg -n "strftime\(" internal/store/
-
-# FTS5 MATCH operator
-rg -n '_fts MATCH|MATCH \?' internal/store/
-
-# rowid is a SQLite-specific column (Postgres has ctid, but it's not portable)
-rg -n '\browid\b' internal/store/
-
-# ON CONFLICT ... DO UPDATE without going through dialect
-rg -n 'ON CONFLICT.*DO UPDATE' internal/store/ | rg -v 'dialect|UpsertSQL'
+FORGED_TEST_POSTGRES_URL='postgres://postgres@localhost:5432/forged_test?sslmode=disable' \
+  go test -race ./internal/store/...
 ```
 
-The first PR per audit category should:
-1. Add the call site to `dialect.Dialect` if needed.
-2. Convert all call sites in a single file (minimize blast radius).
-3. Add a `migrations/postgres/NNNN_*.sql` variant if schema diverges.
-4. Add a `go test ./internal/store/...` run that passes against
-   `PGURL=postgres://localhost/forged_test` in CI when set.
+Quick local Postgres without Docker (Homebrew):
+
+```bash
+initdb -D /tmp/forged-pg -U postgres --auth=trust
+pg_ctl -D /tmp/forged-pg -o "-p 5432" start
+createdb -U postgres forged_test
+```
+
+`TestPortability_Smoke` drives every store method that lacks a dedicated
+test, and `TestPortability_ConcurrentAllocation` checks issue numbers and
+job-log sequences stay unique under concurrent writers — both are aimed at
+catching engine differences.
 
 ---
 
-## Wiring `pgx` (when ready)
+## Known gaps
 
-```go
-import (
-    _ "github.com/jackc/pgx/v5/stdlib"  // registers "pgx" driver
-)
-
-func Open(dsn string) (*Store, error) {
-    d, err := dialect.FromDSN(dsn)
-    if err != nil { return nil, err }
-    db, err := sql.Open(dialect.DriverName(d), dsn)
-    if err != nil { return nil, err }
-    // ... per-dialect connection pragmas ...
-    return &Store{db: db, dialect: d}, nil
-}
-```
-
-`go.mod` will need `github.com/jackc/pgx/v5` added. We've deliberately
-not added it yet to keep the SQLite-only deployment dependency-free.
-
----
-
-## Schema migrations directory layout
-
-Today:
-```
-internal/store/migrations/
-  0001_users.sql
-  0002_repos.sql
-  ...
-```
-
-Future:
-```
-internal/store/migrations/
-  sqlite/
-    0001_users.sql      # uses INTEGER PRIMARY KEY AUTOINCREMENT, JSON as TEXT
-    ...
-  postgres/
-    0001_users.sql      # uses BIGSERIAL, JSONB, tsvector
-    ...
-```
-
-`Store.Migrate()` will pick the directory based on `Store.dialect`.
-Migration NUMBERS stay in sync across dialects — that lets us share the
-schema_version tracking and gives operators a single "we're at v42"
-answer.
-
----
-
-## Why incremental
-
-We deliberately do NOT block on a full Postgres conversion because:
-
-1. 30-200-person teams (the primary deployment target) get strictly
-   better behavior from SQLite WAL on local disk than from a managed
-   Postgres cluster with network round-trips. We don't want to introduce
-   a regression for the 90% case.
-2. A "Postgres mode that mostly works" is worse than no Postgres mode at
-   all — silent bugs surface in production. Better to convert call
-   sites + add per-call-site integration tests, then flip the switch.
-3. The dialect scaffold + 100% test coverage means new code being
-   written is already portable; the migration is from "existing 31
-   files" not "everything plus all future writes".
-
----
-
-## Tracking
-
-When converting a file, update the table below. The goal isn't 100% of
-files — it's 100% of files that emit non-portable SQL.
-
-| File | Status | Notes |
-|---|---|---|
-| `internal/store/users.go` | partial | `nowUTC()` fixed (round 26); CRUD uses `?` placeholders that work in both — needs dialect-aware INSERT for Postgres |
-| `internal/store/repos.go` | TODO | upserts on (owner_id, name) |
-| `internal/store/account_recovery.go` | TODO | webhook_deliveries — has `next_run_at <= now` text-compare (relevant: nowUTC fix) |
-| `internal/store/trash.go` | done | uses Go time formatting + simple WHERE; portable |
-| `internal/store/org_policy.go` | done | covered by tests round 27; portable |
-| ... | ... | (audit pending; see commands above) |
+- **Backups**: `forged backup` / the backup scheduler archive the data dir,
+  which no longer contains the database in Postgres mode. Use `pg_dump` /
+  your provider's PITR for the database; forged's backup still covers repos.
+- **`forged replicate` (Litestream)** is SQLite-only by nature.
+- **Admin system page** reports the SQLite file size; in Postgres mode it
+  shows nothing for the DB size.
+- **Other read-then-write transactions** (e.g. review dismissal, org
+  creation) rely on unique constraints rather than explicit row locks on
+  Postgres. That is correct but can surface as a constraint error instead
+  of a silent serialization under heavy contention.
+- **Data migration SQLite → Postgres** is not automated. Fresh installs can
+  start on either engine; moving an existing instance requires an export /
+  import (e.g. `pgloader`) followed by `SELECT setval(...)` on the sequences.
+- Handler-level tests (`internal/http`) still run on SQLite only; the SQL
+  they reach via `Store.DB()` was reviewed and is portable.

@@ -36,7 +36,7 @@ type ProtectionRules struct {
 }
 
 func (s *Store) CreateProtection(ctx context.Context, repoID int64, pattern string, requirePR, blockForce, blockDelete bool) (int64, error) {
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO branch_protections (repo_id, pattern, require_pr, block_force_push, block_deletion, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(repo_id, pattern) DO UPDATE SET
@@ -47,7 +47,7 @@ func (s *Store) CreateProtection(ctx context.Context, repoID int64, pattern stri
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) ListProtections(ctx context.Context, repoID int64) ([]*Protection, error) {

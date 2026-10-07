@@ -76,7 +76,7 @@ func DecryptSecret(key []byte, encoded string) (string, error) {
 
 func (s *Store) PutSecret(ctx context.Context, repoID int64, name, encrypted string) (int64, error) {
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx, `
+	id, err := insertID(ctx, s.db, `
 		INSERT INTO ci_secrets (repo_id, name, encrypted, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(repo_id, name) DO UPDATE SET encrypted = excluded.encrypted, updated_at = excluded.updated_at`,
@@ -84,7 +84,7 @@ func (s *Store) PutSecret(ctx context.Context, repoID int64, name, encrypted str
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) ListSecrets(ctx context.Context, repoID int64) ([]*CISecret, error) {

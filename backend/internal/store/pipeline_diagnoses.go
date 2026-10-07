@@ -21,14 +21,13 @@ type PipelineDiagnosis struct {
 // pipeline are allowed — the UI shows the most recent.
 func (s *Store) AddPipelineDiagnosis(ctx context.Context, pipelineID int64, jobID *int64, body, model string) (*PipelineDiagnosis, error) {
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO pipeline_diagnoses (pipeline_id, job_id, body, model, created_at)
 		 VALUES (?, ?, ?, ?, ?)`,
 		pipelineID, jobID, body, model, now)
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
 	return &PipelineDiagnosis{
 		ID:         id,
 		PipelineID: pipelineID,

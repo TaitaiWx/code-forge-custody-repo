@@ -29,14 +29,14 @@ func (s *Store) CreateRepo(ctx context.Context, ownerID int64, name, description
 		return 0, fmt.Errorf("name required")
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO repos (owner_id, name, description, is_private, default_branch, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, 'main', ?, ?)`,
 		ownerID, name, description, boolToInt(isPrivate), now, now)
 	if err != nil {
 		return 0, fmt.Errorf("insert repo: %w", err)
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) GetRepo(ctx context.Context, namespace, name string) (*Repo, error) {
@@ -172,14 +172,14 @@ func (s *Store) CreateForkRow(ctx context.Context, parentID, ownerID int64, name
 		return 0, fmt.Errorf("name required")
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx, `
+	id, err := insertID(ctx, s.db, `
 		INSERT INTO repos (owner_id, name, description, is_private, default_branch, parent_id, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		ownerID, name, description, boolToInt(isPrivate), defaultBranch, parentID, now, now)
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 // CanWrite returns true if the user may push to the repo.
@@ -259,14 +259,14 @@ func (s *Store) CreateRepoInOrg(ctx context.Context, ownerID, orgID int64, name,
 		return 0, fmt.Errorf("name required")
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO repos (owner_id, org_id, name, description, is_private, default_branch, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, 'main', ?, ?)`,
 		ownerID, orgID, name, description, boolToInt(isPrivate), now, now)
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 // TransferRepo moves a repo to a new namespace (user or org). Caller validates permissions.
@@ -306,12 +306,12 @@ func (s *Store) NextPRNumber(ctx context.Context, repoID int64) (int, error) {
 		`INSERT INTO repo_counters (repo_id) VALUES (?) ON CONFLICT(repo_id) DO NOTHING`, repoID); err != nil {
 		return 0, err
 	}
-	row := tx.QueryRowContext(ctx, `SELECT next_pr FROM repo_counters WHERE repo_id = ?`, repoID)
+	// Increment-and-read in one statement: the UPDATE takes the row lock, so
+	// concurrent callers on Postgres (multi-connection pool) serialize here
+	// instead of both reading the same value. SQLite gets the same result.
 	var n int
-	if err := row.Scan(&n); err != nil {
-		return 0, err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE repo_counters SET next_pr = next_pr + 1 WHERE repo_id = ?`, repoID); err != nil {
+	if err := tx.QueryRowContext(ctx,
+		`UPDATE repo_counters SET next_pr = next_pr + 1 WHERE repo_id = ? RETURNING next_pr - 1`, repoID).Scan(&n); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -331,12 +331,12 @@ func (s *Store) NextIssueNumber(ctx context.Context, repoID int64) (int, error) 
 		`INSERT INTO repo_counters (repo_id) VALUES (?) ON CONFLICT(repo_id) DO NOTHING`, repoID); err != nil {
 		return 0, err
 	}
-	row := tx.QueryRowContext(ctx, `SELECT next_issue FROM repo_counters WHERE repo_id = ?`, repoID)
+	// Increment-and-read in one statement: the UPDATE takes the row lock, so
+	// concurrent callers on Postgres (multi-connection pool) serialize here
+	// instead of both reading the same value. SQLite gets the same result.
 	var n int
-	if err := row.Scan(&n); err != nil {
-		return 0, err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE repo_counters SET next_issue = next_issue + 1 WHERE repo_id = ?`, repoID); err != nil {
+	if err := tx.QueryRowContext(ctx,
+		`UPDATE repo_counters SET next_issue = next_issue + 1 WHERE repo_id = ? RETURNING next_issue - 1`, repoID).Scan(&n); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {

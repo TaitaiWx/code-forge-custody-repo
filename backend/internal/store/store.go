@@ -1,15 +1,11 @@
 // Package store is the persistence layer.
 //
-// Today's deployment: SQLite via modernc (no CGO). The store package was
-// originally written against SQLite-specific syntax in ~31 files. The
-// `dialect` subpackage abstracts the divergent SQL pieces so the same
-// code can run against Postgres once enough call sites are converted —
-// see internal/store/dialect/postgres.go and the conversion checklist
-// in docs/POSTGRES_MIGRATION.md.
-//
-// Migration story: forged today opens SQLite. Postgres support is opt-in
-// via a DSN like `postgres://user:pass@host:5432/forged`. The Open
-// function detects the scheme and picks the driver + Dialect.
+// Two backends share this code: SQLite via modernc (default; no CGO, single
+// binary) and Postgres via pgx (also pure Go), selected by the DSN passed to
+// Open. SQL is written once with `?` placeholders and ANSI upsert syntax;
+// the few engine-specific pieces live in the `dialect` subpackage,
+// postgres.go (placeholder rebinding connection wrapper) and the per-dialect
+// migration sets. See docs/POSTGRES_MIGRATION.md.
 package store
 
 import (
@@ -19,14 +15,19 @@ import (
 	"fmt"
 	"io/fs"
 	"sort"
+	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 
 	"github.com/fengwenxuan/forged/internal/store/dialect"
 )
 
-//go:embed migrations/*.sql
+//go:embed migrations/*.sql migrations/postgres/*.sql
 var migrationsFS embed.FS
+
+// connectTimeout bounds the initial Ping against a network database.
+const connectTimeout = 10 * time.Second
 
 type Store struct {
 	db      *sql.DB         // single-writer (serialized writes)
@@ -46,7 +47,21 @@ func (s *Store) Dialect() dialect.Dialect {
 	return s.dialect
 }
 
-func Open(path string) (*Store, error) {
+// Open opens the store described by dsn. A postgres:// or postgresql:// URL
+// selects the Postgres backend (pgx, pure Go); anything else is treated as a
+// SQLite file path — the default, single-binary deployment.
+func Open(dsn string) (*Store, error) {
+	d, err := dialect.FromDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if d.Name() == "postgres" {
+		return openPostgres(dsn)
+	}
+	return openSQLite(dsn)
+}
+
+func openSQLite(path string) (*Store, error) {
 	// Writer connection: single connection, all writes serialized.
 	// WAL+NORMAL is the recommended high-throughput, crash-safe combo.
 	// cache_size is in negative KB (so -65536 = 64 MiB shared page cache).
@@ -111,7 +126,8 @@ func (s *Store) readDB() *sql.DB {
 // Optimize runs `PRAGMA optimize` to let SQLite re-plan based on recent stats.
 // Safe to call periodically (e.g. on shutdown or daily). No-op if db is nil.
 func (s *Store) Optimize(ctx context.Context) error {
-	if s.db == nil {
+	if s.db == nil || s.isPostgres() {
+		// Postgres re-plans via autovacuum/autoanalyze on its own.
 		return nil
 	}
 	_, err := s.db.ExecContext(ctx, `PRAGMA optimize`)
@@ -119,6 +135,42 @@ func (s *Store) Optimize(ctx context.Context) error {
 }
 
 func (s *Store) DB() *sql.DB { return s.db }
+
+// isPostgres reports whether the store talks to Postgres. Only the few code
+// paths with genuinely different SQL (full-text search, migrations) branch
+// on it; everything else is shared.
+func (s *Store) isPostgres() bool { return s.Dialect().Name() == "postgres" }
+
+// queryRower is satisfied by *sql.DB and *sql.Tx.
+type queryRower interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// insertID executes an INSERT and returns the id of the affected row via
+// `RETURNING id`. This replaces sql.Result.LastInsertId, which pgx does not
+// support. SQLite has supported RETURNING since 3.35, so both engines share
+// the code path. For `ON CONFLICT ... DO UPDATE` upserts it returns the id of
+// the updated row (LastInsertId on SQLite returned a stale rowid in that
+// case). If the insert is skipped by `ON CONFLICT DO NOTHING` the error is
+// sql.ErrNoRows.
+func insertID(ctx context.Context, q queryRower, query string, args ...any) (int64, error) {
+	query = strings.TrimRight(strings.TrimSpace(query), ";")
+	var id int64
+	if err := q.QueryRowContext(ctx, query+" RETURNING id", args...).Scan(&id); err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+// migrationsDir is the embedded directory holding this dialect's migration
+// set. SQLite keeps the historical top-level location; Postgres has a twin
+// set with identical version numbers under migrations/postgres.
+func (s *Store) migrationsDir() string {
+	if s.isPostgres() {
+		return "migrations/postgres"
+	}
+	return "migrations"
+}
 
 func (s *Store) Close() error {
 	if s.read != nil {
@@ -154,7 +206,8 @@ func (s *Store) Migrate(ctx context.Context) error {
 	}
 	rows.Close()
 
-	entries, err := fs.ReadDir(migrationsFS, "migrations")
+	dir := s.migrationsDir()
+	entries, err := fs.ReadDir(migrationsFS, dir)
 	if err != nil {
 		return fmt.Errorf("list migrations: %w", err)
 	}
@@ -179,7 +232,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if applied[m.v] {
 			continue
 		}
-		body, err := fs.ReadFile(migrationsFS, "migrations/"+m.name)
+		body, err := fs.ReadFile(migrationsFS, dir+"/"+m.name)
 		if err != nil {
 			return fmt.Errorf("read %s: %w", m.name, err)
 		}

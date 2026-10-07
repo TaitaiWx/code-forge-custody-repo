@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/fengwenxuan/forged/internal/config"
-	"github.com/fengwenxuan/forged/internal/store"
 )
 
 // runDoctor performs a series of read-only sanity checks. It does NOT mutate
@@ -65,10 +64,10 @@ func runDoctor(args []string) error {
 	}
 
 	// 2. DB opens + migrations apply (idempotent).
-	if _, err := os.Stat(cfg.DBPath()); err != nil {
+	if _, err := os.Stat(cfg.DBPath()); err != nil && !cfg.UsesPostgres() {
 		report("warn", "no database yet (run `forged init` or visit the web setup wizard)")
 	} else {
-		st, err := store.Open(cfg.DBPath())
+		st, err := openConfiguredStore(cfg)
 		if err != nil {
 			report("fail", "open db", err.Error())
 		} else {

@@ -49,14 +49,13 @@ type IssueBoardCard struct {
 // method narrow makes API mocking easier.
 func (s *Store) CreateIssueBoard(ctx context.Context, repoID int64, name, desc string) (*IssueBoard, error) {
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO issue_boards (repo_id, name, description, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?)`,
 		repoID, name, desc, now, now)
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
 	return &IssueBoard{
 		ID: id, RepoID: repoID, Name: name, Description: desc,
 		CreatedAt: parseTime(now), UpdatedAt: parseTime(now),
@@ -110,14 +109,13 @@ func (s *Store) CreateBoardColumn(ctx context.Context, boardID int64, title stri
 	if labelID != nil && state != "" {
 		return nil, fmt.Errorf("column cannot have both label_id and state")
 	}
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO issue_board_columns (board_id, title, label_id, state, position, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		boardID, title, labelID, state, position, nowUTC())
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
 	return &IssueBoardColumn{
 		ID: id, BoardID: boardID, Title: title, LabelID: labelID,
 		State: state, Position: position, CreatedAt: time.Now().UTC(),

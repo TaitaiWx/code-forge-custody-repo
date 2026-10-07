@@ -133,7 +133,7 @@ func (s *Store) CreateDeployment(ctx context.Context, d Deployment) (*Deployment
 		pipe.Int64 = d.PipelineID
 		pipe.Valid = true
 	}
-	res, err := s.db.ExecContext(ctx, `
+	id, err := insertID(ctx, s.db, `
 		INSERT INTO deployments (repo_id, environment_id, environment_name, commit_sha, branch, state,
 		                          pipeline_id, triggered_by, triggered_by_name, approved_by, approved_by_name,
 		                          log_url, description, created_at, updated_at)
@@ -144,7 +144,6 @@ func (s *Store) CreateDeployment(ctx context.Context, d Deployment) (*Deployment
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
 	return s.GetDeployment(ctx, id)
 }
 

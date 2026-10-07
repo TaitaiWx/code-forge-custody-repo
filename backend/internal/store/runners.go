@@ -62,14 +62,13 @@ func (s *Store) CreateRunner(ctx context.Context, scope RunnerScope, name string
 	hashed := hashRunnerToken(plain)
 
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO runners (repo_id, org_id, name, token_hash, labels, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		scope.RepoID, scope.OrgID, name, hashed, labelsCSV, now)
 	if err != nil {
 		return nil, "", err
 	}
-	id, _ := res.LastInsertId()
 
 	r := &Runner{
 		ID:        id,

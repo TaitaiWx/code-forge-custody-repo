@@ -27,13 +27,13 @@ func (s *Store) CreateWebhook(ctx context.Context, repoID int64, url, secret, ev
 	if transformer == "" {
 		transformer = "raw"
 	}
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO webhooks (repo_id, url, secret, events, active, created_at, transformer) VALUES (?, ?, ?, ?, 1, ?, ?)`,
 		repoID, url, secret, events, nowUTC(), transformer)
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) ListWebhooks(ctx context.Context, repoID int64) ([]*Webhook, error) {

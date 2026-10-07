@@ -41,14 +41,13 @@ func (s *Store) CreateRelease(ctx context.Context, repoID, authorID int64, tag, 
 		name = tag
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO releases (repo_id, tag, name, body, is_draft, is_prerelease, author_id, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		repoID, tag, name, body, boolToInt(isDraft), boolToInt(isPre), authorID, now, now)
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
 	return s.GetReleaseByID(ctx, id)
 }
 
@@ -101,14 +100,14 @@ func (s *Store) ListReleases(ctx context.Context, repoID int64) ([]*Release, err
 }
 
 func (s *Store) AddReleaseAsset(ctx context.Context, releaseID int64, name, contentType, storagePath string, size int64) (int64, error) {
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO release_assets (release_id, name, size_bytes, content_type, storage_path, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		releaseID, name, size, contentType, storagePath, nowUTC())
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) ListReleaseAssets(ctx context.Context, releaseID int64) ([]*ReleaseAsset, error) {

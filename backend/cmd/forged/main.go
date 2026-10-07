@@ -172,12 +172,16 @@ func runInit(args []string) error {
 
 	cfg := config.Default()
 	cfg.DataDir = *dataDir
+	// The database backend is still taken from the environment so
+	// `forged init` seeds the same database `forged serve` will use.
+	env := config.FromEnv()
+	cfg.DBDriver, cfg.DatabaseURL = env.DBDriver, env.DatabaseURL
 
 	if err := cfg.EnsureDirs(); err != nil {
 		return fmt.Errorf("ensure dirs: %w", err)
 	}
 
-	st, err := store.Open(cfg.DBPath())
+	st, err := openConfiguredStore(cfg)
 	if err != nil {
 		return fmt.Errorf("open db: %w", err)
 	}
@@ -199,7 +203,7 @@ func runInit(args []string) error {
 
 	slog.Info("forged initialized",
 		"data_dir", cfg.DataDir,
-		"db", cfg.DBPath(),
+		"db", dbLabel(cfg),
 		"repos_dir", cfg.ReposDir(),
 		"admin_user", *adminUser,
 		"admin_id", uid,
@@ -230,7 +234,7 @@ func runServe(args []string) error {
 		return fmt.Errorf("ensure dirs: %w", err)
 	}
 
-	st, err := store.Open(cfg.DBPath())
+	st, err := openConfiguredStore(cfg)
 	if err != nil {
 		return fmt.Errorf("open db: %w", err)
 	}
@@ -244,4 +248,22 @@ func runServe(args []string) error {
 	defer cancel()
 
 	return runServers(ctx, cfg, st)
+}
+
+// openConfiguredStore opens the backend selected by the config: the SQLite
+// file under the data dir (default) or Postgres via FORGED_DATABASE_URL.
+func openConfiguredStore(cfg *config.Config) (*store.Store, error) {
+	dsn, err := cfg.DBDSN()
+	if err != nil {
+		return nil, err
+	}
+	return store.Open(dsn)
+}
+
+// dbLabel describes the database for logs without leaking credentials.
+func dbLabel(cfg *config.Config) string {
+	if cfg.UsesPostgres() {
+		return "postgres"
+	}
+	return cfg.DBPath()
 }

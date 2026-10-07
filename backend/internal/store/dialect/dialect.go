@@ -15,10 +15,9 @@ type Dialect interface {
 	// Placeholder returns the parameter placeholder for argument index n
 	// (1-based). SQLite returns "?" regardless of n; Postgres returns "$n".
 	//
-	// Callers building dynamic SQL with a variable arg count must use this
-	// instead of hardcoding "?". For static SQL with a known arg count,
-	// keep using "?" — the sql package will rewrite for Postgres via the
-	// pgx driver's autoconvert.
+	// Store code normally just writes "?": the Postgres connection wrapper
+	// rewrites it to $N via RebindDollar. Use Placeholder only for SQL that
+	// bypasses that wrapper (e.g. a raw pgx connection).
 	Placeholder(n int) string
 
 	// UpsertSQL builds an `INSERT ... ON CONFLICT (cols) DO UPDATE SET ...`

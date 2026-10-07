@@ -50,7 +50,7 @@ func (s *Store) CreatePR(ctx context.Context, repoID int64, authorID int64, titl
 		return nil, fmt.Errorf("next number: %w", err)
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx, `
+	id, err := insertID(ctx, s.db, `
 		INSERT INTO pull_requests
 		  (repo_id, number, title, description, source_branch, target_branch, state, author_id, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
@@ -58,7 +58,6 @@ func (s *Store) CreatePR(ctx context.Context, repoID int64, authorID int64, titl
 	if err != nil {
 		return nil, fmt.Errorf("insert pr: %w", err)
 	}
-	id, _ := res.LastInsertId()
 	return s.GetPRByID(ctx, id)
 }
 
@@ -118,13 +117,12 @@ func (s *Store) AddPRComment(ctx context.Context, prID, authorID int64, body str
 		return nil, fmt.Errorf("body required")
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO pr_comments (pr_id, author_id, body, created_at) VALUES (?, ?, ?, ?)`,
 		prID, authorID, body, now)
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
 	_, _ = s.db.ExecContext(ctx, `UPDATE pull_requests SET updated_at = ? WHERE id = ?`, now, prID)
 	return s.GetPRComment(ctx, id)
 }

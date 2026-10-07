@@ -59,7 +59,7 @@ func (s *Store) UpsertAlert(ctx context.Context, a Alert) (int64, error) {
 		// We handle that nuance via the API layer.
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx, `
+	id, err := insertID(ctx, s.db, `
 		INSERT INTO alerts (name, metric, op, threshold, webhook_url, transformer, state, enabled, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET
@@ -74,7 +74,6 @@ func (s *Store) UpsertAlert(ctx context.Context, a Alert) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	id, _ := res.LastInsertId()
 	if id == 0 {
 		row := s.readDB().QueryRowContext(ctx, `SELECT id FROM alerts WHERE name = ?`, a.Name)
 		_ = row.Scan(&id)

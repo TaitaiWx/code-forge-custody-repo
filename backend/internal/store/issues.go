@@ -40,14 +40,13 @@ func (s *Store) CreateIssue(ctx context.Context, repoID, authorID int64, title, 
 		return nil, err
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx, `
+	id, err := insertID(ctx, s.db, `
 		INSERT INTO issues (repo_id, number, title, description, state, author_id, created_at, updated_at)
 		VALUES (?, ?, ?, ?, 'open', ?, ?, ?)`,
 		repoID, number, title, description, authorID, now, now)
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
 	return s.GetIssueByID(ctx, id)
 }
 
@@ -105,13 +104,12 @@ func (s *Store) AddIssueComment(ctx context.Context, issueID, authorID int64, bo
 		return nil, fmt.Errorf("body required")
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO issue_comments (issue_id, author_id, body, created_at) VALUES (?, ?, ?, ?)`,
 		issueID, authorID, body, now)
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
 	_, _ = s.db.ExecContext(ctx, `UPDATE issues SET updated_at = ? WHERE id = ?`, now, issueID)
 	row := s.db.QueryRowContext(ctx, `
 		SELECT c.id, c.issue_id, c.author_id, u.username, c.body, c.created_at

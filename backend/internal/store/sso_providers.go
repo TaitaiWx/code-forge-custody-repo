@@ -49,7 +49,7 @@ func (s *Store) CreateSSOProvider(ctx context.Context, p SSOProvider, key []byte
 		encrypted = 1
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx, `
+	id, err := insertID(ctx, s.db, `
 		INSERT INTO sso_providers (kind, name, display_name, config_blob, is_encrypted, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(kind, name) DO UPDATE SET
@@ -61,7 +61,6 @@ func (s *Store) CreateSSOProvider(ctx context.Context, p SSOProvider, key []byte
 	if err != nil {
 		return 0, err
 	}
-	id, _ := res.LastInsertId()
 	return id, nil
 }
 

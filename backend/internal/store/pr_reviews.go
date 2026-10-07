@@ -109,16 +109,12 @@ func (s *Store) SubmitPRReview(
 	defer func() { _ = tx.Rollback() }()
 
 	now := nowUTC()
-	res, err := tx.ExecContext(ctx,
+	reviewID, err := insertID(ctx, tx,
 		`INSERT INTO pr_reviews (pr_id, author_id, verdict, body, head_sha, submitted_at)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		prID, authorID, verdict, body, headSHA, now)
 	if err != nil {
 		return nil, nil, fmt.Errorf("insert review: %w", err)
-	}
-	reviewID, err := res.LastInsertId()
-	if err != nil {
-		return nil, nil, err
 	}
 
 	out := make([]*ReviewComment, 0, len(comments))
@@ -127,7 +123,7 @@ func (s *Store) SubmitPRReview(
 		if side != "old" && side != "new" {
 			side = "new"
 		}
-		cres, err := tx.ExecContext(ctx,
+		cid, err := insertID(ctx, tx,
 			`INSERT INTO pr_review_comments
 			  (pr_id, author_id, file, line, start_line, side, body, review_id, created_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -135,7 +131,6 @@ func (s *Store) SubmitPRReview(
 		if err != nil {
 			return nil, nil, fmt.Errorf("insert review comment: %w", err)
 		}
-		cid, _ := cres.LastInsertId()
 		out = append(out, &ReviewComment{
 			ID:        cid,
 			PRID:      prID,

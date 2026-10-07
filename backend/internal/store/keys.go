@@ -32,13 +32,13 @@ func (s *Store) AddSSHKey(ctx context.Context, userID int64, title, publicKey st
 	}
 	fp := ssh.FingerprintSHA256(pk)
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO ssh_keys (user_id, title, fingerprint, public_key, created_at) VALUES (?, ?, ?, ?, ?)`,
 		userID, title, fp, publicKey, now)
 	if err != nil {
 		return 0, fmt.Errorf("insert key: %w", err)
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) DeleteSSHKey(ctx context.Context, userID, keyID int64) error {

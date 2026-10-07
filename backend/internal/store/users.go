@@ -51,14 +51,14 @@ func (s *Store) CreateUser(ctx context.Context, username, email, password string
 		return 0, err
 	}
 	now := nowUTC()
-	res, err := s.db.ExecContext(ctx,
+	id, err := insertID(ctx, s.db,
 		`INSERT INTO users (username, email, password_hash, is_admin, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		username, email, hash, boolToInt(isAdmin), now, now)
 	if err != nil {
 		return 0, fmt.Errorf("insert user: %w", err)
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 func (s *Store) GetUserByID(ctx context.Context, id int64) (*User, error) {
