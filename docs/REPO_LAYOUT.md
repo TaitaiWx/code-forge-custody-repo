@@ -50,7 +50,8 @@ backend/
 | `install.go` | `forged install` Linux+systemd 一键安装 |
 | `install_unit.service` | 上面 install 写入的 systemd unit 模板 |
 | `password.go` | 终端 `getpass` 帮助函数 |
-| `saml_replicate.go` | `forged saml-keygen` + `forged replicate` |
+| `saml_replicate.go` | `forged saml-keygen` |
+| `replicate.go` | `forged replicate`(生成 Litestream ≥ 0.5 配置并拉起 litestream) |
 
 ### backend/internal/ — 业务实现
 
@@ -206,6 +207,8 @@ e2e/
 | `install.sh` | curl 一行安装(下载 release 二进制 + systemd 启用) |
 | `loadtest/api.js` | k6 API 压测脚本 |
 | `loadtest/git_push.sh` | git push 并发压测 |
+| `litestream-ha-test.sh` | Litestream file/S3/SFTP 复制→恢复端到端验证(见 docs/HA.md) |
+| `litestream-fakes/` | 上面脚本在无 Docker 时用的本机 S3/SFTP 假服务(独立 go module) |
 
 ---
 

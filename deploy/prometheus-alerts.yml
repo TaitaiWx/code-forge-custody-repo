@@ -95,13 +95,36 @@ groups:
         annotations:
           summary: No backup in >36h (FORGED_BACKUP_SCHEDULE_HOURS=24 expected). Check storage worker
 
-      - alert: LitestreamLagging
-        expr: time() - litestream_replica_last_sync_seconds > 60
+      # Litestream >= 0.5 metrics (run `forged replicate --metrics-addr=:9090`
+      # and scrape it). 0.5 has no "last sync" gauge, so lag is detected as
+      # "the db is taking writes but nothing is being PUT to the replica".
+      - alert: LitestreamReplicationStalled
+        expr: |
+          (increase(litestream_txid[15m]) > 0)
+            and on() (sum(increase(litestream_replica_operation_total{operation="PUT"}[15m])) == 0)
         for: 5m
         labels:
           severity: critical
         annotations:
-          summary: Litestream replication is >60s behind primary — RPO compromised
+          summary: forged.db is changing but Litestream uploaded nothing for 15m — RPO compromised
+
+      - alert: LitestreamReplicaErrors
+        expr: |
+          sum(increase(litestream_replica_operation_errors_total[10m])) > 0
+            or sum(increase(litestream_sync_error_count[10m])) > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: Litestream is failing to sync/upload (check credentials, bucket, SFTP host)
+
+      - alert: LitestreamDown
+        expr: absent(litestream_db_size)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: No Litestream metrics — the replicate process is not running or not scraped
 
       - alert: BackupMirrorRepeatedlyFailed
         expr: |

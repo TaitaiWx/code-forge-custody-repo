@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### Litestream HA — S3 + SFTP round-trip actually verified
+
+`scripts/litestream-ha-test.sh [file|s3|sftp|all]` (replaces `litestream-s3-test.sh`)
+now drives the real chain for each backend: live `forged serve` writes →
+`forged replicate <url>` → restore while the primary is still running (RPO check) →
+stop → restore into a fresh dir → `PRAGMA integrity_check` + per-table row counts →
+`forged serve` on the restored db (login, repo, issues via API). Passes for file,
+S3 (custom endpoint + path-style) and SFTP (key auth + pinned host key) on
+Litestream 0.5.11, using in-process gofakes3 / pkg/sftp servers
+(`scripts/litestream-fakes/`) when Docker isn't available. Bugs fixed on the way:
+
+- **Generated config was Litestream 0.3 syntax**; 0.5 silently ignored the
+  per-replica `snapshot-interval`/`retention` and docs/HA.md's two-replica
+  example is rejected outright. Now emits 0.5 shape (`replica:` + top-level `snapshot:`).
+- **`forged replicate --data-dir=X` ignored X** (main strips the flag for
+  non-init/serve commands) and silently looked for `./forged.db`.
+- **`forged replicate` orphaned litestream on SIGTERM** (and leaked its temp
+  config) — signals are now forwarded so the final sync runs.
+- **S3-compatible stores couldn't be configured**: `?endpoint=&region=&forcePathStyle=`
+  in the URL are now honoured.
+- **SFTP was a raw `url:` passthrough**: the documented `sftp://u@host:/path`
+  form dialed an empty port and there was no way to pass a key or host key.
+  Now emits `host/user/path`, adds `--sftp-key` / `--sftp-host-key-file`
+  (accepts `ssh-keyscan` output), and refuses configs with no credentials.
+- **`LitestreamLagging` alert used a metric that doesn't exist**
+  (`litestream_replica_last_sync_seconds`); replaced with stalled/errors/down
+  rules on real 0.5 metrics, exposed via new `forged replicate --metrics-addr`.
+- The old S3 script could never have passed (`forged init --password` isn't a
+  flag; it grepped for 0.3 `snapshot` object names).
+
 ### Phase 8 — Follow-through: regressions caught, anonymous SPA path, scenario suite extended to 11 / 52
 
 Phase 7 fixed the three customer-blocking bugs the scenarios surfaced. Phase 8
