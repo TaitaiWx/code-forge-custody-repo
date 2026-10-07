@@ -44,7 +44,7 @@ func TestDeletedUser_LockedOutOfHTTP(t *testing.T) {
 			bobID := th.createUser("bob", "bobpass12345", false)
 			aliceSess := th.loginAs("alice", "alicepass1234")
 			th.reqJSON("POST", "/api/repos", aliceSess, map[string]any{"name": "secret", "is_private": true}, nil)
-			seedRealRepo(t, filepath.Join(th.h.dataDir, "repos"), "alice", "secret")
+			seedRealRepo(t, filepath.Join(th.h.DataDir, "repos"), "alice", "secret")
 			repo, err := th.store.GetRepo(ctx, "alice", "secret")
 			if err != nil {
 				t.Fatal(err)

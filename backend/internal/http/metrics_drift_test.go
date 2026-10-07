@@ -113,7 +113,7 @@ func TestMetrics_FailedLoginsAndBackupTimestamp(t *testing.T) {
 	}
 
 	// A backup written into the backups dir is reflected in the gauge.
-	path, err := backup.Create(context.Background(), th.h.dataDir, th.h.backupsDir)
+	path, err := backup.Create(context.Background(), th.h.DataDir, th.h.BackupsDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestSystemBackupList_VerifiesEncryptedArchives(t *testing.T) {
 	th := newTestHarness(t)
 	th.createUser("root", "root-password-123", true)
 	sess := th.loginAs("root", "root-password-123")
-	th.h.backupPass = "s3cret-pass"
+	th.h.BackupPass = "s3cret-pass"
 
 	status, raw := th.req("POST", "/api/admin/system/backups", sess, nil)
 	if status != 201 {
@@ -175,7 +175,7 @@ func TestSystemBackupList_VerifiesEncryptedArchives(t *testing.T) {
 	}
 
 	// Wrong passphrase: verify must flag the archive unhealthy.
-	th.h.backupPass = "wrong"
+	th.h.BackupPass = "wrong"
 	files = nil
 	th.reqJSON("GET", "/api/admin/system/backups?verify=1", sess, nil, &files)
 	if len(files) != 1 || files[0].Healthy || !strings.Contains(files[0].Error, "wrong passphrase") {

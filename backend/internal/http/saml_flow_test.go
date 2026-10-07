@@ -25,6 +25,7 @@ import (
 	"github.com/crewjam/saml/logger"
 
 	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
 	"github.com/fengwenxuan/forged/internal/samlauth"
 	"github.com/fengwenxuan/forged/internal/store"
 )
@@ -198,10 +199,10 @@ func (sh *samlHarness) acsURL() string {
 func newSAMLHarness(t *testing.T) *samlHarness {
 	t.Helper()
 	th := newTestHarness(t)
-	th.h.saml = samlauth.NewRegistry()
+	th.h.SAML = samlauth.NewRegistry()
 	// The shared harness key is not 32 bytes; production derives one with
 	// DeriveSecretKey, and sso_providers rows are AES-GCM encrypted with it.
-	th.h.secretKey = store.DeriveSecretKey("saml-e2e")
+	th.h.SecretKey = store.DeriveSecretKey("saml-e2e")
 	idp := newSAMLTestIdP(t)
 
 	th.createUser("rootadm", "adminpass1234", true)
@@ -221,7 +222,7 @@ func newSAMLHarness(t *testing.T) *samlHarness {
 	if status != http.StatusCreated {
 		t.Fatalf("register SAML provider: %d %s", status, body)
 	}
-	if _, err := th.store.ListSSOProviders(context.Background(), "saml", th.h.secretKey); err != nil {
+	if _, err := th.store.ListSSOProviders(context.Background(), "saml", th.h.SecretKey); err != nil {
 		t.Fatalf("provider not persisted: %v", err)
 	}
 
@@ -298,11 +299,11 @@ func sessionCookie(resp *http.Response) *http.Cookie {
 	return nil
 }
 
-func (sh *samlHarness) me(c *http.Cookie) meResp {
+func (sh *samlHarness) me(c *http.Cookie) httpx.MeResp {
 	sh.t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, sh.srv.URL+"/api/auth/me", nil)
 	req.AddCookie(c)
-	var out meResp
+	var out httpx.MeResp
 	resp, err := sh.client.Do(req)
 	if err != nil {
 		sh.t.Fatal(err)

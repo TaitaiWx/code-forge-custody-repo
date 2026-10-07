@@ -5,8 +5,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	gitsvc "github.com/fengwenxuan/forged/internal/git"
 )
 
 // Round 24 batch 1 (cont.): release CRUD, org member admin, repo
@@ -370,81 +368,6 @@ func TestTransferRepo_NonOwnerRefused(t *testing.T) {
 	}
 }
 
-// ---------------- Archive helper functions ----------------
-
-func TestParseGithubArchiveSpec_TarGz(t *testing.T) {
-	t.Parallel()
-	ref, format, ok := parseGithubArchiveSpec("main.tar.gz")
-	if !ok || ref != "main" || format != gitsvc.ArchiveTarGz {
-		t.Errorf("main.tar.gz: ref=%q format=%v ok=%v", ref, format, ok)
-	}
-}
-
-func TestParseGithubArchiveSpec_Tgz(t *testing.T) {
-	t.Parallel()
-	ref, format, ok := parseGithubArchiveSpec("v1.tgz")
-	if !ok || ref != "v1" || format != gitsvc.ArchiveTarGz {
-		t.Errorf("v1.tgz: ref=%q format=%v ok=%v", ref, format, ok)
-	}
-}
-
-func TestParseGithubArchiveSpec_Zip(t *testing.T) {
-	t.Parallel()
-	ref, format, ok := parseGithubArchiveSpec("feature-branch.zip")
-	if !ok || ref != "feature-branch" || format != gitsvc.ArchiveZip {
-		t.Errorf("zip: ref=%q format=%v ok=%v", ref, format, ok)
-	}
-}
-
-func TestParseGithubArchiveSpec_DotInRef(t *testing.T) {
-	t.Parallel()
-	// "v1.2.3.tar.gz" → ref="v1.2.3", format=tar.gz
-	ref, format, ok := parseGithubArchiveSpec("v1.2.3.tar.gz")
-	if !ok || ref != "v1.2.3" || format != gitsvc.ArchiveTarGz {
-		t.Errorf("v1.2.3.tar.gz: ref=%q format=%v ok=%v", ref, format, ok)
-	}
-}
-
-func TestParseGithubArchiveSpec_Unknown(t *testing.T) {
-	t.Parallel()
-	_, _, ok := parseGithubArchiveSpec("main.bz2")
-	if ok {
-		t.Error("bz2 should not be recognized")
-	}
-}
-
-func TestSanitizeFilenameRef_StripsSlashes(t *testing.T) {
-	t.Parallel()
-	got := sanitizeFilenameRef("refs/heads/main")
-	if got != "refs-heads-main" {
-		t.Errorf("got %q", got)
-	}
-}
-
-func TestSanitizeFilenameRef_StripsNewlines(t *testing.T) {
-	t.Parallel()
-	got := sanitizeFilenameRef("a\r\nb")
-	if got != "ab" {
-		t.Errorf("CRLF: got %q", got)
-	}
-}
-
-func TestSanitizeFilenameRef_StripsQuotes(t *testing.T) {
-	t.Parallel()
-	got := sanitizeFilenameRef(`v"1`)
-	if got != "v1" {
-		t.Errorf("got %q", got)
-	}
-}
-
-func TestSanitizeFilenameRef_StripsNullBytes(t *testing.T) {
-	t.Parallel()
-	got := sanitizeFilenameRef("a\x00b")
-	if got != "ab" {
-		t.Errorf("null byte: got %q", got)
-	}
-}
-
 // ---------------- Archive HTTP endpoints (github-style + codeload) ----------------
 
 // Anon archive of empty bare repo: 404 (ref not found) or 400 (bad spec),
@@ -499,49 +422,6 @@ func TestArchiveCodeload_TarGzAndZipballRoutes(t *testing.T) {
 	status, _ = th.req("GET", "/alice/ar-codeload/tarball/main", nil, nil)
 	if status == http.StatusInternalServerError {
 		t.Errorf("codeload tarball: 500")
-	}
-}
-
-// ---------------- PR template frontmatter parser ----------------
-
-func TestParseTemplateFrontmatter_NoFrontmatter(t *testing.T) {
-	t.Parallel()
-	name, title := parseTemplateFrontmatter([]byte("just markdown body"))
-	if name != "" || title != "" {
-		t.Errorf("no frontmatter: name=%q title=%q", name, title)
-	}
-}
-
-func TestParseTemplateFrontmatter_NameAndTitle(t *testing.T) {
-	t.Parallel()
-	body := []byte("---\nname: Bug Report\ntitle: \"[BUG]\"\n---\nBody here")
-	name, title := parseTemplateFrontmatter(body)
-	if name != "Bug Report" {
-		t.Errorf("name: %q", name)
-	}
-	if title != "[BUG]" {
-		t.Errorf("title: %q", title)
-	}
-}
-
-func TestParseTemplateFrontmatter_NoClosingDashes(t *testing.T) {
-	t.Parallel()
-	body := []byte("---\nname: never closed\n")
-	name, title := parseTemplateFrontmatter(body)
-	if name != "" || title != "" {
-		t.Errorf("no close: name=%q title=%q", name, title)
-	}
-}
-
-func TestParseTemplateFrontmatter_QuotedValues(t *testing.T) {
-	t.Parallel()
-	body := []byte("---\nname: 'Single Quoted'\ntitle: \"Double Quoted\"\n---\n")
-	name, title := parseTemplateFrontmatter(body)
-	if name != "Single Quoted" {
-		t.Errorf("single-quoted name: %q", name)
-	}
-	if title != "Double Quoted" {
-		t.Errorf("double-quoted title: %q", title)
 	}
 }
 

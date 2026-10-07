@@ -16,7 +16,7 @@ func TestAPI_BranchesAndReviewSubmitAreSnakeCase(t *testing.T) {
 	th.createUser("alice", "alicepass1234", false)
 	sess := th.loginAs("alice", "alicepass1234")
 	th.reqJSON("POST", "/api/repos", sess, map[string]any{"name": "sc", "is_private": false}, nil)
-	_, featSHA := seedRealRepoWithBranch(t, filepath.Join(th.h.dataDir, "repos"), "alice", "sc")
+	_, featSHA := seedRealRepoWithBranch(t, filepath.Join(th.h.DataDir, "repos"), "alice", "sc")
 
 	var branches []map[string]any
 	if st := th.reqJSON("GET", "/api/repos/alice/sc/branches", sess, nil, &branches); st != http.StatusOK {

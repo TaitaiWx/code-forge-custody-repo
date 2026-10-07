@@ -13,7 +13,7 @@ import (
 // (Tracer() returns a no-op tracer when SetTracerProvider hasn't been called).
 //
 // Skips noisy paths (health probes, static assets, smart-http git which has its
-// own per-protocol tracing in internal/http/git.go if we add it later).
+// own per-protocol tracing in internal/http/githttp if we add it later).
 func otelMiddleware(next http.Handler) http.Handler {
 	tracer := otelpkg.Tracer("forged.http")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

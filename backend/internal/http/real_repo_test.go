@@ -95,7 +95,7 @@ func TestRealRepo_BranchesListShowsMainAndFeature(t *testing.T) {
 	th.reqJSON("POST", "/api/repos", sess, map[string]any{
 		"name": "real1", "is_private": false,
 	}, nil)
-	reposDir := filepath.Join(th.h.dataDir, "repos")
+	reposDir := filepath.Join(th.h.DataDir, "repos")
 	seedRealRepoWithBranch(t, reposDir, "alice", "real1")
 
 	_, body := th.req("GET", "/api/repos/alice/real1/branches", nil, nil)
@@ -118,7 +118,7 @@ func TestRealRepo_TagsListShowsRealTag(t *testing.T) {
 	th.reqJSON("POST", "/api/repos", sess, map[string]any{
 		"name": "real2", "is_private": false,
 	}, nil)
-	reposDir := filepath.Join(th.h.dataDir, "repos")
+	reposDir := filepath.Join(th.h.DataDir, "repos")
 	seedRealRepoWithBranch(t, reposDir, "alice", "real2")
 
 	_, body := th.req("GET", "/api/repos/alice/real2/tags", nil, nil)
@@ -137,7 +137,7 @@ func TestRealRepo_TreeShowsReadme(t *testing.T) {
 	th.reqJSON("POST", "/api/repos", sess, map[string]any{
 		"name": "real3", "is_private": false,
 	}, nil)
-	reposDir := filepath.Join(th.h.dataDir, "repos")
+	reposDir := filepath.Join(th.h.DataDir, "repos")
 	seedRealRepo(t, reposDir, "alice", "real3")
 
 	_, body := th.req("GET", "/api/repos/alice/real3/tree/main/", nil, nil)
@@ -154,7 +154,7 @@ func TestRealRepo_BlobShowsReadmeContent(t *testing.T) {
 	th.reqJSON("POST", "/api/repos", sess, map[string]any{
 		"name": "real4", "is_private": false,
 	}, nil)
-	reposDir := filepath.Join(th.h.dataDir, "repos")
+	reposDir := filepath.Join(th.h.DataDir, "repos")
 	seedRealRepo(t, reposDir, "alice", "real4")
 
 	_, body := th.req("GET", "/api/repos/alice/real4/blob/main/README.md", nil, nil)
@@ -173,7 +173,7 @@ func TestRealRepo_CommitsListShowsInit(t *testing.T) {
 	th.reqJSON("POST", "/api/repos", sess, map[string]any{
 		"name": "real5", "is_private": false,
 	}, nil)
-	reposDir := filepath.Join(th.h.dataDir, "repos")
+	reposDir := filepath.Join(th.h.DataDir, "repos")
 	seedRealRepo(t, reposDir, "alice", "real5")
 
 	_, body := th.req("GET", "/api/repos/alice/real5/commits", nil, nil)
@@ -193,7 +193,7 @@ func TestRealRepo_CompareShowsAhead(t *testing.T) {
 	th.reqJSON("POST", "/api/repos", sess, map[string]any{
 		"name": "real6", "is_private": false,
 	}, nil)
-	reposDir := filepath.Join(th.h.dataDir, "repos")
+	reposDir := filepath.Join(th.h.DataDir, "repos")
 	seedRealRepoWithBranch(t, reposDir, "alice", "real6")
 
 	status, body := th.req("GET",
@@ -218,7 +218,7 @@ func TestRealRepo_CreatePR_RealBranches(t *testing.T) {
 	th.reqJSON("POST", "/api/repos", sess, map[string]any{
 		"name": "real7", "is_private": false,
 	}, nil)
-	reposDir := filepath.Join(th.h.dataDir, "repos")
+	reposDir := filepath.Join(th.h.DataDir, "repos")
 	seedRealRepoWithBranch(t, reposDir, "alice", "real7")
 
 	var out map[string]any
@@ -244,7 +244,7 @@ func TestRealRepo_FileHistoryShowsCommit(t *testing.T) {
 	th.reqJSON("POST", "/api/repos", sess, map[string]any{
 		"name": "real8", "is_private": false,
 	}, nil)
-	reposDir := filepath.Join(th.h.dataDir, "repos")
+	reposDir := filepath.Join(th.h.DataDir, "repos")
 	seedRealRepo(t, reposDir, "alice", "real8")
 
 	status, body := th.req("GET",
@@ -267,7 +267,7 @@ func TestRealRepo_BranchesUpdatesAfterPush(t *testing.T) {
 	th.reqJSON("POST", "/api/repos", sess, map[string]any{
 		"name": "real9", "is_private": false,
 	}, nil)
-	reposDir := filepath.Join(th.h.dataDir, "repos")
+	reposDir := filepath.Join(th.h.DataDir, "repos")
 
 	// Before seeding: empty response. After: should contain branch names.
 	_, before := th.req("GET", "/api/repos/alice/real9/branches", nil, nil)

@@ -75,7 +75,7 @@ func TestAIReviewPR_NonExistent_CleanError(t *testing.T) {
 // commit-msg-from-diff handler requires base+head commit SHAs (the
 // server computes the diff via git). Without real commits we can't
 // drive the full path. We test the validation branch + that AI is
-// actually wired (the handler reaches `h.ai.Enabled()` check first).
+// actually wired (the handler reaches `h.AI.Enabled()` check first).
 func TestAICommitMsgFromDiff_ValidatesRequiredFields(t *testing.T) {
 	t.Parallel()
 	th := newTestHarnessWithAI(t, "feat: add new feature")
