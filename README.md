@@ -71,41 +71,19 @@ systemd、反向代理和其余部署参数见 [部署文档](docs/DEPLOY.md)。
 | `backend/crates/` | 按数据库、Git、备份和对象存储拆分的共享实现 |
 | `backend/tools/` | Litestream 恢复演练使用的回环 S3 和 SFTP 工具 |
 | `resources/` | 两种数据库的 SQL 迁移、OpenAPI 文档和安装模板 |
-| `legacy/go/` | 用于兼容对照的旧 Go 服务端、测试和 Compose 配置 |
 | `web/` | React + Vite 前端。`make build` 将 `web/dist/` 嵌入 Rust 服务端 |
 | `deploy/` | systemd unit、nginx / Caddy 样板、Grafana 大盘、Prometheus 告警规则 |
 | `docs/` | 部署 / 运维 / 用户 / API 文档 |
 | `e2e/` | Playwright 端到端测试 |
 | `scripts/` | 安装、发布、集成 / 场景 / CLI 冒烟测试、压测、Litestream 恢复演练 |
 
-`legacy/go/internal/` 的 Go 兼容实现：
-
-| 包 | 职责 |
-|---|---|
-| `store/` | SQLite 和 PostgreSQL 的兼容持久化层，共用 `resources/migrations/` |
-| `http/` | REST API、Smart-HTTP git、LFS、SSE、registry 路由、内嵌 SPA |
-| `git/`、`ssh/` | 仓库读写(go-git + git CLI)、SSH git 服务 |
-| `auth/`、`oidc/`、`samlauth/`、`ldap/` | 登录、session、TOTP、SSO |
-| `ci/` | workflow 解析、调度、Docker/exec 执行、runner 协议、Actions 兼容层 |
-| `events/`、`notify/`、`email/`、`auditsink/` | Webhook 派发、通知与邮件、审计推送 |
-| `ai/`、`mcp/` | OpenAI 兼容客户端与 AI 功能、MCP server |
-| `registry/` | Docker / npm / Maven / PyPI 包存储 |
-| `backup/`、`storage/` | 备份与加密、后台 GC / scrub / 保留策略 / 镜像 |
-| `importer/` | 外部仓库与 GitHub 组织导入 |
-| `config/`、`sysinfo/`、`otel/`、`version/`、`spdx/`、`web/` | 配置、运行时统计、追踪、版本、License 识别、`go:embed` |
-
 容易混淆的几点:
 
 - `backend/apps/forged/` 是默认构建的源码。根目录的 `./forged` 是构建产物。
-- `make web` 生成 `web/dist/`。`make build` 把这份前端产物嵌入 Rust 服务端。`make go-build` 将旧 Go 的构建产物输出为 `./forged-go-compat`，并准备旧服务所需的前端和共享资源副本。
+- `make web` 生成 `web/dist/`。`make build` 把这份前端产物嵌入 Rust 服务端。
 - 新增数据库迁移时，在 `resources/migrations/` 和它的 `postgres/` 子目录中维护同号文件。
   Postgres 版类型映射:`INTEGER→BIGINT`、`AUTOINCREMENT→BIGSERIAL`、`BLOB→BYTEA`、`REAL→DOUBLE PRECISION`、`COLLATE NOCASE→CITEXT`。
 - Rust 持久化代码在 `backend/crates/forged-store/`，通过 SQLx 在两种数据库上使用 `$N` 绑定参数。
-- Go 兼容层使用 `?` 占位符，PostgreSQL 连接层改写为 `$N`。取新 id 用 `insertID`
-  (`INSERT ... RETURNING id`),不要用 `LastInsertId`;用 `ON CONFLICT ... DO UPDATE/NOTHING`,不要用
-  `INSERT OR IGNORE`;时间在 Go 里格式化成定宽 RFC3339 文本,不要在 SQL 里用 `datetime()` / `strftime()`;
-  全文搜索按方言分支(`store/search.go`);「先读后写」的计数器用 `UPDATE ... RETURNING` 或行锁。
-
 ---
 
 ## 开发
@@ -118,11 +96,10 @@ make test                                    # Rust 工作区测试
 make migration-test                          # SQLite 迁移和双数据库迁移版本校验
 cd web && pnpm build                         # 前端类型检查 + 构建
 make ci-local                                # Rust 检查、依赖审计、测试、集成、场景和 CLI 冒烟
-make go-ci-local                             # 历史 Go 兼容回归
 ```
 
 - `make vuln` 和 `make ci-local` 使用 `cargo-audit`，可通过 `cargo install cargo-audit --locked` 安装。
-- 默认 CI 和发布门槛构建 Rust。Go 源码兼容回归可在 GitHub Actions 手动运行 **Legacy Go compatibility**。发布升级演练使用已发布的历史二进制。
+- 默认 CI 和发布门槛构建 Rust。升级和回滚演练通过历史发行二进制覆盖旧版数据。
 - **PostgreSQL 迁移回归**由 CI 提供测试数据库。手动运行 `make migration-postgres-test` 时，用 `FORGED_TEST_POSTGRES_URL` 指向尚未安装 `citext` 的可丢弃数据库。数据库账号需要创建 schema 和 `citext` 扩展的权限。
 - **E2E（Playwright）** 每个 worker 启动独立的 Rust `forged`，使用 ID 仓库布局和内置 shell Runner。默认使用临时 SQLite，CI 也在 PostgreSQL 上运行同一套用例。手动验证 PostgreSQL 时，将 `FORGED_TEST_E2E_POSTGRES_URL` 指向已在 `public` 安装 `citext` 的独立测试数据库，测试账号须能创建 schema。可用 `make build` 生成 `./forged`，或通过 `FORGED_BIN` 指定已构建的 Rust 二进制。
 

@@ -501,7 +501,6 @@ jobs:
       - name: verify both Compose installations, private Git and independent Runner dispatch
         env:
           FORGED_TEST_CONTAINER_IMAGE: forged:ci
-          FORGED_TEST_COMPOSE_RUNTIME: rust
         run: python3 scripts/shared-storage-integration-test.py
       - name: verify Prometheus alert rules
         run: |

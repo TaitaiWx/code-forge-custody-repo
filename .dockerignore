@@ -3,11 +3,8 @@
 web/dist
 web/tsconfig.tsbuildinfo
 backend/target
-legacy
 forge
 forged
-forged-go-compat
-forged-cover
 forged-runner
 dist
 test-results

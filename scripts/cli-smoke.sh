@@ -4,7 +4,7 @@
 # Usage:
 #   ./scripts/cli-smoke.sh
 #   BINARY=/path/to/rust/forged ./scripts/cli-smoke.sh
-#   FORGED_TEST_RUNTIME=go CLI_COVER_DIR=/tmp/cli-cov ./scripts/cli-smoke.sh
+#   FORGED_TEST_RUNTIME=go BINARY=/path/to/old/forged ./scripts/cli-smoke.sh
 #   KEEP_TMP=1 ./scripts/cli-smoke.sh
 #
 # Exit codes: 0 = all pass; non-zero = first failure.
@@ -19,28 +19,13 @@ case "$RUNTIME" in
   *) echo "FATAL: unsupported fixture runtime $RUNTIME" >&2; exit 2 ;;
 esac
 
-# The Go compatibility lane captures coverage from subprocess invocations.
-if [[ -n "${CLI_COVER_DIR:-}" ]]; then
-  if [[ "$RUNTIME" != go || -n "${BINARY:-}" ]]; then
-    echo 'FATAL: CLI_COVER_DIR requires FORGED_TEST_RUNTIME=go and builds its own binary' >&2
+if [[ -z "${BINARY:-}" ]]; then
+  if [[ "$RUNTIME" == go ]]; then
+    echo 'FATAL: set BINARY to the historical Go executable' >&2
     exit 2
   fi
-  echo "==> building -cover instrumented forged for coverage capture"
-  mkdir -p "$CLI_COVER_DIR"
-  make -C "$ROOT" go-assets
-  (cd "$ROOT/legacy/go" && go build -cover -o "$ROOT/forged-cover" ./cmd/forged)
-  BINARY="$ROOT/forged-cover"
-  GOCOVERDIR="$(cd "$CLI_COVER_DIR" && pwd)"
-  export GOCOVERDIR
-elif [[ -z "${BINARY:-}" ]]; then
-  echo "==> building $RUNTIME forged"
-  if [[ "$RUNTIME" == rust ]]; then
-    make -C "$ROOT" build
-    BINARY="$ROOT/forged"
-  else
-    make -C "$ROOT" go-build
-    BINARY="$ROOT/forged-go-compat"
-  fi
+  make -C "$ROOT" build
+  BINARY="$ROOT/forged"
 fi
 [[ -x "$BINARY" && -f "$BINARY" ]] || { echo "FATAL: binary is not executable at $BINARY" >&2; exit 2; }
 

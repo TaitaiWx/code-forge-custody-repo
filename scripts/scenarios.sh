@@ -24,13 +24,12 @@ case "$RUNTIME" in
   *) echo "FATAL: unsupported fixture runtime $RUNTIME" >&2; exit 2 ;;
 esac
 if [[ -z "${BINARY:-}" ]]; then
-  if [[ "$RUNTIME" == rust ]]; then
-    make -C "$ROOT" build
-    BINARY="$ROOT/forged"
-  else
-    make -C "$ROOT" go-build
-    BINARY="$ROOT/forged-go-compat"
+  if [[ "$RUNTIME" == go ]]; then
+    echo 'FATAL: set BINARY to the historical Go executable' >&2
+    exit 2
   fi
+  make -C "$ROOT" build
+  BINARY="$ROOT/forged"
 fi
 [[ -x "$BINARY" && -f "$BINARY" ]] || { echo "FATAL: binary is not executable at $BINARY" >&2; exit 2; }
 BINARY="$(cd "$(dirname "$BINARY")" && pwd)/$(basename "$BINARY")"

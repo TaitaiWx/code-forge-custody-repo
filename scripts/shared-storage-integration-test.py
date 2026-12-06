@@ -28,9 +28,7 @@ from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = os.environ.get("FORGED_TEST_RUNTIME", "rust")
-SERVER_BINARY = os.environ.get(
-    "FORGED_BIN", str(ROOT / ("forged-go-compat" if RUNTIME == "go" else "forged"))
-)
+SERVER_BINARY = os.environ.get("FORGED_BIN", str(ROOT / "forged"))
 WORKFLOW = """name: Shared storage
 on: [push]
 jobs:
@@ -220,14 +218,12 @@ def verify_organization_git_quota():
     print("Git storage quota verified: branch and tag growth rejected, another organization could push, raising the quota admitted the push, and a browser edit could not grow the capped repository.")
 
 
-def verify_compose(image, driver, runtime):
+def verify_compose(image, driver):
     env = {name: value for name, value in os.environ.items() if not name.startswith(("FORGED_", "COMPOSE_", "AWS_"))}
     env.update(FORGED_IMAGE=image, FORGED_HTTP_PUBLISH="127.0.0.1:0", FORGED_SSH_PUBLISH="127.0.0.1:0",
                FORGED_BACKUP_SCHEDULE_HOURS="0")
     project = f"forged-compose-{driver}-{secrets.token_hex(5)}"
     compose = ["docker", "compose", "--env-file", os.devnull, "-p", project, "-f", "docker-compose.yml"]
-    if runtime == "go":
-        compose += ["-f", "legacy/go/docker-compose.yml"]
     if driver == "postgres":
         compose += ["-f", "docker-compose.postgres.yml"]
         env.update(FORGED_POSTGRES_PASSWORD=secrets.token_hex(24),
@@ -242,7 +238,7 @@ def verify_compose(image, driver, runtime):
         address = run("port", "forged", "8080", capture=True).stdout.strip()
         client = Client("http://" + address)
         health = client.request("GET", "/api/health")
-        assert health.get("runtime", "go") == runtime, health
+        assert health.get("runtime") == "rust", health
         assert client.request("GET", "/api/setup/status")["needs_setup"]
         if driver == "sqlite":
             run("exec", "-T", "forged", "test", "-f", "/data/forged.db")
@@ -256,15 +252,14 @@ def verify_compose(image, driver, runtime):
             "username": "admin", "email": "admin@example.test", "password": password,
         })
         repo = client.request("POST", "/api/repos", {"name": "shared", "is_private": True}, expected=201)
-        if runtime == "rust":
-            repo_id = repo["id"]
-            shard = format(repo_id % 256, "02x")
-            run("exec", "-T", "forged", "test", "-f",
-                f"/data/repos/.forged-repositories/{shard}/{repo_id}.git/HEAD")
+        repo_id = repo["id"]
+        shard = format(repo_id % 256, "02x")
+        run("exec", "-T", "forged", "test", "-f",
+            f"/data/repos/.forged-repositories/{shard}/{repo_id}.git/HEAD")
         pat = client.request("POST", "/api/user/tokens", {"name": "container-test", "scopes": ["repo"]}, expected=201)["plain"]
         basic = "Basic " + base64.b64encode(f"admin:{pat}".encode()).decode()
-        runner_labels = ["ubuntu-latest", "001"] if runtime == "rust" else ["ubuntu-latest"]
-        workflow_selector = '[ubuntu-latest, 123, "001"]' if runtime == "rust" else "ubuntu-latest"
+        runner_labels = ["ubuntu-latest", "001"]
+        workflow_selector = '[ubuntu-latest, 123, "001"]'
         runner = client.request("POST", "/api/runners", {
             "name": "compose-fixture", "scope": "repo", "repo_id": repo["id"], "labels": runner_labels,
         }, expected=201)
@@ -287,8 +282,7 @@ def verify_compose(image, driver, runtime):
         assert job["repo_id"] == repo["id"] and job["commit_sha"] == sha
         worker.request("POST", f"/api/runners/jobs/{job['id']}/status", {"status": "success"},
                        auth=runner_auth, extra_headers={"X-Job-Token": claimed["token"]}, expected=204)
-        if runtime == "rust":
-            verify_standalone_workflow_failure(client, worker, runner_auth, basic)
+        verify_standalone_workflow_failure(client, worker, runner_auth, basic)
         run("restart", "forged")
         address = run("port", "forged", "8080", capture=True).stdout.strip()
         client = Client("http://" + address)
@@ -300,7 +294,7 @@ def verify_compose(image, driver, runtime):
         raise
     finally:
         run("down", "--volumes")
-    print(f"{runtime} {driver} Compose verified: initial setup, private Git, independent Runner claim and data after restart.")
+    print(f"Rust {driver} Compose verified: initial setup, private Git, independent Runner claim and data after restart.")
 
 
 def verify_standalone_workflow_failure(client, worker, runner_auth, basic):
@@ -1870,16 +1864,15 @@ def verify_postgres_failover(crash_forge=False, web_journal=False):
 if __name__ == "__main__":
     if RUNTIME not in ("rust", "go"):
         sys.exit("FORGED_TEST_RUNTIME must be rust or go")
+    if RUNTIME == "go" and not os.environ.get("FORGED_BIN"):
+        sys.exit("Set FORGED_BIN to the historical Go executable")
     if sys.argv[1:2] == ["--restore-drill"]:
         if len(sys.argv) != 3 or sys.argv[2] not in ("sqlite", "postgres"):
             sys.exit("usage: shared-storage-integration-test.py --restore-drill {sqlite|postgres}")
         verify_restore_drill(sys.argv[2])
     elif image := os.environ.get("FORGED_TEST_CONTAINER_IMAGE"):
-        runtime = os.environ.get("FORGED_TEST_COMPOSE_RUNTIME", "rust")
-        if runtime not in ("rust", "go"):
-            sys.exit("FORGED_TEST_COMPOSE_RUNTIME must be rust or go")
         for driver in ("sqlite", "postgres"):
-            verify_compose(image, driver, runtime)
+            verify_compose(image, driver)
     elif sys.argv[1:] == ["--postgres-failover"]:
         verify_postgres_failover()
     elif sys.argv[1:] == ["--push-recovery"]:

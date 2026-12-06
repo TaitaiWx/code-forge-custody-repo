@@ -34,7 +34,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RUNTIME="${FORGED_TEST_RUNTIME:-rust}"
 if [[ "$RUNTIME" == go ]]; then
-  BINARY="${BINARY:-$ROOT/forged-go-compat}"
+  : "${BINARY:?Set BINARY to the historical Go executable}"
 else
   BINARY="${BINARY:-$ROOT/forged}"
 fi
@@ -66,15 +66,14 @@ done
 # ---- build binary if needed --------------------------------------------
 
 if [[ ! -x "$BINARY" ]]; then
+  if [[ "$RUNTIME" == go ]]; then
+    echo "FATAL: historical Go binary is not executable at $BINARY" >&2
+    exit 2
+  fi
   echo "==> binary not found at $BINARY, building"
   require pnpm
   require node
-  if [[ "$RUNTIME" == go ]]; then
-    require go
-    make -C "$ROOT" go-build
-  else
-    make -C "$ROOT" build
-  fi
+  make -C "$ROOT" build
 fi
 test -x "$BINARY" || { echo "FATAL: build did not produce $BINARY" >&2; exit 2; }
 BINARY="$(cd "$(dirname "$BINARY")" && pwd)/$(basename "$BINARY")"

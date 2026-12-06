@@ -1,19 +1,10 @@
 # --- Build outputs ---
-# `forged` is anchored to the repo root because it's also the name of the Go
-# main-package directory at legacy/go/cmd/forged/ — an unanchored `forged` here
-# would silently hide every source file in that package.
 /forged
-/forged-go-compat
 /dist/
 /backend/target/
 web/dist/
 web/node_modules/
 web/tsconfig.tsbuildinfo
-/legacy/go/internal/web/dist/*
-!/legacy/go/internal/web/dist/.gitkeep
-/legacy/go/resources/api/
-/legacy/go/resources/migrations/
-/legacy/go/resources/systemd/
 
 # --- Local data (NEVER commit a SQLite db) ---
 *.db
@@ -61,7 +52,6 @@ tmp/
 .eslintcache
 coverage/
 *.out
-!/legacy/go/internal/**/testdata/**
 
 # --- Local tool scaffolding ---
 .spec-workflow/
@@ -76,7 +66,5 @@ agents.md
 # --- Local binaries / coverage builds / test output ---
 /forge
 /forged-runner
-/forged-cover
 /test-results/
-/legacy/go/coverage.out
 *.coverprofile

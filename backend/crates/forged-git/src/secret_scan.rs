@@ -430,7 +430,7 @@ pub(crate) fn valid_object_id(id: &[u8]) -> bool {
 
 const AWS_RULE: &str = "aws-secret-access-key";
 
-// Keep these rule names and signatures aligned with legacy/go/internal/secretscan/scan.go.
+// Rule names are persisted and must remain stable across upgrades.
 static RULES: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     [
         (

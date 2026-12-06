@@ -93,8 +93,6 @@ docker compose exec -T forged sh -c 'printf "FORGED_CONTAINER_USER=%s:%s\n" "$(i
 
 将输出保存到该项目的 Compose 环境文件。切换时沿用原项目名、卷和数据库配置，并按[升级](#升级)章节停写备份。Rust 镜像默认用户为 `10001:10001`，设置 `FORGED_CONTAINER_USER` 后会沿用已有数据卷的非 root 身份。启动迁移前会检查数据目录，以及当前已存在的 Git 仓库和推送日志目录是否可写。
 
-使用 Go 版做兼容演练时，将 `FORGED_IMAGE` 设为已发布的原镜像，再执行 `docker compose -f docker-compose.yml -f legacy/go/docker-compose.yml up --no-build`。PostgreSQL 部署继续附加对应的数据库配置。
-
 ### E. 源码构建
 
 需要 Git 2.29 或更高版本、curl、Rust 1.94.1 或更高版本、OpenSSL 开发库、libclang、Node 24 和 pnpm 11。合并队列需要 Git 2.38 或更高版本。
@@ -105,9 +103,9 @@ make build                 # React 前端 + Rust 服务端 → ./forged
 make run                   # 数据在 ./_data，首次启动打开浏览器完成设置
 ```
 
-`make forge` 和 `make runner` 分别构建 Rust 用户 CLI 和 Runner。`make run` 启动时应用数据库迁移，数据库类型使用当前安装配置。自托管开发实例可用 `FORGED_CI_LOCAL_RUNNER_DIR=./_data/runner make run` 启用本机执行。Go 兼容源码在 `legacy/go/`，可用 `make go-build` 生成 `./forged-go-compat`。直接在旧 Go 模块中使用 Go 工具前，从仓库根目录运行 `make go-assets`，准备嵌入所需的共享资源。
+`make forge` 和 `make runner` 分别构建 Rust 用户 CLI 和 Runner。`make run` 启动时应用数据库迁移，数据库类型使用当前安装配置。自托管开发实例可用 `FORGED_CI_LOCAL_RUNNER_DIR=./_data/runner make run` 启用本机执行。
 
-`make release` 在当前平台生成三个 Rust 发行包和 `SHA256SUMS-rust`，输出到 `dist/`。macOS 打包需要包含静态库的 OpenSSL 3，可通过 `OPENSSL_DIR` 指定。新标签只发布 Rust 制品，涵盖 Linux 和 macOS 各两个架构。已有 Go 发行包按原标签保留，兼容演练可从源码构建现有 Go 入口。
+`make release` 在当前平台生成三个 Rust 发行包和 `SHA256SUMS-rust`，输出到 `dist/`。macOS 打包需要包含静态库的 OpenSSL 3，可通过 `OPENSSL_DIR` 指定。新标签只发布 Rust 制品，涵盖 Linux 和 macOS 各两个架构。旧版升级和回滚演练使用相应版本的发行包。
 
 ### Rust 工作区
 
@@ -352,7 +350,7 @@ curl -fsS http://127.0.0.1:8080/readyz
 
 PostgreSQL 安装运行这些管理命令时要载入与 Forge 服务相同的数据库连接配置。systemd 的 `EnvironmentFile` 只会给服务加载变量。
 
-Compose 按相同顺序执行。停止 `forged` 服务后，用原有镜像执行 `docker compose run --rm forged backup /data/backups/pre-upgrade.tar.gz` 备份数据卷。准备好目标镜像后，用对应的 Compose 配置执行 `docker compose run --rm forged schema migrate`。从 Go 备份时，使用原 Go 镜像或兼容覆盖文件。
+Compose 按相同顺序执行。停止 `forged` 服务后，用原有镜像执行 `docker compose run --rm forged backup /data/backups/pre-upgrade.tar.gz` 备份数据卷。准备好目标镜像后，用对应的 Compose 配置执行 `docker compose run --rm forged schema migrate`。从 Go 备份时，使用原 Go 镜像和该版本的 Compose 配置。
 多实例升级时，在恢复 Git 写入前先升级全部接收推送的实例，使它们都能确认同一个共享卷上的待处理引用。
 配置受保护标签前，同样需要确保所有接收 SSH 和 HTTP 推送的实例都运行支持此规则的版本。
 旧 systemd 实例仅更换二进制时，`serve` 默认将作业交给匹配的独立 Runner。继续使用本机执行的实例需要设置 `FORGED_CI_LOCAL_RUNNER_DIR` 和 `FORGED_CI_REQUIRE_EXTERNAL_RUNNER=false`。
