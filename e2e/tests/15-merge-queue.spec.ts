@@ -49,9 +49,24 @@ test('require dependency and static analysis reports in a merge queue and view t
   await page.locator('input[type="password"]').fill('testpass1234')
   await page.getByRole('button', { name: /登录|Sign in/i }).click()
   await expect(page).toHaveURL(/\/repos/)
+  const settingsURL = api + '/merge-queue'
+  let releaseSettings!: () => void
+  const pendingSettings = new Promise<void>((resolve) => { releaseSettings = resolve })
+  await page.route(settingsURL, async (route) => {
+    await pendingSettings
+    await route.continue()
+  }, { times: 1 })
+  const initialSettingsRequest = page.waitForRequest(settingsURL)
   await page.goto(repo + '/settings')
   const queueSettings = page.getByRole('region', { name: /^合并队列$|^Merge queue$/ })
-  await queueSettings.getByLabel(/依赖扫描作业|Dependency scan job/).fill('validate')
+  const dependencyScanJob = queueSettings.getByLabel(/依赖扫描作业|Dependency scan job/)
+  try {
+    await initialSettingsRequest
+    await expect(dependencyScanJob).toBeHidden()
+  } finally {
+    releaseSettings()
+  }
+  await dependencyScanJob.fill('validate')
   await queueSettings.getByLabel(/静态扫描作业|SAST job/).fill('validate')
   await queueSettings.getByRole('button', { name: /^保存$|^Save$/ }).click()
   await expect(queueSettings.getByText('.forge/workflow.yaml', { exact: true })).toBeVisible()

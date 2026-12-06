@@ -136,7 +136,7 @@ async fn recovery_owner(
     );
     storage_query!(
         tx,
-        sqlx::query_scalar(&sql)
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(token)
             .bind(at.trim_end_matches('Z')),
         fetch_optional
@@ -156,7 +156,9 @@ async fn lock_account(
     );
     storage_query!(
         tx,
-        sqlx::query_scalar(&sql).bind(id).bind(for_password_reset),
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(id)
+            .bind(for_password_reset),
         fetch_optional
     )
     .context("lock account for recovery")
@@ -175,7 +177,7 @@ async fn claim_token(
     );
     let claimed: Option<i64> = storage_query!(
         tx,
-        sqlx::query_scalar(&sql)
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(token)
             .bind(owner)
             .bind(&at)

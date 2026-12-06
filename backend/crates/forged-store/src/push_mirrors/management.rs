@@ -62,8 +62,12 @@ impl Store {
 
         let sql =
             format!("SELECT {VIEW_COLUMNS} FROM repo_push_mirrors WHERE repo_id = $1 ORDER BY id");
-        let mirrors = storage_query!(&mut tx, sqlx::query_as(&sql).bind(repo.id), fetch_all)
-            .context("list repository push mirrors")?;
+        let mirrors = storage_query!(
+            &mut tx,
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(repo.id),
+            fetch_all
+        )
+        .context("list repository push mirrors")?;
         tx.commit().await.context("commit push mirror read")?;
         Ok(mirrors)
     }
@@ -97,7 +101,7 @@ impl Store {
         );
         let mirror: Option<PushMirrorView> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(repo.id)
                 .bind(&config.url)
                 .bind(&config.username)
@@ -135,7 +139,7 @@ impl Store {
         );
         let mirror: Option<PushMirrorView> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(repo.id)
                 .bind(id)
                 .bind(&config.url)
@@ -197,7 +201,9 @@ impl Store {
         );
         let mirror: Option<PushMirrorView> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql).bind(repo.id).bind(id),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(repo.id)
+                .bind(id),
             fetch_optional
         )
         .context("request push mirror synchronization")?;

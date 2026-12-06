@@ -44,8 +44,18 @@ impl Store {
     pub async fn repository_import(&self, id: i64) -> Result<Option<RepositoryImport>> {
         let sql = format!("{IMPORT_COLUMNS} WHERE id = $1");
         let record: Option<RepositoryImport> = match &self.pool {
-            Pool::Sqlite(pool) => sqlx::query_as(&sql).bind(id).fetch_optional(pool).await?,
-            Pool::Postgres(pool) => sqlx::query_as(&sql).bind(id).fetch_optional(pool).await?,
+            Pool::Sqlite(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(id)
+                    .fetch_optional(pool)
+                    .await?
+            }
+            Pool::Postgres(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(id)
+                    .fetch_optional(pool)
+                    .await?
+            }
         };
         Ok(record.map(RepositoryImport::format_timestamps))
     }
@@ -55,8 +65,18 @@ impl Store {
             "{IMPORT_COLUMNS} WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT 30"
         );
         let records: Vec<RepositoryImport> = match &self.pool {
-            Pool::Sqlite(pool) => sqlx::query_as(&sql).bind(actor_id).fetch_all(pool).await?,
-            Pool::Postgres(pool) => sqlx::query_as(&sql).bind(actor_id).fetch_all(pool).await?,
+            Pool::Sqlite(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(actor_id)
+                    .fetch_all(pool)
+                    .await?
+            }
+            Pool::Postgres(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(actor_id)
+                    .fetch_all(pool)
+                    .await?
+            }
         };
         Ok(records
             .into_iter()

@@ -145,8 +145,12 @@ pub(crate) async fn initial_default_is_governed(
             WHERE p.branch = ''
         )"
     );
-    storage_query!(tx, sqlx::query_scalar(&sql).bind(repo), fetch_one)
-        .context("check default branch organization policy")
+    storage_query!(
+        tx,
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(repo),
+        fetch_one
+    )
+    .context("check default branch organization policy")
 }
 
 pub(crate) async fn verify_branch_write(

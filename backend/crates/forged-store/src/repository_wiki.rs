@@ -47,7 +47,7 @@ impl Store {
         let sql = wiki_path_claim(matches!(&self.pool, Pool::Postgres(_)));
         macro_rules! find {
             ($pool:ident) => {
-                sqlx::query_scalar(&sql)
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(namespace)
                     .bind(&slug)
                     .fetch_one($pool)
@@ -97,7 +97,9 @@ pub(crate) async fn wiki_path_claimed_in(
     let sql = wiki_path_claim(matches!(tx, UploadTransaction::Postgres(_)));
     storage_query!(
         tx,
-        sqlx::query_scalar(&sql).bind(namespace).bind(&slug),
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(namespace)
+            .bind(&slug),
         fetch_one
     )
     .context("check wiki sidecar path")

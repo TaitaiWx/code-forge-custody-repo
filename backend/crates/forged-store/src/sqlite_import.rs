@@ -5,8 +5,8 @@ use futures_util::TryStreamExt;
 use serde::Serialize;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteRow};
 use sqlx::{
-    ConnectOptions, Connection, PgConnection, Postgres, QueryBuilder, Row, SqliteConnection,
-    TypeInfo, ValueRef,
+    AssertSqlSafe, ConnectOptions, Connection, PgConnection, Postgres, QueryBuilder, Row,
+    SqliteConnection, TypeInfo, ValueRef,
 };
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -71,10 +71,14 @@ pub async fn import_sqlite(path: &Path, dsn: &str) -> Result<ImportCounts> {
         .iter()
         .map(|table| table.qualified.as_str())
         .collect::<Vec<_>>();
-    sqlx::query(&format!("TRUNCATE TABLE {}", names.join(", ")))
-        .execute(&mut *target)
-        .await
-        .context("clear PostgreSQL bootstrap rows")?;
+    // Table names come from the PostgreSQL catalog and are quoted as identifiers.
+    sqlx::query(AssertSqlSafe(format!(
+        "TRUNCATE TABLE {}",
+        names.join(", ")
+    )))
+    .execute(&mut *target)
+    .await
+    .context("clear PostgreSQL bootstrap rows")?;
     sqlx::raw_sql(
         "ALTER TABLE audit_events DISABLE TRIGGER audit_sink_enqueue;
          ALTER TABLE repos DISABLE TRIGGER search_repo_change;
@@ -110,7 +114,7 @@ pub async fn import_sqlite(path: &Path, dsn: &str) -> Result<ImportCounts> {
     .await
     .context("rebuild derived indexes and restore triggers after database import")?;
     for statement in constraints {
-        sqlx::query(&format!("{statement} NOT DEFERRABLE"))
+        sqlx::query(AssertSqlSafe(format!("{statement} NOT DEFERRABLE")))
             .execute(&mut *target)
             .await?;
     }
@@ -150,8 +154,11 @@ async fn verify_source(source: &mut SqliteConnection, migrations: &[Migration]) 
 }
 
 async fn prepare_target(target: &mut PgConnection, migrations: &[Migration]) -> Result<()> {
-    let lock = format!("SELECT pg_try_advisory_xact_lock({POSTGRES_SCHEMA_LOCK_KEY})");
-    let locked: bool = sqlx::query_scalar(&lock).fetch_one(&mut *target).await?;
+    let locked: bool = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT pg_try_advisory_xact_lock({POSTGRES_SCHEMA_LOCK_KEY})"
+    )))
+    .fetch_one(&mut *target)
+    .await?;
     ensure!(
         locked,
         "another migration is using the target PostgreSQL schema"
@@ -245,9 +252,11 @@ async fn defer_constraints(target: &mut PgConnection) -> Result<Vec<String>> {
             quote(&table),
             quote(&name)
         );
-        sqlx::query(&format!("{statement} DEFERRABLE INITIALLY IMMEDIATE"))
-            .execute(&mut *target)
-            .await?;
+        sqlx::query(AssertSqlSafe(format!(
+            "{statement} DEFERRABLE INITIALLY IMMEDIATE"
+        )))
+        .execute(&mut *target)
+        .await?;
         statements.push(statement);
     }
     sqlx::query("SET CONSTRAINTS ALL DEFERRED")
@@ -281,7 +290,7 @@ async fn copy_table(
         .collect::<Vec<_>>()
         .join(", ");
     let select = format!("SELECT {columns} FROM {}", quote(&table.name));
-    let mut rows = sqlx::query(&select).fetch(source);
+    let mut rows = sqlx::query(AssertSqlSafe(select)).fetch(source);
     let mut insert = QueryBuilder::<Postgres>::new(format!(
         "INSERT INTO {} ({columns}) VALUES ",
         table.qualified,
@@ -318,11 +327,7 @@ async fn copy_table(
     Ok(count)
 }
 
-fn append_row(
-    insert: &mut QueryBuilder<'_, Postgres>,
-    row: &SqliteRow,
-    table: &Table,
-) -> Result<()> {
+fn append_row(insert: &mut QueryBuilder<Postgres>, row: &SqliteRow, table: &Table) -> Result<()> {
     insert.push("(");
     let mut cells = insert.separated(", ");
     for (index, column) in table.columns.iter().enumerate() {
@@ -379,12 +384,18 @@ async fn verify_table(
     table: &Table,
     count: i64,
 ) -> Result<()> {
-    let original: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {}", quote(&table.name)))
-        .fetch_one(&mut *source)
-        .await?;
-    let imported: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {}", table.qualified))
-        .fetch_one(&mut *target)
-        .await?;
+    let original: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM {}",
+        quote(&table.name)
+    )))
+    .fetch_one(&mut *source)
+    .await?;
+    let imported: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM {}",
+        table.qualified
+    )))
+    .fetch_one(&mut *target)
+    .await?;
     ensure!(
         count == original && count == imported,
         "row counts differ: SQLite {original}, copied {count}, PostgreSQL {imported}"
@@ -405,7 +416,9 @@ async fn verify_table(
             quote(&column.name),
             table.qualified
         );
-        let new: i64 = sqlx::query_scalar(&sql).fetch_one(&mut *target).await?;
+        let new: i64 = sqlx::query_scalar(AssertSqlSafe(sql))
+            .fetch_one(&mut *target)
+            .await?;
         let high_water = old.max(new);
         sqlx::query("SELECT setval($1::text::regclass, $2, $3)")
             .bind(&column.sequence)

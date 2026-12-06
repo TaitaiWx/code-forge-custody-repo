@@ -40,7 +40,9 @@ impl Store {
         );
         let removed: Vec<i64> = storage_query!(
             &mut tx,
-            sqlx::query_scalar(&sql).bind(after).bind(before),
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .bind(after)
+                .bind(before),
             fetch_all
         )
         .context("prune expired scan reports")?;

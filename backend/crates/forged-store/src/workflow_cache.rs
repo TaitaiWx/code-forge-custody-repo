@@ -105,14 +105,15 @@ impl Store {
             "{CACHE_ENTRY} AND ref_scope = $2 AND version_hash = $3 AND {key_predicate}
              ORDER BY created_at DESC, id DESC LIMIT 1"
         );
-        let entry: Option<CiCacheEntry> = for_pool!(self, |pool| sqlx::query_as(&sql)
-            .bind(repo_id)
-            .bind(reference)
-            .bind(version)
-            .bind(key)
-            .fetch_optional(pool)
-            .await)
-        .context("look up workflow cache")?;
+        let entry: Option<CiCacheEntry> =
+            for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(repo_id)
+                .bind(reference)
+                .bind(version)
+                .bind(key)
+                .fetch_optional(pool)
+                .await)
+            .context("look up workflow cache")?;
         if let Some(entry) = &entry {
             self.touch_ci_cache(entry.id).await;
         }
@@ -128,7 +129,7 @@ impl Store {
             "{CACHE_ENTRY} AND id = $2 AND ref_scope <> '' AND ref_scope IN ($3, $4)
             AND (version_hash LIKE $5) = $6"
         );
-        for_pool!(self, |pool| sqlx::query_as(&sql)
+        for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(scope.repo_id)
             .bind(id)
             .bind(&scope.reference)
@@ -271,7 +272,7 @@ impl Store {
                 ORDER BY last_used_at, id LIMIT 500{lock}
             ) AND last_used_at < $1"
         );
-        for_pool!(self, |pool| sqlx::query(&sql)
+        for_pool!(self, |pool| sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(&cutoff)
             .execute(pool)
             .await
@@ -295,7 +296,7 @@ impl Store {
             ) AND retry_at <= $1
             RETURNING blob_path AS location, repo_id, retry_at AS lease_until"
         );
-        for_pool!(self, |pool| sqlx::query_as(&sql)
+        for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(at.timestamp_millis())
             .bind((at + DELETION_LEASE).timestamp_millis())
             .fetch_all(pool)
@@ -388,7 +389,7 @@ async fn authorize_write(
     );
     let attempt: Option<(String, String)> = storage_query!(
         tx,
-        sqlx::query_as(&sql)
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(job_id)
             .bind(repo_id)
             .bind(runner_job_token_hash(token))

@@ -114,7 +114,7 @@ impl Store {
             AND (CAST($3 AS TEXT) IS NULL OR p.registry = $3) AND {CAN_READ}
             ORDER BY p.updated_at DESC, p.id DESC"
         );
-        query_packages!(self, |pool| sqlx::query_as(&sql)
+        query_packages!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(viewer.map(|u| u.id))
             .bind(owner)
             .bind(registry)
@@ -139,15 +139,16 @@ impl Store {
         }
         let sql = format!("SELECT {PACKAGE_FIELDS}, {CAN_READ} AS allowed FROM packages p
             WHERE p.owner_login = $2 AND p.registry = $3 AND p.scope = $4 AND p.name = $5 AND p.deleted_at = ''");
-        let mut row: Option<Row> = query_packages!(self, |pool| sqlx::query_as(&sql)
-            .bind(viewer.map(|u| u.id))
-            .bind(owner)
-            .bind(registry)
-            .bind(scope)
-            .bind(name)
-            .fetch_optional(pool)
-            .await)
-        .context("resolve package access")?;
+        let mut row: Option<Row> =
+            query_packages!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(viewer.map(|u| u.id))
+                .bind(owner)
+                .bind(registry)
+                .bind(scope)
+                .bind(name)
+                .fetch_optional(pool)
+                .await)
+            .context("resolve package access")?;
         // Docker clients address repositories in lowercase. Keep exact names
         // authoritative and only resolve a lowercase alias when it is unique.
         if row.is_none() && registry == "docker" {
@@ -156,15 +157,16 @@ impl Store {
                 WHERE LOWER(p.owner_login) = LOWER($2) AND p.registry = $3 AND p.scope = $4
                   AND p.name = $5 AND p.deleted_at = '' LIMIT 2"
             );
-            let mut matches: Vec<Row> = query_packages!(self, |pool| sqlx::query_as(&sql)
-                .bind(viewer.map(|u| u.id))
-                .bind(owner)
-                .bind(registry)
-                .bind(scope)
-                .bind(name)
-                .fetch_all(pool)
-                .await)
-            .context("resolve lowercase OCI namespace")?;
+            let mut matches: Vec<Row> =
+                query_packages!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(viewer.map(|u| u.id))
+                    .bind(owner)
+                    .bind(registry)
+                    .bind(scope)
+                    .bind(name)
+                    .fetch_all(pool)
+                    .await)
+                .context("resolve lowercase OCI namespace")?;
             if matches.len() == 1 {
                 row = matches.pop();
             }
@@ -181,7 +183,7 @@ impl Store {
             "SELECT {VERSION_FIELDS} FROM package_versions WHERE package_id = $1
             ORDER BY rtrim(uploaded_at, 'Z') DESC, id DESC"
         );
-        query_packages!(self, |pool| sqlx::query_as(&sql)
+        query_packages!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(id)
             .fetch_all(pool)
             .await)
@@ -192,7 +194,7 @@ impl Store {
         let sql = format!(
             "SELECT {VERSION_FIELDS} FROM package_versions WHERE package_id = $1 AND version = $2"
         );
-        query_packages!(self, |pool| sqlx::query_as(&sql)
+        query_packages!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(id)
             .bind(version)
             .fetch_optional(pool)
@@ -215,7 +217,7 @@ impl Store {
             AND (CAST($2 AS TEXT) IS NULL OR version COLLATE {collation} > $2)
             ORDER BY version COLLATE {collation} LIMIT $3"
         );
-        query_packages!(self, |pool| sqlx::query_scalar(&sql)
+        query_packages!(self, |pool| sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(id)
             .bind(after)
             .bind(limit)

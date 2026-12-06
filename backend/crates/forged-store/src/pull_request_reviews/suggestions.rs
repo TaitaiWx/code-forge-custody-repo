@@ -120,7 +120,7 @@ impl Store {
         let sql = format!("{SELECT_SUGGESTION}{lock}");
         let comment: Option<ReviewSuggestion> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(repo.id)
                 .bind(pull.id)
                 .bind(publication.comment.id),

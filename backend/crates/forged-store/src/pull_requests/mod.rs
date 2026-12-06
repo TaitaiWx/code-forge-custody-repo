@@ -121,7 +121,9 @@ impl Store {
         );
         pr_query!(
             self,
-            sqlx::query_as(&sql).bind(repo_id).bind(state),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(repo_id)
+                .bind(state),
             fetch_all
         )
         .context("list pull requests")
@@ -131,7 +133,9 @@ impl Store {
         let sql = format!("{SELECT_PR} WHERE p.repo_id = $1 AND p.number = $2");
         pr_query!(
             self,
-            sqlx::query_as(&sql).bind(repo_id).bind(number),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(repo_id)
+                .bind(number),
             fetch_optional
         )
         .context("read pull request")
@@ -190,9 +194,12 @@ impl Store {
             r.name, r.default_branch, r.is_private <> 0 AS private, r.is_archived <> 0 AS archived FROM repos r
             JOIN users u ON u.id = r.owner_id LEFT JOIN orgs o ON o.id = r.org_id
             WHERE r.id = $1 AND r.deleted_at = ''{tail}");
-        let scope: Scope =
-            storage_query!(&mut tx, sqlx::query_as(&sql).bind(repo.id), fetch_optional)?
-                .ok_or(NotFound)?;
+        let scope: Scope = storage_query!(
+            &mut tx,
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(repo.id),
+            fetch_optional
+        )?
+        .ok_or(NotFound)?;
         if scope.namespace != repo.namespace
             || scope.name != repo.name
             || scope.default_branch != repo.default_branch
@@ -204,8 +211,11 @@ impl Store {
             "SELECT CAST(username AS TEXT), is_admin <> 0 FROM users
             WHERE id = $1 AND id > 0 AND deleted_at = '' AND retired_at = ''{tail}"
         );
-        let account: Option<(String, bool)> =
-            storage_query!(&mut tx, sqlx::query_as(&sql).bind(actor.id), fetch_optional)?;
+        let account: Option<(String, bool)> = storage_query!(
+            &mut tx,
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(actor.id),
+            fetch_optional
+        )?;
         let (username, site_admin) = account.ok_or(Unauthorized)?;
         if username != actor.username
             || !lock_account_credential(&mut tx, actor.id, credential).await?
@@ -238,7 +248,9 @@ impl Store {
             );
             storage_query!(
                 &mut tx,
-                sqlx::query_scalar(&sql).bind(organization).bind(actor.id),
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                    .bind(organization)
+                    .bind(actor.id),
                 fetch_optional
             )?
         } else {
@@ -249,7 +261,9 @@ impl Store {
         );
         let collaborator: Option<String> = storage_query!(
             &mut tx,
-            sqlx::query_scalar(&sql).bind(repo.id).bind(actor.id),
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .bind(repo.id)
+                .bind(actor.id),
             fetch_optional
         )?;
         if scope.private && member.is_none() && collaborator.is_none() {
@@ -273,7 +287,9 @@ pub(crate) async fn lock_pull_request(
     let sql = format!("{SELECT_PR} WHERE p.repo_id = $1 AND p.number = $2{tail}");
     storage_query!(
         tx,
-        sqlx::query_as(&sql).bind(repo_id).bind(number),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(repo_id)
+            .bind(number),
         fetch_optional
     )?
     .ok_or(PullRequestError::NotFound)

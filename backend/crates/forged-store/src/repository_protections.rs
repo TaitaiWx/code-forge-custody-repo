@@ -306,7 +306,7 @@ impl Store {
         repository: &ReadableRepository,
         request: &CiRequestContext<'_>,
         id: i64,
-        sql: &str,
+        sql: &'static str,
         action: &str,
     ) -> Result<bool, PipelineControlError> {
         let mut tx = self

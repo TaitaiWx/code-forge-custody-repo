@@ -184,7 +184,7 @@ impl Store {
         );
         let user: Option<TotpUser> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql).bind(pending.user_id),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(pending.user_id),
             fetch_optional
         )
         .context("lock account for TOTP login")?;

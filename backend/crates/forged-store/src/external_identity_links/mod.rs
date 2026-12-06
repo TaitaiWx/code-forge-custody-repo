@@ -107,8 +107,18 @@ impl Store {
             AND (provider LIKE 'oidc:%' OR provider LIKE 'saml:%') ORDER BY id"
         );
         match &self.pool {
-            Pool::Sqlite(pool) => sqlx::query_as(&sql).bind(user_id).fetch_all(pool).await,
-            Pool::Postgres(pool) => sqlx::query_as(&sql).bind(user_id).fetch_all(pool).await,
+            Pool::Sqlite(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(user_id)
+                    .fetch_all(pool)
+                    .await
+            }
+            Pool::Postgres(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(user_id)
+                    .fetch_all(pool)
+                    .await
+            }
         }
         .context("read external identities")
     }
@@ -161,7 +171,7 @@ impl Store {
             RETURNING {IDENTITY_FIELDS}");
         let identity: Option<ExternalIdentity> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(browser.identity.id)
                 .bind(&provider.provider)
                 .bind(&approval.subject)
@@ -249,8 +259,12 @@ async fn account_policies(tx: &mut UploadTransaction, user_id: i64) -> Result<(b
         "SELECT o.require_sso <> 0, o.require_2fa <> 0 FROM org_members m
         JOIN orgs o ON o.id = m.org_id WHERE m.user_id = $1 ORDER BY o.id{lock}"
     );
-    let orgs: Vec<(bool, bool)> = storage_query!(tx, sqlx::query_as(&sql).bind(user_id), fetch_all)
-        .context("read external identity login policies")?;
+    let orgs: Vec<(bool, bool)> = storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(user_id),
+        fetch_all
+    )
+    .context("read external identity login policies")?;
     let site_requires_totp: bool = storage_query!(
         tx,
         sqlx::query_scalar(
@@ -282,7 +296,7 @@ async fn usable_external_method(
         );
         let valid: Option<i64> = storage_query!(
             tx,
-            sqlx::query_scalar(&sql)
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                 .bind(browser.identity.id)
                 .bind(&method.provider)
                 .bind(&method.issuer),

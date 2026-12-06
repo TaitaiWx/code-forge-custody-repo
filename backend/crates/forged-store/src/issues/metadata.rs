@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -84,7 +85,7 @@ impl Store {
         );
         fetch_all!(
             self,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(repo_id)
                 .bind(actor_id.unwrap_or(0))
         )
@@ -170,15 +171,19 @@ impl Store {
             format!("SELECT id FROM {items} WHERE repo_id = $1 AND number = $2{item_lock}");
         let item_id: Option<i64> = storage_query!(
             &mut tx,
-            sqlx::query_scalar(&item_sql).bind(repo.id).bind(number),
+            sqlx::query_scalar(sqlx::AssertSqlSafe(item_sql))
+                .bind(repo.id)
+                .bind(number),
             fetch_optional
         )
         .context("find label assignment target")?;
         let item_id = item_id.ok_or(IssueMetadataError::TargetNotFound(target))?;
 
         // Keep the target and its labels in the same repository until commit.
-        let label_lock = tx.locking_sql("", " FOR SHARE");
-        let label_sql = format!("SELECT id FROM labels WHERE repo_id = $1 AND id = $2{label_lock}");
+        let label_sql = tx.locking_sql(
+            "SELECT id FROM labels WHERE repo_id = $1 AND id = $2",
+            "SELECT id FROM labels WHERE repo_id = $1 AND id = $2 FOR SHARE",
+        );
         let mut selected = HashSet::new();
         for &label_id in label_ids {
             if !selected.insert(label_id) {
@@ -186,7 +191,7 @@ impl Store {
             }
             let owned: Option<i64> = storage_query!(
                 &mut tx,
-                sqlx::query_scalar(&label_sql).bind(repo.id).bind(label_id),
+                sqlx::query_scalar(label_sql).bind(repo.id).bind(label_id),
                 fetch_optional
             )
             .context("validate repository label assignment")?;
@@ -194,13 +199,21 @@ impl Store {
         }
 
         let clear = format!("DELETE FROM {assignments} WHERE {item_key} = $1");
-        storage_query!(&mut tx, sqlx::query(&clear).bind(item_id), execute)
-            .context("clear previous label assignments")?;
-        let assign = format!("INSERT INTO {assignments} ({item_key}, label_id) VALUES ($1, $2)");
+        storage_query!(
+            &mut tx,
+            sqlx::query(sqlx::AssertSqlSafe(clear)).bind(item_id),
+            execute
+        )
+        .context("clear previous label assignments")?;
+        let assign = Arc::new(format!(
+            "INSERT INTO {assignments} ({item_key}, label_id) VALUES ($1, $2)"
+        ));
         for label_id in selected {
             storage_query!(
                 &mut tx,
-                sqlx::query(&assign).bind(item_id).bind(label_id),
+                sqlx::query(sqlx::AssertSqlSafe(Arc::clone(&assign)))
+                    .bind(item_id)
+                    .bind(label_id),
                 execute
             )
             .context("assign repository label")?;
@@ -227,7 +240,7 @@ impl Store {
         );
         let mut milestones: Vec<RepositoryMilestone> = fetch_all!(
             self,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(repo_id)
                 .bind(actor_id.unwrap_or(0))
                 .bind(state)

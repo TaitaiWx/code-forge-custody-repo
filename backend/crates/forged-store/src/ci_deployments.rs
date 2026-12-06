@@ -177,7 +177,7 @@ impl Store {
         let sql = format!(
             "SELECT {ENVIRONMENT_COLUMNS} FROM environments WHERE repo_id = $1 AND name = $2"
         );
-        for_pool!(self, |pool| sqlx::query_as(&sql)
+        for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repo_id)
             .bind(name)
             .fetch_optional(pool)
@@ -194,24 +194,26 @@ impl Store {
             "SELECT {ENVIRONMENT_COLUMNS} FROM environments
              WHERE repo_id IN ({VISIBLE_REPOSITORY}) ORDER BY name"
         );
-        let environments: Vec<CiEnvironment> = for_pool!(self, |pool| sqlx::query_as(&sql)
-            .bind(repo_id)
-            .bind(actor_id)
-            .fetch_all(pool)
-            .await)
-        .context("list CI environments")?;
+        let environments: Vec<CiEnvironment> =
+            for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(repo_id)
+                .bind(actor_id)
+                .fetch_all(pool)
+                .await)
+            .context("list CI environments")?;
 
         let sql = format!(
             "SELECT {DEPLOYMENT_COLUMNS} FROM deployments WHERE id IN (
                 SELECT MAX(id) FROM deployments WHERE repo_id IN ({VISIBLE_REPOSITORY})
                 GROUP BY environment_id)"
         );
-        let latest: Vec<CiDeployment> = for_pool!(self, |pool| sqlx::query_as(&sql)
-            .bind(repo_id)
-            .bind(actor_id)
-            .fetch_all(pool)
-            .await)
-        .context("load latest deployment per environment")?;
+        let latest: Vec<CiDeployment> =
+            for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(repo_id)
+                .bind(actor_id)
+                .fetch_all(pool)
+                .await)
+            .context("load latest deployment per environment")?;
         let mut latest: HashMap<_, _> = latest
             .into_iter()
             .map(|deployment| (deployment.environment_id, deployment))
@@ -246,7 +248,7 @@ impl Store {
         );
         let environment = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(repo.id)
                 .bind(config.name)
                 .bind(config.url)
@@ -330,7 +332,7 @@ impl Store {
         );
         let deployment: Option<CiDeployment> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(deployment.commit_sha)
                 .bind(branch)
                 .bind(request.actor.id)
@@ -388,7 +390,7 @@ impl Store {
              WHERE repo_id IN ({VISIBLE_REPOSITORY}) AND ($3 = '' OR environment_name = $3)
              ORDER BY id DESC LIMIT $4"
         );
-        for_pool!(self, |pool| sqlx::query_as(&sql)
+        for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repo_id)
             .bind(actor_id)
             .bind(environment)
@@ -420,7 +422,7 @@ impl Store {
         let mut tx = self.begin_deployment_change(repo, request, false).await?;
         let deployment: Option<CiDeployment> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(state)
                 .bind(log_url)
                 .bind(&at)
@@ -471,7 +473,7 @@ impl Store {
         let mut tx = self.begin_deployment_change(repo, request, true).await?;
         let deployment: Option<CiDeployment> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(state)
                 .bind(request.actor.id)
                 .bind(&request.actor.username)
@@ -488,7 +490,9 @@ impl Store {
             if let Some(pipeline_id) = resolved.pipeline_id {
                 storage_query!(
                     &mut tx,
-                    sqlx::query(&wake).bind(pipeline_id).bind(repo.id),
+                    sqlx::query(sqlx::AssertSqlSafe(wake))
+                        .bind(pipeline_id)
+                        .bind(repo.id),
                     execute
                 )
                 .context("wake pipeline after deployment approval")?;

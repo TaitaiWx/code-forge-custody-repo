@@ -1,8 +1,6 @@
-use std::borrow::Cow;
-
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, SecondsFormat, Utc};
-use sqlx::{Postgres, Sqlite, SqlitePool, Transaction};
+use sqlx::{Postgres, SqlStr, Sqlite, SqlitePool, Transaction};
 
 use crate::{
     AccountCredential, Identity, LoginContext, Pool, ReadableRepository, Store,
@@ -89,7 +87,7 @@ async fn begin_durable_sqlite_repository_transaction(
         .execute(&mut *connection)
         .await
         .context("enable durable SQLite repository commit")?;
-    Transaction::begin(connection, Some(Cow::Borrowed("BEGIN IMMEDIATE")))
+    Transaction::begin(connection, Some(SqlStr::from_static("BEGIN IMMEDIATE")))
         .await
         .context("begin durable SQLite repository transaction")
 }
@@ -255,7 +253,7 @@ pub(crate) async fn lock_repository_creator(
     let sql = format!("{ACTIVE_IDENTITY} WHERE u.id = $1 AND {ACTIVE_USER}{lock}");
     let actor: Identity = storage_query!(
         &mut *tx,
-        sqlx::query_as(&sql).bind(actor_id),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(actor_id),
         fetch_optional
     )
     .context("lock repository creator")?
@@ -330,7 +328,7 @@ pub(crate) async fn reserve_repository(
     let id: i64 = storage_query!(
         &mut *tx,
         {
-            let query = sqlx::query_scalar(&sql)
+            let query = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                 .bind(actor_id)
                 .bind(entry.org_id)
                 .bind(entry.name)

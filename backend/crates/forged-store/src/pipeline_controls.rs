@@ -82,11 +82,11 @@ impl Store {
         let ended_at = now();
         let canceled: Option<i64> = storage_query!(
             &mut tx,
-            sqlx::query_scalar(&format!(
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "UPDATE pipelines SET status = 'canceled', finished_at = $3,
                         dispatch_ready = 0, dispatch_token = '', dispatch_until = 0
                  WHERE id = $1 AND repo_id = $2 AND {ACTIVE_PIPELINE} RETURNING id"
-            ))
+            )))
             .bind(pipeline_id)
             .bind(repository.id)
             .bind(&ended_at),
@@ -251,10 +251,10 @@ impl Store {
         }
         storage_query!(
             &mut tx,
-            sqlx::query(&format!(
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "UPDATE pipelines SET dispatch_ready = 1
                  WHERE id = $1 AND repo_id = $2 AND {ACTIVE_PIPELINE}"
-            ))
+            )))
             .bind(pipeline_id)
             .bind(repository.id),
             execute

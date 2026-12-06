@@ -38,7 +38,7 @@ impl Store {
 
     pub async fn secret_history_job(&self, repo_id: i64) -> Result<Option<SecretHistoryJob>> {
         let sql = format!("SELECT {JOB_COLUMNS} FROM secret_history_scans WHERE repo_id = $1");
-        for_pool!(self, |pool| sqlx::query_as(&sql)
+        for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repo_id)
             .fetch_optional(pool)
             .await)
@@ -162,7 +162,7 @@ impl Store {
         );
         let current: Option<SecretHistoryJob> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(checked)
                 .bind(skipped)
                 .bind(status)
@@ -221,7 +221,7 @@ impl Store {
         );
         let current: Option<SecretHistoryJob> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(status)
                 .bind(reason)
                 .bind(&finished)
@@ -293,7 +293,7 @@ async fn save_history_findings(
     let batch = serde_json::to_string(findings).context("serialize redacted secret findings")?;
     macro_rules! insert {
         ($conn:expr) => {
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql))
                 .bind(job.repo_id)
                 .bind(job.generation)
                 .bind(&batch)

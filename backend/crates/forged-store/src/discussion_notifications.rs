@@ -57,7 +57,7 @@ pub(crate) async fn notify_comment_mentions(
     );
     storage_query!(
         tx,
-        sqlx::query_scalar(&sql)
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(repo.id)
             .bind(actor.id)
             .bind(summary)
@@ -88,7 +88,7 @@ impl Store {
         );
         macro_rules! fetch {
             ($pool:ident) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(notification_id)
                     .bind(author_id)
                     .fetch_optional($pool)

@@ -57,8 +57,18 @@ impl Store {
     pub async fn list_passkeys(&self, user_id: i64) -> Result<Vec<StoredPasskey>> {
         let sql = format!("SELECT {KEY_COLUMNS} FROM user_passkeys WHERE user_id = $1 ORDER BY id");
         match &self.pool {
-            Pool::Sqlite(pool) => sqlx::query_as(&sql).bind(user_id).fetch_all(pool).await,
-            Pool::Postgres(pool) => sqlx::query_as(&sql).bind(user_id).fetch_all(pool).await,
+            Pool::Sqlite(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(user_id)
+                    .fetch_all(pool)
+                    .await
+            }
+            Pool::Postgres(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(user_id)
+                    .fetch_all(pool)
+                    .await
+            }
         }
         .context("list user passkeys")
     }
@@ -74,7 +84,7 @@ impl Store {
             WHERE h.handle = $3 AND u.deleted_at = '' AND u.retired_at = '')");
         match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(rp_id)
                     .bind(credential_id)
                     .bind(handle)
@@ -82,7 +92,7 @@ impl Store {
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(rp_id)
                     .bind(credential_id)
                     .bind(handle)

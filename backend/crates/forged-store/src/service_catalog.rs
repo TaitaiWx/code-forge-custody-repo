@@ -114,7 +114,7 @@ impl Store {
         );
         let mut repos: Vec<ReadableRepository> = catalog_query!(
             self,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(actor_id)
                 .bind(namespace)
                 .bind(after_id)
@@ -135,7 +135,9 @@ impl Store {
         );
         catalog_query!(
             self,
-            sqlx::query_scalar(&sql).bind(repo_id).bind(actor_id),
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .bind(repo_id)
+                .bind(actor_id),
             fetch_one
         )
         .context("look up service catalog registration")
@@ -162,7 +164,9 @@ impl Store {
         );
         catalog_query!(
             self,
-            sqlx::query_as(&sql).bind(repo_id).bind(actor_id),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(repo_id)
+                .bind(actor_id),
             fetch_optional
         )
         .context("look up latest service catalog deployment")

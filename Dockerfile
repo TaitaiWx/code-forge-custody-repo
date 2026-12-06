@@ -10,7 +10,7 @@ COPY web/ ./
 RUN pnpm build
 
 # ---- Rust application ----
-FROM rust:1.89.0-bookworm AS rust-backend
+FROM rust:1.94.1-bookworm AS rust-backend
 WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends \
       cmake libclang-dev libssl-dev pkg-config && \

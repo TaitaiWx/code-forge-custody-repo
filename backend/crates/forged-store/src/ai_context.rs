@@ -89,7 +89,7 @@ impl Store {
         );
         read_pool!(
             self,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(repo)
                 .bind(actor)
                 .bind(reference)
@@ -114,7 +114,10 @@ impl Store {
         );
         read_pool!(
             self,
-            sqlx::query_as(&sql).bind(repo).bind(actor).bind(pipeline),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(repo)
+                .bind(actor)
+                .bind(pipeline),
             fetch_all
         )
         .context("list stored AI pipeline diagnoses")
@@ -131,7 +134,10 @@ impl Store {
         );
         let mut rows: Vec<String> = read_pool!(
             self,
-            sqlx::query_scalar(&sql).bind(repo).bind(actor).bind(job),
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .bind(repo)
+                .bind(actor)
+                .bind(job),
             fetch_all
         )
         .context("load bounded AI diagnosis log tail")?;
@@ -148,7 +154,7 @@ impl Store {
         let sql = format!("WITH visible_job AS ({FAILED_JOB_FOR_DIAGNOSIS}) {LOG_TAIL}");
         let mut rows: Vec<String> = read_pool!(
             self,
-            sqlx::query_scalar(&sql)
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                 .bind(pipeline)
                 .bind(job)
                 .bind(finished),
@@ -174,7 +180,7 @@ impl Store {
         );
         storage_query!(
             &mut tx,
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql))
                 .bind(pipeline)
                 .bind(job)
                 .bind(finished)

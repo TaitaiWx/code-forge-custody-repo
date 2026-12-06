@@ -45,8 +45,16 @@ impl Store {
     pub async fn admin_site_settings(&self) -> Result<AdminSiteSettings> {
         let sql = format!("SELECT {SITE_FIELDS} FROM site_settings WHERE id = 1");
         match &self.pool {
-            Pool::Sqlite(pool) => sqlx::query_as(&sql).fetch_one(pool).await,
-            Pool::Postgres(pool) => sqlx::query_as(&sql).fetch_one(pool).await,
+            Pool::Sqlite(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .fetch_one(pool)
+                    .await
+            }
+            Pool::Postgres(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .fetch_one(pool)
+                    .await
+            }
         }
         .context("read site settings")
     }
@@ -100,9 +108,12 @@ pub(crate) async fn lock_site_admin(
         "SELECT CAST(u.username AS TEXT) FROM users u
         WHERE u.id = $1 AND u.is_admin <> 0 AND {ACTIVE_USER}{lock}"
     );
-    let admin: Option<String> =
-        storage_query!(tx, sqlx::query_scalar(&sql).bind(actor_id), fetch_optional)
-            .context("recheck site administrator")?;
+    let admin: Option<String> = storage_query!(
+        tx,
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(actor_id),
+        fetch_optional
+    )
+    .context("recheck site administrator")?;
     if admin.is_none() || !lock_account_credential(tx, actor_id, credential).await? {
         return Ok(None);
     }
@@ -124,8 +135,12 @@ async fn apply_site_change(
                 && patch.allow_registration.is_none()
                 && patch.default_repo_private.is_none()
             {
-                return storage_query!(tx, sqlx::query_as(&read_sql), fetch_one)
-                    .context("read site settings");
+                return storage_query!(
+                    tx,
+                    sqlx::query_as(sqlx::AssertSqlSafe(read_sql)),
+                    fetch_one
+                )
+                .context("read site settings");
             }
             let detail = serde_json::to_value(&patch)?;
             let sql = "UPDATE site_settings SET site_name = COALESCE($1, site_name),
@@ -195,5 +210,6 @@ async fn apply_site_change(
         execute
     )
     .context("audit site settings change")?;
-    storage_query!(tx, sqlx::query_as(&read_sql), fetch_one).context("read updated site settings")
+    storage_query!(tx, sqlx::query_as(sqlx::AssertSqlSafe(read_sql)), fetch_one)
+        .context("read updated site settings")
 }

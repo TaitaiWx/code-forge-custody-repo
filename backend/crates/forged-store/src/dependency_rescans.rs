@@ -108,7 +108,7 @@ impl Store {
         );
         rescan_query!(
             self,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(token)
                 .bind(lease_until.timestamp_millis())
                 .bind(now.timestamp_millis())

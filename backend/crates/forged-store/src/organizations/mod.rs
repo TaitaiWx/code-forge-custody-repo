@@ -130,14 +130,22 @@ async fn find_organization(
         ""
     };
     let sql = format!("SELECT {ORG_COLUMNS} FROM orgs o WHERE {filter}{lock}");
-    storage_query!(tx, sqlx::query_as(&sql).bind(value), fetch_optional)?
-        .ok_or(OrganizationError::NotFound)
+    storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(value),
+        fetch_optional
+    )?
+    .ok_or(OrganizationError::NotFound)
 }
 
 async fn organization_root(tx: &mut UploadTransaction, id: i64) -> Result<i64, OrganizationError> {
     let sql = format!("{LINEAGE} SELECT id FROM lineage WHERE parent_id IS NULL");
-    storage_query!(tx, sqlx::query_scalar(&sql).bind(id), fetch_optional)?
-        .ok_or(OrganizationError::ScopeChanged)
+    storage_query!(
+        tx,
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(id),
+        fetch_optional
+    )?
+    .ok_or(OrganizationError::ScopeChanged)
 }
 
 async fn role(
@@ -157,7 +165,9 @@ async fn role(
     };
     Ok(storage_query!(
         tx,
-        sqlx::query_scalar(&sql).bind(id).bind(user),
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(id)
+            .bind(user),
         fetch_optional
     )
     .context("check organization role")?)

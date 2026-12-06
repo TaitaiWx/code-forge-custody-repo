@@ -82,11 +82,12 @@ impl Store {
         let sql = format!("SELECT u.id, CAST(u.username AS TEXT) AS username, CAST(u.email AS TEXT) AS email,
             u.is_admin <> 0 AS is_admin, u.email_verified_at, t.scope, t.last_used_at, t.expires_at
             FROM users u JOIN registry_tokens t ON u.id = t.user_id WHERE t.token_hash = $1 AND {ACTIVE_USER}");
-        let viewer: Option<Viewer> = query_packages!(self, |pool| sqlx::query_as(&sql)
-            .bind(&digest)
-            .fetch_optional(pool)
-            .await)
-        .context("authenticate registry token")?;
+        let viewer: Option<Viewer> =
+            query_packages!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(&digest)
+                .fetch_optional(pool)
+                .await)
+            .context("authenticate registry token")?;
         let Some(viewer) = viewer.filter(|viewer| {
             (viewer.expires_at.is_empty()
                 || DateTime::parse_from_rfc3339(&viewer.expires_at)
@@ -109,7 +110,7 @@ impl Store {
         let sql = format!(
             "{ACTIVE_IDENTITY} WHERE u.id = $1 AND u.password_hash = $2 AND {ACTIVE_USER} AND {PASSWORD_POLICY}"
         );
-        query_packages!(self, |pool| sqlx::query_as(&sql)
+        query_packages!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(checked.id)
             .bind(&checked.password_hash)
             .fetch_optional(pool)
@@ -120,7 +121,7 @@ impl Store {
     pub async fn registry_tokens(&self, user: i64) -> Result<Vec<RegistryToken>> {
         let sql = format!("SELECT {TOKEN_FIELDS} FROM registry_tokens WHERE user_id = $1
             AND EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND {ACTIVE_USER}) ORDER BY created_at DESC, id DESC");
-        query_packages!(self, |pool| sqlx::query_as(&sql)
+        query_packages!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(user)
             .fetch_all(pool)
             .await)
@@ -150,7 +151,7 @@ impl Store {
         );
         let metadata: RegistryToken = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(user.id)
                 .bind(hash)
                 .bind(name)
@@ -219,7 +220,7 @@ async fn registry_token_account(
         AND (u.is_admin <> 0 OR NOT EXISTS (SELECT 1 FROM site_settings WHERE id = 1 AND maintenance <> 0)){lock}");
     let active = storage_query!(
         tx,
-        sqlx::query_scalar::<_, i64>(&sql).bind(user),
+        sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql)).bind(user),
         fetch_optional
     )
     .context("check registry token account")?;

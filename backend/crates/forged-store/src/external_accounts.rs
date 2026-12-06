@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use anyhow::{Context, Result, anyhow};
 
 use crate::lfs_write::{UploadTransaction, storage_query};
@@ -39,10 +41,10 @@ pub(crate) async fn available_username(
     let preferred = sanitize_username(preferred);
     let derived = sanitize_username(derived);
     let collate = tx.locking_sql("$1", "CAST($1 AS citext)");
-    let sql = format!(
+    let sql = Arc::new(format!(
         "SELECT EXISTS(SELECT 1 FROM users WHERE username = {collate}
         UNION ALL SELECT 1 FROM orgs WHERE lower(name) = lower(CAST($1 AS TEXT)))"
-    );
+    ));
     for base in [preferred.as_str(), derived.as_str()] {
         if base.is_empty() {
             continue;
@@ -50,7 +52,11 @@ pub(crate) async fn available_username(
         let names = std::iter::once(base.to_owned())
             .chain((2..=99).map(|suffix| format!("{base}{suffix}")));
         for name in names {
-            let used: bool = storage_query!(tx, sqlx::query_scalar(&sql).bind(&name), fetch_one)?;
+            let used: bool = storage_query!(
+                tx,
+                sqlx::query_scalar(sqlx::AssertSqlSafe(Arc::clone(&sql))).bind(&name),
+                fetch_one
+            )?;
             if !used {
                 return Ok(name);
             }

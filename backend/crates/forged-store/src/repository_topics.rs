@@ -48,14 +48,14 @@ impl Store {
         let actor_id = actor_id.unwrap_or(0);
         let rows: Vec<Option<String>> = match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_scalar(&sql)
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(repo_id)
                     .bind(actor_id)
                     .fetch_all(pool)
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_scalar(&sql)
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(repo_id)
                     .bind(actor_id)
                     .fetch_all(pool)
@@ -119,8 +119,18 @@ impl Store {
              GROUP BY t.topic ORDER BY count DESC, t.topic LIMIT $1"
         );
         match &self.pool {
-            Pool::Sqlite(pool) => sqlx::query_as(&sql).bind(limit).fetch_all(pool).await,
-            Pool::Postgres(pool) => sqlx::query_as(&sql).bind(limit).fetch_all(pool).await,
+            Pool::Sqlite(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(limit)
+                    .fetch_all(pool)
+                    .await
+            }
+            Pool::Postgres(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(limit)
+                    .fetch_all(pool)
+                    .await
+            }
         }
         .context("list popular repository topics")
     }
@@ -141,14 +151,14 @@ impl Store {
         );
         match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(&topic)
                     .bind(limit)
                     .fetch_all(pool)
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(&topic)
                     .bind(limit)
                     .fetch_all(pool)

@@ -87,13 +87,13 @@ impl Store {
         );
         match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(fingerprint)
                     .fetch_optional(pool)
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(fingerprint)
                     .fetch_optional(pool)
                     .await
@@ -146,13 +146,13 @@ impl Store {
         );
         let viewer: Option<TokenViewer> = match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(&digest)
                     .fetch_optional(pool)
                     .await?
             }
             Pool::Postgres(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(&digest)
                     .fetch_optional(pool)
                     .await?
@@ -185,13 +185,13 @@ impl Store {
         );
         let result: Option<Session> = match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(session)
                     .fetch_optional(pool)
                     .await?
             }
             Pool::Postgres(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(session)
                     .fetch_optional(pool)
                     .await?
@@ -249,16 +249,18 @@ impl Store {
         let select = format!("SELECT u.id, u.password_hash FROM users u WHERE {ACTIVE_USER}");
         let row = match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_as(&format!("{select} AND u.username = $1"))
+                sqlx::query_as(sqlx::AssertSqlSafe(format!("{select} AND u.username = $1")))
                     .bind(username)
                     .fetch_optional(pool)
                     .await?
             }
             Pool::Postgres(pool) => {
-                sqlx::query_as(&format!("{select} AND u.username = CAST($1 AS citext)"))
-                    .bind(username)
-                    .fetch_optional(pool)
-                    .await?
+                sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                    "{select} AND u.username = CAST($1 AS citext)"
+                )))
+                .bind(username)
+                .fetch_optional(pool)
+                .await?
             }
         };
         Ok(row)
@@ -272,14 +274,14 @@ impl Store {
             format!("{ACTIVE_IDENTITY} WHERE u.id = $1 AND u.password_hash = $2 AND {ACTIVE_USER}");
         Ok(match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(check.id)
                     .bind(check.password_hash)
                     .fetch_optional(pool)
                     .await?
             }
             Pool::Postgres(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(check.id)
                     .bind(check.password_hash)
                     .fetch_optional(pool)

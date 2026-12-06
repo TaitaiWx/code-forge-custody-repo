@@ -44,7 +44,7 @@ impl Store {
         );
         match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_scalar(&sql)
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(repo)
                     .bind(actor)
                     .bind(model)
@@ -52,7 +52,7 @@ impl Store {
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_scalar(&sql)
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(repo)
                     .bind(actor)
                     .bind(model)
@@ -76,7 +76,7 @@ impl Store {
         );
         let rows: Vec<(String, String)> = match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(repo)
                     .bind(actor)
                     .bind(model)
@@ -84,7 +84,7 @@ impl Store {
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(repo)
                     .bind(actor)
                     .bind(model)
@@ -117,7 +117,7 @@ impl Store {
         let dimension = vector.len() as i64;
         macro_rules! rows {
             ($pool:expr) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(repo)
                     .bind(actor)
                     .bind(model)

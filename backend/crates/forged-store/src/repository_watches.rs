@@ -16,14 +16,14 @@ impl Store {
         );
         match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_scalar(&sql)
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(repo)
                     .bind(actor)
                     .fetch_one(pool)
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_scalar(&sql)
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(repo)
                     .bind(actor)
                     .fetch_one(pool)

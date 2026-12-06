@@ -12,8 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.26.11'
           cache: true
@@ -36,7 +36,7 @@ jobs:
       - name: coverage summary
         working-directory: legacy/go
         run: go tool cover -func=coverage.out | tail -1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: backend-coverage
@@ -48,8 +48,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.26.11'
           cache: true
@@ -72,13 +72,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.26.11'
           cache: true
           cache-dependency-path: legacy/go/go.sum
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '24'
       - run: npm install --global pnpm@11.23.0
@@ -107,7 +107,7 @@ jobs:
           go tool covdata percent -i=/tmp/cli-cov | tee -a "$GITHUB_STEP_SUMMARY"
       - name: upload server logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: sqlite-integration-logs
           path: /tmp/forged-integration-*/server.log
@@ -137,13 +137,13 @@ jobs:
       FORGED_CI_DOCKER: 'false'
       FORGED_TEST_RUNTIME: go
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.26.11'
           cache: true
           cache-dependency-path: legacy/go/go.sum
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '24'
       - run: npm install --global pnpm@11.23.0
@@ -193,7 +193,7 @@ jobs:
         run: ./scripts/integration-test.sh
       - name: upload server logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: postgres-integration-logs
           path: /tmp/forged-integration-*/server.log

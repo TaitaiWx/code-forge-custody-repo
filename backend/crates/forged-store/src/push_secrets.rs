@@ -97,7 +97,7 @@ impl Store {
 
         macro_rules! insert {
             ($pool:expr) => {
-                sqlx::query(&sql)
+                sqlx::query(sqlx::AssertSqlSafe(sql))
                     .bind(now())
                     .bind(repo_id)
                     .bind(detail)

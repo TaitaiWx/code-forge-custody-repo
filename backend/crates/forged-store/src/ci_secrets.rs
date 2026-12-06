@@ -35,7 +35,7 @@ impl Store {
         );
         macro_rules! list {
             ($pool:expr) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(repo_id)
                     .bind(actor_id)
                     .fetch_all($pool)

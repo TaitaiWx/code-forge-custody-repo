@@ -94,7 +94,7 @@ impl Store {
              SELECT p.status FROM pipelines p JOIN visible_repo r ON r.id = p.repo_id
              WHERE p.commit_sha = $3 ORDER BY p.id DESC LIMIT 1"
         );
-        read!(self, |pool| sqlx::query_scalar(&sql)
+        read!(self, |pool| sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(repo)
             .bind(actor)
             .bind(commit)
@@ -119,7 +119,7 @@ impl Store {
              SELECT {PIPELINE_COLUMNS} FROM pipelines p JOIN visible_repo r ON r.id = p.repo_id
              ORDER BY p.created_at DESC LIMIT $3"
         );
-        read!(self, |pool| sqlx::query_as(&sql)
+        read!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repo_id)
             .bind(actor_id)
             .bind(limit)
@@ -139,7 +139,7 @@ impl Store {
              SELECT {PIPELINE_COLUMNS} FROM pipelines p JOIN visible_repo r ON r.id = p.repo_id
              WHERE p.id = $3"
         );
-        read!(self, |pool| sqlx::query_as(&sql)
+        read!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repo_id)
             .bind(actor_id)
             .bind(pipeline_id)
@@ -162,7 +162,7 @@ impl Store {
              JOIN visible_repo r ON r.id = p.repo_id
              WHERE j.pipeline_id = $3 ORDER BY j.id"
         );
-        read!(self, |pool| sqlx::query_as(&sql)
+        read!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repo_id)
             .bind(actor_id)
             .bind(pipeline_id)
@@ -184,7 +184,7 @@ impl Store {
              SELECT (SELECT MAX(seq) FROM job_logs l WHERE l.job_id = j.id)
              FROM visible_job j"
         );
-        read!(self, |pool| sqlx::query_scalar(&sql)
+        read!(self, |pool| sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(repo_id)
             .bind(actor_id)
             .bind(job_id)
@@ -213,7 +213,7 @@ impl Store {
                     COALESCE(b.stream, '') AS stream, COALESCE(b.line, '') AS line
              FROM visible_job j LEFT JOIN batch b ON TRUE ORDER BY b.seq"
         );
-        let rows: Vec<LogBatchRow> = read!(self, |pool| sqlx::query_as(&sql)
+        let rows: Vec<LogBatchRow> = read!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repo_id)
             .bind(actor_id)
             .bind(job_id)

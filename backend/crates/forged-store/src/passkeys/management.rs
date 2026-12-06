@@ -75,7 +75,7 @@ impl Store {
             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT(rp_id, credential_id) DO NOTHING RETURNING {KEY_COLUMNS}");
         let key: Option<StoredPasskey> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(user.id)
                 .bind(new.rp_id)
                 .bind(new.credential_id)
@@ -154,9 +154,12 @@ impl Store {
         let sql = format!(
             "SELECT u.id, CAST(u.username AS TEXT) FROM users u WHERE u.username = {name} AND {ACTIVE_USER}{lock}"
         );
-        let target: Option<(i64, String)> =
-            storage_query!(&mut tx, sqlx::query_as(&sql).bind(username), fetch_optional)
-                .context("lock passkey recovery account")?;
+        let target: Option<(i64, String)> = storage_query!(
+            &mut tx,
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(username),
+            fetch_optional
+        )
+        .context("lock passkey recovery account")?;
         let (id, username) = target.ok_or(PasskeyError::NotFound)?;
         let keys: Vec<i64> = storage_query!(
             &mut tx,

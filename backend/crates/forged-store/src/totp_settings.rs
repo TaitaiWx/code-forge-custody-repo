@@ -49,13 +49,13 @@ impl Store {
             format!("SELECT u.totp_enabled <> 0 FROM users u WHERE u.id = $1 AND {ACTIVE_USER}");
         let enabled = match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_scalar(&sql)
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(user_id)
                     .fetch_optional(pool)
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_scalar(&sql)
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(user_id)
                     .fetch_optional(pool)
                     .await
@@ -145,13 +145,13 @@ impl Store {
         );
         let counts = match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(user_id)
                     .fetch_optional(pool)
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(user_id)
                     .fetch_optional(pool)
                     .await
@@ -186,9 +186,12 @@ async fn lock_factor(tx: &mut UploadTransaction, user_id: i64) -> Result<Account
                 ) AS writable
          FROM users u WHERE u.id = $1 AND {ACTIVE_USER}{lock}"
     );
-    let factor: Option<AccountFactor> =
-        storage_query!(tx, sqlx::query_as(&sql).bind(user_id), fetch_optional)
-            .context("lock account TOTP factor")?;
+    let factor: Option<AccountFactor> = storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(user_id),
+        fetch_optional
+    )
+    .context("lock account TOTP factor")?;
     let factor = factor.ok_or(TotpSettingsError::InactiveAccount)?;
     if !factor.writable {
         return Err(TotpSettingsError::Maintenance);

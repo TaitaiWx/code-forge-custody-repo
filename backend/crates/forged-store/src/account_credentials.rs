@@ -94,7 +94,7 @@ impl Store {
         // Go stored some timestamps with trailing fractional zeros omitted.
         // Dropping the UTC suffix lets those values compare chronologically.
         let cutoff = now();
-        for_pool!(self, |pool| sqlx::query_as(&sql)
+        for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(user_id)
             .bind(current)
             .bind(cutoff.trim_end_matches('Z'))
@@ -126,7 +126,7 @@ impl Store {
         let cutoff = now();
         let id = storage_query!(
             &mut tx,
-            sqlx::query_scalar(&sql)
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                 .bind(user_id)
                 .bind(prefix)
                 .bind(cutoff.trim_end_matches('Z')),
@@ -149,7 +149,7 @@ impl Store {
         );
         macro_rules! revoke {
             ($tx:expr) => {
-                sqlx::query(&sql)
+                sqlx::query(sqlx::AssertSqlSafe(sql))
                     .bind(user_id)
                     .bind(current)
                     .execute(&mut **$tx)
@@ -181,7 +181,7 @@ impl Store {
                     COALESCE(fail_reason, '') AS fail_reason
              FROM login_history WHERE user_id IN ({ACTIVE_ACCOUNT}) ORDER BY id DESC LIMIT $2"
         );
-        for_pool!(self, |pool| sqlx::query_as(&sql)
+        for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(user_id)
             .bind(limit)
             .fetch_all(pool)
@@ -197,7 +197,7 @@ impl Store {
             "SELECT {TOKEN_COLUMNS} FROM tokens WHERE user_id IN ({ACTIVE_ACCOUNT})
              ORDER BY rtrim(created_at, 'Z') DESC, id DESC"
         );
-        for_pool!(self, |pool| sqlx::query_as(&sql)
+        for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(user_id)
             .fetch_all(pool)
             .await)
@@ -217,7 +217,7 @@ impl Store {
         let account = format!("{ACTIVE_ACCOUNT} {WRITABLE_ACCOUNT}{lock}");
         let active: Option<i64> = storage_query!(
             &mut tx,
-            sqlx::query_scalar(&account).bind(user_id),
+            sqlx::query_scalar(sqlx::AssertSqlSafe(account)).bind(user_id),
             fetch_optional
         )
         .context("lock personal token account")?;
@@ -235,7 +235,7 @@ impl Store {
         let scopes = if scopes.is_empty() { "repo" } else { scopes };
         let token = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(user_id)
                 .bind(name)
                 .bind(&hash)
@@ -256,7 +256,9 @@ impl Store {
         );
         let deleted = storage_query!(
             &mut tx,
-            sqlx::query_scalar::<_, i64>(&sql).bind(user_id).bind(id),
+            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql))
+                .bind(user_id)
+                .bind(id),
             fetch_optional
         )
         .context("delete personal access token")?;
@@ -323,7 +325,7 @@ async fn account_credential_matches(
             );
             storage_query!(
                 &mut *tx,
-                sqlx::query_scalar(&sql)
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(user_id)
                     .bind(token)
                     .bind(at.trim_end_matches('Z')),
@@ -336,7 +338,9 @@ async fn account_credential_matches(
                 format!("SELECT user_id FROM tokens WHERE user_id = $1 AND token_hash = $2{lock}");
             storage_query!(
                 &mut *tx,
-                sqlx::query_scalar(&sql).bind(user_id).bind(&hash),
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                    .bind(user_id)
+                    .bind(&hash),
                 fetch_optional
             )
         }

@@ -33,7 +33,10 @@ impl Store {
         );
         let removed: Vec<(i64, i64)> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql).bind(job).bind(sequence).bind(before),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(job)
+                .bind(sequence)
+                .bind(before),
             fetch_all
         )
         .context("prune expired CI log batch")?;

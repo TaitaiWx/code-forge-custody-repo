@@ -215,7 +215,7 @@ impl Publication {
             VALUES ($1, $2, $3, $4, $5, $6, $7) {update} RETURNING id");
         storage_query!(
             &mut self.tx,
-            sqlx::query_scalar::<_, i64>(&sql)
+            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql))
                 .bind(self.id)
                 .bind(version)
                 .bind(digest)
@@ -345,7 +345,7 @@ async fn authorized_account(
         AND (u.is_admin <> 0 OR NOT EXISTS (SELECT 1 FROM site_settings WHERE id = 1 AND maintenance <> 0)){lock}");
     let Some(admin) = storage_query!(
         tx,
-        sqlx::query_scalar::<_, bool>(&sql).bind(actor),
+        sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(sql)).bind(actor),
         fetch_optional
     )
     .context("recheck registry publisher account")?
@@ -363,7 +363,7 @@ async fn authorized_account(
             );
             storage_query!(
                 tx,
-                sqlx::query_scalar::<_, bool>(&sql)
+                sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(sql))
                     .bind(actor)
                     .bind(password.id)
                     .bind(&password.password_hash),
@@ -407,7 +407,9 @@ async fn organization_role(
       WHERE m.user_id = $2 AND m.role <> '' ORDER BY a.depth LIMIT 1{lock}");
     storage_query!(
         tx,
-        sqlx::query_scalar(&sql).bind(org).bind(actor),
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(org)
+            .bind(actor),
         fetch_optional
     )
     .context("check registry publisher organization role")

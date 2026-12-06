@@ -95,14 +95,14 @@ impl Store {
         let cutoff = cutoff.trim_end_matches('Z');
         match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(token)
                     .bind(cutoff)
                     .fetch_optional(pool)
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(token)
                     .bind(cutoff)
                     .fetch_optional(pool)
@@ -124,7 +124,7 @@ pub(crate) async fn lock_credential_browser(
         format!("SELECT u.id FROM users u WHERE u.id = $1 AND {ACTIVE_USER}{user_lock}");
     let user: Option<i64> = storage_query!(
         tx,
-        sqlx::query_scalar(&lock_user).bind(proof.user_id),
+        sqlx::query_scalar(sqlx::AssertSqlSafe(lock_user)).bind(proof.user_id),
         fetch_optional
     )
     .context("lock credential owner")?;
@@ -139,7 +139,7 @@ pub(crate) async fn lock_credential_browser(
     let cutoff = now();
     let current: Option<CredentialBrowser> = storage_query!(
         tx,
-        sqlx::query_as(&sql)
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(token)
             .bind(proof.user_id)
             .bind(cutoff.trim_end_matches('Z')),

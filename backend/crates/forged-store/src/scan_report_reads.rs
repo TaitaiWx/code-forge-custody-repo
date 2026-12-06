@@ -94,7 +94,7 @@ macro_rules! read_rows {
     ($store:expr, $sql:expr, $repo:expr, $actor:expr, $pipeline:expr, $job:expr) => {{
         macro_rules! fetch {
             ($pool:expr) => {{
-                let query = sqlx::query_as(&$sql)
+                let query = sqlx::query_as(sqlx::AssertSqlSafe($sql))
                     .bind($repo)
                     .bind($actor)
                     .bind($pipeline);
@@ -117,7 +117,7 @@ impl Store {
         let sql = format!("SELECT EXISTS ({SAST_WRITER})");
         macro_rules! read {
             ($pool:expr) => {
-                sqlx::query_scalar(&sql)
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(repo_id)
                     .bind(actor_id)
                     .fetch_one($pool)

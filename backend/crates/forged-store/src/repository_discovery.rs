@@ -72,8 +72,18 @@ impl Store {
              ORDER BY {rank_order} c.updated_at DESC, c.id DESC, t.topic"
         );
         let rows: Vec<DiscoveryRow> = match &self.pool {
-            Pool::Sqlite(pool) => sqlx::query_as(&sql).bind(limit).fetch_all(pool).await,
-            Pool::Postgres(pool) => sqlx::query_as(&sql).bind(limit).fetch_all(pool).await,
+            Pool::Sqlite(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(limit)
+                    .fetch_all(pool)
+                    .await
+            }
+            Pool::Postgres(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(limit)
+                    .fetch_all(pool)
+                    .await
+            }
         }
         .context("discover public repositories")?;
 

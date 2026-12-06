@@ -80,13 +80,15 @@ macro_rules! for_pool {
 impl Store {
     pub async fn repositories(&self) -> Result<Vec<Repository>> {
         let sql = format!("{REPO_SELECT} ORDER BY r.updated_at DESC, r.id DESC");
-        let repositories = for_pool!(self, |pool| sqlx::query_as(&sql).fetch_all(pool).await)?;
+        let repositories = for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .fetch_all(pool)
+            .await)?;
         Ok(repositories)
     }
 
     pub async fn repositories_after(&self, id: i64, limit: i64) -> Result<Vec<Repository>> {
         let sql = format!("{REPO_SELECT} AND r.id > $1 ORDER BY r.id LIMIT $2");
-        let repositories = for_pool!(self, |pool| sqlx::query_as(&sql)
+        let repositories = for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(id)
             .bind(limit)
             .fetch_all(pool)
@@ -102,10 +104,12 @@ impl Store {
 
     pub async fn repository_by_id(&self, id: i64) -> Result<Option<Repository>> {
         let sql = format!("{REPO_SELECT} AND r.id = $1");
-        Ok(for_pool!(self, |pool| sqlx::query_as(&sql)
-            .bind(id)
-            .fetch_optional(pool)
-            .await)?)
+        Ok(for_pool!(self, |pool| sqlx::query_as(
+            sqlx::AssertSqlSafe(sql)
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await)?)
     }
 
     /// Wait for in-flight publication, including an unacknowledged commit, and check all rows.
@@ -151,11 +155,12 @@ impl Store {
             }
         };
         let sql = format!("{REPO_SELECT} AND {condition}");
-        let mut repositories: Vec<Repository> = for_pool!(self, |pool| sqlx::query_as(&sql)
-            .bind(namespace)
-            .bind(name)
-            .fetch_all(pool)
-            .await)?;
+        let mut repositories: Vec<Repository> =
+            for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(namespace)
+                .bind(name)
+                .fetch_all(pool)
+                .await)?;
         ensure!(repositories.len() <= 1, "ambiguous repository namespace");
         repositories.pop().context("repository not found")
     }
@@ -196,7 +201,7 @@ impl Store {
             "UPDATE users SET quota_bytes = $1 WHERE username = {user_arg}
              RETURNING CAST(username AS TEXT)"
         );
-        for_pool!(self, |pool| sqlx::query_scalar(&sql)
+        for_pool!(self, |pool| sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(bytes)
             .bind(username)
             .fetch_optional(pool)
@@ -283,7 +288,7 @@ impl Store {
         macro_rules! change {
             ($transaction:ident, $username_arg:literal) => {{
                 let sql = format!("{CHANGE_PASSWORD} {} RETURNING id", $username_arg);
-                let id: i64 = sqlx::query_scalar(&sql)
+                let id: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(&hash)
                     .bind(&timestamp)
                     .bind(username)

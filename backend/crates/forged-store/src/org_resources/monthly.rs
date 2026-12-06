@@ -68,7 +68,7 @@ impl Store {
             format!("SELECT workspace_id FROM ci_workspace_dispatch WHERE workspace_id = $1{lock}");
         let _: Option<String> = storage_query!(
             &mut tx,
-            sqlx::query_scalar(&sql).bind(format!("org:{org_id}")),
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(format!("org:{org_id}")),
             fetch_optional
         )?;
         let mut statement = preview(&mut tx, org_id, from, month).await?;

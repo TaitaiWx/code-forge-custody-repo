@@ -168,7 +168,12 @@ async fn lock_source(tx: &mut UploadTransaction, id: i64) -> anyhow::Result<Opti
          FROM repos r JOIN users u ON u.id = r.owner_id LEFT JOIN orgs o ON o.id = r.org_id
          WHERE r.id = $1 AND r.deleted_at = ''{lock}"
     );
-    storage_query!(tx, sqlx::query_as(&sql).bind(id), fetch_optional).context("lock fork source")
+    storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(id),
+        fetch_optional
+    )
+    .context("lock fork source")
 }
 
 async fn lock_private_grant(

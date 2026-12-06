@@ -113,7 +113,7 @@ impl Store {
         );
         macro_rules! list {
             ($pool:expr) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(repo_id)
                     .bind(actor_id)
                     .fetch_all($pool)
@@ -148,7 +148,7 @@ impl Store {
         );
         let board: Option<IssueBoard> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(repo_id)
                 .bind(actor_id)
                 .bind(board_id),
@@ -246,7 +246,7 @@ impl Store {
         );
         let board: IssueBoard = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(repository.id)
                 .bind(name)
                 .bind(description)
@@ -412,7 +412,7 @@ impl Store {
         let sql = format!("{scope}{lock}");
         storage_query!(
             &mut tx,
-            sqlx::query_scalar::<_, i64>(&sql)
+            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql))
                 .bind(card.column_id)
                 .bind(board_id)
                 .bind(card.issue_id)

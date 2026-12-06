@@ -184,8 +184,10 @@ impl Store {
                 for table in ["sessions", "password_resets", "auth_challenges"] {
                     storage_query!(
                         &mut tx,
-                        sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1"))
-                            .bind(user.id),
+                        sqlx::query(sqlx::AssertSqlSafe(format!(
+                            "DELETE FROM {table} WHERE user_id = $1"
+                        )))
+                        .bind(user.id),
                         execute
                     )?;
                 }
@@ -255,7 +257,11 @@ async fn target(
                 u.deleted_at = '' AS active FROM users u WHERE u.username = {name}
                 AND u.retired_at = ''{locking}"
     );
-    storage_query!(tx, sqlx::query_as(&sql).bind(username), fetch_optional)
+    storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(username),
+        fetch_optional
+    )
 }
 
 async fn audit_account(

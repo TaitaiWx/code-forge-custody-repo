@@ -5,6 +5,7 @@ use anyhow::{Context, Result, anyhow, ensure};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::TryStreamExt;
+use sqlx::{AssertSqlSafe, SqlSafeStr, SqlStr};
 use tokio::sync::Semaphore;
 
 use crate::{
@@ -173,11 +174,12 @@ impl Store {
         .await
         .context("calculate runner token digest")??;
         let sql = format!("SELECT {RUNNER_COLUMNS} FROM runners WHERE token_hash = $1 LIMIT 1");
-        let row: Option<RunnerRow> = for_pool!(self, |pool| sqlx::query_as(&sql)
-            .bind(&hash)
-            .fetch_optional(pool)
-            .await)
-        .context("look up runner by token")?;
+        let row: Option<RunnerRow> =
+            for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(&hash)
+                .fetch_optional(pool)
+                .await)
+            .context("look up runner by token")?;
         Ok(row.map(Runner::from))
     }
 
@@ -316,12 +318,13 @@ impl Store {
             ($pool:ident) => {{
                 // A runner with specialized labels may skip many jobs. Read
                 // candidates before acquiring SQLite's shared writer slot.
-                let mut candidates = sqlx::query_as::<_, ClaimCandidate>(&candidates_sql)
-                    .bind(runner_id)
-                    .bind(supports_pinned_workflow)
-                    .bind(supports_sha256_source)
-                    .bind(supported_service_level)
-                    .fetch($pool);
+                let mut candidates =
+                    sqlx::query_as::<_, ClaimCandidate>(sqlx::AssertSqlSafe(candidates_sql))
+                        .bind(runner_id)
+                        .bind(supports_pinned_workflow)
+                        .bind(supports_sha256_source)
+                        .bind(supported_service_level)
+                        .fetch($pool);
                 let mut picked = None;
                 let mut runner_labels = None;
                 while let Some(mut candidate) = candidates
@@ -380,7 +383,7 @@ impl Store {
                     .timestamp_nanos_opt()
                     .context("runner dispatch timestamp out of range")?;
                 let token = new_token("forged_job_")?;
-                let updated = sqlx::query(&claim_sql)
+                let updated = sqlx::query(sqlx::AssertSqlSafe(claim_sql))
                     .bind(runner_id)
                     .bind(claimed_at.to_rfc3339_opts(SecondsFormat::Nanos, true))
                     .bind(runner_job_token_hash(&token))
@@ -487,7 +490,7 @@ impl Store {
         macro_rules! create {
             ($tx:expr) => {{
                 let mut tx = $tx;
-                let id: Option<i64> = sqlx::query_scalar(&sql)
+                let id: Option<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(scope.repo_id)
                     .bind(scope.org_id)
                     .bind(audit.map(|audit| audit.actor_id))
@@ -530,11 +533,12 @@ impl Store {
 
     pub async fn runner_by_id(&self, id: i64) -> Result<Option<Runner>> {
         let sql = format!("SELECT {RUNNER_COLUMNS} FROM runners WHERE id = $1");
-        let row: Option<RunnerRow> = for_pool!(self, |pool| sqlx::query_as(&sql)
-            .bind(id)
-            .fetch_optional(pool)
-            .await)
-        .context("load runner")?;
+        let row: Option<RunnerRow> =
+            for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(id)
+                .fetch_optional(pool)
+                .await)
+            .context("load runner")?;
         Ok(row.map(Runner::from))
     }
 
@@ -590,7 +594,7 @@ impl Store {
                 )))
              ORDER BY (repo_id IS NULL) DESC, name"
         );
-        let rows: Vec<RunnerRow> = for_pool!(self, |pool| sqlx::query_as(&sql)
+        let rows: Vec<RunnerRow> = for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(scope.repo_id)
             .bind(scope.org_id)
             .bind(actor_id)
@@ -602,10 +606,12 @@ impl Store {
 
     pub async fn delete_runner(&self, id: i64) -> Result<bool> {
         self.require_write_access()?;
-        let disable = format!("{REVOKE_LOCAL_RUNNER} WHERE id = $1 AND executor <> 'external'");
+        let disable = AssertSqlSafe(format!(
+            "{REVOKE_LOCAL_RUNNER} WHERE id = $1 AND executor <> 'external'"
+        ));
         for sql in [
-            &disable,
-            "DELETE FROM runners WHERE id = $1 AND executor = 'external'",
+            disable.into_sql_str(),
+            SqlStr::from_static("DELETE FROM runners WHERE id = $1 AND executor = 'external'"),
         ] {
             let changed = for_pool!(self, |pool| sqlx::query(sql)
                 .bind(id)
@@ -642,7 +648,7 @@ impl Store {
                            AND (org_id = $2 OR (org_id IS NULL AND $2 IS NULL))
                            AND EXISTS (SELECT 1 FROM scope_access WHERE scope_exists AND can_admin)
                          RETURNING name");
-                    let name: Option<String> = sqlx::query_scalar(&sql)
+                    let name: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                         .bind(scope.repo_id)
                         .bind(scope.org_id)
                         .bind(audit.actor_id)
@@ -688,7 +694,7 @@ impl Store {
                 WHERE j.status IN ('queued-external', 'queued-local', 'queued-shell') AND r.deleted_at = '' AND {DISPATCHABLE_RUNNER_PIPELINE}),
                 (SELECT COUNT(*) FROM runners WHERE last_seen > $1 AND COALESCE(disabled_reason, '') = '')"
         );
-        for_pool!(self, |pool| sqlx::query_as(&sql)
+        for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(&threshold)
             .fetch_one(pool)
             .await)

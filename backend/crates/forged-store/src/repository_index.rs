@@ -76,7 +76,7 @@ impl Store {
         );
         macro_rules! fetch {
             ($pool:ident) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(repo)
                     .bind(actor)
                     .bind(limit)
@@ -107,7 +107,7 @@ impl Store {
         );
         macro_rules! fetch {
             ($pool:ident) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(repo)
                     .bind(actor)
                     .fetch_optional($pool)

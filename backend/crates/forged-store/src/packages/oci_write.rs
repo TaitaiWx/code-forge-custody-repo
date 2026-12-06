@@ -67,7 +67,7 @@ impl Store {
         actor: i64,
     ) -> Result<Option<i64>> {
         let sql = format!("SELECT bytes_written FROM package_uploads WHERE {SESSION}");
-        query_packages!(self, |pool| sqlx::query_scalar(&sql)
+        query_packages!(self, |pool| sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(session)
             .bind(actor)
             .bind(package)
@@ -98,18 +98,18 @@ impl Store {
         let result = match change {
             OciUploadChange::Bind => {
                 let sql = format!("UPDATE package_uploads SET package_id = $3 WHERE {SESSION} RETURNING bytes_written");
-                storage_query!(&mut publication.tx, sqlx::query_scalar(&sql).bind(session).bind(actor).bind(package)
+                storage_query!(&mut publication.tx, sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(session).bind(actor).bind(package)
                     .bind(&cutoff), fetch_optional)
             }
             OciUploadChange::Advance { offset, size } => {
                 let sql = format!("UPDATE package_uploads SET package_id = $3, bytes_written = $6
                     WHERE {SESSION} AND bytes_written = $5 RETURNING bytes_written");
-                storage_query!(&mut publication.tx, sqlx::query_scalar(&sql).bind(session).bind(actor).bind(package)
+                storage_query!(&mut publication.tx, sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(session).bind(actor).bind(package)
                     .bind(&cutoff).bind(offset).bind(size), fetch_optional)
             }
             OciUploadChange::Cancel => {
                 let sql = format!("DELETE FROM package_uploads WHERE {SESSION} RETURNING bytes_written");
-                storage_query!(&mut publication.tx, sqlx::query_scalar(&sql).bind(session).bind(actor).bind(package)
+                storage_query!(&mut publication.tx, sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(session).bind(actor).bind(package)
                     .bind(&cutoff), fetch_optional)
             }
         }.context("change scoped OCI upload")?.ok_or(RegistryPublishError::UploadMissing)?;
@@ -136,7 +136,7 @@ impl Store {
             );
             storage_query!(
                 &mut publication.tx,
-                sqlx::query_scalar::<_, String>(&sql)
+                sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql))
                     .bind(session)
                     .bind(actor)
                     .bind(package)
@@ -243,7 +243,7 @@ async fn lock_dependency(
         );
         let root = storage_query!(
             tx,
-            sqlx::query_scalar::<_, i64>(&sql)
+            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql))
                 .bind(package)
                 .bind(digest),
             fetch_optional
@@ -259,7 +259,7 @@ async fn lock_dependency(
             WHERE v.package_id = $1 AND r.digest = $2 AND r.kind = $3 ORDER BY v.id LIMIT 1{lock}");
         let linked = storage_query!(
             tx,
-            sqlx::query_scalar::<_, i64>(&sql)
+            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql))
                 .bind(package)
                 .bind(digest)
                 .bind(reference.kind.name()),
@@ -277,7 +277,7 @@ async fn lock_dependency(
             );
             let staged = storage_query!(
                 tx,
-                sqlx::query_scalar::<_, i64>(&sql)
+                sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql))
                     .bind(package)
                     .bind(digest)
                     .bind(upload_cutoff()),

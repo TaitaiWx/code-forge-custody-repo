@@ -142,7 +142,7 @@ impl Store {
     ) -> Result<Vec<AlertRule>, StorageAdminError> {
         let mut tx = self.begin_storage_admin_read(actor, credential).await?;
         let sql = format!("SELECT {RULE_FIELDS} FROM alerts ORDER BY name");
-        let rules = storage_query!(&mut tx, sqlx::query_as(&sql), fetch_all)?;
+        let rules = storage_query!(&mut tx, sqlx::query_as(sqlx::AssertSqlSafe(sql)), fetch_all)?;
         tx.commit().await?;
         Ok(rules)
     }
@@ -155,7 +155,11 @@ impl Store {
     ) -> Result<Option<AlertRule>, StorageAdminError> {
         let mut tx = self.begin_storage_admin_read(actor, credential).await?;
         let sql = format!("SELECT {RULE_FIELDS} FROM alerts WHERE id = $1");
-        let rule = storage_query!(&mut tx, sqlx::query_as(&sql).bind(id), fetch_optional)?;
+        let rule = storage_query!(
+            &mut tx,
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(id),
+            fetch_optional
+        )?;
         tx.commit().await?;
         Ok(rule)
     }
@@ -229,8 +233,16 @@ impl Store {
     pub async fn enabled_alert_rules(&self) -> Result<Vec<AlertRule>> {
         let sql = format!("SELECT {RULE_FIELDS} FROM alerts WHERE enabled <> 0 ORDER BY id");
         match &self.pool {
-            Pool::Sqlite(pool) => sqlx::query_as(&sql).fetch_all(pool).await,
-            Pool::Postgres(pool) => sqlx::query_as(&sql).fetch_all(pool).await,
+            Pool::Sqlite(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .fetch_all(pool)
+                    .await
+            }
+            Pool::Postgres(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .fetch_all(pool)
+                    .await
+            }
         }
         .context("list enabled alert rules")
     }
@@ -255,7 +267,7 @@ impl Store {
         let sql = format!("{current_evaluator}{}", tx.locking_sql("", " FOR SHARE"));
         let lease: Option<i64> = storage_query!(
             &mut tx,
-            sqlx::query_scalar(&sql)
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                 .bind(evaluator)
                 .bind(Utc::now().timestamp_millis()),
             fetch_optional

@@ -138,7 +138,7 @@ export default function RepoSettings() {
 
 function MergeQueueSettings({ owner, name, defaultBranch }: { owner: string; name: string; defaultBranch: string }) {
   const t = useT()
-  const [settings, setSettings] = useState<MergeQueueSetting[]>([])
+  const [settings, setSettings] = useState<MergeQueueSetting[] | null>(null)
   const [branch, setBranch] = useState(defaultBranch)
   const [workflow, setWorkflow] = useState('.forge/workflow.yaml')
   const [dependencyScanJob, setDependencyScanJob] = useState('')
@@ -155,14 +155,16 @@ function MergeQueueSettings({ owner, name, defaultBranch }: { owner: string; nam
   }
   useEffect(() => {
     let ignore = false
+    setSettings(null)
+    setError('')
     MergeQueue.settings(owner, name).then((rows) => {
       if (ignore) return
-      setSettings(rows)
       const saved = rows.find((row) => row.branch === defaultBranch)
       setBranch(defaultBranch)
       setWorkflow(saved?.workflow ?? '.forge/workflow.yaml')
       setDependencyScanJob(saved?.dependency_scan_job ?? '')
       setSASTScanJob(saved?.sast_scan_job ?? '')
+      setSettings(rows)
     }).catch((err: unknown) => {
       if (!ignore) setError(err instanceof ApiError ? err.message : t('common.failed'))
     })
@@ -198,37 +200,40 @@ function MergeQueueSettings({ owner, name, defaultBranch }: { owner: string; nam
     <section className="space-y-4" aria-label={t('merge_queue.title')}>
       <h2 className="text-lg font-semibold">{t('merge_queue.title')}</h2>
       <p className="text-sm text-fg-muted">{t('merge_queue.requirement')}</p>
-      <form className="panel grid gap-3 p-5 sm:grid-cols-2 sm:items-end xl:grid-cols-[1fr_2fr_1fr_1fr_auto]" onSubmit={(e) => {
-        e.preventDefault()
-        void save({
-          branch: branch.trim(),
-          workflow: workflow.trim(),
-          dependency_scan_job: dependencyScanJob.trim(),
-          sast_scan_job: sastScanJob.trim(),
-        })
-      }}>
-        <label>
-          <span className="label">{t('merge_queue.branch')}</span>
-          <input className="input font-mono" value={branch} onChange={(e) => setBranch(e.target.value)} required />
-        </label>
-        <label>
-          <span className="label">{t('merge_queue.workflow')}</span>
-          <input className="input font-mono" value={workflow} onChange={(e) => setWorkflow(e.target.value)} required />
-        </label>
-        <label>
-          <span className="label">{t('merge_queue.dependency_scan_job')}</span>
-          <input className="input font-mono" value={dependencyScanJob} onChange={(e) => setDependencyScanJob(e.target.value)} maxLength={128}
-            placeholder={t('merge_queue.dependency_scan_job.placeholder')} />
-        </label>
-        <label>
-          <span className="label">{t('merge_queue.sast_scan_job')}</span>
-          <input className="input font-mono" value={sastScanJob} onChange={(e) => setSASTScanJob(e.target.value)} maxLength={128}
-            placeholder={t('merge_queue.dependency_scan_job.placeholder')} />
-        </label>
-        <button className="btn-primary justify-self-start" type="submit" disabled={busy || !branch.trim() || !workflow.trim()}>{t('common.save')}</button>
-      </form>
+      {settings === null && !error && <p role="status" className="text-sm text-fg-muted">{t('common.loading')}</p>}
+      {settings && (
+        <form className="panel grid gap-3 p-5 sm:grid-cols-2 sm:items-end xl:grid-cols-[1fr_2fr_1fr_1fr_auto]" onSubmit={(e) => {
+          e.preventDefault()
+          void save({
+            branch: branch.trim(),
+            workflow: workflow.trim(),
+            dependency_scan_job: dependencyScanJob.trim(),
+            sast_scan_job: sastScanJob.trim(),
+          })
+        }}>
+          <label>
+            <span className="label">{t('merge_queue.branch')}</span>
+            <input className="input font-mono" value={branch} onChange={(e) => setBranch(e.target.value)} required />
+          </label>
+          <label>
+            <span className="label">{t('merge_queue.workflow')}</span>
+            <input className="input font-mono" value={workflow} onChange={(e) => setWorkflow(e.target.value)} required />
+          </label>
+          <label>
+            <span className="label">{t('merge_queue.dependency_scan_job')}</span>
+            <input className="input font-mono" value={dependencyScanJob} onChange={(e) => setDependencyScanJob(e.target.value)} maxLength={128}
+              placeholder={t('merge_queue.dependency_scan_job.placeholder')} />
+          </label>
+          <label>
+            <span className="label">{t('merge_queue.sast_scan_job')}</span>
+            <input className="input font-mono" value={sastScanJob} onChange={(e) => setSASTScanJob(e.target.value)} maxLength={128}
+              placeholder={t('merge_queue.dependency_scan_job.placeholder')} />
+          </label>
+          <button className="btn-primary justify-self-start" type="submit" disabled={busy || !branch.trim() || !workflow.trim()}>{t('common.save')}</button>
+        </form>
+      )}
       {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
-      {settings.length > 0 && (
+      {settings && settings.length > 0 && (
         <ul className="panel rows">
           {settings.map((setting) => (
             <li className="flex flex-wrap items-center justify-between gap-3 p-3" key={setting.branch}>

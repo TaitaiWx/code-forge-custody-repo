@@ -186,9 +186,12 @@ async fn history_report(
     generation: Option<i64>,
 ) -> Result<Option<SecretHistoryReport>, SecretHistoryError> {
     let sql = format!("SELECT {JOB_COLUMNS} FROM secret_history_scans WHERE repo_id = $1");
-    let job: Option<SecretHistoryJob> =
-        storage_query!(&mut *tx, sqlx::query_as(&sql).bind(repo_id), fetch_optional)
-            .context("load historical secret scan")?;
+    let job: Option<SecretHistoryJob> = storage_query!(
+        &mut *tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(repo_id),
+        fetch_optional
+    )
+    .context("load historical secret scan")?;
     let Some(job) = job else {
         return Ok(None);
     };

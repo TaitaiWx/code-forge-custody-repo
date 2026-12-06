@@ -93,8 +93,12 @@ impl Store {
             Pool::Postgres(_) => "CAST($1 AS citext)",
         };
         let sql = format!("SELECT id FROM orgs WHERE name = {name_match}");
-        query_pool!(self, sqlx::query_scalar(&sql).bind(name), fetch_optional)
-            .context("find organization resource scope")
+        query_pool!(
+            self,
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(name),
+            fetch_optional
+        )
+        .context("find organization resource scope")
     }
 
     pub async fn begin_organization_resource_read(
@@ -135,7 +139,9 @@ impl Store {
         );
         let (org_id, is_root, member_can_admin): (i64, bool, bool) = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql).bind(name).bind(actor_id),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(name)
+                .bind(actor_id),
             fetch_optional
         )?
         .ok_or(NotFound)?;
@@ -180,7 +186,7 @@ impl OrganizationResourceRead {
         let mut tx = self.tx;
         let capacity = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql).bind(self.org_id),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(self.org_id),
             fetch_optional
         )?
         .ok_or(OrganizationResourceError::NotFound)?;
@@ -228,7 +234,7 @@ impl Store {
                 );
                 let _: String = storage_query!(
                     &mut tx,
-                    sqlx::query_scalar(&sql)
+                    sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                         .bind(limits.pipeline_limit as i32)
                         .bind(limits.runner_job_limit as i32)
                         .bind(org_id),
@@ -288,7 +294,7 @@ async fn lock_resource_admin(
     );
     let (actor_name, is_admin): (String, bool) = storage_query!(
         &mut *tx,
-        sqlx::query_as(&sql).bind(request.actor.id),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(request.actor.id),
         fetch_optional
     )?
     .ok_or(Unauthorized)?;

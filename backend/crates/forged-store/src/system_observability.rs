@@ -79,7 +79,7 @@ impl Store {
               CAST(COALESCE((SELECT SUM(size_bytes) FROM release_assets), 0) AS BIGINT) AS assets_bytes,
               CAST(COALESCE((SELECT SUM(size_bytes) FROM ci_artifacts), 0) AS BIGINT) AS artifacts_bytes"
         );
-        let usage = storage_query!(&mut tx, sqlx::query_as(&sql), fetch_one)?;
+        let usage = storage_query!(&mut tx, sqlx::query_as(sqlx::AssertSqlSafe(sql)), fetch_one)?;
         tx.commit().await?;
         Ok(usage)
     }
@@ -139,7 +139,7 @@ impl Store {
         );
         let (queued, running, online, webhooks, failed, imports) = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql).bind(cutoff.trim_end_matches('Z')),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(cutoff.trim_end_matches('Z')),
             fetch_one
         )?;
         tx.commit().await?;

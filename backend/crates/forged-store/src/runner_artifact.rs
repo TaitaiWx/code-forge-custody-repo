@@ -148,7 +148,7 @@ impl Store {
         let at = Utc::now().timestamp_millis();
         macro_rules! load {
             ($pool:expr) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(job_id)
                     .bind(&hash)
                     .bind(at)
@@ -404,7 +404,7 @@ impl Store {
         );
         macro_rules! claim {
             ($pool:expr) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(at.timestamp_millis())
                     .bind((at + CLEANUP_LEASE).timestamp_millis())
                     .fetch_all($pool)
@@ -594,7 +594,7 @@ impl UploadTransaction {
         );
         storage_query!(
             self,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(job_id)
                 .bind(hash)
                 .bind(Utc::now().timestamp_millis()),

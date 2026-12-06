@@ -70,7 +70,7 @@ pub(super) async fn validate_head(
             let sql = review_policy_sql();
             let rows = storage_query!(
                 tx,
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(repo_id)
                     .bind(&pr.target_branch)
                     .bind(head.targets_advertised_default),

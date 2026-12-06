@@ -89,7 +89,7 @@ impl Store {
         );
         storage_query!(
             &mut tx,
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql))
                 .bind(repo)
                 .bind(actor)
                 .bind(action)
@@ -117,14 +117,14 @@ impl Store {
         );
         let rows: Vec<ActivityRow> = match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(user)
                     .bind(viewer)
                     .fetch_all(pool)
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(user)
                     .bind(viewer)
                     .fetch_all(pool)
@@ -156,7 +156,7 @@ impl Store {
         let limit = activity_limit(limit);
         macro_rules! fetch {
             ($pool:ident) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(repository.id)
                     .bind(actor_id)
                     .bind(limit)
@@ -191,8 +191,18 @@ impl Store {
         );
         let limit = activity_limit(limit);
         let rows: Vec<ActivityRow> = match &self.pool {
-            Pool::Sqlite(pool) => sqlx::query_as(&sql).bind(limit).fetch_all(pool).await,
-            Pool::Postgres(pool) => sqlx::query_as(&sql).bind(limit).fetch_all(pool).await,
+            Pool::Sqlite(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(limit)
+                    .fetch_all(pool)
+                    .await
+            }
+            Pool::Postgres(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(limit)
+                    .fetch_all(pool)
+                    .await
+            }
         }
         .context("list global activity")?;
         Ok(rows.into_iter().filter_map(ActivityRow::global).collect())

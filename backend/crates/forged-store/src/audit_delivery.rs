@@ -100,7 +100,7 @@ impl Store {
         );
         macro_rules! claim {
             ($pool:ident) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(&token)
                     .bind((at + LEASE).timestamp_millis())
                     .bind(at.timestamp_millis())

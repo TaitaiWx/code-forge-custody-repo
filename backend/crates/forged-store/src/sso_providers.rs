@@ -234,7 +234,7 @@ pub(crate) async fn lock_sso_provider_version(
     );
     let id: Option<i64> = storage_query!(
         tx,
-        sqlx::query_scalar(&sql)
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(version.id)
             .bind(&version.revision)
             .bind(&version.updated_at),

@@ -377,7 +377,7 @@ impl Store {
         );
         macro_rules! claim {
             ($pool:expr) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(at.timestamp_millis())
                     .bind((at + CLEANUP_LEASE).timestamp_millis())
                     .fetch_all($pool)
@@ -476,7 +476,7 @@ impl UploadTransaction {
         );
         storage_query!(
             self,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(release_id)
                 .bind(repository_id)
                 .bind(tag),

@@ -78,7 +78,7 @@ impl Store {
         let sql = format!(
             "{SELECT_RELEASE} WHERE r.repo_id = $1 ORDER BY rtrim(r.created_at, 'Z') DESC, r.id DESC"
         );
-        for_pool!(self, |pool| sqlx::query_as(&sql)
+        for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repository_id)
             .fetch_all(pool)
             .await)
@@ -87,7 +87,7 @@ impl Store {
 
     pub async fn release_by_tag(&self, repository_id: i64, tag: &str) -> Result<Option<Release>> {
         let sql = format!("{SELECT_RELEASE} WHERE r.repo_id = $1 AND r.tag = $2");
-        for_pool!(self, |pool| sqlx::query_as(&sql)
+        for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repository_id)
             .bind(tag)
             .fetch_optional(pool)
@@ -289,6 +289,10 @@ impl Store {
 
 async fn load_release_in(tx: &mut UploadTransaction, id: i64) -> Result<Release> {
     let sql = format!("{SELECT_RELEASE} WHERE r.id = $1");
-    storage_query!(tx, sqlx::query_as(&sql).bind(id), fetch_one)
-        .context("load saved release fields")
+    storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(id),
+        fetch_one
+    )
+    .context("load saved release fields")
 }

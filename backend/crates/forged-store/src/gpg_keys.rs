@@ -85,8 +85,12 @@ impl Store {
         );
         let sql = format!("INSERT INTO gpg_key_issuers (gpg_key_id, handle) {select}");
         let handles = serde_json::to_string(key.handles)?;
-        storage_query!(&mut tx, sqlx::query(&sql).bind(id).bind(handles), execute)
-            .context("index OpenPGP signing key identifiers")?;
+        storage_query!(
+            &mut tx,
+            sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).bind(handles),
+            execute
+        )
+        .context("index OpenPGP signing key identifiers")?;
         tx.commit().await?;
         Ok(Some(id))
     }

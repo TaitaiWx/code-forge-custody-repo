@@ -76,9 +76,11 @@ impl Store {
              WHERE r.deleted_at = '' AND {REPOSITORY_VISIBLE}
              ORDER BY r.updated_at DESC"
         );
-        let mut repositories: Vec<ReadableRepository> =
-            fetch_all!(self, sqlx::query_as(&sql).bind(viewer_id))
-                .context("list visible repositories")?;
+        let mut repositories: Vec<ReadableRepository> = fetch_all!(
+            self,
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(viewer_id)
+        )
+        .context("list visible repositories")?;
         for repository in &mut repositories {
             repository.updated_at = DateTime::parse_from_rfc3339(&repository.updated_at)
                 .map(|timestamp| timestamp.format("%Y-%m-%dT%H:%M:%SZ").to_string())
@@ -107,7 +109,7 @@ impl Store {
         );
         fetch_all!(
             self,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(viewer_id)
                 .bind(repository.id)
                 .bind(&repository.namespace)
@@ -138,7 +140,9 @@ impl Store {
         );
         let (user_id, username, owner_implicit): (i64, String, bool) = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql).bind(username).bind(repository.id),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(username)
+                .bind(repository.id),
             fetch_optional
         )?
         .ok_or(CollaboratorChangeError::UserNotFound)?;

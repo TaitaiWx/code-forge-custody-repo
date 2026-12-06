@@ -208,8 +208,11 @@ async fn secret_protection(
              'disabled'
          ) FROM orgs o WHERE o.id = $1"
     );
-    let (local, inherited): (String, String) =
-        storage_query!(tx, sqlx::query_as(&sql).bind(id), fetch_one)?;
+    let (local, inherited): (String, String) = storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(id),
+        fetch_one
+    )?;
     let mode = SecretProtectionMode::parse(&local)?;
     let inherited_minimum = SecretProtectionMode::parse(&inherited)?;
     Ok(GroupSecretProtection {
@@ -231,7 +234,11 @@ async fn group_approvals(
          FROM lineage g JOIN orgs o ON o.id = g.id JOIN group_merge_approvals p ON p.org_id = g.id
          ORDER BY p.branch, o.name"
     );
-    let rules = storage_query!(tx, sqlx::query_as(&sql).bind(id), fetch_all)?;
+    let rules = storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(id),
+        fetch_all
+    )?;
     Ok(GroupApprovals {
         group_id: id,
         editable,

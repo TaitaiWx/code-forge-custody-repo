@@ -56,7 +56,7 @@ impl Store {
         let sql = format!("{RUNNER_SCOPE_ACCESS} SELECT * FROM scope_access");
         macro_rules! load_access {
             ($pool:expr) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(scope.repo_id)
                     .bind(scope.org_id)
                     .bind(actor_id)

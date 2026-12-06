@@ -120,7 +120,7 @@ macro_rules! record_result {
             "UPDATE pipelines AS p SET dispatch_ready = 1
              WHERE p.id = $1 AND {DISPATCHABLE_RUNNER_PIPELINE}"
         );
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind($pipeline_id)
             .execute(&mut *$tx)
             .await
@@ -138,7 +138,7 @@ impl Store {
         let sql = format!("SELECT status FROM jobs WHERE {}", runner_lease_predicate());
         let hash = runner_job_token_hash(token);
         let at = Utc::now().timestamp_millis();
-        for_pool!(self, |pool| sqlx::query_scalar(&sql)
+        for_pool!(self, |pool| sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(job_id)
             .bind(runner_id)
             .bind(&hash)
@@ -165,7 +165,7 @@ impl Store {
                 let mut tx = $tx;
                 let at = Utc::now();
                 let expires_at = (at + RUNNER_JOB_LEASE).timestamp_millis();
-                let result = sqlx::query(&sql)
+                let result = sqlx::query(sqlx::AssertSqlSafe(sql))
                     .bind(job_id)
                     .bind(runner_id)
                     .bind(&hash)
@@ -210,7 +210,7 @@ impl Store {
         );
         let hash = runner_job_token_hash(token);
         let at = Utc::now().timestamp_millis();
-        for_pool!(self, |pool| sqlx::query_as(&sql)
+        for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(job_id)
             .bind(runner_id)
             .bind(&hash)
@@ -240,7 +240,7 @@ impl Store {
         );
         let hash = runner_job_token_hash(token);
         let at = Utc::now().timestamp_millis();
-        for_pool!(self, |pool| sqlx::query_scalar(&sql)
+        for_pool!(self, |pool| sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(&hash)
             .bind(at)
             .bind(status)
@@ -275,7 +275,7 @@ impl Store {
             ($tx:expr) => {{
                 let mut tx = $tx;
                 // Hold the claimed job row while allocating log sequence numbers.
-                let active: bool = sqlx::query_scalar(&sql)
+                let active: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(job_id)
                     .bind(runner_id)
                     .bind(&hash)
@@ -356,7 +356,7 @@ impl Store {
                 let mut tx = $tx;
                 let at = Utc::now();
                 let finished_at = now();
-                let updated: Option<(i64, Option<i64>)> = sqlx::query_as(&sql)
+                let updated: Option<(i64, Option<i64>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(job_id)
                     .bind(runner_id)
                     .bind(&hash)
@@ -373,7 +373,7 @@ impl Store {
                         "SELECT EXISTS (SELECT 1 FROM jobs WHERE {predicate}
                             AND status = $5 AND exit_code = $6)"
                     );
-                    let accepted: bool = sqlx::query_scalar(&retry)
+                    let accepted: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(retry))
                         .bind(job_id)
                         .bind(runner_id)
                         .bind(&hash)
@@ -406,7 +406,7 @@ impl Store {
                     "SELECT p.id FROM pipelines p JOIN jobs ON jobs.pipeline_id = p.id
                      WHERE {predicate} FOR NO KEY UPDATE OF p"
                 );
-                let locked: Option<i64> = sqlx::query_scalar(&lock)
+                let locked: Option<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(lock))
                     .bind(job_id)
                     .bind(runner_id)
                     .bind(&hash)
@@ -446,7 +446,7 @@ impl Store {
         macro_rules! expire {
             ($tx:expr) => {{
                 let mut tx = $tx;
-                let jobs: Vec<(i64, i64, Option<i64>)> = sqlx::query_as(&sql)
+                let jobs: Vec<(i64, i64, Option<i64>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(at.timestamp_millis())
                     .bind(now())
                     .fetch_all(&mut *tx)

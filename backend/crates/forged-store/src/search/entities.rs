@@ -39,7 +39,7 @@ impl Store {
                     "SELECT {columns} FROM entity_index e {scope}
                      AND entity_index MATCH $1 ORDER BY rank, e.kind, e.id LIMIT 20"
                 );
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(fts5_query(input))
                     .bind(viewer)
                     .fetch_all(pool)
@@ -54,7 +54,7 @@ impl Store {
                      JOIN entity_index e ON e.fts @@ tq.q {scope}
                      ORDER BY ts_rank(e.fts, tq.q) DESC, e.kind, e.id LIMIT 20"
                 );
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(query)
                     .bind(viewer)
                     .fetch_all(pool)

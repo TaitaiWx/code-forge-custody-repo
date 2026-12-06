@@ -147,7 +147,7 @@ impl Store {
         );
         macro_rules! fetch {
             ($pool:ident) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(namespace)
                     .bind(name)
                     .bind(actor_id)

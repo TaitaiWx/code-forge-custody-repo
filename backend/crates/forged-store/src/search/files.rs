@@ -44,7 +44,7 @@ impl Store {
                      FROM file_index f {joins} AND file_index MATCH $1
                      ORDER BY rank, f.repo_id, f.path LIMIT $3"
                 );
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(query)
                     .bind(viewer)
                     .bind(limit)
@@ -70,7 +70,7 @@ impl Store {
                               AS snippet
                      FROM matches ORDER BY score DESC, repo_id, path"
                 );
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(query)
                     .bind(viewer)
                     .bind(limit)

@@ -1,8 +1,8 @@
-use std::{borrow::Cow, fmt, sync::Arc};
+use std::{fmt, sync::Arc};
 
 use futures_util::{future::BoxFuture, stream::BoxStream};
 use sqlx::{
-    Describe, Either, Execute, Executor, PgPool, Postgres, Transaction,
+    Either, Execute, Executor, PgPool, Postgres, SqlStr, Transaction,
     postgres::{PgQueryResult, PgRow, PgStatement, PgTypeInfo},
 };
 
@@ -28,7 +28,7 @@ impl PostgresPool {
 
     pub(crate) async fn begin_with(
         &self,
-        statement: impl Into<Cow<'static, str>>,
+        statement: &'static str,
     ) -> sqlx::Result<Transaction<'static, Postgres>> {
         self.current().begin_with(statement).await
     }
@@ -70,21 +70,14 @@ impl<'c> Executor<'c> for &PostgresPool {
         (&self.current()).fetch_optional(query)
     }
 
-    fn prepare_with<'e, 'q: 'e>(
+    fn prepare_with<'e>(
         self,
-        sql: &'q str,
+        sql: SqlStr,
         parameters: &'e [PgTypeInfo],
-    ) -> BoxFuture<'e, sqlx::Result<PgStatement<'q>>>
+    ) -> BoxFuture<'e, sqlx::Result<PgStatement>>
     where
         'c: 'e,
     {
         (&self.current()).prepare_with(sql, parameters)
-    }
-
-    fn describe<'e, 'q: 'e>(self, sql: &'q str) -> BoxFuture<'e, sqlx::Result<Describe<Postgres>>>
-    where
-        'c: 'e,
-    {
-        (&self.current()).describe(sql)
     }
 }

@@ -166,7 +166,9 @@ async fn bound_account(
         FROM identities i JOIN users u ON u.id = i.user_id WHERE i.provider = $1 AND i.sub = $2{lock}");
     storage_query!(
         tx,
-        sqlx::query_as(&sql).bind(provider).bind(subject),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(provider)
+            .bind(subject),
         fetch_optional
     )
     .context("look up SSO subject")
@@ -186,7 +188,7 @@ async fn verify_bound_account(
     );
     let active: Option<i64> = storage_query!(
         tx,
-        sqlx::query_scalar(&sql)
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(account.identity_id)
             .bind(account.user.id)
             .bind(issuer),
@@ -217,9 +219,12 @@ async fn new_account(
     }
     let collation = tx.locking_sql("$1", "CAST($1 AS citext)");
     let email_sql = format!("SELECT EXISTS(SELECT 1 FROM users WHERE email = {collation})");
-    let email_taken: bool =
-        storage_query!(tx, sqlx::query_scalar(&email_sql).bind(email), fetch_one)
-            .context("check availability of SSO account email")?;
+    let email_taken: bool = storage_query!(
+        tx,
+        sqlx::query_scalar(sqlx::AssertSqlSafe(email_sql)).bind(email),
+        fetch_one
+    )
+    .context("check availability of SSO account email")?;
     if email_taken {
         return Err(SsoLoginError::EmailInUse);
     }

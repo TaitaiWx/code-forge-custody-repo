@@ -87,10 +87,13 @@ impl Store {
         let mut tx = self.begin_storage_transaction().await?;
         let lock = tx.locking_sql("", " FOR NO KEY UPDATE OF u");
         let sql = format!("{ACTIVE_IDENTITY} WHERE u.id = $1 AND {ACTIVE_USER}{lock}");
-        let account: Identity =
-            storage_query!(&mut tx, sqlx::query_as(&sql).bind(id), fetch_optional)
-                .context("lock account for email verification")?
-                .ok_or(AccountMutationRejected::Inactive)?;
+        let account: Identity = storage_query!(
+            &mut tx,
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(id),
+            fetch_optional
+        )
+        .context("lock account for email verification")?
+        .ok_or(AccountMutationRejected::Inactive)?;
         ensure!(
             !account.email.is_empty()
                 && account.email == expected_email
@@ -143,8 +146,12 @@ async fn lock_reset_account(
                 ({ACTIVE_USER} AND u.auth_source <> 'ldap' AND u.auth_source NOT LIKE 'oidc:%') FROM users u
          WHERE u.{field} = {parameter}{lock}"
     );
-    storage_query!(tx, sqlx::query_as(&sql).bind(value), fetch_optional)
-        .context("look up account for password reset")
+    storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(value),
+        fetch_optional
+    )
+    .context("look up account for password reset")
 }
 
 fn recovery_token() -> Result<String> {

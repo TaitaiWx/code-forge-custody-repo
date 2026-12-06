@@ -28,8 +28,18 @@ impl Store {
              WHERE user_id IN ({ACTIVE_ACCOUNT}) ORDER BY created_at DESC, id DESC"
         );
         match &self.pool {
-            Pool::Sqlite(pool) => sqlx::query_as(&sql).bind(user_id).fetch_all(pool).await,
-            Pool::Postgres(pool) => sqlx::query_as(&sql).bind(user_id).fetch_all(pool).await,
+            Pool::Sqlite(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(user_id)
+                    .fetch_all(pool)
+                    .await
+            }
+            Pool::Postgres(pool) => {
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(user_id)
+                    .fetch_all(pool)
+                    .await
+            }
         }
         .context("list account SSH keys")
     }
@@ -51,7 +61,7 @@ impl Store {
         let at = now();
         let id = storage_query!(
             &mut tx,
-            sqlx::query_scalar(&sql)
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                 .bind(user_id)
                 .bind(title)
                 .bind(fingerprint)
@@ -72,7 +82,7 @@ impl Store {
         );
         let deleted = storage_query!(
             &mut tx,
-            sqlx::query_scalar::<_, i64>(&sql)
+            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql))
                 .bind(user_id)
                 .bind(key_id),
             fetch_optional

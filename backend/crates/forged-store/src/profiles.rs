@@ -102,14 +102,14 @@ impl Store {
         );
         let user: Option<PublicProfileUser> = match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(username)
                     .bind(viewer)
                     .fetch_optional(pool)
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(username)
                     .bind(viewer)
                     .fetch_optional(pool)
@@ -158,14 +158,14 @@ impl Store {
         );
         let mut rows: Vec<ProfileRepository> = match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(user)
                     .bind(viewer)
                     .fetch_all(pool)
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(user)
                     .bind(viewer)
                     .fetch_all(pool)

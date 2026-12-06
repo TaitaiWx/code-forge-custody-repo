@@ -38,7 +38,7 @@ pub(super) async fn run(options: Options) -> Result<()> {
         options.access_key,
         options.secret_key,
     ));
-    let service = builder.build().into_shared();
+    let service = builder.build();
     let listener = super::listen(options.addr).await?;
     tokio::select! {
         result = super::shutdown() => result,

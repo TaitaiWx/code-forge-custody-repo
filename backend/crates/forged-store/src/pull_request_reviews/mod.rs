@@ -266,7 +266,7 @@ impl Store {
         );
         Ok(read_reviews!(
             self,
-            sqlx::query_as(&sql).bind(id),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(id),
             fetch_all
         )?)
     }
@@ -304,7 +304,7 @@ impl Store {
         let sql = review_policy_sql();
         let rows = read_reviews!(
             self,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(repo_id)
                 .bind(&pr.target_branch)
                 .bind(targets_advertised_default),
@@ -644,7 +644,9 @@ async fn change_reviewer(
                 format!("SELECT state FROM pr_reviewers WHERE pr_id = $1 AND user_id = $2{sql}");
             let previous: Option<String> = storage_query!(
                 &mut *tx,
-                sqlx::query_scalar(&sql).bind(pr.id).bind(reviewer),
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                    .bind(pr.id)
+                    .bind(reviewer),
                 fetch_optional
             )?;
             let previous = previous.ok_or(PullRequestReviewError::ReviewerNotFound)?;
@@ -685,7 +687,9 @@ async fn eligible_reviewer(
              OR EXISTS (SELECT 1 FROM repo_collaborators c WHERE c.repo_id = r.id AND c.user_id = u.id)){lock}");
     let id = storage_query!(
         tx,
-        sqlx::query_scalar(&sql).bind(repo).bind(name),
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(repo)
+            .bind(name),
         fetch_optional
     )?;
     id.ok_or(PullRequestReviewError::UserNotFound)

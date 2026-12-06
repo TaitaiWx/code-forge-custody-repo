@@ -87,7 +87,7 @@ impl OrganizationReader {
             format!("SELECT {ORG_COLUMNS} FROM orgs o WHERE o.parent_id = $1 ORDER BY o.path");
         let rows = storage_query!(
             &mut self.tx,
-            sqlx::query_as(&sql).bind(parent.id),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(parent.id),
             fetch_all
         )?;
         self.tx.commit().await?;
@@ -101,7 +101,7 @@ impl OrganizationReader {
         );
         let rows = storage_query!(
             &mut self.tx,
-            sqlx::query_as(&sql).bind(self.actor),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(self.actor),
             fetch_all
         )?;
         self.tx.commit().await?;
@@ -131,7 +131,9 @@ impl OrganizationReader {
         );
         let mut repos: Vec<ReadableRepository> = storage_query!(
             &mut self.tx,
-            sqlx::query_as(&sql).bind(org.id).bind(self.actor),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(org.id)
+                .bind(self.actor),
             fetch_all
         )?;
         for repo in &mut repos {

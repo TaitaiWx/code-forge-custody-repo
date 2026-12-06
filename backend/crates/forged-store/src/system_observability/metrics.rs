@@ -73,7 +73,7 @@ impl Store {
         );
         macro_rules! counts {
             ($pool:expr) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(&timestamp)
                     .bind(now.timestamp_millis())
                     .bind(&cutoff)

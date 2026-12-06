@@ -113,7 +113,7 @@ impl Store {
                 AND prior.status IN ('queued','checking'))) ORDER BY q.checked_at, q.id LIMIT $1"
         );
         let limit = limit.clamp(1, WORK_LIMIT);
-        on_pool!(self, |pool| sqlx::query_as(&sql)
+        on_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(limit)
             .fetch_all(pool)
             .await)
@@ -122,7 +122,7 @@ impl Store {
 
     pub async fn load_merge_queue_work(&self, id: i64) -> Result<Option<MergeQueueWork>> {
         let sql = format!("{WORK_COLUMNS} WHERE q.id = $1");
-        on_pool!(self, |pool| sqlx::query_as(&sql)
+        on_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(id)
             .fetch_optional(pool)
             .await)
@@ -148,7 +148,7 @@ impl Store {
             return Ok(None);
         };
         let sql = format!("{ACTIVE_IDENTITY} WHERE u.id = $1 AND {ACTIVE_USER}");
-        on_pool!(self, |pool| sqlx::query_as(&sql)
+        on_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(id)
             .fetch_optional(pool)
             .await)
@@ -448,7 +448,7 @@ async fn reserve_work(
     );
     let current_setting: Option<MergeQueueSetting> = storage_query!(
         &mut *tx,
-        sqlx::query_as(&sql)
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repo.id)
             .bind(&queued.target_branch),
         fetch_optional
@@ -463,8 +463,12 @@ async fn reserve_work(
 async fn lock_work(tx: &mut UploadTransaction, id: i64) -> Result<Option<MergeQueueWork>> {
     let lock = tx.locking_sql("", " FOR UPDATE OF q");
     let sql = format!("{WORK_COLUMNS} WHERE q.id = $1{lock}");
-    storage_query!(tx, sqlx::query_as(&sql).bind(id), fetch_optional)
-        .context("lock merge queue entry")
+    storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(id),
+        fetch_optional
+    )
+    .context("lock merge queue entry")
 }
 
 async fn locked_pipeline(
@@ -477,7 +481,7 @@ async fn locked_pipeline(
     let reference = format!("refs/heads/{}", entry.target_branch);
     storage_query!(
         tx,
-        sqlx::query_as(&sql)
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(id)
             .bind(entry.repo_id)
             .bind(&entry.candidate_sha)

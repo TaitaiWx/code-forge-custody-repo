@@ -19,7 +19,7 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha1 = "0.10"
 sha2 = "0.10"
-sqlx = { version = "0.8.6", default-features = false, features = ["derive", "postgres", "sqlite", "runtime-tokio", "tls-rustls-ring-native-roots"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["derive", "postgres", "sqlite", "runtime-tokio", "tls-rustls-ring-native-roots"] }
 tokio.workspace = true
 url = "2"
 

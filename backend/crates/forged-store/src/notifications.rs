@@ -122,7 +122,7 @@ impl Store {
         );
         notification_query!(
             self,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(actor_id)
                 .bind(unread_only)
                 .bind(limit),
@@ -136,8 +136,12 @@ impl Store {
             "SELECT COUNT(*) FROM notifications n
              WHERE {NOTIFICATION_ACCESS} AND n.read_at IS NULL"
         );
-        notification_query!(self, sqlx::query_scalar(&sql).bind(actor_id), fetch_one)
-            .context("count unread notifications")
+        notification_query!(
+            self,
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(actor_id),
+            fetch_one
+        )
+        .context("count unread notifications")
     }
 
     pub async fn mark_notification_read(
@@ -156,7 +160,10 @@ impl Store {
         );
         let changed: Option<i64> = storage_query!(
             &mut tx,
-            sqlx::query_scalar(&sql).bind(actor.id).bind(now()).bind(id),
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .bind(actor.id)
+                .bind(now())
+                .bind(id),
             fetch_optional
         )
         .context("mark notification as read")?;
@@ -178,7 +185,9 @@ impl Store {
         );
         storage_query!(
             &mut tx,
-            sqlx::query(&sql).bind(actor.id).bind(now()),
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(actor.id)
+                .bind(now()),
             execute
         )
         .context("mark all visible notifications as read")?;

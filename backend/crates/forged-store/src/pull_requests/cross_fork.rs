@@ -138,7 +138,9 @@ impl Store {
         let sql = format!("{LINEAGE}{trailing}");
         let lineage = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql).bind(target.id).bind(source.id),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(target.id)
+                .bind(source.id),
             fetch_all
         )?;
         if !same_lineage(lineage, target.id, source.id) {
@@ -261,7 +263,7 @@ async fn verify_source(
     );
     let scope: SourceScope = storage_query!(
         &mut *tx,
-        sqlx::query_as(&sql).bind(source.id),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(source.id),
         fetch_optional
     )?
     .ok_or(CrossForkError::Changed)?;
@@ -294,7 +296,9 @@ async fn verify_source(
     let sql = format!("SELECT role FROM org_members WHERE org_id = $1 AND user_id = $2{trailer}");
     let member: Option<String> = storage_query!(
         &mut *tx,
-        sqlx::query_scalar(&sql).bind(scope.org_id).bind(actor_id),
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(scope.org_id)
+            .bind(actor_id),
         fetch_optional
     )?;
     if matches!(member.as_deref(), Some("owner" | "admin" | "member")) {
@@ -304,7 +308,9 @@ async fn verify_source(
         format!("SELECT perm FROM repo_collaborators WHERE repo_id = $1 AND user_id = $2{trailer}");
     let collaborator: Option<String> = storage_query!(
         tx,
-        sqlx::query_scalar(&sql).bind(source.id).bind(actor_id),
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(source.id)
+            .bind(actor_id),
         fetch_optional
     )?;
     if matches!(collaborator.as_deref(), Some("admin" | "write")) {
@@ -323,7 +329,11 @@ async fn verify_secret_mode(
         SELECT org_id FROM repos WHERE id = $1 AND org_id IS NOT NULL
         UNION SELECT o.parent_id FROM orgs o JOIN parents p ON p.id = o.id WHERE o.parent_id IS NOT NULL
     ) SELECT o.id FROM orgs o JOIN parents p ON p.id = o.id ORDER BY o.id{trailer}");
-    let _: Vec<i64> = storage_query!(&mut *tx, sqlx::query_scalar(&sql).bind(target), fetch_all)?;
+    let _: Vec<i64> = storage_query!(
+        &mut *tx,
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(target),
+        fetch_all
+    )?;
     let (local, ancestor): (String, String) = storage_query!(
         tx,
         sqlx::query_as(REPOSITORY_POLICY).bind(target),

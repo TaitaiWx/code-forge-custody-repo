@@ -115,7 +115,12 @@ async fn lock_user(tx: &mut UploadTransaction, id: i64) -> Result<Option<Passkey
     let sql = format!("SELECT u.id, CAST(u.username AS TEXT) AS username, CAST(u.email AS TEXT) AS email,
         u.is_admin <> 0 AS is_admin, u.email_verified_at, u.password_hash, u.totp_enabled <> 0 AS totp_enabled
         FROM users u WHERE u.id = $1 AND {ACTIVE_USER}{lock}");
-    storage_query!(tx, sqlx::query_as(&sql).bind(id), fetch_optional).context("lock passkey user")
+    storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(id),
+        fetch_optional
+    )
+    .context("lock passkey user")
 }
 
 pub(crate) async fn passkey_can_finish_totp(
@@ -129,7 +134,10 @@ pub(crate) async fn passkey_can_finish_totp(
         format!("SELECT id FROM user_passkeys WHERE id = $1 AND user_id = $2 AND rp_id = $3{lock}");
     let key: Option<i64> = storage_query!(
         tx,
-        sqlx::query_scalar(&sql).bind(id).bind(user_id).bind(rp_id),
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(id)
+            .bind(user_id)
+            .bind(rp_id),
         fetch_optional
     )
     .context("revalidate passkey in two-factor login")?;
@@ -145,8 +153,12 @@ async fn passkey_policy(tx: &mut UploadTransaction, user_id: i64) -> Result<Pass
     let lock = tx.locking_sql("", " FOR SHARE OF o, m");
     let sql = format!("SELECT o.require_sso <> 0, o.require_2fa <> 0 FROM org_members m JOIN orgs o ON o.id = m.org_id
         WHERE m.user_id = $1 ORDER BY o.id{lock}");
-    let orgs: Vec<(bool, bool)> = storage_query!(tx, sqlx::query_as(&sql).bind(user_id), fetch_all)
-        .context("read organization passkey policies")?;
+    let orgs: Vec<(bool, bool)> = storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(user_id),
+        fetch_all
+    )
+    .context("read organization passkey policies")?;
     let site: bool = storage_query!(
         tx,
         sqlx::query_scalar(

@@ -129,7 +129,7 @@ pub(crate) async fn merge_queue_scan_gates_in(
     );
     let pipeline: Option<Pipeline> = storage_query!(
         &mut *tx,
-        sqlx::query_as(&sql)
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(input.pipeline_id)
             .bind(input.repo_id),
         fetch_optional
@@ -170,7 +170,7 @@ pub(crate) async fn merge_queue_scan_gates_in(
     );
     let jobs: Vec<Job> = storage_query!(
         &mut *tx,
-        sqlx::query_as(&sql).bind(input.pipeline_id),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(input.pipeline_id),
         fetch_all
     )
     .context("lock the merge queue validation job attempts")?;
@@ -206,7 +206,7 @@ async fn dependency_gate(
         WHERE j.pipeline_id = $1 ORDER BY d.job_id{lock}");
     let reports: Vec<DependencyReport> = storage_query!(
         &mut *tx,
-        sqlx::query_as(&sql).bind(input.pipeline_id),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(input.pipeline_id),
         fetch_all
     )
     .context("lock dependency reports for the current job attempts")?;
@@ -235,7 +235,7 @@ async fn dependency_gate(
         );
         let rescans: Vec<AdvisoryRescan> = storage_query!(
             &mut *tx,
-            sqlx::query_as(&sql).bind(input.pipeline_id),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(input.pipeline_id),
             fetch_all
         )
         .context("lock dependency advisory results for the current job attempts")?;
@@ -301,9 +301,12 @@ async fn sast_gate(
     let sql = format!("SELECT s.job_id, s.complete <> 0 AS complete, s.scanned_files, s.finding_count
         FROM sast_reports s JOIN jobs j ON j.id = s.job_id AND j.runner_token_hash = s.attempt_token_hash
         WHERE j.pipeline_id = $1 ORDER BY s.job_id{lock}");
-    let reports: Vec<SastReport> =
-        storage_query!(tx, sqlx::query_as(&sql).bind(input.pipeline_id), fetch_all)
-            .context("lock SAST reports for the current job attempts")?;
+    let reports: Vec<SastReport> = storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(input.pipeline_id),
+        fetch_all
+    )
+    .context("lock SAST reports for the current job attempts")?;
     let reports: BTreeMap<_, _> = reports
         .into_iter()
         .map(|report| (report.job_id, report))

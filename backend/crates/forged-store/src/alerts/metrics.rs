@@ -41,7 +41,7 @@ impl Store {
         let extra = async {
             macro_rules! fetch {
                 ($pool:ident) => {
-                    sqlx::query_as::<_, (i64, i64, i64)>(&sql)
+                    sqlx::query_as::<_, (i64, i64, i64)>(sqlx::AssertSqlSafe(sql))
                         .bind(at.timestamp_millis())
                         .bind(&cutoff)
                         .fetch_one($pool)

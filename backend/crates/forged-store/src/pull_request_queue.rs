@@ -193,7 +193,10 @@ impl Store {
             JOIN orgs o ON o.id = s.id WHERE o.path LIKE '%/%'");
         storage_query!(
             tx,
-            sqlx::query_as(&sql).bind(repo_id).bind(pr_id).bind(head),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(repo_id)
+                .bind(pr_id)
+                .bind(head),
             fetch_all
         )
         .context("load current code owner approvals")
@@ -205,7 +208,7 @@ impl Store {
         branch: &str,
     ) -> Result<MergeQueueSetting> {
         let sql = format!("{SETTINGS} WHERE repo_id = $1 AND branch = $2");
-        let setting = on_pool!(self, |pool| sqlx::query_as(&sql)
+        let setting = on_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repo_id)
             .bind(branch)
             .fetch_optional(pool)
@@ -218,7 +221,7 @@ impl Store {
 
     pub async fn merge_queue_settings(&self, repo_id: i64) -> Result<Vec<MergeQueueSetting>> {
         let sql = format!("{SETTINGS} WHERE repo_id = $1 ORDER BY branch");
-        on_pool!(self, |pool| sqlx::query_as(&sql)
+        on_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repo_id)
             .fetch_all(pool)
             .await)
@@ -231,7 +234,7 @@ impl Store {
         pr_id: i64,
     ) -> Result<Option<MergeQueueEntry>> {
         let sql = format!("{ENTRY} {LATEST}");
-        on_pool!(self, |pool| sqlx::query_as(&sql)
+        on_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repo_id)
             .bind(pr_id)
             .fetch_optional(pool)
@@ -249,7 +252,7 @@ impl Store {
             ORDER BY CASE WHEN q.{ACTIVE} THEN 0 ELSE 1 END,
                 CASE WHEN q.{ACTIVE} THEN q.id ELSE -q.id END LIMIT 100"
         );
-        on_pool!(self, |pool| sqlx::query_as(&sql)
+        on_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repo_id)
             .bind(branch)
             .fetch_all(pool)
@@ -266,14 +269,15 @@ impl Store {
         advertised_default: bool,
     ) -> Result<Option<OrganizationApprovals>> {
         let sql = org_approval_sql();
-        let approvals: OrganizationApprovals = on_pool!(self, |pool| sqlx::query_as(&sql)
-            .bind(repo_id)
-            .bind(pr_id)
-            .bind(branch)
-            .bind(head)
-            .bind(advertised_default)
-            .fetch_one(pool)
-            .await)?;
+        let approvals: OrganizationApprovals =
+            on_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(repo_id)
+                .bind(pr_id)
+                .bind(branch)
+                .bind(head)
+                .bind(advertised_default)
+                .fetch_one(pool)
+                .await)?;
         Ok((approvals.required > 0).then_some(approvals))
     }
 
@@ -375,8 +379,11 @@ impl Store {
         let sql = format!(
             "{APPROVAL_SCOPE} SELECT (SELECT id FROM approval_groups WHERE parent_id IS NULL) FROM target"
         );
-        let approval_root: Option<i64> =
-            storage_query!(&mut tx, sqlx::query_scalar(&sql).bind(repo.id), fetch_one)?;
+        let approval_root: Option<i64> = storage_query!(
+            &mut tx,
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(repo.id),
+            fetch_one
+        )?;
         if approval_root != candidate.approval_root {
             return Err(MergeQueueError::QueueChanged);
         }
@@ -399,7 +406,7 @@ impl Store {
             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT(pr_id) WHERE {ACTIVE} DO NOTHING");
         storage_query!(
             &mut tx,
-            sqlx::query(&insert)
+            sqlx::query(sqlx::AssertSqlSafe(insert))
                 .bind(repo.id)
                 .bind(current.id)
                 .bind(request.actor.id)
@@ -542,8 +549,11 @@ pub(crate) async fn lock_source(
         FROM repos r JOIN users u ON u.id = r.owner_id LEFT JOIN orgs o ON o.id = r.org_id
         WHERE r.id = $1 AND r.deleted_at = ''{lock}"
     );
-    let active: Option<(String, String)> =
-        storage_query!(tx, sqlx::query_as(&sql).bind(source), fetch_optional)?;
+    let active: Option<(String, String)> = storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(source),
+        fetch_optional
+    )?;
     if !active.is_some_and(|(namespace, name)| namespace == proof.namespace && name == proof.name) {
         return Err(MergeQueueError::QueueChanged);
     }
@@ -589,8 +599,11 @@ async fn validate_merge_request(
     let sql = format!(
         "{APPROVAL_SCOPE} SELECT (SELECT id FROM approval_groups WHERE parent_id IS NULL) FROM target"
     );
-    let approval_root: Option<i64> =
-        storage_query!(tx, sqlx::query_scalar(&sql).bind(repo_id), fetch_one)?;
+    let approval_root: Option<i64> = storage_query!(
+        tx,
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(repo_id),
+        fetch_one
+    )?;
     if approval_root != candidate.approval_root {
         return Err(MergeQueueError::QueueChanged);
     }
@@ -616,7 +629,9 @@ async fn latest_entry(
     let sql = format!("{ENTRY} {LATEST}");
     storage_query!(
         tx,
-        sqlx::query_as(&sql).bind(repo_id).bind(pr_id),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(repo_id)
+            .bind(pr_id),
         fetch_optional
     )
     .context("load pending queue entry")
@@ -649,7 +664,10 @@ async fn cancel_entry(
     );
     storage_query!(
         tx,
-        sqlx::query(&sql).bind(entry.id).bind(repo_id).bind(reason),
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(entry.id)
+            .bind(repo_id)
+            .bind(reason),
         execute
     )
     .context("cancel merge queue entry")
@@ -700,7 +718,7 @@ async fn verify_merge_review_gate(
     let org_sql = org_approval_sql();
     let org: OrganizationApprovals = storage_query!(
         &mut *tx,
-        sqlx::query_as(&org_sql)
+        sqlx::query_as(sqlx::AssertSqlSafe(org_sql))
             .bind(repo_id)
             .bind(pr.id)
             .bind(&pr.target_branch)
@@ -851,7 +869,7 @@ async fn lock_merge_review_access(
     );
     let member_lock = format!("{scope} SELECT m.user_id FROM org_members m JOIN review_orgs r ON r.id = m.org_id
         JOIN pr_reviewers v ON v.user_id = m.user_id AND v.pr_id = $2 ORDER BY m.org_id, m.user_id FOR SHARE OF m");
-    let _: Vec<i64> = sqlx::query_scalar(&member_lock)
+    let _: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(member_lock))
         .bind(repo_id)
         .bind(pr_id)
         .fetch_all(&mut **tx)
@@ -861,7 +879,7 @@ async fn lock_merge_review_access(
         JOIN org_members m ON m.org_id = o.id JOIN pr_reviewers v ON v.user_id = m.user_id AND v.pr_id = $2
         UNION SELECT o.id, o.parent_id FROM orgs o JOIN reviewer_ancestors a ON a.parent_id = o.id
     ) SELECT o.id FROM orgs o JOIN reviewer_ancestors a ON a.id = o.id ORDER BY o.id FOR SHARE OF o");
-    let _: Vec<i64> = sqlx::query_scalar(&group_lock)
+    let _: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(group_lock))
         .bind(repo_id)
         .bind(pr_id)
         .fetch_all(&mut **tx)

@@ -2,7 +2,7 @@ use crate::{Pool, Store, postgres::PostgresPool};
 use anyhow::{Context, Result, bail, ensure};
 use include_dir::{Dir, include_dir};
 use serde::Serialize;
-use sqlx::{Connection, PgConnection, SqliteConnection, SqlitePool};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, SqliteConnection, SqlitePool};
 use std::collections::BTreeSet;
 
 #[cfg(test)]
@@ -133,11 +133,12 @@ async fn migrate_postgres(pool: &PostgresPool) -> Result<()> {
         .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED, READ WRITE")
         .await
         .context("PostgreSQL must allow schema writes")?;
-    let lock = format!("SELECT pg_advisory_xact_lock({POSTGRES_SCHEMA_LOCK_KEY})");
-    sqlx::query(&lock)
-        .execute(&mut *transaction)
-        .await
-        .context("lock PostgreSQL schema")?;
+    sqlx::query(AssertSqlSafe(format!(
+        "SELECT pg_advisory_xact_lock({POSTGRES_SCHEMA_LOCK_KEY})"
+    )))
+    .execute(&mut *transaction)
+    .await
+    .context("lock PostgreSQL schema")?;
     sqlx::query(CREATE_VERSIONS)
         .execute(&mut *transaction)
         .await?;
@@ -176,7 +177,7 @@ pub(crate) async fn apply_postgres(
 ) -> Result<()> {
     if migration.version == 40 {
         let query = duplicate_names("LOWER(r.name COLLATE \"C\")");
-        let collision: Option<(String, String)> = sqlx::query_as(&query)
+        let collision: Option<(String, String)> = sqlx::query_as(query)
             .fetch_optional(&mut *connection)
             .await?;
         check_duplicate(collision)?;
@@ -243,7 +244,7 @@ async fn apply_sqlite(
     }
     if migration.version == 40 {
         let query = duplicate_names("LOWER(r.name)");
-        let collision = sqlx::query_as(&query)
+        let collision = sqlx::query_as(query)
             .fetch_optional(&mut *transaction)
             .await?;
         check_duplicate(collision)?;
@@ -268,14 +269,14 @@ async fn apply_sqlite(
     Ok(())
 }
 
-fn duplicate_names(folded: &str) -> String {
-    format!(
+fn duplicate_names(folded: &'static str) -> AssertSqlSafe<String> {
+    AssertSqlSafe(format!(
         "SELECT CAST(COALESCE(o.name, u.username) AS TEXT), MIN(r.name)
          FROM repos r JOIN users u ON u.id = r.owner_id LEFT JOIN orgs o ON o.id = r.org_id
          GROUP BY r.org_id, CASE WHEN r.org_id IS NULL THEN r.owner_id END,
                   COALESCE(o.name, u.username), {folded}
          HAVING COUNT(*) > 1 ORDER BY 1, 2 LIMIT 1"
-    )
+    ))
 }
 
 fn check_duplicate(collision: Option<(String, String)>) -> Result<()> {

@@ -137,7 +137,7 @@ impl OrganizationEditor<'_> {
         );
         let (user, username, active): (i64, String, bool) = storage_query!(
             &mut self.tx,
-            sqlx::query_as(&sql).bind(username),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(username),
             fetch_optional
         )?
         .ok_or(OrganizationError::UserNotFound)?;
@@ -226,8 +226,12 @@ async fn write_actor(
     // row lock guards the user key without blocking an ordinary login update.
     let lock = tx.locking_sql("", " FOR KEY SHARE OF u");
     let sql = format!("{ACTIVE_IDENTITY} WHERE u.id = $1 AND {ACTIVE_USER}{lock}");
-    let actor: Identity = storage_query!(tx, sqlx::query_as(&sql).bind(actor_id), fetch_optional)?
-        .ok_or(OrganizationError::Unauthorized)?;
+    let actor: Identity = storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(actor_id),
+        fetch_optional
+    )?
+    .ok_or(OrganizationError::Unauthorized)?;
     if !lock_account_credential(tx, actor.id, credential).await? {
         return Err(OrganizationError::Unauthorized);
     }

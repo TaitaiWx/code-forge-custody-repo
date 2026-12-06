@@ -45,7 +45,7 @@ impl Store {
             "SELECT uuid FROM package_uploads WHERE started_at <= $1 AND {order} > $2 ORDER BY {order} LIMIT $3"
         );
         let before = cutoff(before);
-        query_packages!(self, |pool| sqlx::query_scalar(&sql)
+        query_packages!(self, |pool| sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(&before)
             .bind(after)
             .bind(limit)
@@ -102,7 +102,7 @@ impl Store {
             AND {UNREFERENCED} ORDER BY {order} LIMIT $3"
         );
         let before = cutoff(before);
-        query_packages!(self, |pool| sqlx::query_scalar(&sql)
+        query_packages!(self, |pool| sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(&before)
             .bind(after)
             .bind(limit)
@@ -122,7 +122,7 @@ impl Store {
             "SELECT EXISTS (SELECT 1 FROM package_blobs WHERE digest = $1 AND created_at < $2 AND {UNREFERENCED})"
         );
         let before = cutoff(before);
-        query_packages!(self, |pool| sqlx::query_scalar(&sql)
+        query_packages!(self, |pool| sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(digest)
             .bind(&before)
             .fetch_one(pool)
@@ -140,12 +140,13 @@ impl Store {
             "DELETE FROM package_blobs WHERE digest = $1 AND created_at < $2 AND {UNREFERENCED} RETURNING digest"
         );
         let before = cutoff(before);
-        let removed: Option<String> = query_packages!(self, |pool| sqlx::query_scalar(&sql)
-            .bind(digest)
-            .bind(&before)
-            .fetch_optional(pool)
-            .await)
-        .context("remove unreferenced registry blob record")?;
+        let removed: Option<String> =
+            query_packages!(self, |pool| sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .bind(digest)
+                .bind(&before)
+                .fetch_optional(pool)
+                .await)
+            .context("remove unreferenced registry blob record")?;
         Ok(removed.is_some())
     }
 
@@ -165,7 +166,7 @@ impl Store {
         let sql = format!(
             "SELECT digest, size FROM package_blobs WHERE {order} > $1 ORDER BY {order} LIMIT $2"
         );
-        query_packages!(self, |pool| sqlx::query_as(&sql)
+        query_packages!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(after)
             .bind(limit)
             .fetch_all(pool)

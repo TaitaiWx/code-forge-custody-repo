@@ -271,14 +271,14 @@ impl Store {
         );
         match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(after)
                     .bind(limit)
                     .fetch_all(pool)
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(after)
                     .bind(limit)
                     .fetch_all(pool)
@@ -295,13 +295,13 @@ impl Store {
         let sql = format!("{ACTIVE_IDENTITY} WHERE u.id = $1 AND {ACTIVE_USER}");
         match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(arm.actor_id)
                     .fetch_optional(pool)
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(arm.actor_id)
                     .fetch_optional(pool)
                     .await
@@ -403,7 +403,7 @@ impl Store {
         let sql = format!("{LATEST_WORKFLOW_RUNS}{tail}");
         let latest: Vec<(i64, String)> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(repo.id)
                 .bind(candidate.head)
                 .bind(reference.as_ref()),
@@ -484,7 +484,9 @@ async fn arm_matches(
     );
     let current: Option<ArmedPullRequest> = storage_query!(
         tx,
-        sqlx::query_as(&sql).bind(arm.id).bind(arm.repo_id),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(arm.id)
+            .bind(arm.repo_id),
         fetch_optional
     )?;
     Ok(current.as_ref() == Some(arm))

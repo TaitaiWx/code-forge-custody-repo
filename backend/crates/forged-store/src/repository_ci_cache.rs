@@ -85,7 +85,7 @@ impl Store {
         );
         let hit: Option<CiCacheEntry> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(repo.id)
                 .bind(version)
                 .bind(&requested),
@@ -271,7 +271,9 @@ async fn check_read_access(
     );
     let scope: Option<(String, String, bool)> = storage_query!(
         tx,
-        sqlx::query_as(&sql).bind(repo_id).bind(actor_id),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(repo_id)
+            .bind(actor_id),
         fetch_optional
     )?;
     let (namespace, name, can_read) = scope.ok_or(PipelineControlError::RepositoryNotFound)?;
@@ -296,7 +298,7 @@ async fn previous_cache_size(
     let sql = format!("{MATCH}{suffix}");
     let current: Option<(i64, String)> = storage_query!(
         tx,
-        sqlx::query_as(&sql)
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(upload.repo_id)
             .bind(&upload.key)
             .bind(&upload.version),

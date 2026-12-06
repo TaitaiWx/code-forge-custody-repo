@@ -122,7 +122,7 @@ impl Store {
         );
         delivery_query!(
             self,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(&token)
                 .bind((at + DELIVERY_LEASE).timestamp_millis())
                 .bind(fixed_utc(at))

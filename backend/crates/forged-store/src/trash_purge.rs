@@ -49,14 +49,14 @@ impl Store {
         let before = cutoff.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
         match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_scalar(&sql)
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(after)
                     .bind(before)
                     .fetch_all(pool)
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_scalar(&sql)
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(after)
                     .bind(before)
                     .fetch_all(pool)

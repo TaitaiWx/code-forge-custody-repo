@@ -185,7 +185,7 @@ async fn load_scan_lease(
     );
     storage_query!(
         tx,
-        sqlx::query_as(&sql)
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(job_id)
             .bind(attempt)
             .bind(Utc::now().timestamp_millis()),

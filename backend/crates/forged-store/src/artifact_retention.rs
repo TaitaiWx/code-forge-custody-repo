@@ -50,14 +50,14 @@ impl Store {
         let before = cutoff.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
         match &self.pool {
             Pool::Sqlite(pool) => {
-                sqlx::query_scalar(&query)
+                sqlx::query_scalar(sqlx::AssertSqlSafe(query))
                     .bind(after)
                     .bind(&before)
                     .fetch_all(pool)
                     .await
             }
             Pool::Postgres(pool) => {
-                sqlx::query_scalar(&query)
+                sqlx::query_scalar(sqlx::AssertSqlSafe(query))
                     .bind(after)
                     .bind(&before)
                     .fetch_all(pool)
@@ -76,8 +76,11 @@ impl Store {
              FROM ci_artifacts a JOIN pipelines p ON p.id = a.pipeline_id
              WHERE a.id = $1 AND {TERMINAL_CI_PIPELINE}{lock}"
         );
-        let row: Option<(i64, i64, String, String, Option<String>)> =
-            storage_query!(&mut tx, sqlx::query_as(&sql).bind(id), fetch_optional)?;
+        let row: Option<(i64, i64, String, String, Option<String>)> = storage_query!(
+            &mut tx,
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(id),
+            fetch_optional
+        )?;
         let Some((pipeline, job, location, created, completed)) = row else {
             return Ok(false);
         };

@@ -1,5 +1,6 @@
 use super::*;
 use crate::{Access, Database};
+use sqlx::AssertSqlSafe;
 use url::Url;
 
 #[tokio::test]
@@ -32,7 +33,7 @@ async fn postgres_concurrent_startup_applies_schema_once() -> Result<()> {
     getrandom::fill(&mut entropy)
         .map_err(|error| anyhow::anyhow!("generate fixture schema: {error}"))?;
     let schema = format!("forge_migration_{}", hex::encode(entropy));
-    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+    sqlx::query(AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
         .execute(&mut admin)
         .await?;
     // Keep the fixture's tables and extension outside every existing schema.
@@ -72,7 +73,7 @@ async fn postgres_concurrent_startup_applies_schema_once() -> Result<()> {
         Ok::<(), anyhow::Error>(())
     }
     .await;
-    let cleanup = sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+    let cleanup = sqlx::query(AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
         .execute(&mut admin)
         .await;
     match (outcome, cleanup) {

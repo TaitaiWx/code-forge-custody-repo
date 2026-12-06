@@ -33,15 +33,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: forged-rust-linux-*
           path: dist/
           merge-multiple: true
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: forged-rust-darwin-*
           path: dist/
@@ -87,7 +87,7 @@ jobs:
           } >> release-notes.md
 
       - name: create release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
@@ -115,18 +115,18 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: set Rust registry image
         run: printf 'RUST_IMAGE=ghcr.io/%s/forged-rust\n' "${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: build and push platform digest
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: rust-runtime
@@ -153,7 +153,7 @@ jobs:
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           mkdir -p digests
           printf '%s\n' "$DIGEST" > "digests/$ARCH.txt"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: forged-rust-digest-${{ matrix.arch }}
           path: digests/${{ matrix.arch }}.txt
@@ -175,7 +175,7 @@ jobs:
             docker cp "$container:/usr/local/bin/$component" "$path"
             test -s "$path"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: forged-rust-linux-${{ matrix.arch }}
           path: rust-dist/
@@ -195,14 +195,14 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: '24'
       - name: prepare native build tools
         run: |
           npm install --global pnpm@11.23.0
-          rustup toolchain install 1.89.0 --profile minimal
+          rustup toolchain install 1.94.1 --profile minimal
           if [ ! -f "$(brew --prefix openssl@3)/lib/libssl.a" ]; then
             brew install openssl@3
           fi
@@ -210,7 +210,7 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
           VERSION: ${{ github.ref_name }}
-          RUSTUP_TOOLCHAIN: '1.89.0'
+          RUSTUP_TOOLCHAIN: '1.94.1'
           MACOSX_DEPLOYMENT_TARGET: '15.0'
           CARGO_BUILD_JOBS: '2'
         run: |
@@ -223,7 +223,7 @@ jobs:
           "./forged-rust-$VERSION-darwin-$ARCH" self-test
           "./forged-runner-rust-$VERSION-darwin-$ARCH" --version
           "./forge-rust-$VERSION-darwin-$ARCH" --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: forged-rust-darwin-${{ matrix.arch }}
           path: ${{ runner.temp }}/forged-rust-${{ matrix.arch }}/*-rust-*-darwin-${{ matrix.arch }}
@@ -242,19 +242,19 @@ jobs:
     steps:
       - name: set Rust registry image
         run: printf 'RUST_IMAGE=ghcr.io/%s/forged-rust\n' "${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: forged-rust-digest-*
           path: digests
           merge-multiple: true
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.RUST_IMAGE }}
           flavor: latest=false

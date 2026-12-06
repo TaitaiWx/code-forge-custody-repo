@@ -45,7 +45,7 @@ pub async fn copy_sqlite_for_backup(source: &Path, snapshot: &Path) -> Result<()
         .fetch_one(&mut *tx)
         .await?;
         if exists {
-            sqlx::query(&format!("DELETE FROM {table}"))
+            sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}")))
                 .execute(&mut *tx)
                 .await?;
         }

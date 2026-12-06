@@ -94,10 +94,13 @@ impl ImportDestination {
                 let sql = format!(
                     "SELECT id, CAST(username AS TEXT) FROM users u WHERE username = {name} AND {ACTIVE_USER}"
                 );
-                let (id, username): (i64, String) =
-                    storage_query!(tx, sqlx::query_as(&sql).bind(namespace), fetch_optional)
-                        .context("resolve delegated import destination")?
-                        .ok_or(RepositoryCreationError::InvalidNamespace)?;
+                let (id, username): (i64, String) = storage_query!(
+                    tx,
+                    sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(namespace),
+                    fetch_optional
+                )
+                .context("resolve delegated import destination")?
+                .ok_or(RepositoryCreationError::InvalidNamespace)?;
                 Ok(Self {
                     namespace: username,
                     kind: DestinationKind::Personal(id),
@@ -128,8 +131,12 @@ impl ImportDestination {
         };
         // Repository names remain reserved while a soft-deleted repo is in the trash.
         let sql = format!("SELECT name FROM repos WHERE {scope}");
-        let names: Vec<String> = storage_query!(tx, sqlx::query_scalar(&sql).bind(id), fetch_all)
-            .context("check repository import destination names")?;
+        let names: Vec<String> = storage_query!(
+            tx,
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(id),
+            fetch_all
+        )
+        .context("check repository import destination names")?;
         Ok(names
             .into_iter()
             .map(|name| name.to_ascii_lowercase())

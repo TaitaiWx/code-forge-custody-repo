@@ -184,9 +184,12 @@ async fn npm_state(tx: &mut UploadTransaction, id: i64, has_tags: bool) -> Resul
         "SELECT {VERSION_FIELDS} FROM package_versions WHERE package_id = $1
         ORDER BY rtrim(uploaded_at, 'Z') DESC, id DESC"
     );
-    let versions: Vec<PackageVersion> =
-        storage_query!(tx, sqlx::query_as(&sql).bind(id), fetch_all)
-            .context("load npm package versions")?;
+    let versions: Vec<PackageVersion> = storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(id),
+        fetch_all
+    )
+    .context("load npm package versions")?;
     let rows: Vec<(String, String)> = if has_tags {
         storage_query!(
             tx,

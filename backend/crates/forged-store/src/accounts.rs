@@ -109,9 +109,12 @@ impl Store {
             "SELECT CAST(u.username AS TEXT), u.is_admin <> 0
              FROM users u WHERE u.id = $1 AND u.id > 0 AND {ACTIVE_USER}{lock}"
         );
-        let active: Option<(String, bool)> =
-            storage_query!(&mut tx, sqlx::query_as(&sql).bind(actor.id), fetch_optional)
-                .context("revalidate account for preferences")?;
+        let active: Option<(String, bool)> = storage_query!(
+            &mut tx,
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(actor.id),
+            fetch_optional
+        )
+        .context("revalidate account for preferences")?;
         let (username, admin) = active.ok_or(AccountMutationRejected::Inactive)?;
         ensure!(
             username == actor.username
@@ -242,7 +245,9 @@ pub(crate) async fn change_account_in(
     let sql = format!("{ACCOUNT_STATE}{lock}");
     let current: Option<(bool, String)> = storage_query!(
         &mut *tx,
-        sqlx::query_as(&sql).bind(id).bind(checked_password),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(id)
+            .bind(checked_password),
         fetch_optional
     )?;
     let Some((admin, deleted_at)) = current else {
@@ -302,7 +307,10 @@ pub(crate) async fn change_account_in(
     for table in CREDENTIALS.iter().chain(retired_tables) {
         storage_query!(
             &mut *tx,
-            sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1")).bind(id),
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DELETE FROM {table} WHERE user_id = $1"
+            )))
+            .bind(id),
             execute
         )?;
     }

@@ -352,7 +352,7 @@ async fn check_approval_rules(
     );
     let root: Option<i64> = storage_query!(
         &mut *tx,
-        sqlx::query_scalar(&sql).bind(source.id),
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(source.id),
         fetch_one
     )?;
     if root != expected_root {
@@ -371,7 +371,9 @@ async fn check_approval_rules(
     );
     let _: Vec<i64> = storage_query!(
         &mut *tx,
-        sqlx::query_scalar(&sql).bind(source.id).bind(actor),
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(source.id)
+            .bind(actor),
         fetch_all
     )?;
     let sql = format!("{APPROVAL_SCOPE}, destination_groups(id, parent_id) AS (
@@ -392,7 +394,7 @@ async fn check_approval_rules(
      ), '') NOT IN ('owner', 'admin'))");
     let restricted: bool = storage_query!(
         &mut *tx,
-        sqlx::query_scalar(&sql)
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(source.id)
             .bind(destination)
             .bind(actor),

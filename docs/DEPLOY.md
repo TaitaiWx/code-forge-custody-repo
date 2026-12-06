@@ -97,7 +97,7 @@ docker compose exec -T forged sh -c 'printf "FORGED_CONTAINER_USER=%s:%s\n" "$(i
 
 ### E. 源码构建
 
-需要 Git 2.29 或更高版本、curl、Rust 1.89 或更高版本、OpenSSL 开发库、libclang、Node 24 和 pnpm 11。合并队列需要 Git 2.38 或更高版本。
+需要 Git 2.29 或更高版本、curl、Rust 1.94.1 或更高版本、OpenSSL 开发库、libclang、Node 24 和 pnpm 11。合并队列需要 Git 2.38 或更高版本。
 
 ```bash
 make build                 # React 前端 + Rust 服务端 → ./forged
@@ -111,7 +111,7 @@ make run                   # 数据在 ./_data，首次启动打开浏览器完�
 
 ### Rust 工作区
 
-`rust/` 是独立 Cargo 工作区。使用 Rust 1.89 或更新版本、OpenSSL 开发库及 libclang，执行
+`backend/` 是独立 Cargo 工作区。使用 Rust 1.94.1 或更新版本、OpenSSL 开发库及 libclang，执行
 `make rust-build`，在 `backend/target/release/` 获取三个 Rust 二进制。该命令先构建现有 React 前端，再将静态资源嵌入 `forged`。自定义 OpenSSL 安装路径可通过 `OPENSSL_DIR` 指定。 [OpenSSL 构建依赖](https://docs.rs/openssl/latest/openssl/#building)
 
 | 目录 | 职责 |

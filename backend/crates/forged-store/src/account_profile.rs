@@ -19,10 +19,13 @@ impl Store {
         let mut tx = self.begin_storage_transaction().await?;
         let lock = tx.locking_sql("", " FOR UPDATE OF u");
         let query = format!("{ACTIVE_IDENTITY} WHERE u.id = $1 AND {ACTIVE_USER}{lock}");
-        let current: Identity =
-            storage_query!(&mut tx, sqlx::query_as(&query).bind(id), fetch_optional)
-                .context("lock account for email change")?
-                .ok_or(AccountMutationRejected::Inactive)?;
+        let current: Identity = storage_query!(
+            &mut tx,
+            sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id),
+            fetch_optional
+        )
+        .context("lock account for email change")?
+        .ok_or(AccountMutationRejected::Inactive)?;
         ensure!(
             lock_account_credential(&mut tx, id, credential).await?,
             AccountMutationRejected::Inactive

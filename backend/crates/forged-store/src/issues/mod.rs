@@ -83,7 +83,7 @@ impl Store {
         );
         issue_query!(
             self,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(repo)
                 .bind(actor.unwrap_or(0))
                 .bind(state),
@@ -104,7 +104,7 @@ impl Store {
         );
         issue_query!(
             self,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(repo)
                 .bind(actor.unwrap_or(0))
                 .bind(number),
@@ -128,7 +128,7 @@ impl Store {
         );
         issue_query!(
             self,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(repo)
                 .bind(actor.unwrap_or(0))
                 .bind(issue),
@@ -300,7 +300,9 @@ async fn lock_issue(
     let sql = format!("{SELECT_ISSUE} WHERE i.repo_id = $1 AND i.number = $2{lock}");
     storage_query!(
         tx,
-        sqlx::query_as(&sql).bind(repo).bind(number),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(repo)
+            .bind(number),
         fetch_optional
     )?
     .ok_or(PullRequestError::NotFound)

@@ -140,8 +140,12 @@ async fn ldap_account(tx: &mut UploadTransaction, dn: &str) -> Result<Option<Bou
         FROM identities i JOIN users u ON u.id = i.user_id
         WHERE i.provider = 'ldap' AND i.sub = $1{lock}"
     );
-    storage_query!(tx, sqlx::query_as(&sql).bind(dn), fetch_optional)
-        .context("read bound LDAP account")
+    storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(dn),
+        fetch_optional
+    )
+    .context("read bound LDAP account")
 }
 
 pub(crate) async fn ldap_binding_active(
@@ -156,7 +160,7 @@ pub(crate) async fn ldap_binding_active(
     );
     let id: Option<i64> = storage_query!(
         tx,
-        sqlx::query_scalar(&sql)
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(binding.identity_id)
             .bind(user_id)
             .bind(&binding.issuer),
@@ -181,7 +185,11 @@ async fn provision_ldap_account(
     }
     let collation = tx.locking_sql("$1", "CAST($1 AS citext)");
     let taken = format!("SELECT EXISTS (SELECT 1 FROM users WHERE email = {collation})");
-    let email_taken: bool = storage_query!(tx, sqlx::query_scalar(&taken).bind(email), fetch_one)?;
+    let email_taken: bool = storage_query!(
+        tx,
+        sqlx::query_scalar(sqlx::AssertSqlSafe(taken)).bind(email),
+        fetch_one
+    )?;
     let owner = "SELECT user_id FROM sso_subject_owners WHERE kind = 'ldap' AND issuer = $1 AND subject = $2";
     let previous_owner: Option<i64> = storage_query!(
         tx,

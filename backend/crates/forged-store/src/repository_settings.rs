@@ -70,8 +70,11 @@ impl Store {
                                 WHERE p.branch = '')
                  FROM target"
             );
-            let (org_id, root, governed): (Option<i64>, Option<i64>, bool) =
-                storage_query!(&mut tx, sqlx::query_as(&sql).bind(repo.id), fetch_one)?;
+            let (org_id, root, governed): (Option<i64>, Option<i64>, bool) = storage_query!(
+                &mut tx,
+                sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(repo.id),
+                fetch_one
+            )?;
             if root != approval_root || (org_id.is_some() && root.is_none()) {
                 return Err(PipelineControlError::RepositoryChanged);
             }

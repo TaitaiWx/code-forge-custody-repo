@@ -233,7 +233,7 @@ impl Store {
         );
         macro_rules! lookup {
             ($pool:expr) => {
-                sqlx::query_as(&sql)
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(id)
                     .bind(None::<i64>)
                     .fetch_optional($pool)
@@ -265,7 +265,9 @@ async fn find_target(
     let (sql, key) = target.location(lock.then_some(&*tx));
     storage_query!(
         tx,
-        sqlx::query_as(&sql).bind(key).bind(repo_id),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(key)
+            .bind(repo_id),
         fetch_optional
     )
     .context("locate reaction target")?

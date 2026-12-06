@@ -46,7 +46,7 @@ impl Store {
         );
         let identity: Option<Identity> = storage_query!(
             &mut tx,
-            sqlx::query_as(&sql)
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(checked.id)
                 .bind(&checked.password_hash),
             fetch_optional
@@ -79,7 +79,7 @@ impl Store {
         let at = crate::catalog::now();
         macro_rules! write {
             ($pool:expr) => {
-                sqlx::query(&sql)
+                sqlx::query(sqlx::AssertSqlSafe(sql))
                     .bind(username)
                     .bind(&at)
                     .bind(info.ip)
@@ -171,9 +171,12 @@ pub(crate) async fn finish_primary_login(
         "SELECT o.require_2fa <> 0 FROM org_members m JOIN orgs o ON o.id = m.org_id
         WHERE m.user_id = $1 ORDER BY o.id{lock}"
     );
-    let org_policy: Vec<bool> =
-        storage_query!(tx, sqlx::query_scalar(&sql).bind(identity.id), fetch_all)
-            .context("check organization login factor policies")?;
+    let org_policy: Vec<bool> = storage_query!(
+        tx,
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(identity.id),
+        fetch_all
+    )
+    .context("check organization login factor policies")?;
     let organization = org_policy.into_iter().any(|required| required);
     if site || organization {
         let reason = if site {
@@ -199,7 +202,7 @@ pub(crate) async fn login_during_maintenance(
     );
     storage_query!(
         tx,
-        sqlx::query_scalar(&sql).bind(maintenance_admin),
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(maintenance_admin),
         fetch_one
     )
     .context("check account login during maintenance")

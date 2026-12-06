@@ -53,7 +53,7 @@ pub(crate) async fn request_reviews(
     );
     let requested: Vec<i64> = storage_query!(
         &mut *tx,
-        sqlx::query_scalar(&sql)
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(repo.id)
             .bind(pr.id)
             .bind(serde_json::to_string(principals)?)
@@ -77,7 +77,7 @@ pub(crate) async fn request_reviews(
     );
     storage_query!(
         tx,
-        sqlx::query(&sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(repo.id)
             .bind(serde_json::to_string(&requested)?)
             .bind(format!("CODEOWNERS: review requested on {}", pr.title))

@@ -85,7 +85,7 @@ impl Store {
         };
         let active: Option<i64> = storage_query!(
             &mut tx,
-            sqlx::query_scalar(&lock)
+            sqlx::query_scalar(sqlx::AssertSqlSafe(lock))
                 .bind(repository.id)
                 .bind(&repository.default_branch)
                 .bind(&repository.name)
