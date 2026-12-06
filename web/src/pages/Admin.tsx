@@ -80,8 +80,10 @@ function Overview() {
       <Stat label="Repositories" value={repoCount} />
       {health && (
         <>
-          <Stat label="Goroutines" value={health.goroutines} />
-          <Stat label="Status" value={health.status} sub={`Go ${health.go_version} on ${health.num_cpu} CPU`} />
+          {health.runtime === 'rust'
+            ? <Stat label="Runtime" value="Rust" sub={health.version} />
+            : <Stat label="Goroutines" value={health.goroutines} />}
+          <Stat label="Status" value={health.status} sub={`${health.runtime === 'rust' ? 'Rust' : `Go ${health.go_version}`} on ${health.num_cpu} CPU`} />
         </>
       )}
     </div>
@@ -232,6 +234,14 @@ function UserActionsMenu({ user, onChange, onResetPW }: { user: AdminUser; onCha
       onChange()
     } catch (e) { toast.error(e instanceof ApiError ? e.message : 'Failed') }
   }
+  async function revokePasskeys() {
+    setOpen(false)
+    if (!(await confirm(t('adminuser.revoke_passkeys.confirm', { user: user.username })))) return
+    try {
+      await Admin.revokePasskeys(user.username)
+      toast.success(t('adminuser.revoke_passkeys.done'))
+    } catch (e) { toast.error(e instanceof ApiError ? e.message : t('common.failed')) }
+  }
   async function del() {
     setOpen(false)
     if (!(await confirm(`Delete user ${user.username}? This removes their repos and data.`))) return
@@ -256,6 +266,9 @@ function UserActionsMenu({ user, onChange, onResetPW }: { user: AdminUser; onCha
             </button>
             <button onClick={disableTOTP} className="block w-full text-left px-3 py-1.5 hover:bg-bg-hover">
               {t('adminuser.disable_totp')}
+            </button>
+            <button onClick={revokePasskeys} className="block w-full text-left px-3 py-1.5 hover:bg-bg-hover">
+              {t('adminuser.revoke_passkeys')}
             </button>
             <div className="h-2" aria-hidden="true" />
             <button onClick={del} className="block w-full text-left px-3 py-1.5 text-red-400 hover:bg-bg-hover">
@@ -429,7 +442,10 @@ function SystemStatsPanel() {
     async function tick() {
       try {
         const v = await SystemAPI.stats()
-        if (alive) setS(v)
+        if (alive) {
+          setS(v)
+          setErr(null)
+        }
       } catch (e) {
         if (alive) setErr(e instanceof ApiError ? e.message : 'Failed')
       }
@@ -441,17 +457,35 @@ function SystemStatsPanel() {
   if (err) return <div className="text-sm text-red-400">{err}</div>
   if (!s) return <div className="text-sm text-fg-subtle">Loading…</div>
   const uptime = formatDuration(s.uptime_sec)
+  const load = s.runtime === 'rust' ? s.load_avg : [s.load_avg_1, s.load_avg_5, s.load_avg_15]
+  const disk = s.runtime === 'rust' ? s.disk : {
+    used_bytes: s.disk_used_bytes,
+    total_bytes: s.disk_total_bytes,
+  }
+  const diskPercent = disk && disk.total_bytes > 0
+    ? `${(100 * disk.used_bytes / disk.total_bytes).toFixed(1)} %`
+    : '—'
   return (
     <section className="space-y-3">
       <h2 className="text-sm font-medium uppercase tracking-wider text-fg-muted">Live runtime</h2>
       <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <Stat label="Uptime" value={uptime} sub={`since ${new Date(s.started_at).toLocaleString()}`} />
-        <Stat label="Goroutines" value={s.goroutines} sub={`Go ${s.go_version} · ${s.num_cpu} CPU`} />
-        <Stat label="Heap in use" value={fmtBytes(s.heap_inuse_bytes)} sub={`alloc ${fmtBytes(s.heap_alloc_bytes)} · stack ${fmtBytes(s.stack_inuse_bytes)}`} />
-        <Stat label="GC" value={s.num_gc.toLocaleString()} sub={`recent pause ${s.gc_pause_ms_recent.toFixed(2)} ms`} />
-        <Stat label="Load avg" value={`${s.load_avg_1.toFixed(2)} / ${s.load_avg_5.toFixed(2)} / ${s.load_avg_15.toFixed(2)}`} sub="1m / 5m / 15m" />
-        <Stat label="Disk" value={`${s.disk_used_pct.toFixed(1)} %`} sub={`${fmtBytes(s.disk_used_bytes)} of ${fmtBytes(s.disk_total_bytes)}`} />
-        <Stat label="DB size" value={fmtBytes(s.db_size_bytes)} sub={s.hostname} />
+        {s.runtime === 'rust' ? (
+          <>
+            <Stat label="Threads" value={s.threads ?? '—'} sub={`Rust · ${s.num_cpu} CPU`} />
+            <Stat label="Resident memory" value={s.resident_bytes === null ? '—' : fmtBytes(s.resident_bytes)} />
+            <Stat label="Peak resident memory" value={s.peak_resident_bytes === null ? '—' : fmtBytes(s.peak_resident_bytes)} />
+          </>
+        ) : (
+          <>
+            <Stat label="Goroutines" value={s.goroutines} sub={`Go ${s.go_version} · ${s.num_cpu} CPU`} />
+            <Stat label="Heap in use" value={fmtBytes(s.heap_inuse_bytes)} sub={`alloc ${fmtBytes(s.heap_alloc_bytes)} · stack ${fmtBytes(s.stack_inuse_bytes)}`} />
+            <Stat label="GC" value={s.num_gc.toLocaleString()} sub={`recent pause ${s.gc_pause_ms_recent.toFixed(2)} ms`} />
+          </>
+        )}
+        <Stat label="Load avg" value={load?.map((value) => value.toFixed(2)).join(' / ') ?? '—'} sub="1m / 5m / 15m" />
+        <Stat label="Disk" value={diskPercent} sub={disk ? `${fmtBytes(disk.used_bytes)} of ${fmtBytes(disk.total_bytes)}` : undefined} />
+        <Stat label="DB size" value={s.db_size_bytes === null ? '—' : fmtBytes(s.db_size_bytes)} sub={s.hostname ?? undefined} />
         <Stat label="Repos size" value={fmtBytes(s.repos_bytes)} sub={`assets ${fmtBytes(s.assets_bytes)} · artifacts ${fmtBytes(s.artifacts_bytes)}`} />
       </div>
     </section>
@@ -540,10 +574,16 @@ function QueuesPanel() {
       <div className="panel p-4 text-sm space-y-1.5">
         {q ? (
           <>
-            {q.ci && (
+            {q.ci?.runtime === 'rust' ? (
+              <>
+                <Row label="Online CI runners" value={String(q.ci.online_runners)} ok={q.ci.online_runners > 0} />
+                <Row label="CI queue depth" value={String(q.ci.queue_depth)} ok />
+                <Row label="CI active jobs" value={String(q.ci.running_jobs)} ok />
+              </>
+            ) : q.ci && (
               <>
                 <Row label="CI workers" value={`${q.ci.workers} (${q.ci.use_docker ? 'docker' : 'exec'})`} ok />
-                <Row label="CI queue depth" value={`${q.ci.queue_depth} / ${q.ci.queue_cap}`} ok={q.ci.queue_depth < q.ci.queue_cap * 0.8} />
+                <Row label="CI queue depth" value={q.ci.queue_cap > 0 ? `${q.ci.queue_depth} / ${q.ci.queue_cap}` : String(q.ci.queue_depth)} ok={q.ci.queue_cap === 0 || q.ci.queue_depth < q.ci.queue_cap * 0.8} />
                 <Row label="CI active jobs" value={String(q.ci.issued_tokens)} ok />
                 <Row label="CI active cancels" value={String(q.ci.active_cancels)} ok />
               </>

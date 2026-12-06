@@ -1,47 +1,51 @@
-import { test as base, expect } from '@playwright/test'
-import { bootForged, shutdownForged, type ForgeHandle } from './_fixture'
+import { bootForged, expect, shutdownForged, test } from './_fixture'
 
-// Round 30 regression: per-user rate limit should kick in well before per-IP
-// limits would (because authed users have a higher budget). Verify shape:
-// lots of authed reads return 200; floods of UNauthenticated reads
-// eventually 429.
-//
-// This spec boots its OWN forged instance with rate-limiting kept on, even
-// though the shared fixture disables it. That keeps the other E2E specs
-// from false-failing on tight-loop bursts while still exercising the real
-// rate limiter here.
-
-const test = base.extend<{}, { forge: ForgeHandle }>({
-  forge: [async ({}, use) => {
-    const f = await bootForged({ keepRateLimit: true })
-    await use(f)
-    shutdownForged(f)
-  }, { scope: 'worker', auto: false }],
-})
-
-test('anonymous flood gets rate-limited', async ({ request, forge }) => {
-  // No cookie, no Bearer — just slam an anonymous endpoint.
-  let got429 = false
-  for (let i = 0; i < 200; i++) {
-    const r = await request.get(`${forge.baseURL}/api/discover`, {
-      // explicit empty headers => no auth
-      headers: { 'X-Test-Burst': String(i) },
-      failOnStatusCode: false,
+test('anonymous and signed-in requests on the same IP have separate budgets', async ({ request }) => {
+  const forge = await bootForged({ rateLimit: { rps: 0.001, burst: 8 } })
+  try {
+    const admin = { Cookie: forge.cookieJar, 'X-CSRF-Token': forge.csrf }
+    const created = await request.post(forge.baseURL + '/api/admin/users', {
+      headers: admin,
+      data: { username: 'budget-user', email: 'budget@example.test', password: 'budget-password' },
     })
-    if (r.status() === 429) { got429 = true; break }
-  }
-  expect(got429, 'expected 429 after burst of anonymous /api requests').toBeTruthy()
-})
-
-test('authenticated user has higher budget (no 429 on a moderate burst)', async ({ request, forge }) => {
-  // 60 authed requests should comfortably fit under the 4× user budget.
-  let got429 = false
-  for (let i = 0; i < 60; i++) {
-    const r = await request.get(`${forge.baseURL}/api/repos`, {
-      headers: { Cookie: forge.cookieJar },
-      failOnStatusCode: false,
+    expect(created.status()).toBe(201)
+    const repo = await request.post(forge.baseURL + '/api/repos', {
+      headers: admin, data: { name: 'budget-public', is_private: false },
     })
-    if (r.status() === 429) { got429 = true; break }
+    expect(repo.status()).toBe(201)
+    const login = await fetch(forge.baseURL + '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'budget-user', password: 'budget-password' }),
+    })
+    expect(login.status).toBe(200)
+    const cookie = login.headers.getSetCookie().find((value) => value.startsWith('forged_session='))
+    expect(cookie).toBeDefined()
+    await login.body?.cancel()
+    const session = cookie!.split(';')[0]
+    const repository = forge.baseURL + '/api/repos/admin/budget-public'
+
+    // The anonymous API budget also applies outside search and discovery.
+    let limited = 0
+    for (let i = 0; i < 10; i++) {
+      const response = await request.get(repository)
+      if (response.status() === 429) {
+        expect(response.headers()['retry-after']).toBe('1')
+        limited++
+      } else {
+        expect(response.status()).toBe(200)
+      }
+    }
+    expect(limited).toBeGreaterThan(0)
+
+    for (let i = 0; i < 32; i++) {
+      const response = await request.get(repository, { headers: { Cookie: session } })
+      expect(response.status(), `account request ${i + 1}`).toBe(200)
+    }
+    const denied = await request.get(repository, { headers: { Cookie: session } })
+    expect(denied.status()).toBe(429)
+    expect(denied.headers()['retry-after']).toBe('1')
+  } finally {
+    await shutdownForged(forge)
   }
-  expect(got429, 'authed user should NOT 429 on 60 requests').toBeFalsy()
 })

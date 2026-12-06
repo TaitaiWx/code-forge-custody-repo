@@ -1,0 +1,19 @@
+[package]
+name = "forged-backup"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+argon2.workspace = true
+cap-std = "3"
+flate2 = "1"
+getrandom.workspace = true
+hex.workspace = true
+percent-encoding = "2"
+ring = "0.17"
+tar = "0.4"
+tempfile.workspace = true
+zeroize = "1"

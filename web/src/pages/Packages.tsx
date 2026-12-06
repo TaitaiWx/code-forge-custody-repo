@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   ApiError, Packages as PkgAPI, RegistryTokens, type Package, type RegistryToken,
 } from '../api'
@@ -11,6 +11,8 @@ import { useToast } from '../components/Toast'
 export default function Packages() {
   const t = useT()
   const toast = useToast()
+  const [params] = useSearchParams()
+  const owner = params.get('owner') || ''
   const [pkgs, setPkgs] = useState<Package[] | null>(null)
   const [tokens, setTokens] = useState<RegistryToken[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -19,7 +21,16 @@ export default function Packages() {
   const [createdToken, setCreatedToken] = useState<{ name: string; token: string } | null>(null)
 
   useEffect(() => {
-    PkgAPI.listMine().then(setPkgs).catch((e) => setError(e instanceof ApiError ? e.message : 'load failed'))
+    setPkgs(null)
+    setError(null)
+    let current = true
+    const packages = owner ? PkgAPI.listOwner(owner) : PkgAPI.listMine()
+    packages.then((items) => { if (current) setPkgs(items) })
+      .catch((e) => { if (current) setError(e instanceof ApiError ? e.message : 'load failed') })
+    return () => { current = false }
+  }, [owner])
+
+  useEffect(() => {
     RegistryTokens.list().then(setTokens).catch(() => {})
   }, [])
 
@@ -129,7 +140,8 @@ docker push <forge-host>/<your-username>/myimage:v1
 
 # npm
 npm config set //<forge-host>/api/registry/npm/:_authToken <your-token>
-npm publish --registry https://<forge-host>/api/registry/npm/<your-username>/
+npm publish --registry https://<forge-host>/api/registry/npm/
+# package.json name: @${owner || '<your-username>'}/my-package
 
 # Maven (pom.xml)
 <distributionManagement>
@@ -143,7 +155,10 @@ twine upload --repository-url https://<forge-host>/api/registry/pypi/ -u <userna
 
       {/* Packages list */}
       <div className="panel p-4 space-y-3">
-        <div className="text-sm font-semibold">{t('packages.list.title')}</div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-sm font-semibold">{owner ? t('packages.list.owner', { owner }) : t('packages.list.title')}</div>
+          {owner && <Link className="btn-ghost text-xs" to="/packages">{t('packages.list.title')}</Link>}
+        </div>
         {pkgs === null ? (
           <div className="text-xs text-fg-subtle">{t('common.loading')}</div>
         ) : pkgs.length === 0 ? (
@@ -151,14 +166,13 @@ twine upload --repository-url https://<forge-host>/api/registry/pypi/ -u <userna
         ) : (
           <div className="rows-inset">
             {pkgs.map((p) => (
-              <Link key={p.id} to={`/packages/${p.owner}/${p.registry}/${p.name}`}
-                className="flex items-center gap-3 py-2 row-hover">
+              <div key={p.id} className="flex items-center gap-3 py-2">
                 <span className="text-[10px] uppercase font-mono text-accent w-16">{p.registry}</span>
                 <span className="text-sm font-mono">{p.scope ? `${p.scope}/` : ''}{p.name}</span>
                 <span className="ml-auto text-xs text-fg-subtle">
                   {p.version_count} {t('packages.versions')} · {new Date(p.updated_at).toLocaleDateString()}
                 </span>
-              </Link>
+              </div>
             ))}
           </div>
         )}

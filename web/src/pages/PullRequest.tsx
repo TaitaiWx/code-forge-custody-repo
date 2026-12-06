@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AI, ApiError, type AIPRNudge, AutoMerge, csrfHeader, Labels, PRDrafts, PRs as PRApi, Reviewers, Reviews as ReviewApi, type BatchReview, type Comment, type CompareDetail, type FileDiff, type Label, type MergeStyle, type PR, type Reviewer, type ReviewComment } from '../api'
 import StatusBadge from '../components/StatusBadge'
+import SASTReports from '../components/SASTReports'
 import RelativeTime from '../components/RelativeTime'
 import Markdown from '../components/Markdown'
 import Diff from '../components/Diff'
@@ -10,6 +11,8 @@ import SavedReplyMenu from '../components/SavedReplyMenu'
 import { toast } from '../components/Toast'
 import UserPicker from '../components/UserPicker'
 import { useLang } from '../i18n'
+import { CrossForkPR, MergeQueue, type MergeQueueEntry } from '../api'
+import { useT } from '../i18n'
 
 export default function PullRequest() {
   const { owner = '', name = '', number = '' } = useParams<{ owner: string; name: string; number: string }>()
@@ -27,6 +30,7 @@ export default function PullRequest() {
   const [nudgeBusy, setNudgeBusy] = useState(false)
   const [nudge, setNudge] = useState<AIPRNudge | null>(null)
   const [lang] = useLang()
+  const t = useT()
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<'conversation' | 'commits' | 'diff'>('conversation')
   const [body, setBody] = useState('')
@@ -37,6 +41,7 @@ export default function PullRequest() {
   // server immediately. Clicking "Submit review" sends the whole batch with
   // a verdict + body in one atomic call — exactly like GitHub's flow.
   const [batchOpen, setBatchOpen] = useState(false)
+  const [batchHeadSHA, setBatchHeadSHA] = useState<string>()
   const [batchBody, setBatchBody] = useState('')
   const [batchVerdict, setBatchVerdict] = useState<'approve' | 'request_changes' | 'comment'>('comment')
   const [pending, setPending] = useState<PendingReviewComment[]>([])
@@ -77,6 +82,7 @@ export default function PullRequest() {
     setPending((p) => p.filter((c) => c.tempId !== tempId))
   }
   function startBatchReview() {
+    setBatchHeadSHA(diff?.head_sha)
     setBatchOpen(true)
     setTab('diff') // jump to the diff so the user knows where to leave comments
   }
@@ -97,6 +103,7 @@ export default function PullRequest() {
     try {
       await ReviewApi.submit(owner, name, num, {
         verdict: batchVerdict,
+        head_sha: batchHeadSHA,
         body: batchBody,
         comments: pending.map((c) => ({ file: c.file, line: c.line, side: c.side, body: c.body })),
       })
@@ -169,6 +176,21 @@ export default function PullRequest() {
     if (!isNaN(num)) refresh()
   }, [owner, name, num])
 
+  const queueActive = pr?.merge_queue_entry?.status === 'queued' || pr?.merge_queue_entry?.status === 'checking'
+  useEffect(() => {
+    if (!queueActive) return
+    let stopped = false
+    const timer = setInterval(async () => {
+      try {
+        const latest = await PRApi.get(owner, name, num)
+        if (!stopped) setPr(latest)
+      } catch {
+        // Keep the last visible state through a transient connection loss.
+      }
+    }, 2000)
+    return () => { stopped = true; clearInterval(timer) }
+  }, [owner, name, num, queueActive])
+
   async function postComment(e: FormEvent) {
     e.preventDefault()
     if (!body.trim()) return
@@ -182,6 +204,35 @@ export default function PullRequest() {
   }
 
   const [mergeStyle, setMergeStyle] = useState<MergeStyle>('ff')
+  async function updateMergeQueue() {
+    setAction(true)
+    try {
+      if (queueActive) {
+        await MergeQueue.remove(owner, name, num)
+      } else {
+        await MergeQueue.add(owner, name, num)
+      }
+      await refresh()
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t('common.failed'))
+    } finally {
+      setAction(false)
+    }
+  }
+
+  async function refreshFork() {
+    setAction(true)
+    try {
+      await CrossForkPR.refresh(owner, name, num)
+      await refresh()
+      toast.success(t('pull_request.fork_refreshed'))
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : t('common.failed'))
+    } finally {
+      setAction(false)
+    }
+  }
+
   async function doAction(a: 'merge' | 'close' | 'reopen') {
     setAction(true)
     try {
@@ -218,7 +269,7 @@ export default function PullRequest() {
           {pr.is_draft && <span className="text-[10px] uppercase tracking-wider text-amber-400 border border-amber-900/50 rounded px-1.5 py-0.5">draft</span>}
           <span className="text-fg-muted">
             <strong className="text-fg">{pr.author}</strong> wants to merge{' '}
-            <span className="font-mono text-accent">{pr.source_branch}</span> into{' '}
+            <span className="font-mono text-accent">{pr.source_branch_name ?? pr.source_branch}</span> into{' '}
             <span className="font-mono">{pr.target_branch}</span>
           </span>
           <span className="text-fg-subtle">·</span>
@@ -284,6 +335,11 @@ export default function PullRequest() {
       )}
 
       <ReviewersPanel owner={owner} name={name} num={num} reviewers={reviewers} onChange={refresh} />
+      {pr.organization_approvals && (
+        <p className="text-sm text-fg-muted" role="status">
+          {t('group_approvals.progress', pr.organization_approvals)}
+        </p>
+      )}
       <LabelsPanel owner={owner} name={name} num={num} kind="pr" labels={labels} all={allLabels} onChange={refresh} />
 
       {tab === 'conversation' && (
@@ -353,6 +409,21 @@ export default function PullRequest() {
                     >
                       Close PR
                     </button>
+                    {pr.can_refresh_fork && (
+                      <button className="btn-secondary" type="button"
+                        disabled={actionInProgress} onClick={refreshFork}>
+                        {t('pull_request.refresh_fork')}
+                      </button>
+                    )}
+                    {pr.merge_queue_required ? (
+                      pr.can_manage_merge_queue && !pr.is_draft && (
+                        <button className={queueActive ? 'btn-secondary' : 'btn-primary'} type="button"
+                          disabled={actionInProgress} onClick={updateMergeQueue}>
+                          {t(queueActive ? 'merge_queue.remove' : 'merge_queue.add')}
+                        </button>
+                      )
+                    ) : (
+                    <>
                     <select
                       value={mergeStyle}
                       onChange={(e) => setMergeStyle(e.target.value as MergeStyle)}
@@ -377,8 +448,11 @@ export default function PullRequest() {
                         num={num}
                         armed={pr.auto_merge}
                         style={mergeStyle}
+                        headSHA={diff?.head_sha}
                         onChange={refresh}
                       />
+                    )}
+                    </>
                     )}
                   </div>
                   <button type="submit" className="btn-secondary ml-auto" disabled={!body.trim()}>
@@ -389,20 +463,28 @@ export default function PullRequest() {
             </div>
           )}
 
-          {pr.state === 'open' && pr.auto_merge && (
+          {(pr.merge_queue_required || pr.merge_queue_entry) && (
+            <MergeQueuePanel owner={owner} name={name} branch={pr.target_branch} entry={pr.merge_queue_entry} />
+          )}
+
+          {pr.state === 'open' && pr.auto_merge && !pr.merge_queue_required && (
             <div className="panel p-3 border-amber-500/60 bg-amber-950/20 text-sm flex justify-between items-center">
               <span>
-                <strong className="text-amber-400">Auto-merge armed</strong>{' '}
+                <strong className="text-amber-400">
+                  {pr.auto_merge.requires_confirmation ? 'Auto-merge awaiting confirmation' : 'Auto-merge armed'}
+                </strong>{' '}
                 <span className="text-fg-subtle">
-                  · style <span className="font-mono">{pr.auto_merge.style}</span> · by{' '}
-                  <strong className="text-fg">{pr.auto_merge.armed_by}</strong>
+                  · style <span className="font-mono">{pr.auto_merge.style}</span>
+                  {pr.auto_merge.armed_by && <> · by <strong className="text-fg">{pr.auto_merge.armed_by}</strong></>}
                   {pr.auto_merge.head_sha && (
                     <> · at <span className="font-mono">{pr.auto_merge.head_sha.slice(0, 7)}</span></>
                   )}
                 </span>
               </span>
               <span className="text-xs text-fg-subtle">
-                Will merge automatically when the next pipeline succeeds.
+                {pr.auto_merge.requires_confirmation
+                  ? 'Review the current changes before confirming the source commit.'
+                  : 'Will merge automatically when CI and merge requirements pass.'}
               </span>
             </div>
           )}
@@ -486,6 +568,57 @@ export default function PullRequest() {
         </div>
       )}
     </div>
+  )
+}
+
+function MergeQueuePanel({ owner, name, branch, entry }: {
+  owner: string
+  name: string
+  branch: string
+  entry?: MergeQueueEntry
+}) {
+  const t = useT()
+  const [rows, setRows] = useState<MergeQueueEntry[] | null>(null)
+  const [error, setError] = useState('')
+  async function load() {
+    setError('')
+    try {
+      setRows(await MergeQueue.history(owner, name, branch))
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t('common.failed'))
+    }
+  }
+  const path = `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+  return (
+    <section className="panel space-y-3 p-5 text-sm" aria-label={t('merge_queue.title')}>
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="font-semibold">{t('merge_queue.title')}</h2>
+        <span className="font-mono text-xs text-fg-muted">{branch}</span>
+        {entry && <span role="status">{t(`merge_queue.status.${entry.status}`)}</span>}
+        {entry?.pipeline_id && (
+          <Link className="link" to={`${path}/pipelines/${entry.pipeline_id}`}>{t('merge_queue.pipeline')}</Link>
+        )}
+      </div>
+      {entry?.reason && <p className="text-fg-muted">{entry.reason}</p>}
+      {!!entry?.pipeline_id && (
+        <SASTReports key={entry.pipeline_id} owner={owner} name={name} pipelineID={entry.pipeline_id} status={entry.status} />
+      )}
+      <details onToggle={(e) => { if (e.currentTarget.open) void load() }}>
+        <summary className="cursor-pointer text-fg-muted">{t('merge_queue.history')}</summary>
+        {error && <p role="alert">{error}</p>}
+        {rows?.length === 0 && <p className="mt-2 text-fg-muted">{t('merge_queue.empty')}</p>}
+        {rows && rows.length > 0 && (
+          <ul className="mt-2 space-y-2">
+            {rows.map((row) => (
+              <li key={row.id} className="flex items-baseline gap-3">
+                <Link className="link font-mono" to={`${path}/prs/${row.pr_number}`}>#{row.pr_number}</Link>
+                <span>{t(`merge_queue.status.${row.status}`)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
+    </section>
   )
 }
 
@@ -754,7 +887,7 @@ function ReviewersPanel({ owner, name, num, reviewers, onChange }: { owner: stri
           <span className={
             r.state === 'approved' ? 'text-emerald-400' :
             r.state === 'changes_requested' ? 'text-red-400' : 'text-fg-subtle'
-          }>· {r.state.replace('_', ' ')}</span>
+          }>· {r.stale ? 'review required for current commit' : r.state.replace('_', ' ')}</span>
           <button
             onClick={async () => { await Reviewers.remove(owner, name, num, r.user_id); onChange() }}
             className="text-red-400 hover:text-red-300 ml-1">×</button>
@@ -970,23 +1103,27 @@ function verdictColor(v: 'approve' | 'request_changes' | 'comment'): string {
 // fires the merge as soon as the next pipeline goes green AND the merge gate
 // passes — no need for someone to come back and click Merge manually.
 function AutoMergeButton({
-  owner, name, num, armed, style, onChange,
+  owner, name, num, armed, style, headSHA, onChange,
 }: {
   owner: string
   name: string
   num: number
   armed: PR['auto_merge'] | undefined
-  style: 'ff' | 'squash' | 'rebase'
+  style: MergeStyle
+  headSHA?: string
   onChange: () => Promise<void> | void
 }) {
   const [busy, setBusy] = useState(false)
-  async function toggle() {
+  async function update(confirmLegacy: boolean) {
+    if (confirmLegacy && !headSHA) return
     setBusy(true)
     try {
-      if (armed) {
+      if (confirmLegacy) {
+        await AutoMerge.enable(owner, name, num, { confirm: true, head_sha: headSHA })
+      } else if (armed) {
         await AutoMerge.disable(owner, name, num)
       } else {
-        await AutoMerge.enable(owner, name, num, { style })
+        await AutoMerge.enable(owner, name, num, { style, head_sha: headSHA })
       }
       await onChange()
     } catch (e) {
@@ -996,17 +1133,27 @@ function AutoMergeButton({
     }
   }
   return (
-    <button
-      type="button"
-      onClick={toggle}
-      disabled={busy}
-      className={(armed ? 'btn-ghost' : 'btn-secondary') + ' text-xs whitespace-nowrap'}
-      title={armed
-        ? 'Cancel auto-merge'
-        : 'Auto-merge when the next pipeline succeeds (using the merge style above)'}
-    >
-      {busy ? '…' : armed ? 'Cancel auto-merge' : '⚡ Auto-merge when ready'}
-    </button>
+    <>
+      {armed?.requires_confirmation && (
+        <button
+          type="button"
+          onClick={() => update(true)}
+          disabled={busy || !headSHA}
+          className="btn-secondary text-xs whitespace-nowrap"
+        >
+          {headSHA ? `Confirm auto-merge for ${headSHA.slice(0, 7)}` : 'Confirm auto-merge'}
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => update(false)}
+        disabled={busy}
+        className={(armed ? 'btn-ghost' : 'btn-secondary') + ' text-xs whitespace-nowrap'}
+        title={armed ? 'Cancel auto-merge' : 'Auto-merge using the selected merge style'}
+      >
+        {busy ? '…' : armed ? 'Cancel auto-merge' : '⚡ Auto-merge when ready'}
+      </button>
+    </>
   )
 }
 

@@ -1,0 +1,319 @@
+mod boards;
+mod metadata;
+mod reactions;
+
+pub use boards::{
+    IssueBoard, IssueBoardCardPlacement, IssueBoardColumn, IssueBoardDetail, IssueBoardError,
+    NewIssueBoardColumn,
+};
+pub use metadata::{IssueMetadataError, LabelTarget, RepositoryLabel, RepositoryMilestone};
+pub use reactions::{ReactionError, ReactionSummary, ReactionTarget, ReactionUpdate};
+
+use anyhow::{Context, Result};
+use serde::Serialize;
+
+use crate::{
+    AccountCredential, Identity, Pool, PullRequestError, ReadableRepository, Store,
+    catalog::now,
+    discussion_notifications::{CommentDiscussion, notify_comment_mentions},
+    lfs_write::{UploadTransaction, storage_query},
+    pull_requests::{optional_seconds, seconds},
+    repository_read::VISIBLE_REPOSITORY_BY_ID,
+    webhooks::enqueue_webhooks_in_transaction,
+};
+
+const SELECT_ISSUE: &str = "SELECT i.id, i.number, i.title, i.description, i.state,
+    CAST(u.username AS TEXT) AS author, i.created_at, i.updated_at, i.closed_at
+    FROM issues i JOIN users u ON u.id = i.author_id";
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Issue {
+    pub id: i64,
+    pub number: i64,
+    pub title: String,
+    pub description: String,
+    pub state: String,
+    pub author: String,
+    #[serde(serialize_with = "seconds")]
+    pub created_at: String,
+    #[serde(serialize_with = "seconds")]
+    pub updated_at: String,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "optional_seconds"
+    )]
+    pub closed_at: Option<String>,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct IssueComment {
+    pub id: i64,
+    pub author: String,
+    pub body: String,
+    #[serde(serialize_with = "seconds")]
+    pub created_at: String,
+}
+
+#[derive(Clone, Copy)]
+pub enum IssueChange {
+    Close,
+    Reopen,
+}
+
+macro_rules! issue_query {
+    ($store:expr, $query:expr, $fetch:ident) => {
+        match &$store.pool {
+            Pool::Sqlite(pool) => ($query).$fetch(pool).await,
+            Pool::Postgres(pool) => ($query).$fetch(pool).await,
+        }
+    };
+}
+
+impl Store {
+    pub async fn repository_issues(
+        &self,
+        repo: i64,
+        actor: Option<i64>,
+        state: &str,
+    ) -> Result<Vec<Issue>> {
+        let sql = format!(
+            "WITH visible_repo AS ({VISIBLE_REPOSITORY_BY_ID}) {SELECT_ISSUE}
+             JOIN visible_repo r ON r.id = i.repo_id
+             WHERE ($3 = 'all' OR i.state = $3) ORDER BY i.number DESC"
+        );
+        issue_query!(
+            self,
+            sqlx::query_as(&sql)
+                .bind(repo)
+                .bind(actor.unwrap_or(0))
+                .bind(state),
+            fetch_all
+        )
+        .context("list repository issues")
+    }
+
+    pub async fn repository_issue(
+        &self,
+        repo: i64,
+        actor: Option<i64>,
+        number: i64,
+    ) -> Result<Option<Issue>> {
+        let sql = format!(
+            "WITH visible_repo AS ({VISIBLE_REPOSITORY_BY_ID}) {SELECT_ISSUE}
+             JOIN visible_repo r ON r.id = i.repo_id WHERE i.number = $3"
+        );
+        issue_query!(
+            self,
+            sqlx::query_as(&sql)
+                .bind(repo)
+                .bind(actor.unwrap_or(0))
+                .bind(number),
+            fetch_optional
+        )
+        .context("read repository issue")
+    }
+
+    pub async fn repository_issue_comments(
+        &self,
+        repo: i64,
+        actor: Option<i64>,
+        issue: i64,
+    ) -> Result<Vec<IssueComment>> {
+        let sql = format!(
+            "WITH visible_repo AS ({VISIBLE_REPOSITORY_BY_ID})
+             SELECT c.id, CAST(u.username AS TEXT) AS author, c.body, c.created_at
+             FROM issue_comments c JOIN issues i ON i.id = c.issue_id
+             JOIN visible_repo r ON r.id = i.repo_id JOIN users u ON u.id = c.author_id
+             WHERE i.id = $3 ORDER BY c.created_at, c.id"
+        );
+        issue_query!(
+            self,
+            sqlx::query_as(&sql)
+                .bind(repo)
+                .bind(actor.unwrap_or(0))
+                .bind(issue),
+            fetch_all
+        )
+        .context("list issue comments")
+    }
+
+    pub async fn create_issue(
+        &self,
+        repo: &ReadableRepository,
+        actor: &Identity,
+        credential: AccountCredential<'_>,
+        title: &str,
+        description: &str,
+    ) -> Result<Issue, PullRequestError> {
+        let (mut tx, _) = self
+            .begin_repository_discussion(repo, actor, credential, true)
+            .await?;
+        let number = allocate_issue_number(&mut tx, repo.id).await?;
+        let at = now();
+        storage_query!(
+            &mut tx,
+            sqlx::query(
+                "INSERT INTO issues (repo_id, number, title, description, state,
+                         author_id, created_at, updated_at)
+                         VALUES ($1, $2, $3, $4, 'open', $5, $6, $6)"
+            )
+            .bind(repo.id)
+            .bind(number)
+            .bind(title)
+            .bind(description)
+            .bind(actor.id)
+            .bind(&at),
+            execute
+        )?;
+        let issue = lock_issue(&mut tx, repo.id, number).await?;
+        emit_issue(&mut tx, repo, &issue, "issue.opened").await?;
+        tx.commit().await.context("commit issue creation")?;
+        Ok(issue)
+    }
+
+    pub async fn change_issue(
+        &self,
+        repo: &ReadableRepository,
+        number: i64,
+        actor: &Identity,
+        credential: AccountCredential<'_>,
+        change: IssueChange,
+    ) -> Result<Issue, PullRequestError> {
+        let (mut tx, _) = self
+            .begin_repository_discussion(repo, actor, credential, true)
+            .await?;
+        let mut issue = lock_issue(&mut tx, repo.id, number).await?;
+        let state = match change {
+            IssueChange::Close => "closed",
+            IssueChange::Reopen => "open",
+        };
+        let at = now();
+        let closed_at = matches!(change, IssueChange::Close).then_some(at.as_str());
+        storage_query!(
+            &mut tx,
+            sqlx::query(
+                "UPDATE issues SET state = $3, updated_at = $4, closed_at = $5
+                         WHERE repo_id = $1 AND id = $2"
+            )
+            .bind(repo.id)
+            .bind(issue.id)
+            .bind(state)
+            .bind(&at)
+            .bind(closed_at),
+            execute
+        )?;
+        issue.state = state.to_owned();
+        issue.closed_at = closed_at.map(str::to_owned);
+        issue.updated_at = at;
+        if matches!(change, IssueChange::Close) {
+            emit_issue(&mut tx, repo, &issue, "issue.closed").await?;
+        }
+        tx.commit().await.context("commit issue state change")?;
+        Ok(issue)
+    }
+
+    pub async fn add_issue_comment(
+        &self,
+        repo: &ReadableRepository,
+        number: i64,
+        actor: &Identity,
+        credential: AccountCredential<'_>,
+        body: &str,
+        mentions: &[String],
+    ) -> Result<(IssueComment, Vec<i64>), PullRequestError> {
+        let (mut tx, _) = self
+            .begin_repository_discussion(repo, actor, credential, true)
+            .await?;
+        let issue = lock_issue(&mut tx, repo.id, number).await?;
+        let created_at = now();
+        let id = storage_query!(
+            &mut tx,
+            sqlx::query_scalar(
+                "INSERT INTO issue_comments (issue_id, author_id, body, created_at)
+                                VALUES ($1, $2, $3, $4) RETURNING id"
+            )
+            .bind(issue.id)
+            .bind(actor.id)
+            .bind(body)
+            .bind(&created_at),
+            fetch_one
+        )?;
+        storage_query!(
+            &mut tx,
+            sqlx::query("UPDATE issues SET updated_at = $3 WHERE repo_id = $1 AND id = $2")
+                .bind(repo.id)
+                .bind(issue.id)
+                .bind(&created_at),
+            execute
+        )?;
+        let notification_ids = notify_comment_mentions(
+            &mut tx,
+            repo,
+            actor,
+            CommentDiscussion::Issue(number),
+            body,
+            mentions,
+            &created_at,
+        )
+        .await?;
+        tx.commit().await.context("commit issue comment")?;
+        Ok((
+            IssueComment {
+                id,
+                author: actor.username.clone(),
+                body: body.to_owned(),
+                created_at,
+            },
+            notification_ids,
+        ))
+    }
+}
+
+async fn allocate_issue_number(tx: &mut UploadTransaction, repo: i64) -> Result<i64> {
+    storage_query!(
+        &mut *tx,
+        sqlx::query(
+            "INSERT INTO repo_counters (repo_id) VALUES ($1)
+                     ON CONFLICT(repo_id) DO NOTHING"
+        )
+        .bind(repo),
+        execute
+    )?;
+    storage_query!(
+        tx,
+        sqlx::query_scalar(
+            "UPDATE repo_counters SET next_issue = next_issue + 1
+                            WHERE repo_id = $1 RETURNING next_issue - 1"
+        )
+        .bind(repo),
+        fetch_one
+    )
+    .context("allocate repository issue number")
+}
+
+async fn lock_issue(
+    tx: &mut UploadTransaction,
+    repo: i64,
+    number: i64,
+) -> Result<Issue, PullRequestError> {
+    let lock = tx.locking_sql("", " FOR UPDATE OF i");
+    let sql = format!("{SELECT_ISSUE} WHERE i.repo_id = $1 AND i.number = $2{lock}");
+    storage_query!(
+        tx,
+        sqlx::query_as(&sql).bind(repo).bind(number),
+        fetch_optional
+    )?
+    .ok_or(PullRequestError::NotFound)
+}
+
+async fn emit_issue(
+    tx: &mut UploadTransaction,
+    repo: &ReadableRepository,
+    issue: &Issue,
+    event: &str,
+) -> Result<()> {
+    let body = serde_json::json!({
+        "issue": issue, "repo": {"id": repo.id, "owner": repo.namespace, "name": repo.name},
+    });
+    enqueue_webhooks_in_transaction(tx, repo.id, event, &body).await
+}

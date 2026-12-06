@@ -1,47 +1,51 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import {
   ApiError,
   Collabs,
   FileOps,
   Labels,
+  MergeQueue,
   Orgs as OrgsApi,
   Protections,
+  TagProtections,
   Repos as RepoApi,
   RepoTransfer,
   Secrets,
   Webhooks,
   type Collaborator,
   type Label,
+  type MergeQueueSetting,
   type Org,
   type Protection,
   type Repo,
+  type TagCreateAccess,
+  type TagProtection,
   type Secret,
   type Webhook,
   type WebhookTransformer,
 } from '../api'
 import { toast } from '../components/Toast'
 import UserPicker from '../components/UserPicker'
+import SecretProtectionSettings from '../components/SecretProtectionSettings'
+import PushMirrorSettings from '../components/PushMirrorSettings'
 import { confirm } from '../components/Confirm'
 import { useT } from '../i18n'
 
 export default function RepoSettings() {
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   const navigate = useNavigate()
-  const [repo, setRepo] = useState<Repo | null>(null)
+  const { repo, setRepo } = useOutletContext<{ repo: Repo; setRepo: (repo: Repo) => void }>()
   const [error, setError] = useState<string | null>(null)
-  const [description, setDescription] = useState('')
-  const [isPrivate, setIsPrivate] = useState(true)
-  const [defaultBranch, setDefaultBranch] = useState('main')
+  const [description, setDescription] = useState(repo.description)
+  const [isPrivate, setIsPrivate] = useState(repo.is_private)
+  const [defaultBranch, setDefaultBranch] = useState(repo.default_branch)
 
   useEffect(() => {
-    RepoApi.get(owner, name).then((r) => {
-      setRepo(r)
-      setDescription(r.description)
-      setIsPrivate(r.is_private)
-      setDefaultBranch(r.default_branch)
-    })
-  }, [owner, name])
+    setDescription(repo.description)
+    setIsPrivate(repo.is_private)
+    setDefaultBranch(repo.default_branch)
+  }, [repo.id, repo.description, repo.is_private, repo.default_branch])
 
   async function handleSave(e: FormEvent) {
     e.preventDefault()
@@ -66,8 +70,6 @@ export default function RepoSettings() {
       toast.error(e instanceof ApiError ? e.message : 'Delete failed')
     }
   }
-
-  if (!repo) return <div className="text-sm text-fg-subtle">Loading…</div>
 
   return (
     <div className="space-y-10">
@@ -107,7 +109,11 @@ export default function RepoSettings() {
       <CollabsSection owner={owner} name={name} />
       <LabelsSection owner={owner} name={name} />
       <SecretsSection owner={owner} name={name} />
+      <SecretProtectionSettings key={JSON.stringify([owner, name])} owner={owner} name={name} />
       <ProtectionsSection owner={owner} name={name} />
+      <MergeQueueSettings owner={owner} name={name} defaultBranch={repo.default_branch} />
+      <TagProtectionsSection owner={owner} name={name} />
+      <PushMirrorSettings key={repo.id} owner={owner} name={name} archived={repo.is_archived} />
       <WebhooksSection owner={owner} name={name} />
       <ArchiveSection owner={owner} name={name} repo={repo} onChange={(r) => setRepo(r)} />
       <TransferSection owner={owner} name={name} />
@@ -127,6 +133,124 @@ export default function RepoSettings() {
         </div>
       </section>
     </div>
+  )
+}
+
+function MergeQueueSettings({ owner, name, defaultBranch }: { owner: string; name: string; defaultBranch: string }) {
+  const t = useT()
+  const [settings, setSettings] = useState<MergeQueueSetting[]>([])
+  const [branch, setBranch] = useState(defaultBranch)
+  const [workflow, setWorkflow] = useState('.forge/workflow.yaml')
+  const [dependencyScanJob, setDependencyScanJob] = useState('')
+  const [sastScanJob, setSASTScanJob] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function refresh() {
+    try {
+      setSettings(await MergeQueue.settings(owner, name))
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t('common.failed'))
+    }
+  }
+  useEffect(() => {
+    let ignore = false
+    MergeQueue.settings(owner, name).then((rows) => {
+      if (ignore) return
+      setSettings(rows)
+      const saved = rows.find((row) => row.branch === defaultBranch)
+      setBranch(defaultBranch)
+      setWorkflow(saved?.workflow ?? '.forge/workflow.yaml')
+      setDependencyScanJob(saved?.dependency_scan_job ?? '')
+      setSASTScanJob(saved?.sast_scan_job ?? '')
+    }).catch((err: unknown) => {
+      if (!ignore) setError(err instanceof ApiError ? err.message : t('common.failed'))
+    })
+    return () => { ignore = true }
+  }, [owner, name, defaultBranch, t])
+
+  function edit(setting: MergeQueueSetting) {
+    setBranch(setting.branch)
+    setWorkflow(setting.workflow)
+    setDependencyScanJob(setting.dependency_scan_job ?? '')
+    setSASTScanJob(setting.sast_scan_job ?? '')
+  }
+
+  async function save(setting: MergeQueueSetting) {
+    setBusy(true)
+    setError('')
+    try {
+      await MergeQueue.configure(owner, name, setting)
+      await refresh()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t('common.failed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function disable(setting: MergeQueueSetting) {
+    const accepted = await confirm(t('merge_queue.disable_confirm', { branch: setting.branch }))
+    if (accepted) await save({ branch: setting.branch, workflow: '' })
+  }
+
+  return (
+    <section className="space-y-4" aria-label={t('merge_queue.title')}>
+      <h2 className="text-lg font-semibold">{t('merge_queue.title')}</h2>
+      <p className="text-sm text-fg-muted">{t('merge_queue.requirement')}</p>
+      <form className="panel grid gap-3 p-5 sm:grid-cols-2 sm:items-end xl:grid-cols-[1fr_2fr_1fr_1fr_auto]" onSubmit={(e) => {
+        e.preventDefault()
+        void save({
+          branch: branch.trim(),
+          workflow: workflow.trim(),
+          dependency_scan_job: dependencyScanJob.trim(),
+          sast_scan_job: sastScanJob.trim(),
+        })
+      }}>
+        <label>
+          <span className="label">{t('merge_queue.branch')}</span>
+          <input className="input font-mono" value={branch} onChange={(e) => setBranch(e.target.value)} required />
+        </label>
+        <label>
+          <span className="label">{t('merge_queue.workflow')}</span>
+          <input className="input font-mono" value={workflow} onChange={(e) => setWorkflow(e.target.value)} required />
+        </label>
+        <label>
+          <span className="label">{t('merge_queue.dependency_scan_job')}</span>
+          <input className="input font-mono" value={dependencyScanJob} onChange={(e) => setDependencyScanJob(e.target.value)} maxLength={128}
+            placeholder={t('merge_queue.dependency_scan_job.placeholder')} />
+        </label>
+        <label>
+          <span className="label">{t('merge_queue.sast_scan_job')}</span>
+          <input className="input font-mono" value={sastScanJob} onChange={(e) => setSASTScanJob(e.target.value)} maxLength={128}
+            placeholder={t('merge_queue.dependency_scan_job.placeholder')} />
+        </label>
+        <button className="btn-primary justify-self-start" type="submit" disabled={busy || !branch.trim() || !workflow.trim()}>{t('common.save')}</button>
+      </form>
+      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+      {settings.length > 0 && (
+        <ul className="panel rows">
+          {settings.map((setting) => (
+            <li className="flex flex-wrap items-center justify-between gap-3 p-3" key={setting.branch}>
+              <div className="flex flex-wrap gap-3 font-mono text-sm">
+                <span>{setting.branch}</span>
+                <span className="text-fg-muted">{setting.workflow}</span>
+                {setting.dependency_scan_job && (
+                  <span className="text-fg-muted">{t('merge_queue.required_scan', { job: setting.dependency_scan_job })}</span>
+                )}
+                {setting.sast_scan_job && (
+                  <span className="text-fg-muted">{t('merge_queue.required_sast', { job: setting.sast_scan_job })}</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button className="btn-ghost" disabled={busy} onClick={() => edit(setting)} type="button">{t('merge_queue.edit')}</button>
+                <button className="btn-ghost" disabled={busy} onClick={() => disable(setting)} type="button">{t('merge_queue.disable')}</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
 
@@ -272,11 +396,15 @@ function SecretsSection({ owner, name }: { owner: string; name: string }) {
 }
 
 function ProtectionsSection({ owner, name }: { owner: string; name: string }) {
+  const t = useT()
   const [list, setList] = useState<Protection[]>([])
   const [pattern, setPattern] = useState('main')
   const [requirePR, setRequirePR] = useState(true)
   const [blockForce, setBlockForce] = useState(true)
   const [blockDel, setBlockDel] = useState(true)
+  const [requireCodeowners, setRequireCodeowners] = useState(false)
+  const [requiredApprovals, setRequiredApprovals] = useState('0')
+  const [editing, setEditing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function refresh() {
@@ -288,11 +416,40 @@ function ProtectionsSection({ owner, name }: { owner: string; name: string }) {
     refresh()
   }, [owner, name])
 
+  function resetProtectionForm() {
+    setPattern('main')
+    setRequirePR(true)
+    setBlockForce(true)
+    setBlockDel(true)
+    setRequireCodeowners(false)
+    setRequiredApprovals('0')
+    setEditing(false)
+  }
+
+  function editProtection(rule: Protection) {
+    setPattern(rule.pattern)
+    setRequirePR(rule.require_pr)
+    setBlockForce(rule.block_force_push)
+    setBlockDel(rule.block_deletion)
+    setRequireCodeowners(rule.require_codeowner_review)
+    setRequiredApprovals(String(rule.required_approvals ?? 0))
+    setError(null)
+    setEditing(true)
+  }
+
   async function handleAdd(e: FormEvent) {
     e.preventDefault()
     setError(null)
     try {
-      await Protections.create(owner, name, { pattern: pattern.trim(), require_pr: requirePR, block_force_push: blockForce, block_deletion: blockDel })
+      await Protections.create(owner, name, {
+        pattern: pattern.trim(),
+        require_pr: requirePR,
+        block_force_push: blockForce,
+        block_deletion: blockDel,
+        require_codeowner_review: requireCodeowners,
+        required_approvals: Number(requiredApprovals),
+      })
+      resetProtectionForm()
       refresh()
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Add failed')
@@ -300,25 +457,32 @@ function ProtectionsSection({ owner, name }: { owner: string; name: string }) {
   }
 
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold">Branch protection</h2>
+    <section className="space-y-4" aria-labelledby="branch-protection-heading">
+      <h2 className="text-lg font-semibold" id="branch-protection-heading">Branch protection</h2>
       <p className="text-sm text-fg-muted">
-        Block direct push, force-push, or deletion of branches matching a pattern. PR merges still
-        work because they update refs server-side, bypassing the receive-pack hook.
+        Limit direct changes to matching branches and require approvals for paths listed in CODEOWNERS.
       </p>
       <form onSubmit={handleAdd} className="panel p-5 space-y-3">
         <div>
-          <label className="label">Branch pattern (glob)</label>
-          <input value={pattern} onChange={(e) => setPattern(e.target.value)} className="input font-mono" placeholder="main, release/*" required />
+          <label className="label" htmlFor="protected-branch-pattern">Branch pattern (glob)</label>
+          <input id="protected-branch-pattern" value={pattern} onChange={(e) => setPattern(e.target.value)} className="input font-mono" placeholder="main, release/*" required disabled={editing} />
         </div>
         <div className="flex flex-wrap gap-4 text-sm">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={requirePR} onChange={(e) => setRequirePR(e.target.checked)} /> Require pull request</label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={requirePR || requireCodeowners || Number(requiredApprovals) > 0} disabled={requireCodeowners || Number(requiredApprovals) > 0} onChange={(e) => setRequirePR(e.target.checked)} /> Require pull request</label>
           <label className="flex items-center gap-2"><input type="checkbox" checked={blockForce} onChange={(e) => setBlockForce(e.target.checked)} /> Block force push</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={blockDel} onChange={(e) => setBlockDel(e.target.checked)} /> Block deletion</label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={blockDel || requireCodeowners} disabled={requireCodeowners} onChange={(e) => setBlockDel(e.target.checked)} /> Block deletion</label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={requireCodeowners} onChange={(e) => setRequireCodeowners(e.target.checked)} /> Require code owner approval</label>
         </div>
+        <div>
+          <label className="label" htmlFor="protected-branch-approvals">{t('branch_protection.required_approvals')}</label>
+          <input id="protected-branch-approvals" className="input max-w-28" type="number" min={0} max={100} step={1}
+            value={requiredApprovals} onChange={(e) => setRequiredApprovals(e.target.value)} required />
+        </div>
+        {requireCodeowners && <p className="text-xs text-fg-muted">Add a CODEOWNERS file to the target branch before enabling this rule.</p>}
         {error && <div className="text-sm text-red-400">{error}</div>}
-        <div className="flex justify-end">
-          <button type="submit" className="btn-primary" disabled={!pattern.trim()}>Add rule</button>
+        <div className="flex justify-end gap-2">
+          {editing && <button type="button" className="btn-secondary" onClick={resetProtectionForm}>Cancel</button>}
+          <button type="submit" className="btn-primary" disabled={!pattern.trim()}>{editing ? 'Save rule' : 'Add rule'}</button>
         </div>
       </form>
       <div className="panel rows">
@@ -330,23 +494,126 @@ function ProtectionsSection({ owner, name }: { owner: string; name: string }) {
               <div className="flex items-center gap-3">
                 <span className="font-mono text-sm">{p.pattern}</span>
                 <span className="text-xs text-fg-subtle">
-                  {[p.require_pr && 'PR required', p.block_force_push && 'no force-push', p.block_deletion && 'no delete'].filter(Boolean).join(' · ')}
+                  {[(p.require_pr || p.require_codeowner_review) && 'PR required', p.block_force_push && 'no force-push',
+                    (p.block_deletion || p.require_codeowner_review) && 'no delete', p.require_codeowner_review && 'code owner approval',
+                    p.required_approvals > 0 && t('branch_protection.minimum', { count: p.required_approvals })].filter(Boolean).join(' · ')}
                 </span>
               </div>
-              <button
+              <div className="flex gap-1">
+                <button type="button" className="btn-ghost text-xs" onClick={() => editProtection(p)}>Edit</button>
+                <button
                 className="btn-ghost text-red-400"
                 onClick={async () => {
                   if (!(await confirm(`Remove protection for ${p.pattern}?`))) return
                   await Protections.remove(owner, name, p.id)
                   refresh()
                 }}
-              >
-                Remove
-              </button>
+                >
+                  Remove
+                </button>
+              </div>
             </div>
           ))
         )}
       </div>
+    </section>
+  )
+}
+
+function TagProtectionsSection({ owner, name }: { owner: string; name: string }) {
+  const t = useT()
+  const [rules, setRules] = useState<TagProtection[] | null>(null)
+  const [error, setError] = useState('')
+  const [pattern, setPattern] = useState('')
+  const [access, setAccess] = useState<TagCreateAccess>('administrators')
+  const [busy, setBusy] = useState(false)
+
+  async function refresh() {
+    try {
+      setRules(await TagProtections.list(owner, name))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  useEffect(() => {
+    setRules(null)
+    setError('')
+    void refresh()
+  }, [owner, name])
+
+  async function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await TagProtections.save(owner, name, pattern.trim(), access)
+      setPattern('')
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove(rule: TagProtection) {
+    if (!(await confirm(t('tags.remove_rule', { pattern: rule.pattern })))) return
+    setBusy(true)
+    setError('')
+    try {
+      await TagProtections.remove(owner, name, rule.id)
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section aria-label={t('tags.protection')} className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold">{t('tags.protection')}</h2>
+        <Link className="btn-ghost text-sm" to="../branches?tab=tags">{t('tags.view')}</Link>
+      </div>
+      {error && <div role="alert" className="text-sm text-red-400">{error}</div>}
+      {rules === null && !error && <p className="text-sm text-fg-muted">{t('common.loading')}</p>}
+      {rules && (
+        <>
+          <form onSubmit={save} className="panel flex flex-wrap items-end gap-3 p-4">
+            <label className="space-y-1">
+              <span className="label">{t('tags.pattern')}</span>
+              <input className="input font-mono" placeholder="release/*" value={pattern}
+                onChange={(e) => setPattern(e.target.value)} required disabled={busy} />
+            </label>
+            <label className="space-y-1">
+              <span className="label">{t('tags.allowed_to_create')}</span>
+              <select className="input" value={access} onChange={(e) => setAccess(e.target.value as TagCreateAccess)} disabled={busy}>
+                <option value="administrators">{t('tags.access.administrators')}</option>
+                <option value="writers">{t('tags.access.writers')}</option>
+                <option value="nobody">{t('tags.access.nobody')}</option>
+              </select>
+            </label>
+            <button className="btn-primary" disabled={busy || !pattern.trim()}>{t('common.save')}</button>
+          </form>
+          {rules.length > 0 && (
+            <ul className="panel rows">
+              {rules.map((rule) => (
+                <li key={rule.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <code className="text-sm">{rule.pattern}</code>
+                    <span className="text-xs text-fg-muted">{t(`tags.access.${rule.allowed_to_create}`)}</span>
+                  </div>
+                  <button className="btn-ghost text-xs text-red-400" onClick={() => void remove(rule)} disabled={busy}>
+                    {t('common.delete')}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
     </section>
   )
 }

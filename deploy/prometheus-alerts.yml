@@ -17,12 +17,15 @@ groups:
           summary: forged is not scraping (instance {{ $labels.instance }} down for 2m)
 
       - alert: ForgedReadyzFailing
-        expr: probe_http_status_code{job="blackbox", instance=~".+/readyz"} != 200
+        expr: |
+          probe_http_status_code{job="blackbox", instance=~".+/readyz"} != 200
+          or probe_success{job="blackbox", instance=~".+/readyz"} == 0
+          or up{job="blackbox", instance=~".+/readyz"} == 0
         for: 3m
         labels:
           severity: critical
         annotations:
-          summary: /readyz is returning {{ $value }}; pod will be removed from load-balancer
+          summary: Forge readiness probe failed for {{ $labels.instance }}
 
       - alert: ForgedHighErrorRate
         expr: |
@@ -38,30 +41,40 @@ groups:
           summary: forged 5xx rate >5% for 5 minutes
 
       - alert: ForgedHighLatency
-        expr: histogram_quantile(0.99, rate(forged_http_duration_ms_bucket[5m])) > 2000
+        # Compare the boundary bucket directly and round floating-point noise at 99%.
+        expr: |
+          round(
+            rate(forged_http_duration_ms_bucket{le=~"2000([.]0)?"}[5m])
+            / ignoring(le) rate(forged_http_duration_ms_count[5m]), 1e-12
+          ) < 0.99
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: forged P99 latency >2s for 10 minutes (degraded UX)
+          summary: More than 1% of Forge requests exceeded 2s for 10 minutes
 
   - name: forged.ci
     rules:
       - alert: ForgedCIQueueBackedUp
-        expr: forged_ci_queue_depth > 20
+        expr: |
+          forged_ci_queue_depth > 20
+          or forged_ci_local_queued_jobs > 20
+          or forged_ci_runner_queued_jobs > 20
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: CI queue >20 jobs for 15m (workers may be stuck)
+          summary: Forge has more than 20 queued pipelines or Runner jobs for 15 minutes
 
       - alert: ForgedCINoWorkers
-        expr: forged_ci_workers == 0 and forged_ci_queue_depth > 0
+        expr: |
+          (forged_ci_workers == 0 and (forged_ci_local_queued_jobs or forged_ci_queue_depth) > 0)
+          or (forged_ci_runners_online == 0 and forged_ci_runner_queued_jobs > 0)
         for: 5m
         labels:
           severity: critical
         annotations:
-          summary: CI queue has work but 0 workers running
+          summary: Forge has queued CI work with no available workers or online runners
 
   - name: forged.storage
     rules:
@@ -88,20 +101,24 @@ groups:
   - name: forged.backup
     rules:
       - alert: BackupNotProducing
-        expr: time() - forged_last_backup_seconds > 36 * 3600
+        expr: |
+          (forged_last_backup_seconds == 0
+            or time() - forged_last_backup_seconds > 1.5 * forged_backup_interval_seconds)
+          and forged_backup_interval_seconds > 0
         for: 30m
         labels:
           severity: critical
         annotations:
-          summary: No backup in >36h (FORGED_BACKUP_SCHEDULE_HOURS=24 expected). Check storage worker
+          summary: Forge scheduled backups are missing or overdue
 
       # Litestream >= 0.5 metrics (run `forged replicate --metrics-addr=:9090`
       # and scrape it). 0.5 has no "last sync" gauge, so lag is detected as
       # "the db is taking writes but nothing is being PUT to the replica".
       - alert: LitestreamReplicationStalled
         expr: |
-          (increase(litestream_txid[15m]) > 0)
-            and on() (sum(increase(litestream_replica_operation_total{operation="PUT"}[15m])) == 0)
+          increase(litestream_txid{job="litestream"}[15m]) > 0
+            unless on(job, instance)
+              sum by (job, instance) (increase(litestream_replica_operation_total{job="litestream", operation="PUT"}[15m])) > 0
         for: 5m
         labels:
           severity: critical
@@ -110,8 +127,8 @@ groups:
 
       - alert: LitestreamReplicaErrors
         expr: |
-          sum(increase(litestream_replica_operation_errors_total[10m])) > 0
-            or sum(increase(litestream_sync_error_count[10m])) > 0
+          sum by (job, instance) (increase(litestream_replica_operation_errors_total{job="litestream"}[10m])) > 0
+            or sum by (job, instance) (increase(litestream_sync_error_count{job="litestream"}[10m])) > 0
         for: 10m
         labels:
           severity: critical
@@ -119,12 +136,14 @@ groups:
           summary: Litestream is failing to sync/upload (check credentials, bucket, SFTP host)
 
       - alert: LitestreamDown
-        expr: absent(litestream_db_size)
+        expr: |
+          up{job="litestream"} == 0
+          or (up{job="litestream"} unless on(job, instance) litestream_db_size{job="litestream"})
         for: 5m
         labels:
           severity: critical
         annotations:
-          summary: No Litestream metrics — the replicate process is not running or not scraped
+          summary: No database metrics from the Litestream target {{ $labels.instance }}
 
       - alert: BackupMirrorRepeatedlyFailed
         expr: |
@@ -144,7 +163,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: >50 failed logins in 10m — possible brute force
+          summary: More than 50 failed logins in 10m — possible brute force
 
       # Per sink: the latest delivery failed and nothing has succeeded since.
       # (A plain "no success in N minutes" rule would fire on quiet nights

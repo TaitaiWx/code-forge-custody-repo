@@ -1,49 +1,50 @@
-# Multi-stage build: build the React bundle, build the Go binary with the
-# bundle embedded, then ship a minimal final image.
+# Build the React bundle for the Rust application.
 
 # ---- Stage 1: web ----
-FROM node:20-alpine AS web
+FROM node:24-alpine AS web
 WORKDIR /web
-RUN corepack enable && corepack prepare pnpm@latest --activate
-COPY web/package.json web/pnpm-lock.yaml* ./
-RUN pnpm install --frozen-lockfile || pnpm install
+RUN npm install --global pnpm@11.23.0
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
 
-# ---- Stage 2: backend ----
-# Pin to a Go version that matches backend/go.mod (must be >= the `go x.y`
-# directive there). Bump both together when upgrading.
-FROM golang:1.26-alpine AS backend
+# ---- Rust application ----
+FROM rust:1.89.0-bookworm AS rust-backend
 WORKDIR /src
-RUN apk add --no-cache git
-# Copy module files first for better caching.
-COPY backend/go.mod backend/go.sum ./
-RUN go mod download
-COPY backend/ ./
-# Drop in the freshly-built web bundle so go:embed picks it up.
-RUN rm -rf internal/web/dist/assets internal/web/dist/index.html && \
-    mkdir -p internal/web/dist && touch internal/web/dist/.gitkeep
-COPY --from=web /web/dist/ internal/web/dist/
-# Static binary; no CGO (modernc/sqlite is pure Go).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      cmake libclang-dev libssl-dev pkg-config && \
+    rm -rf /var/lib/apt/lists/*
+COPY backend/ ./backend/
+COPY resources/migrations/ ./resources/migrations/
+COPY resources/api/ ./resources/api/
+COPY resources/systemd/ ./resources/systemd/
+COPY --from=web /web/dist/ ./web/dist/
 ARG VERSION=docker
-RUN CGO_ENABLED=0 go build \
-      -ldflags="-s -w -X github.com/fengwenxuan/forged/internal/version.Version=${VERSION}" \
-      -o /out/forged \
-      ./cmd/forged
+ARG CARGO_BUILD_JOBS=2
+RUN FORGED_VERSION="${VERSION}" FORGED_REQUIRE_WEB_ASSETS=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
+      cargo build --locked --release --workspace --jobs "${CARGO_BUILD_JOBS}" --manifest-path backend/Cargo.toml && \
+    install -d /out && \
+    install -m 0755 backend/target/release/forged backend/target/release/forged-runner backend/target/release/forge /out/
 
-# ---- Stage 3: runtime ----
-FROM alpine:3.20
-RUN apk add --no-cache ca-certificates git tini && \
-    addgroup -S forged && adduser -S -G forged -h /data forged
-COPY --from=backend /out/forged /usr/local/bin/forged
+FROM ubuntu:24.04 AS rust-runtime
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl git libssl3t64 postgresql-client-16 tini && \
+    rm -rf /var/lib/apt/lists/* && \
+    groupadd --gid 10001 forged && \
+    useradd --uid 10001 --gid forged --home-dir /data --no-create-home --shell /usr/sbin/nologin forged && \
+    install -d -m 0750 -o forged -g forged /data /data/repos
+COPY --from=rust-backend /out/ /usr/local/bin/
 USER forged
 WORKDIR /data
 VOLUME ["/data"]
 EXPOSE 8080 2222
-ENV FORGED_DATA_DIR=/data \
+ENV HOME=/data \
+    FORGED_DATA_DIR=/data \
     FORGED_HTTP_ADDR=:8080 \
     FORGED_SSH_ADDR=:2222 \
+    FORGED_CI_REQUIRE_EXTERNAL_RUNNER=true \
     FORGED_BACKUP_SCHEDULE_HOURS=24 \
     FORGED_BACKUP_RETAIN=7
-ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/forged"]
-CMD ["serve"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/forged"]
+CMD ["serve", "--migrate"]

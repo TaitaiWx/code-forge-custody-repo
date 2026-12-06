@@ -22,9 +22,10 @@ import RepoMetaChips from '../components/RepoMetaChips'
 import { RepoOnboard } from '../api'
 import AskRepoAI from '../components/AskRepoAI'
 import { useDocumentTitle } from '../hooks'
+import { decodeRepositorySegment, repositoryFilePage, repositoryFileParams } from '../repoPaths'
 
 // Layout component: tabs + outlet for nested routes (code/commits/prs/issues/pipelines/settings)
-export default function RepoLayout() {
+export default function RepoLayout({ showCatalog = false }: { showCatalog?: boolean }) {
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   useDocumentTitle(`${owner}/${name}`)
   const [repo, setRepo] = useState<RepoT | null>(null)
@@ -32,6 +33,7 @@ export default function RepoLayout() {
   const [openPRs, setOpenPRs] = useState(0)
   const [openIssues, setOpenIssues] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const t = useT()
 
   useEffect(() => {
     setError(null)
@@ -85,7 +87,7 @@ export default function RepoLayout() {
       </header>
 
       <nav className="tabs overflow-x-auto">
-        <RepoTab to={`/${owner}/${name}/tree/${repo.default_branch}`}>Code</RepoTab>
+        <RepoTab to={repositoryFilePage(owner, name, 'tree', repo.default_branch)}>Code</RepoTab>
         <RepoTab to={`/${owner}/${name}/commits/branch/${repo.default_branch}`}>Commits</RepoTab>
         <RepoTab to={`/${owner}/${name}/prs`} count={openPRs}>Pull requests</RepoTab>
         <RepoTab to={`/${owner}/${name}/issues`} count={openIssues}>Issues</RepoTab>
@@ -93,11 +95,12 @@ export default function RepoLayout() {
         <RepoTab to={`/${owner}/${name}/releases`}>Releases</RepoTab>
         <RepoTab to={`/${owner}/${name}/wiki`}>Wiki</RepoTab>
         <RepoTab to={`/${owner}/${name}/deployments`}>Deployments</RepoTab>
+        {showCatalog && <RepoTab to={`/${owner}/${name}/catalog`}>{t('nav.catalog')}</RepoTab>}
         <RepoTab to={`/${owner}/${name}/insights`}>Insights</RepoTab>
         <RepoTab to={`/${owner}/${name}/settings`}>Settings</RepoTab>
       </nav>
 
-      <Outlet context={{ repo, branches }} />
+      <Outlet context={{ repo, branches, setRepo }} />
     </div>
   )
 }
@@ -194,9 +197,7 @@ export function TreeView() {
   const [defaultBranch, setDefaultBranch] = useState('main')
 
   // Path: /<owner>/<name>/tree/<ref>/<...path>
-  const segs = location.pathname.split('/').filter(Boolean)
-  const ref = segs[3] || ''
-  const subpath = segs.slice(4).join('/')
+  const { ref, path: subpath } = repositoryFileParams(location.pathname)
 
   const [entries, setEntries] = useState<TreeEntry[] | null>(null)
   const [readme, setReadme] = useState<{ name: string; text: string } | null>(null)
@@ -213,7 +214,7 @@ export function TreeView() {
       setDefaultBranch(repo.default_branch)
       setIsEmpty(empty?.empty ?? false)
       if (!ref && bs.length > 0) {
-        navigate(`/${owner}/${name}/tree/${repo.default_branch}`, { replace: true })
+        navigate(repositoryFilePage(owner, name, 'tree', repo.default_branch), { replace: true })
       }
     })
   }, [owner, name])
@@ -222,7 +223,7 @@ export function TreeView() {
     // After Create README, the repo is no longer empty; force a refresh.
     setIsEmpty(false)
     setEntries(null)
-    navigate(`/${owner}/${name}/tree/${defaultBranch}`, { replace: true })
+    navigate(repositoryFilePage(owner, name, 'tree', defaultBranch), { replace: true })
     RepoApi.branches(owner, name).then(setBranches)
   }
 
@@ -255,7 +256,7 @@ export function TreeView() {
     const parts = subpath ? subpath.split('/') : []
     return parts.map((p, i) => ({
       label: p,
-      to: `/${owner}/${name}/tree/${ref}/${parts.slice(0, i + 1).join('/')}`,
+      to: repositoryFilePage(owner, name, 'tree', ref, parts.slice(0, i + 1).join('/')),
     }))
   }, [owner, name, ref, subpath])
 
@@ -269,7 +270,7 @@ export function TreeView() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div className="text-sm text-fg-muted font-mono">
-          <Link to={`/${owner}/${name}/tree/${ref}`} className="hover:text-fg">{name}</Link>
+          <Link to={repositoryFilePage(owner, name, 'tree', ref)} className="hover:text-fg">{name}</Link>
           {breadcrumbs.map((b, i) => (
             <span key={i}>
               <span className="text-fg-subtle"> / </span>
@@ -280,7 +281,7 @@ export function TreeView() {
         <div className="flex items-center gap-2">
           <select
             value={ref}
-            onChange={(e) => navigate(`/${owner}/${name}/tree/${e.target.value}/${subpath}`)}
+            onChange={(e) => navigate(repositoryFilePage(owner, name, 'tree', e.target.value, subpath))}
             className="input py-1 text-xs w-auto"
           >
             {branches.map((b) => (
@@ -302,9 +303,7 @@ export function TreeView() {
         ) : (
           entries.map((e) => {
             const child = subpath ? `${subpath}/${e.Name}` : e.Name
-            const to = e.Type === 'tree'
-              ? `/${owner}/${name}/tree/${ref}/${child}`
-              : `/${owner}/${name}/blob/${ref}/${child}`
+            const to = repositoryFilePage(owner, name, e.Type === 'tree' ? 'tree' : 'blob', ref, child)
             return (
               <Link key={e.Name} to={to} className="flex items-center gap-3 px-4 py-2 row-hover">
                 <span className="text-fg-subtle text-xs w-4 text-center">{e.Type === 'tree' ? '▸' : '·'}</span>
@@ -355,9 +354,7 @@ function LangBar({ owner, name }: { owner: string; name: string }) {
 export function BlobView() {
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   const location = useLocation()
-  const segs = location.pathname.split('/').filter(Boolean)
-  const ref = segs[3] || ''
-  const path = segs.slice(4).join('/')
+  const { ref, path } = repositoryFileParams(location.pathname)
   const [content, setContent] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const isMD = /\.(md|markdown|mdx)$/i.test(path)
@@ -382,14 +379,14 @@ export function BlobView() {
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <div className="text-sm font-mono">
-          <Link to={`/${owner}/${name}/tree/${ref}/${parent}`} className="text-fg-muted hover:text-fg">← back</Link>
+          <Link to={repositoryFilePage(owner, name, 'tree', ref, parent)} className="text-fg-muted hover:text-fg">← back</Link>
           <span className="text-fg-subtle"> · </span>
           <span className="text-fg">{path}</span>
         </div>
         <div className="flex gap-1 text-xs">
-          <Link to={`/${owner}/${name}/history/${ref}/${path}`} className="btn-ghost">History</Link>
-          {!isImage && <Link to={`/${owner}/${name}/blame/${ref}/${path}`} className="btn-ghost">Blame</Link>}
-          {!isImage && <Link to={`/${owner}/${name}/edit/${ref}/${path}`} className="btn-ghost">Edit</Link>}
+          <Link to={repositoryFilePage(owner, name, 'history', ref, path)} className="btn-ghost">History</Link>
+          {!isImage && <Link to={repositoryFilePage(owner, name, 'blame', ref, path)} className="btn-ghost">Blame</Link>}
+          {!isImage && <Link to={repositoryFilePage(owner, name, 'edit', ref, path)} className="btn-ghost">Edit</Link>}
           <a href={RepoApi.blobURL(owner, name, ref, path)} className="btn-ghost" download>Raw</a>
         </div>
       </div>
@@ -415,7 +412,7 @@ export function CommitsView() {
   const location = useLocation()
   const segs = location.pathname.split('/').filter(Boolean)
   // /<owner>/<name>/commits/branch/<ref>
-  const ref = segs[4] || ''
+  const ref = decodeRepositorySegment(segs.slice(4).join('/'))
   const [commits, setCommits] = useState<Commit[] | null>(null)
 
   useEffect(() => {

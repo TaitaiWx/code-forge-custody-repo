@@ -1,0 +1,296 @@
+{
+  "openapi": "3.0.0",
+  "info": {"title": "forged API", "version": "1.0.0",
+    "description": "Forge API reference. Available operations depend on the runtime and enabled features."},
+  "servers": [{"url": "/", "description": "this instance"}],
+  "tags": [
+    {"name": "auth"}, {"name": "repos"}, {"name": "git"}, {"name": "prs"},
+    {"name": "issues"}, {"name": "ci"}, {"name": "ai"}, {"name": "admin"}
+  ],
+  "paths": {
+    "/api/auth/login": {"post": {"tags":["auth"], "summary": "Sign in", "responses": {"200": {"description": "user"}}}},
+    "/api/auth/passkeys": {"get": {"tags":["auth"], "summary": "Get passkey availability", "responses": {"200": {"description": "availability"}}}},
+    "/api/auth/passkeys/login/begin": {"post": {"tags":["auth"], "summary": "Begin a browser passkey login", "responses": {"200": {"description": "challenge and WebAuthn options"}}}},
+    "/api/auth/passkeys/login/finish": {"post": {"tags":["auth"], "summary": "Verify passkey login", "responses": {"200": {"description": "user or TOTP challenge"}, "401": {"description": "invalid passkey proof"}}}},
+    "/api/account/passkeys": {"get": {"tags":["auth"], "summary": "List the current account’s passkeys", "responses": {"200": {"description": "passkeys"}}}},
+    "/api/account/identities": {"get": {"tags":["auth"], "summary": "List the current account’s linked identities and providers", "responses": {"200": {"description": "identities and providers"}}}},
+    "/api/account/identities/{kind}/{name}/begin": {"post": {"tags":["auth"], "summary": "Begin linking an identity in the signed-in browser", "parameters": [{"name":"kind","in":"path","required":true,"schema":{"type":"string","enum":["oidc","saml"]}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200": {"description": "provider authorization URL"}}}},
+    "/api/account/identities/preview": {"post": {"tags":["auth"], "summary": "Read a verified identity pending confirmation", "responses": {"200": {"description": "provider and asserted email"}}}},
+    "/api/account/identities/confirm": {"post": {"tags":["auth"], "summary": "Confirm linking the verified identity", "responses": {"201": {"description": "linked identity"}, "409": {"description": "binding conflict"}}}},
+    "/api/account/identities/{id}": {"delete": {"tags":["auth"], "summary": "Unlink an identity and revoke the account’s browser sessions", "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}], "responses": {"204": {"description": "unlinked"}, "409": {"description": "no alternate sign-in method"}}}},
+    "/api/account/passkeys/register/begin": {"post": {"tags":["auth"], "summary": "Begin passkey enrollment after reauthentication", "responses": {"200": {"description": "challenge and WebAuthn options"}}}},
+    "/api/account/passkeys/register/finish": {"post": {"tags":["auth"], "summary": "Register a verified passkey", "responses": {"201": {"description": "passkey"}}}},
+    "/api/account/passkeys/{id}": {"delete": {"tags":["auth"], "summary": "Revoke a passkey after reauthentication", "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}], "responses": {"204": {"description": "revoked"}}}},
+    "/api/auth/logout": {"post": {"tags":["auth"], "summary": "Sign out", "responses": {"204": {"description": "ok"}}}},
+    "/api/auth/me": {"get": {"tags":["auth"], "summary": "Current user", "responses": {"200": {"description": "user"}}}},
+    "/api/orgs/{name}/ci-capacity": {
+      "parameters":[{"name":"name","in":"path","required":true,"schema":{"type":"string"},"description":"Top-level organization name"}],
+      "get":{"tags":["ci"],"summary":"Read current organization CI usage and limits as an organization or site administrator","responses":{"200":{"description":"Limits and usage across the organization and its subgroups"},"403":{"description":"Organization or site administrator required"},"404":{"description":"Top-level organization not found"}}},
+      "put":{"tags":["ci","admin"],"summary":"Set organization CI limits as a site administrator","requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["pipeline_limit","runner_job_limit"],"properties":{"pipeline_limit":{"type":"integer","minimum":1,"maximum":1024},"runner_job_limit":{"type":"integer","minimum":1,"maximum":4096}}}}}},"responses":{"204":{"description":"Limits updated"},"400":{"description":"Invalid limits"},"403":{"description":"Site administrator required"},"404":{"description":"Top-level organization not found"}}}
+    },
+    "/api/orgs/{name}/storage": {
+      "parameters":[{"name":"name","in":"path","required":true,"schema":{"type":"string"},"description":"Top-level organization name"}],
+      "get":{"tags":["repos"],"summary":"Read organization storage usage and upload reservations","responses":{"200":{"description":"Git, LFS, release asset, CI artifact, CI cache and package registry usage across the organization and its subgroups"},"403":{"description":"Organization or site administrator required"},"404":{"description":"Top-level organization not found"}}},
+      "put":{"tags":["admin"],"summary":"Set the organization repository storage quota as a site administrator","requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["quota_bytes"],"properties":{"quota_bytes":{"type":"integer","minimum":0,"maximum":9007199254740991,"description":"Zero means unlimited"}}}}}},"responses":{"204":{"description":"Quota updated"},"400":{"description":"Invalid quota"},"403":{"description":"Site administrator required"},"404":{"description":"Top-level organization not found"}}}
+    },
+    "/api/orgs/{name}/usage": {
+      "parameters":[{"name":"name","in":"path","required":true,"schema":{"type":"string"},"description":"Top-level organization name"}],
+      "get":{
+        "tags":["repos"],"summary":"Read daily storage samples and CI execution history as an organization administrator",
+        "parameters":[
+          {"name":"from","in":"query","schema":{"type":"string","format":"date"},"description":"Inclusive UTC start date"},
+          {"name":"until","in":"query","schema":{"type":"string","format":"date"},"description":"Exclusive UTC end date"},
+          {"name":"format","in":"query","schema":{"type":"string","enum":["json","csv"],"default":"json"}}
+        ],
+        "responses":{"200":{"description":"Usage history","content":{"application/json":{"schema":{"type":"object"}},"text/csv":{"schema":{"type":"string"}}}},"400":{"description":"Invalid date range or format"},"403":{"description":"Organization or site administrator required"},"404":{"description":"Top-level organization not found"}}
+      }
+    },
+    "/api/orgs/{name}/usage/monthly/{month}": {
+      "parameters":[
+        {"name":"name","in":"path","required":true,"schema":{"type":"string"},"description":"Top-level organization name"},
+        {"name":"month","in":"path","required":true,"schema":{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}$"},"description":"UTC calendar month"}
+      ],
+      "get":{"tags":["repos"],"summary":"Read the monthly usage preview or finalized statement","responses":{"200":{"description":"Monthly usage, coverage and daily observations"},"400":{"description":"Invalid calendar month"},"401":{"description":"Authentication required"},"403":{"description":"Organization or site administrator required"},"404":{"description":"Top-level organization not found"}}},
+      "put":{"tags":["admin"],"summary":"Finalize a completed UTC month and return its immutable usage statement","responses":{"200":{"description":"Finalized monthly usage statement"},"400":{"description":"Invalid calendar month"},"401":{"description":"Authentication required"},"403":{"description":"Site administrator required"},"404":{"description":"Top-level organization not found"},"409":{"description":"Month is open, has no usage history or has unfinished jobs"}}}
+    },
+    "/api/repos": {
+      "get": {"tags":["repos"], "summary": "List repos", "responses": {"200": {"description": "repos"}}},
+      "post": {"tags":["repos"], "summary": "Create repo", "responses": {"201": {"description": "repo"}}}
+    },
+    "/api/repos/{owner}/{name}": {
+      "get": {"tags":["repos"], "summary": "Get repo", "responses": {"200": {"description": "repo"}}},
+      "patch": {"tags":["repos"], "summary": "Update repo", "responses": {"200": {"description": "repo"}}},
+      "delete": {"tags":["repos"], "summary": "Delete repo", "responses": {"204": {"description": "ok"}}}
+    },
+    "/api/catalog": {"get": {"tags":["repos"], "summary":"List visible registered services", "parameters":[{"name":"namespace","in":"query","schema":{"type":"string"}},{"name":"after","in":"query","schema":{"type":"integer","minimum":1},"description":"Use the next value from the previous page"}], "responses":{"200":{"description":"Catalog page"}}}},
+    "/api/repos/{owner}/{name}/catalog": {
+      "get": {"tags":["repos"], "summary":"Get repository catalog membership and delivery status", "responses":{"200":{"description":"Catalog entry"}}},
+      "put": {"tags":["repos"], "summary":"Register the default-branch service descriptor", "responses":{"200":{"description":"Registered"},"422":{"description":"Descriptor is missing or invalid"}}},
+      "delete": {"tags":["repos"], "summary":"Remove a repository from the service catalog", "responses":{"204":{"description":"Removed"}}}
+    },
+    "/api/repos/{owner}/{name}/catalog/bootstrap": {"post": {"tags":["repos"], "summary":"Seed an empty repository with a service template", "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["owner"],"properties":{"owner":{"type":"string"}}}}}}, "responses":{"201":{"description":"Initial commit created"},"403":{"description":"Repository policy or permissions prohibit initialization"},"409":{"description":"Repository already initialized"}}}},
+    "/api/repos/{owner}/{name}/branches": {"get": {"tags":["git"], "summary": "List branches", "responses": {"200": {"description":"branches"}}}},
+    "/api/repos/{owner}/{name}/commits": {"get": {"tags":["git"], "summary": "List commits", "responses": {"200": {"description":"commits"}}}},
+    "/api/repos/{owner}/{name}/commits/{hash}": {"get": {"tags":["git"], "summary": "Commit detail with diff", "responses": {"200": {"description":"detail"}}}},
+    "/api/repos/{owner}/{name}/commits/{hash}/verify": {"get": {"tags":["git"], "summary": "Verify a Git commit's OpenPGP signature", "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"hash","in":"path","required":true,"schema":{"type":"string"}}], "responses":{"200":{"description":"Verification result and the matching public certificate fingerprint when verified"},"404":{"description":"Commit not found"}}}},
+    "/api/repos/{owner}/{name}/compare": {"get": {"tags":["git"], "summary": "Compare two refs", "responses": {"200": {"description":"compare"}}}},
+    "/api/repos/{owner}/{name}/tree/{ref}/{path}": {"get": {"tags":["git"], "summary": "Tree at ref/path", "responses": {"200": {"description":"tree"}}}},
+    "/api/repos/{owner}/{name}/blob/{ref}/{path}": {"get": {"tags":["git"], "summary": "Blob at ref/path", "responses": {"200": {"description":"raw bytes"}}}},
+    "/api/repos/{owner}/{name}/history/{ref}/{path}": {"get": {"tags":["git"], "summary": "File commit history", "responses": {"200": {"description":"commits"}}}},
+    "/api/repos/{owner}/{name}/blame/{ref}/{path}": {"get": {"tags":["git"], "summary": "File blame", "responses": {"200": {"description":"lines"}}}},
+    "/api/repos/{owner}/{name}/languages": {"get":{"tags":["git"],"summary":"Count recognized language bytes on the default branch","parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"Per-language byte counts and total"}}}},
+    "/api/repos/{owner}/{name}/prs": {
+      "get": {"tags":["prs"], "summary": "List PRs", "responses": {"200": {"description":"prs"}}},
+      "post": {"tags":["prs"], "summary": "Open PR", "responses": {"201": {"description":"pr"}}}
+    },
+    "/api/repos/{owner}/{name}/prs/{number}/diff": {"get": {"tags":["prs"], "summary": "PR diff", "responses": {"200": {"description":"diff"}}}},
+    "/api/repos/{owner}/{name}/prs/{number}/action": {"post": {"tags":["prs"], "summary": "Merge / close / reopen (style: ff/squash/rebase)", "responses": {"200": {"description":"pr"}}}},
+    "/api/repos/{owner}/{name}/prs/{number}/draft": {"post": {"tags":["prs"], "summary": "Toggle draft state", "responses": {"200": {"description":"pr"}}}},
+    "/api/repos/{owner}/{name}/prs/{number}/ai-review": {"post": {"tags":["ai"], "summary": "Run AI review on PR diff", "responses": {"200": {"description":"comments"}}}},
+    "/api/repos/{owner}/{name}/prs/{number}/ai-nudge": {"post": {"tags":["ai"], "summary": "Diagnose what a stalled open PR is blocked on and draft a review comment + chat nudge (nothing is persisted)",
+      "requestBody": {"required": false, "content": {"application/json": {"schema": {"type":"object", "properties": {"lang": {"type":"string", "enum":["zh","en"]}}}}}},
+      "responses": {
+        "200": {"description":"nudge", "content": {"application/json": {"schema": {"type":"object", "properties": {
+          "headline": {"type":"string"},
+          "blocked_on": {"type":"string", "enum":["author","reviewer","ci","scope","unknown"]},
+          "review_comment": {"type":"string"},
+          "nudge_message": {"type":"string"},
+          "next_action": {"type":"string"},
+          "stats": {"type":"object", "properties": {
+            "days_open": {"type":"integer"}, "days_idle": {"type":"integer"},
+            "reviewers": {"type":"array", "items": {"type":"object"}},
+            "comment_count": {"type":"integer"}, "files_changed": {"type":"integer"},
+            "additions": {"type":"integer"}, "deletions": {"type":"integer"},
+            "pipeline_state": {"type":"string"}}},
+          "model": {"type":"string"}}}}}},
+        "400": {"description":"PR is not open"},
+        "503": {"description":"AI not configured"}}}},
+    "/api/repos/{owner}/{name}/ai/risk-files": {"post": {"tags":["ai"], "summary": "Rank high-churn files on the default branch by refactor risk (churn, authors, missing tests)",
+      "requestBody": {"required": false, "content": {"application/json": {"schema": {"type":"object", "properties": {
+        "days": {"type":"integer", "minimum":1, "maximum":365, "default":90},
+        "lang": {"type":"string", "enum":["zh","en"]}}}}}},
+      "responses": {
+        "200": {"description":"risk report", "content": {"application/json": {"schema": {"type":"object", "properties": {
+          "headline": {"type":"string"},
+          "picks": {"type":"array", "items": {"type":"object", "properties": {
+            "path": {"type":"string"}, "why_risky": {"type":"string"}, "refactor_suggestion": {"type":"string"}}}},
+          "files": {"type":"array", "items": {"type":"object", "properties": {
+            "path": {"type":"string"}, "commits": {"type":"integer"}, "authors": {"type":"integer"},
+            "has_test_pair": {"type":"boolean"}, "last_modified": {"type":"string", "format":"date"}}}},
+          "lookback_days": {"type":"integer"},
+          "model": {"type":"string"}}}}}},
+        "503": {"description":"AI not configured"}}}},
+    "/api/repos/{owner}/{name}/issues": {
+      "get": {"tags":["issues"], "summary": "List issues", "responses": {"200": {"description":"issues"}}},
+      "post": {"tags":["issues"], "summary": "Open issue", "responses": {"201": {"description":"issue"}}}
+    },
+    "/api/repos/{owner}/{name}/pipelines": {"get": {"tags":["ci"], "summary": "List pipelines", "responses": {"200": {"description":"pipelines"}}}},
+    "/api/repos/{owner}/{name}/secret-protection/scan": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}],
+      "get":{"tags":["repos"],"summary":"Read the current historical secret scan as a repository administrator",
+        "parameters":[{"name":"generation","in":"query","schema":{"type":"integer"}},{"name":"after","in":"query","schema":{"type":"string"},"description":"Object cursor returned by a finished scan"}],
+        "responses":{"200":{"description":"Current progress and redacted findings, or null"},"400":{"description":"Invalid scan generation or cursor"},"403":{"description":"Repository administrator required"},"409":{"description":"Generation changed or scan is still running"},"503":{"description":"Historical scan report unavailable"}}},
+      "post":{"tags":["repos"],"summary":"Scan Git history as a repository administrator",
+        "parameters":[{"name":"background","in":"query","schema":{"type":"integer","enum":[1]},"description":"Queue a background scan"}],
+        "responses":{"200":{"description":"Synchronous scan result or current terminal background result"},"202":{"description":"Background scan accepted"},"403":{"description":"Repository administrator required"},"503":{"description":"Historical scan unavailable"}}}
+    },
+    "/api/repos/{owner}/{name}/pipelines/dispatch": {"post": {"tags":["ci"], "summary": "Trigger workflow_dispatch", "responses": {"200": {"description":"pipeline_id"}}}},
+    "/api/ci/dependency-report": {
+      "put": {
+        "tags":["ci"], "summary":"Upload an OSV-Scanner dependency report and its package inventory",
+        "security":[{"ciJobToken":[]}],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","description":"OSV-Scanner JSON up to 8 MiB with a nonempty package inventory"}}}},
+        "responses":{"200":{"description":"Same report already accepted"},"201":{"description":"Report accepted"},"401":{"description":"Invalid job token"},"409":{"description":"A different report was accepted for this job attempt"},"413":{"description":"Report exceeds 8 MiB"},"422":{"description":"Invalid report format"}}
+      }
+    },
+    "/api/repos/{owner}/{name}/pipelines/{id}/dependency-reports": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}],
+      "get":{"tags":["ci"],"summary":"List dependency reports and the latest advisory rescan metadata","responses":{"200":{"description":"Dependency report summaries for the pipeline"},"404":{"description":"Pipeline not found"}}}
+    },
+    "/api/repos/{owner}/{name}/pipelines/{id}/dependency-reports/{job_id}": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"integer"}},{"name":"job_id","in":"path","required":true,"schema":{"type":"integer"}}],
+      "get":{"tags":["ci"],"summary":"Read CI dependency findings and the latest advisory rescan findings","responses":{"200":{"description":"Dependency report and rescan with up to 500 findings each"},"404":{"description":"Report not found"}}}
+    },
+    "/api/ci/sast-report": {
+      "put": {
+        "tags":["ci"], "summary":"Upload Semgrep JSON or SARIF 2.1.0 for a running CI job",
+        "security":[{"ciJobToken":[]}],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","description":"Scanner report up to 8 MiB"}}}},
+        "responses":{"200":{"description":"Same report already accepted"},"201":{"description":"Report accepted"},"401":{"description":"Invalid job token"},"409":{"description":"A different report was accepted for this job attempt"},"413":{"description":"Report exceeds 8 MiB"},"422":{"description":"Invalid report format"}}
+      }
+    },
+    "/api/repos/{owner}/{name}/pipelines/{id}/sast-reports": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}],
+      "get":{"tags":["ci"],"summary":"List static analysis reports as a repository writer","responses":{"200":{"description":"Report summaries for the pipeline"},"403":{"description":"Repository write access required"}}}
+    },
+    "/api/repos/{owner}/{name}/pipelines/{id}/sast-reports/{job_id}": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"integer"}},{"name":"job_id","in":"path","required":true,"schema":{"type":"integer"}}],
+      "get":{"tags":["ci"],"summary":"Read a static analysis report as a repository writer","responses":{"200":{"description":"Report with up to 500 findings"},"403":{"description":"Repository write access required"},"404":{"description":"Report not found"}}}
+    },
+    "/api/repos/{owner}/{name}/jobs/{job_id}/logs/stream": {"get": {"tags":["ci"], "summary": "SSE stream of job logs", "responses": {"200": {"description":"event-stream"}}}},
+    "/api/ai/explain": {"post": {"tags":["ai"], "summary": "Explain a code chunk", "responses": {"200": {"description":"markdown"}}}},
+    "/api/ai/commit-msg": {"post": {"tags":["ai"], "summary": "Suggest a commit message from a diff", "responses": {"200": {"description":"msg"}}}},
+    "/api/admin/users": {
+      "get": {"tags":["admin"], "summary": "List users (paginated)", "responses": {"200": {"description":"users"}}},
+      "post": {"tags":["admin"], "summary": "Create user (auto-generates password if omitted)", "responses": {"201": {"description":"user"}}}
+    },
+    "/api/admin/users/{username}": {"delete": {"tags":["admin"], "summary": "Delete user", "responses": {"204": {"description":"ok"}}}},
+    "/api/admin/users/{username}/reset-password": {"post": {"tags":["admin"], "summary": "Reset a user's password and revoke browser sessions", "responses": {"200": {"description":"new password"}}}},
+    "/api/admin/users/{username}/admin": {"post": {"tags":["admin"], "summary": "Promote/demote admin (cannot demote last admin)", "responses": {"200": {"description":"ok"}}}},
+    "/api/admin/users/{username}/disable-totp": {"post": {"tags":["admin"], "summary": "Force-disable 2FA + wipe recovery codes", "responses": {"204": {"description":"ok"}}}},
+    "/api/admin/users/{username}/passkeys": {"delete": {"tags":["admin"], "summary": "Revoke a user’s passkeys and browser sessions", "parameters": [{"name":"username","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"204": {"description":"revoked"}}}},
+    "/api/admin/alerts": {
+      "get":{"tags":["admin"],"summary":"List site threshold alert rules","responses":{"200":{"description":"Alert rules and last evaluation state"}}},
+      "post":{"tags":["admin"],"summary":"Create or update a threshold alert by name","requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["name","metric","op","threshold","webhook_url"],"properties":{"name":{"type":"string"},"metric":{"type":"string","enum":["ci_queue_depth","ci_active_jobs","disk_pct","webhook_pending","failed_pushes_5m"]},"op":{"type":"string","enum":[">","<"]},"threshold":{"type":"number"},"webhook_url":{"type":"string","format":"uri"},"transformer":{"type":"string","enum":["raw","slack"],"default":"raw"},"enabled":{"type":"boolean","default":true}}}}}},"responses":{"200":{"description":"Saved alert ID"},"400":{"description":"Invalid alert"}}}
+    },
+    "/api/admin/alerts/{id}": {"delete":{"tags":["admin"],"summary":"Delete a threshold alert and pending deliveries","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}],"responses":{"204":{"description":"Removed"},"404":{"description":"Alert not found"}}}},
+    "/api/admin/alerts/{id}/test": {"post":{"tags":["admin"],"summary":"Send a test alert webhook","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}],"responses":{"200":{"description":"Delivered"},"404":{"description":"Alert not found"},"502":{"description":"Webhook delivery failed"}}}},
+    "/api/admin/repos": {"get": {"tags":["admin"], "summary": "List all repos (paginated)", "responses": {"200": {"description":"repos"}}}},
+    "/api/admin/activity": {"get": {"tags":["admin"], "summary": "Site-wide activity log (paginated)", "responses": {"200": {"description":"events"}}}},
+    "/api/admin/maintenance": {"post": {"tags":["admin"], "summary": "Toggle maintenance mode", "responses": {"200": {"description":"ok"}}}},
+    "/api/admin/audit.csv": {"get": {"tags":["admin"], "summary": "Export audit log as CSV", "responses": {"200": {"description":"csv"}}}},
+    "/api/admin/site-settings": {
+      "get": {"tags":["admin"], "summary": "Read site settings", "responses": {"200": {"description":"settings"}}},
+      "patch": {"tags":["admin"], "summary": "Update site settings (allow_registration, site_name)", "responses": {"200": {"description":"settings"}}}
+    },
+    "/api/admin/test-smtp": {"post": {"tags":["admin"], "summary": "Send a test SMTP email", "responses": {"200": {"description":"sent"}}}},
+    "/api/admin/test-ai": {"post": {"tags":["admin"], "summary": "Ping the AI provider with 'pong' prompt", "responses": {"200": {"description":"reply"}}}},
+    "/api/admin/system/stats": {"get": {"tags":["admin"], "summary": "Live runtime stats (CPU/mem/disk/uptime)", "responses": {"200": {"description":"stats"}}}},
+    "/api/admin/system/storage": {"get": {"tags":["admin"], "summary": "Top repos by disk size (cached 30s)", "responses": {"200": {"description":"sizes"}}}},
+    "/api/admin/system/queues": {"get": {"tags":["admin"], "summary": "CI workers + webhook + import queue stats", "responses": {"200": {"description":"queues"}}}},
+    "/api/admin/system/services": {"get": {"tags":["admin"], "summary": "Service health (HTTP/SSH/Git/DB/AI/SMTP)", "responses": {"200": {"description":"services"}}}},
+    "/api/admin/system/logs": {"get": {"tags":["admin"], "summary": "Tail of structured slog ring buffer (last 500)", "responses": {"200": {"description":"lines"}}}},
+    "/api/admin/system/config": {"get": {"tags":["admin"], "summary": "Redacted effective configuration", "responses": {"200": {"description":"config"}}}},
+    "/api/admin/system/backups": {
+      "get": {"tags":["admin"], "summary": "List backup tarballs", "responses": {"200": {"description":"files"}}},
+      "post": {"tags":["admin"], "summary": "Create a backup snapshot", "responses": {"201": {"description":"file"}}}
+    },
+    "/api/admin/system/backups/{file}/download": {"get": {"tags":["admin"], "summary": "Stream a backup tarball", "responses": {"200": {"description":"binary"}}}},
+    "/api/admin/system/backups/prune": {"post": {"tags":["admin"], "summary": "Prune old backups (keep N newest)", "responses": {"200": {"description":"removed"}}}},
+
+    "/api/setup/status": {"get": {"summary": "Whether the instance needs first-run setup", "responses": {"200": {"description":"flag"}}}},
+    "/api/setup/init": {"post": {"summary": "Create the first admin (only when zero users exist)", "responses": {"200": {"description":"user"}}}},
+    "/api/setup/ssh-fingerprint": {"get": {"summary": "Public SSH host key fingerprint", "responses": {"200": {"description":"sha256+pub"}}}},
+    "/api/site-settings": {"get": {"summary": "Public site settings (login/register pages)", "responses": {"200": {"description":"settings"}}}},
+
+    "/api/auth/forgot-password": {"post": {"tags":["auth"], "summary": "Request a reset link (always 202; no enumeration)", "responses": {"202": {"description":"ok"}}}},
+    "/api/auth/reset-password": {"post": {"tags":["auth"], "summary": "Consume a reset token + set new password (wipes sessions)", "responses": {"204": {"description":"ok"}}}},
+    "/api/auth/verify-email": {"post": {"tags":["auth"], "summary": "Confirm an email verification token", "responses": {"204": {"description":"ok"}}}},
+    "/api/auth/register": {"post": {"tags":["auth"], "summary": "Public registration (allow_registration must be on)", "responses": {"200": {"description":"user"}}}},
+    "/api/auth/login/totp": {"post": {"tags":["auth"], "summary": "Step-2: redeem staging token + 6-digit or recovery code", "responses": {"200": {"description":"user"}}}},
+
+    "/api/users/search": {"get": {"summary": "Search users for collaborator and reviewer selection", "parameters":[{"name":"q","in":"query","schema":{"type":"string"}}], "responses": {"200": {"description":"User suggestions"}, "401":{"description":"Sign-in required"}}}},
+
+    "/api/account/email/send-verification": {"post": {"summary": "Send (or surface) email verification link", "responses": {"200": {"description":"sent or link"}}}},
+    "/api/account/totp/recovery-codes": {
+      "get": {"summary": "Status: unused vs total recovery codes", "responses": {"200": {"description":"counts"}}},
+      "post": {"summary": "Regenerate 10 fresh recovery codes (invalidates old)", "responses": {"200": {"description":"codes"}}}
+    },
+    "/api/account/sessions": {"get": {"summary": "Active sessions for current user", "responses": {"200": {"description":"sessions"}}}},
+    "/api/account/sessions/{prefix}": {"delete": {"summary": "Revoke a single session by id prefix", "responses": {"204": {"description":"ok"}}}},
+    "/api/account/sessions/revoke-others": {"post": {"summary": "Revoke every other session (keep current)", "responses": {"200": {"description":"count"}}}},
+    "/api/account/saved-replies": {
+      "get": {"summary": "List saved replies", "responses": {"200": {"description":"items"}}},
+      "post": {"summary": "Add saved reply", "responses": {"201": {"description":"id"}}}
+    },
+    "/api/account/saved-replies/{id}": {"delete":{"summary":"Remove a saved reply from the current account", "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}], "responses":{"204":{"description":"Removed"},"404":{"description":"Saved reply not found"}}}},
+    "/api/account/gpg-keys": {
+      "get":{"summary":"List the account's OpenPGP public keys", "responses":{"200":{"description":"Public key metadata"}}},
+      "post":{"summary":"Register an armored OpenPGP public key","requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["public_key"],"properties":{"public_key":{"type":"string"}}}}}},"responses":{"201":{"description":"Public key registered"},"400":{"description":"Invalid or duplicate public key"}}}
+    },
+    "/api/account/gpg-keys/{id}": {"delete":{"summary":"Remove an OpenPGP public key from the account", "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}], "responses":{"204":{"description":"Removed"},"404":{"description":"Public key not found"}}}},
+
+    "/api/orgs": {"post": {"tags":["repos"], "summary": "Create organization", "responses": {"201": {"description":"org"}}}},
+    "/api/orgs/{name}": {
+      "get": {"tags":["repos"], "summary": "Get org with members + repos", "responses": {"200": {"description":"org"}}},
+      "patch": {"tags":["repos"], "summary": "Update org", "responses": {"200": {"description":"org"}}}
+    },
+    "/api/orgs/{name}/members": {"post": {"tags":["repos"], "summary": "Add or update member role", "responses": {"204": {"description":"ok"}}}},
+    "/api/orgs/{name}/members/{username}": {"delete": {"tags":["repos"], "summary": "Remove member", "responses": {"204": {"description":"ok"}}}},
+    "/api/my/orgs": {"get": {"tags":["repos"], "summary": "Orgs the current user belongs to", "responses": {"200": {"description":"orgs"}}}},
+    "/api/orgs/{name}/policy": {
+      "parameters": [{"name":"name","in":"path","required":true,"schema":{"type":"string"}}],
+      "get": {"summary":"Read organization policy", "responses":{"200":{"description":"Policy"},"403":{"description":"Organization membership required"}}},
+      "put": {"summary":"Update organization policy", "responses":{"204":{"description":"Updated"},"403":{"description":"Organization owner or site administrator required"}}}
+    },
+    "/api/groups/by-path": {"get":{"summary":"Resolve an organization or subgroup by its full path", "parameters":[{"name":"path","in":"query","required":true,"schema":{"type":"string"}}], "responses":{"200":{"description":"Group"},"404":{"description":"Group not found"}}}},
+    "/api/groups/subgroups": {
+      "get": {"summary":"List direct children of a group", "parameters":[{"name":"parent_path","in":"query","required":true,"schema":{"type":"string"}}], "responses":{"200":{"description":"Subgroups"}}},
+      "post": {"summary":"Create a subgroup", "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["parent_path","name"],"properties":{"parent_path":{"type":"string"},"name":{"type":"string","maxLength":39},"description":{"type":"string"}}}}}}, "responses":{"201":{"description":"Subgroup"},"403":{"description":"Group owner or administrator required"}}}
+    },
+    "/api/groups/secret-protection": {
+      "parameters": [{"name":"path","in":"query","required":true,"schema":{"type":"string"}}],
+      "get": {"summary":"Read local and inherited group secret protection", "responses":{"200":{"description":"Group secret protection"}}},
+      "put": {"summary":"Set the local group secret protection mode", "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["mode"],"properties":{"mode":{"type":"string","enum":["disabled","monitor","block"]}}}}}}, "responses":{"200":{"description":"Updated group secret protection"},"409":{"description":"Group policy is in use"}}}
+    },
+    "/api/groups/merge-approvals": {
+      "parameters": [{"name":"path","in":"query","required":true,"schema":{"type":"string"}}],
+      "get": {"summary":"List local and inherited group merge approval rules", "responses":{"200":{"description":"Group approval rules"}}},
+      "put": {"summary":"Set or remove a local group merge approval rule", "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["required_approvals"],"properties":{"branch":{"type":"string","description":"Empty targets the default branch"},"required_approvals":{"type":"integer","minimum":0,"maximum":100,"description":"Zero removes the rule"}}}}}}, "responses":{"200":{"description":"Updated group approval rules"},"409":{"description":"Group policy is in use"}}}
+    },
+    "/api/repos/{owner}/{name}/transfer": {"post": {"tags":["repos"], "summary": "Transfer repo to another user or org", "responses": {"200": {"description":"repo"}}}},
+    "/api/repos/{owner}/{name}/empty-state": {"get": {"tags":["repos"], "summary": "Whether repo is empty + clone URLs", "responses": {"200": {"description":"state"}}}},
+    "/api/repos/{owner}/{name}/init": {"post": {"tags":["repos"], "summary": "Initialize empty repo with a first README commit", "responses": {"201": {"description":"sha"}}}},
+    "/api/repos/{owner}/{name}/init-workflow": {"post": {"tags":["ci"], "summary": "Commit a starter .forge/workflow.yaml", "responses": {"201": {"description":"sha"}}}},
+    "/api/repos/{owner}/{name}/webhooks/{id}/deliveries": {"get": {"tags":["repos"], "summary": "Webhook delivery history (with retry status)", "responses": {"200": {"description":"deliveries"}}}},
+
+    "/api/repos/{owner}/{name}/ai/ask": {"post": {"tags":["ai"], "summary": "RAG-grounded Q&A over the repo's indexed files", "responses": {"200": {"description":"answer"}}}},
+    "/api/repos/{owner}/{name}/ai/ask/stream": {"post": {"tags":["ai"], "summary": "SSE-streamed variant of /ai/ask", "responses": {"200": {"description":"event-stream"}}}},
+    "/api/ai/commit-msg/stream": {"post": {"tags":["ai"], "summary": "SSE-streamed variant of /ai/commit-msg", "responses": {"200": {"description":"event-stream"}}}},
+    "/api/ai/explain/stream": {"post": {"tags":["ai"], "summary": "SSE-streamed variant of /ai/explain", "responses": {"200": {"description":"event-stream"}}}},
+    "/api/repos/{owner}/{name}/pipelines/{id}/ai-diagnose/stream": {"post": {"tags":["ai"], "summary": "SSE-streamed pipeline diagnosis", "responses": {"200": {"description":"event-stream"}}}},
+
+    "/api/mcp/v1": {"post": {"summary": "JSON-RPC 2.0 MCP server (tools: read repo + create_issue/comment_issue/open_pr/comment_pr)", "responses": {"200": {"description":"jsonrpc"}}}},
+    "/api/health": {"get": {"summary": "Health check", "responses": {"200": {"description":"ok"}}}},
+    "/metrics": {"get": {"summary": "Prometheus exposition", "responses": {"200": {"description":"text/plain"}}}},
+    "/api/search": {"get": {"summary": "Search indexed files on visible repositories' default branches", "parameters":[{"name":"q","in":"query","schema":{"type":"string"}}], "responses": {"200": {"description":"File hits"}}}},
+    "/api/discover": {"get":{"summary":"Discover public repositories", "parameters":[{"name":"sort","in":"query","schema":{"type":"string","enum":["recent","stars"],"default":"recent"}},{"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":30}}], "responses":{"200":{"description":"Public repositories with stars, topics and licence metadata"}}}},
+    "/api/search/entities": {"get": {"summary": "Search visible repositories and active usernames", "parameters":[{"name":"q","in":"query","schema":{"type":"string"}}], "responses": {"200": {"description":"Repository and user hits"}}}},
+    "/api/users/{username}": {"get": {"summary": "Read a user profile and its visible repositories and activity", "parameters":[{"name":"username","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200": {"description":"Profile"}, "404":{"description":"User not found"}}}}
+  },
+  "components":{
+    "securitySchemes":{
+      "ciJobToken":{"type":"http","scheme":"bearer","description":"Token issued to a running Forge CI job"}
+    }
+  }
+}

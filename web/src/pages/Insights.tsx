@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AI, ApiError, RepoInsightsAPI, type AIRiskReport, type RepoInsights } from '../api'
 import { useLang, useT } from '../i18n'
+import { repositoryFilePage } from '../repoPaths'
 
 // Repo insights tab — "is this repo alive?" view at a glance.
 export default function InsightsView() {
@@ -165,7 +166,7 @@ function RiskFilesPanel({ owner, name, branch }: { owner: string; name: string; 
             <div className="space-y-2">
               {report.picks.map((p) => (
                 <div key={p.path} className="rounded-md border border-line bg-bg-subtle p-3 space-y-1">
-                  <Link to={`/${owner}/${name}/blob/${branch}/${p.path}`} className="font-mono text-sm text-accent hover:underline">{p.path}</Link>
+                  <Link to={repositoryFilePage(owner, name, 'blob', branch, p.path)} className="font-mono text-sm text-accent hover:underline">{p.path}</Link>
                   <div className="text-xs text-fg-muted">{p.why_risky}</div>
                   <div className="text-xs"><span className="text-fg-subtle">{t('insights.riskSuggestion')}:</span> {p.refactor_suggestion}</div>
                 </div>

@@ -1,0 +1,299 @@
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use anyhow::{Context, Result, ensure};
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use forged_git::{ReadRepository, RepositoryPublication};
+use forged_store::{
+    PendingRepository, ReadableRepository, Repository, StorageMaintenanceJob, Store,
+};
+use tokio::{io::AsyncReadExt, sync::mpsc};
+use tokio_util::sync::CancellationToken;
+
+pub(crate) async fn commit_publication(
+    pending: PendingRepository,
+    publication: RepositoryPublication,
+) -> Result<ReadableRepository> {
+    let repository = pending.commit().await?;
+    if let Err(error) = publication.complete(true).await {
+        eprintln!(
+            "repository {} committed, publication cleanup pending: {error:#}",
+            repository.id
+        );
+    }
+    Ok(repository)
+}
+
+pub(crate) async fn recover_publications(store: Store, root: PathBuf, stop: CancellationToken) {
+    let mut tick = tokio::time::interval(Duration::from_secs(30));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => return,
+            _ = tick.tick() => (),
+        }
+        let scan_root = root.clone();
+        let pending = tokio::task::spawn_blocking(move || {
+            forged_git::pending_repository_publications(&scan_root)
+        })
+        .await
+        .context("join repository publication scan")
+        .and_then(|result| result);
+        match pending {
+            Ok(ids) => {
+                for id in ids {
+                    if stop.is_cancelled() {
+                        return;
+                    }
+                    if let Err(error) = recover_publication(&store, &root, id).await {
+                        eprintln!("repository {id} publication recovery failed: {error:#}");
+                    }
+                }
+            }
+            Err(error) => eprintln!("could not scan pending repository publications: {error:#}"),
+        }
+    }
+}
+
+async fn recover_publication(store: &Store, root: &Path, id: i64) -> Result<()> {
+    let root = root.to_owned();
+    let publication =
+        tokio::task::spawn_blocking(move || forged_git::claim_repository_publication(&root, id))
+            .await
+            .context("join repository publication claim")??;
+    if let Some(publication) = publication {
+        // The location lock excludes a live publisher. The catalog check also
+        // waits for a commit whose client disconnected before receiving its result.
+        let catalog_exists = store.repository_row_exists(id).await?;
+        publication.complete(catalog_exists).await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn open_repository(
+    store: &Store,
+    root: &Path,
+    id: i64,
+) -> Result<Option<(Repository, ReadRepository)>> {
+    let lock = forged_git::lock_repository_for_read(root, id, Duration::from_secs(5)).await?;
+    let Some(repo) = store.repository_by_id(id).await? else {
+        return Ok(None);
+    };
+    let git = lock
+        .open(&repo.namespace, &repo.name)
+        .await?
+        .context("active Git repository is unavailable")?;
+    Ok(Some((repo, git)))
+}
+
+pub(crate) async fn run_integrity_checks(
+    store: &Store,
+    root: &Path,
+    mut queue: mpsc::Receiver<i64>,
+    shutdown: &CancellationToken,
+) {
+    loop {
+        let id = tokio::select! {
+            _ = shutdown.cancelled() => break,
+            id = queue.recv() => match id {
+                Some(id) => id,
+                None => break,
+            },
+        };
+        let result = tokio::select! {
+            _ = shutdown.cancelled() => break,
+            result = inspect(store, root, id) => result,
+        };
+        if let Err(error) = result {
+            eprintln!("repository {id} integrity check unavailable: {error:#}");
+        }
+    }
+}
+
+async fn inspect(store: &Store, root: &Path, id: i64) -> Result<()> {
+    let Some((_, git)) = open_repository(store, root, id).await? else {
+        return Ok(());
+    };
+    if let Some(baseline) = store.repository_size(id).await? {
+        if let Err(error) = reconcile_size(store, &git, id, baseline).await {
+            eprintln!("repository {id} size measurement unavailable: {error:#}");
+        }
+    }
+    let started = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+    let (ok, note) = match tokio::time::timeout(Duration::from_secs(120), fsck(&git)).await {
+        Ok(result) => result?,
+        Err(_) => (false, "Git integrity check timed out".into()),
+    };
+    store.record_push_fsck(id, &started, ok, &note).await
+}
+
+async fn reconcile_size(
+    store: &Store,
+    git: &ReadRepository,
+    id: i64,
+    baseline: i64,
+) -> Result<bool> {
+    let path = git.as_ref().to_owned();
+    let bytes = tokio::task::spawn_blocking(move || repository_bytes(&path))
+        .await
+        .context("join Git repository size measurement")??;
+    store.reconcile_repository_size(id, baseline, bytes).await
+}
+
+pub(crate) async fn refresh_sizes_if_due(
+    store: &Store,
+    root: &Path,
+    at: DateTime<Utc>,
+    stop: &CancellationToken,
+) -> Result<()> {
+    let kind = StorageMaintenanceJob::RepositorySize;
+    if !store
+        .storage_maintenance_due(kind, at - TimeDelta::hours(6))
+        .await?
+    {
+        return Ok(());
+    }
+    let job = store.start_storage_maintenance(kind).await?;
+    let mut counts = SizeRefresh::default();
+    let result = counts.refresh(store, root, stop).await;
+    let mut notes = format!(
+        "measured {} of {} repositories; {} failed",
+        counts.measured, counts.seen, counts.failed
+    );
+    if let Err(error) = &result {
+        notes.push_str(&format!("; refresh interrupted: {error}"));
+    }
+    store
+        .finish_storage_maintenance(
+            kind,
+            job,
+            result.is_ok() && counts.failed == 0,
+            counts.seen,
+            counts.measured,
+            &notes,
+        )
+        .await?;
+    result
+}
+
+#[derive(Default)]
+struct SizeRefresh {
+    seen: i64,
+    measured: i64,
+    failed: i64,
+}
+
+impl SizeRefresh {
+    async fn refresh(
+        &mut self,
+        store: &Store,
+        root: &Path,
+        stop: &CancellationToken,
+    ) -> Result<()> {
+        let through = store.latest_repository_id().await?;
+        let mut after = 0;
+        while after < through {
+            ensure!(!stop.is_cancelled(), "repository size refresh interrupted");
+            let page = store.repositories_after(after, 128).await?;
+            if page.is_empty() {
+                break;
+            }
+            for repo in page {
+                ensure!(!stop.is_cancelled(), "repository size refresh interrupted");
+                if repo.id > through {
+                    return Ok(());
+                }
+                after = repo.id;
+                self.seen += 1;
+                match refresh_repository_size(store, root, repo.id).await {
+                    Ok(true) => self.measured += 1,
+                    Ok(false) => {}
+                    Err(error) => {
+                        self.failed += 1;
+                        if self.failed == 1 {
+                            eprintln!("repository {after} size refresh failed: {error:#}");
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+async fn refresh_repository_size(store: &Store, root: &Path, id: i64) -> Result<bool> {
+    let Some((_, git)) = open_repository(store, root, id).await? else {
+        return Ok(false);
+    };
+    let Some(baseline) = store.repository_size(id).await? else {
+        return Ok(false);
+    };
+    reconcile_size(store, &git, id, baseline).await
+}
+
+async fn fsck(repo: &ReadRepository) -> Result<(bool, String)> {
+    let mut process = repo.spawn_fsck()?;
+    let stdout = process
+        .take_stdout()
+        .context("git fsck stdout unavailable")?;
+    let stderr = process
+        .take_stderr()
+        .context("git fsck stderr unavailable")?;
+    let (stdout, stderr, status) =
+        tokio::try_join!(capture(stdout), capture(stderr), process.wait())?;
+    let mut diagnostics = Vec::new();
+    if !status.success() {
+        diagnostics.extend_from_slice(format!("git fsck exited with {status}\n").as_bytes());
+    }
+    diagnostics.extend(stdout);
+    diagnostics.extend(stderr);
+    Ok((
+        status.success(),
+        String::from_utf8_lossy(&diagnostics)
+            .replace('\0', "")
+            .trim()
+            .to_owned(),
+    ))
+}
+
+async fn capture(mut stream: impl AsyncReadExt + Unpin) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    (&mut stream).take(8 * 1024).read_to_end(&mut bytes).await?;
+    // Keep draining to let fsck finish, even when the report is truncated.
+    tokio::io::copy(&mut stream, &mut tokio::io::sink()).await?;
+    Ok(bytes)
+}
+
+pub(crate) fn repository_bytes(repository: &Path) -> Result<i64> {
+    let mut directories = vec![repository.to_owned()];
+    let mut total = 0_i64;
+    while let Some(directory) = directories.pop() {
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound && directory != repository => {
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let metadata = match entry.metadata() {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
+            if metadata.is_dir() {
+                directories.push(entry.path());
+            } else if metadata.is_file() {
+                total = total
+                    .checked_add(i64::try_from(metadata.len())?)
+                    .context("Git storage size overflow")?;
+            }
+        }
+    }
+    Ok(total)
+}

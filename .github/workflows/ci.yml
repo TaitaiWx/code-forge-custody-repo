@@ -1,164 +1,539 @@
 name: ci
 
-# Build + test on every push and PR. Six jobs run in parallel:
-#   - backend:        go vet + go test (race detector)
-#   - lint:           golangci-lint + govulncheck
-#   - frontend:       tsc --noEmit + vite build
-#   - docker:         build the production image (catches Dockerfile rot)
-#   - integration:    boot the binary on Linux, run the full auth → repo → PR → CI flow
-#   - migration:      verify all 19 migrations apply cleanly + survive a re-run
-#
-# Linux validation: the integration job is what tells us the binary actually runs
-# on Linux — until now this was a stated "Known limitation" in CHANGELOG.md.
-
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
-  backend:
-    name: backend (go test)
-    runs-on: ubuntu-latest
+  previous-release:
+    name: fetch previous published Forge binary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.previous.outputs.tag }}
+      runtime: ${{ steps.previous.outputs.runtime }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.ref_type == 'tag'
+        with:
+          fetch-depth: 0
+      - name: download and check the previous release binary
+        if: github.ref_type == 'tag'
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/previous-release.sh "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" \
+            "$RUNNER_TEMP/previous-release" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.previous.outputs.tag != ''
+        with:
+          name: previous-forged
+          path: ${{ runner.temp }}/previous-release/previous-forged
+          if-no-files-found: error
+          retention-days: 1
+
+  rust:
+    name: Rust workspace and integration binaries
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-node@v4
         with:
-          go-version: '1.26'
-          cache: true
-          cache-dependency-path: backend/go.sum
-      - name: go vet
+          node-version: '24'
+      - run: npm install --global pnpm@11.23.0
+      - name: install native Rust build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libclang-dev libssl-dev
+      - name: install Rust toolchain
+        run: rustup toolchain install 1.89.0 --profile minimal --component rustfmt
+      - name: cargo fmt
         working-directory: backend
-        run: go vet ./...
-      - name: go build
+        run: cargo +1.89.0 fmt --all --check
+      - name: build React assets for the Rust binary
+        run: make web-dist
+      - name: build Rust workspace
         working-directory: backend
-        run: go build ./...
-      - name: go test
+        env:
+          FORGED_REQUIRE_WEB_ASSETS: '1'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: cargo +1.89.0 build --locked --workspace
+      - name: run Rust workspace tests
         working-directory: backend
-        # -timeout is per package test binary. Whole suite takes ~35s wall
-        # under -race on a 14-core laptop (slowest package ~30s); 4-vCPU
-        # runners with -coverprofile are several times slower, so 8m per
-        # package leaves ample headroom without hiding a real hang for long.
-        run: go test -race -timeout 8m -coverprofile=coverage.out ./...
-      - name: coverage summary
-        working-directory: backend
-        run: go tool cover -func=coverage.out | tail -1
+        env:
+          FORGED_REQUIRE_WEB_ASSETS: '1'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: cargo +1.89.0 test --locked --workspace -- --skip migrations::tests
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: backend-coverage
-          path: backend/coverage.out
-          retention-days: 14
+          name: forged-rust-integration
+          path: |
+            backend/target/debug/forged
+            backend/target/debug/forged-runner
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
 
-  lint:
-    name: lint + vuln scan
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  rust-litestream:
+    name: SQLite replica restore (Rust, file, S3 and SFTP)
+    needs: rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/download-artifact@v4
         with:
-          go-version: '1.26'
-          cache: true
-          cache-dependency-path: backend/go.sum
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@v6
-        with:
-          version: latest
-          working-directory: backend
-          args: --timeout 5m
-      - name: govulncheck
-        working-directory: backend
+          name: forged-rust-integration
+          path: ${{ runner.temp }}/forged-rust
+      - name: install Rust and restore dependencies
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
-          govulncheck ./...
+          rustup toolchain install 1.89.0 --profile minimal
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends sqlite3 openssh-client
+          archive=litestream-0.5.11-linux-x86_64.tar.gz
+          mkdir -p "$RUNNER_TEMP/litestream-bin"
+          curl -fsSL --retry 3 "https://github.com/benbjohnson/litestream/releases/download/v0.5.11/$archive" \
+            -o "$RUNNER_TEMP/$archive"
+          printf '2f80fdb6b0a0ff7a116ee37adf02d3de8e977ef76e052b28a6690218f0f7ab55  %s\n' "$RUNNER_TEMP/$archive" \
+            | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/litestream-bin"
+          echo "$RUNNER_TEMP/litestream-bin" >> "$GITHUB_PATH"
+          chmod +x "$RUNNER_TEMP/forged-rust/forged"
+      - name: recover SQLite data and Git repositories from disposable replicas
+        env:
+          FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
+          LS_TEST_MODE: fake
+          RUSTUP_TOOLCHAIN: '1.89.0'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: bash scripts/litestream-ha-test.sh all
+
+  rust-browser:
+    name: browser integration (Rust, ${{ matrix.database }})
+    needs: rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+    services:
+      postgres:
+        image: ${{ matrix.database == 'postgres' && 'postgres:16' || '' }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: browser-admin-password
+          POSTGRES_DB: forged_browser
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d forged_browser"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: forged-rust-integration
+          path: ${{ runner.temp }}/forged-rust
+      - name: prepare disposable PostgreSQL browser database
+        if: matrix.database == 'postgres'
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client-16
+          docker exec -i -e FORGED_POSTGRES_PASSWORD=browser-fixture-password \
+            "$POSTGRES_CONTAINER" sh -s < deploy/postgres-init.sh
+          echo "FORGED_TEST_E2E_POSTGRES_URL=postgres://forged:browser-fixture-password@127.0.0.1:$POSTGRES_PORT/forged_browser?sslmode=disable" >> "$GITHUB_ENV"
+      - name: browser and API end-to-end smoke
+        working-directory: e2e
+        env:
+          FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
+        run: |
+          chmod +x "$FORGED_BIN"
+          npm ci
+          npx playwright install --with-deps chromium
+          npm test
+
+  rust-runner:
+    name: Runner integration (Rust, ${{ matrix.database }})
+    needs: rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+    services:
+      postgres:
+        image: ${{ matrix.database == 'postgres' && 'postgres:16' || '' }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: runner-admin-password
+          POSTGRES_DB: forged_runner
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d forged_runner"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: forged-rust-integration
+          path: ${{ runner.temp }}/forged-rust
+      - name: prepare dedicated PostgreSQL database
+        if: matrix.database == 'postgres'
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          docker exec -i -e FORGED_POSTGRES_PASSWORD=runner-fixture-password \
+            "$POSTGRES_CONTAINER" sh -s < deploy/postgres-init.sh
+          echo "FORGED_TEST_RUNNER_POSTGRES_URL=postgres://forged:runner-fixture-password@127.0.0.1:$POSTGRES_PORT/forged_runner?sslmode=disable" >> "$GITHUB_ENV"
+      - name: verify independent Docker Runner and embedded shell jobs
+        env:
+          FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
+          FORGED_RUNNER_BIN: ${{ runner.temp }}/forged-rust/forged-runner
+        run: |
+          chmod +x "$FORGED_BIN" "$FORGED_RUNNER_BIN"
+          python3 scripts/runner-integration-test.py
+
+  rust-upgrade:
+    name: Rust installation and upgrade (${{ matrix.installation }})
+    needs: [rust, previous-release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        installation: [sqlite, postgres, cutover]
+    services:
+      postgres:
+        image: ${{ matrix.installation != 'sqlite' && 'postgres:16' || '' }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: upgrade-admin-password
+          POSTGRES_DB: forged_upgrade
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d forged_upgrade"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      FORGED_TEST_RUNTIME: rust
+      FORGED_DB_DRIVER: ${{ matrix.installation == 'postgres' && 'postgres' || 'sqlite' }}
+      FORGED_CI_DOCKER: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: forged-rust-integration
+          path: ${{ runner.temp }}/forged-rust
+      - uses: actions/download-artifact@v4
+        if: needs.previous-release.outputs.tag != '' && matrix.installation != 'cutover'
+        with:
+          name: previous-forged
+          path: ${{ runner.temp }}/previous-version
+      - name: enable rollback to the previous published binary
+        if: needs.previous-release.outputs.tag != '' && matrix.installation != 'cutover'
+        env:
+          PREVIOUS_RUNTIME: ${{ needs.previous-release.outputs.runtime }}
+        run: |
+          chmod +x "$RUNNER_TEMP/previous-version/previous-forged"
+          {
+            echo "FORGED_TEST_PREVIOUS_BINARY=$RUNNER_TEMP/previous-version/previous-forged"
+            echo "FORGED_TEST_PREVIOUS_RUNTIME=$PREVIOUS_RUNTIME"
+          } >> "$GITHUB_ENV"
+      - name: prepare PostgreSQL rehearsal databases
+        if: matrix.installation != 'sqlite'
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+          INSTALLATION: ${{ matrix.installation }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client-16
+          docker exec -i -e FORGED_POSTGRES_PASSWORD=upgrade-fixture-password \
+            "$POSTGRES_CONTAINER" sh -s < deploy/postgres-init.sh
+          dsn="postgres://forged:upgrade-fixture-password@127.0.0.1:$POSTGRES_PORT"
+          if [ "$INSTALLATION" = cutover ]; then
+            echo "FORGED_TEST_DATABASE_MIGRATION_URL=$dsn/forged_upgrade?sslmode=disable" >> "$GITHUB_ENV"
+          else
+            docker exec "$POSTGRES_CONTAINER" psql -X -U postgres -d forged_upgrade -v ON_ERROR_STOP=1 \
+              -c 'CREATE DATABASE forged_rollback OWNER forged' \
+              -c 'CREATE DATABASE forged_encrypted_restore OWNER forged'
+            {
+              echo "FORGED_DATABASE_URL=$dsn/forged_upgrade?sslmode=disable"
+              echo "FORGED_TEST_RESTORE_DATABASE_URL=$dsn/forged_rollback?sslmode=disable"
+              echo "FORGED_TEST_ENCRYPTED_RESTORE_DATABASE_URL=$dsn/forged_encrypted_restore?sslmode=disable"
+            } >> "$GITHUB_ENV"
+          fi
+      - name: verify installation, data compatibility and recovery
+        env:
+          BINARY: ${{ runner.temp }}/forged-rust/forged
+        run: |
+          chmod +x "$BINARY"
+          ./scripts/integration-test.sh
+      - name: verify the Rust operator CLI against a fresh SQLite installation
+        if: matrix.installation == 'sqlite'
+        env:
+          BINARY: ${{ runner.temp }}/forged-rust/forged
+        run: ./scripts/cli-smoke.sh
+      - name: verify repository access, Git LFS, reviews and Runner registration
+        if: matrix.installation == 'sqlite'
+        env:
+          BINARY: ${{ runner.temp }}/forged-rust/forged
+        run: ./scripts/scenarios.sh
+      - name: verify organization quotas with Git pushes and browser writes
+        if: matrix.installation == 'sqlite'
+        env:
+          FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
+        run: python3 scripts/shared-storage-integration-test.py --organization-storage
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: rust-upgrade-${{ matrix.installation }}-logs
+          path: |
+            /tmp/forged-integration-*/server.log
+            /tmp/forge-scenarios-*/server.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+  rust-postgres-failover:
+    name: PostgreSQL primary failover (Rust)
+    needs: rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: forged-rust-integration
+          path: ${{ runner.temp }}/forged-rust
+      - name: install PostgreSQL server and client binaries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16
+      - name: promote a standby while the same Rust process is serving
+        env:
+          FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
+          FORGED_TEST_PG_BIN: /usr/lib/postgresql/16/bin
+          FORGED_TEST_RUNTIME: rust
+        run: |
+          chmod +x "$FORGED_BIN"
+          python3 scripts/shared-storage-integration-test.py --postgres-failover
+      - name: recover a committed pull request merge after the publishing process stops
+        env:
+          FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
+          FORGED_TEST_PG_BIN: /usr/lib/postgresql/16/bin
+          FORGED_TEST_RUNTIME: rust
+        run: python3 scripts/shared-storage-integration-test.py --web-journal
+      - name: recover Git pushes interrupted before the client receives a response
+        env:
+          FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
+          FORGED_TEST_PG_BIN: /usr/lib/postgresql/16/bin
+          FORGED_TEST_RUNTIME: rust
+        run: python3 scripts/shared-storage-integration-test.py --push-recovery
+
+  rust-restore:
+    name: Encrypted recovery drill (Rust, ${{ matrix.database }})
+    needs: rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: forged-rust-integration
+          path: ${{ runner.temp }}/forged-rust
+      - name: install PostgreSQL server and client binaries
+        if: matrix.database == 'postgres'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16
+      - name: restore the encrypted snapshot to an isolated installation
+        env:
+          FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
+          FORGED_TEST_PG_BIN: /usr/lib/postgresql/16/bin
+          FORGED_TEST_RUNTIME: rust
+          DATABASE: ${{ matrix.database }}
+        run: |
+          chmod +x "$FORGED_BIN"
+          python3 scripts/shared-storage-integration-test.py --restore-drill "$DATABASE"
+
+  rust-shared-storage:
+    name: Shared Git and S3 storage (Rust)
+    needs: rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: shared-fixture-admin-password
+          POSTGRES_DB: forged_objects
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d forged_objects"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: forged-rust-integration
+          path: ${{ runner.temp }}/forged-rust
+      - name: prepare shared metadata and isolated recovery databases
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client-16
+          docker exec -i -e FORGED_POSTGRES_PASSWORD=shared-fixture-password \
+            "$POSTGRES_CONTAINER" sh -s < deploy/postgres-init.sh
+          docker exec "$POSTGRES_CONTAINER" psql -X -U postgres -d forged_objects -v ON_ERROR_STOP=1 \
+            -c 'CREATE DATABASE forged_objects_restore OWNER forged'
+          dsn="postgres://forged:shared-fixture-password@127.0.0.1:$POSTGRES_PORT"
+          {
+            echo "FORGED_TEST_OBJECTS_DATABASE_URL=$dsn/forged_objects?sslmode=disable"
+            echo "FORGED_TEST_OBJECTS_BACKUP_RESTORE_URL=$dsn/forged_objects_restore?sslmode=disable"
+          } >> "$GITHUB_ENV"
+      - name: verify object migration and shared-storage failover
+        env:
+          FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
+          FORGED_TEST_RUNTIME: rust
+        run: |
+          chmod +x "$FORGED_BIN"
+          AWS_ACCESS_KEY_ID="fixture-$(openssl rand -hex 8)"
+          AWS_SECRET_ACCESS_KEY="$(openssl rand -hex 24)"
+          export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+          export AWS_REGION=us-east-1 AWS_EC2_METADATA_DISABLED=true
+          export S3_BUCKET=forged-test FORGED_S3_BUCKET=forged-test
+          container=$(docker run --detach --rm -p 127.0.0.1::8333 \
+            -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e S3_BUCKET \
+            chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9)
+          trap 'docker stop "$container" >/dev/null' EXIT
+          FORGED_S3_ENDPOINT="http://$(docker port "$container" 8333/tcp)"
+          export FORGED_S3_ENDPOINT
+          curl --silent --show-error --max-time 2 --retry 20 --retry-delay 1 \
+            --retry-connrefused "$FORGED_S3_ENDPOINT" --output /dev/null
+          python3 scripts/shared-storage-integration-test.py
+
+  lint:
+    name: Rust dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: install Rust and cargo-audit
+        run: |
+          rustup toolchain install 1.89.0 --profile minimal
+          cargo +1.89.0 install cargo-audit --version 0.23.0 --locked
+      - name: audit Rust dependencies
+        run: make vuln
 
   frontend:
-    name: frontend (tsc + vite build)
+    name: frontend (tsc + vite build + audit)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-      - run: corepack enable
+          node-version: '24'
+      - run: npm install --global pnpm@11.23.0
       - name: install
         working-directory: web
         run: pnpm install --frozen-lockfile
-      - name: type-check
+      - name: dependency audit
         working-directory: web
-        run: npx tsc --noEmit
+        run: pnpm audit --registry=https://registry.npmjs.org
       - name: build
         working-directory: web
         run: pnpm build
 
   docker:
-    name: docker build (smoke)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    name: Docker build and Compose (rust)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
       - name: docker build
-        run: docker build -t forged:ci .
-
-  integration:
-    name: integration (linux)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+        uses: docker/build-push-action@v6
         with:
-          go-version: '1.26'
-          cache: true
-          cache-dependency-path: backend/go.sum
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - run: corepack enable
-      - name: build binary
-        run: make build
-      - name: integration test
+          context: .
+          target: rust-runtime
+          load: true
+          tags: forged:ci
+          cache-from: type=gha,scope=forged-ci-rust
+          cache-to: type=gha,mode=min,scope=forged-ci-rust
+      - name: run the built image
+        run: docker run --rm forged:ci self-test
+      - name: verify PostgreSQL recovery tools
+        run: docker run --rm --entrypoint sh forged:ci -ec 'pg_dump --version && pg_restore --version'
+      - name: verify both Compose installations, private Git and independent Runner dispatch
         env:
-          FORGED_TEST_VERBOSE: '1'
-        run: ./scripts/integration-test.sh
-      - name: scenario suite (multi-actor user journeys)
-        run: ./scripts/scenarios.sh
-      - name: CLI smoke (admin subcommands against -cover instrumented binary)
+          FORGED_TEST_CONTAINER_IMAGE: forged:ci
+          FORGED_TEST_COMPOSE_RUNTIME: rust
+        run: python3 scripts/shared-storage-integration-test.py
+      - name: verify Prometheus alert rules
         run: |
-          mkdir -p /tmp/cli-cov
-          CLI_COVER_DIR=/tmp/cli-cov ./scripts/cli-smoke.sh
-      - name: cmd/forged subprocess coverage
-        # Surfaces the real coverage figure (~33%) instead of the misleading
-        # 1.6% that `go test -cover` reports (subprocess fork is invisible).
-        run: |
-          echo "## cmd/forged subprocess coverage" >> $GITHUB_STEP_SUMMARY
-          go tool covdata percent -i=/tmp/cli-cov | tee -a $GITHUB_STEP_SUMMARY
-      - name: upload server logs on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: integration-logs
-          path: |
-            /tmp/forged-integration-*/server.log
-            /tmp/forged-integration-*/forged.db
-          retention-days: 7
-          if-no-files-found: ignore
+          docker run --rm --network none --entrypoint /bin/promtool -v "$PWD/deploy:/rules:ro" \
+            prom/prometheus:v3.13.4@sha256:87861b8cf91579109319ebc300f3f1060e6da9c05d6ae8ad15a20c879e84e32e \
+            test rules /rules/tests/prometheus-alerts.yml
 
   migration:
     name: migration safety
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: forge
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: forged_migration_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U forge -d forged_migration_test"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.26'
-          cache: true
-          cache-dependency-path: backend/go.sum
+      - name: install Rust toolchain
+        run: rustup toolchain install 1.89.0 --profile minimal
       - name: run migration safety tests
         working-directory: backend
-        run: go test -race -timeout 5m -run 'TestMigration' ./internal/store/...
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          FORGED_TEST_POSTGRES_URL: postgres://forge:ci-only-password@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/forged_migration_test?sslmode=disable
+        run: cargo +1.89.0 test --locked --package forged-store migrations::tests -- --include-ignored

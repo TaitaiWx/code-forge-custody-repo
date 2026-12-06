@@ -36,17 +36,24 @@
     },
     {
       "type": "stat",
-      "title": "CI workers",
+      "title": "CI workers and runners",
       "gridPos": {"h": 4, "w": 4, "x": 16, "y": 0},
       "id": 5,
-      "targets": [{"expr": "forged_ci_workers", "refId": "A"}]
+      "targets": [
+        {"expr": "forged_ci_workers", "legendFormat": "Workers {{instance}}", "refId": "A"},
+        {"expr": "forged_ci_runners_online", "legendFormat": "Online runners {{instance}}", "refId": "B"}
+      ]
     },
     {
       "type": "stat",
       "title": "CI queue depth",
       "gridPos": {"h": 4, "w": 4, "x": 20, "y": 0},
       "id": 6,
-      "targets": [{"expr": "forged_ci_queue_depth", "refId": "A"}],
+      "targets": [
+        {"expr": "forged_ci_queue_depth", "legendFormat": "Pipelines {{instance}}", "refId": "A"},
+        {"expr": "forged_ci_runner_queued_jobs", "legendFormat": "External Runner jobs {{instance}}", "refId": "B"},
+        {"expr": "forged_ci_local_queued_jobs", "legendFormat": "Local jobs {{instance}}", "refId": "C"}
+      ],
       "fieldConfig": {"defaults": {"thresholds": {"steps": [{"color": "green"}, {"color": "yellow", "value": 5}, {"color": "red", "value": 20}]}}}
     },
 
@@ -63,7 +70,7 @@
     },
     {
       "type": "timeseries",
-      "title": "HTTP latency (P50 / P95 / P99 ms)",
+      "title": "HTTP latency (P50 / P95 / P99, capped at 2s)",
       "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
       "id": 8,
       "targets": [
@@ -82,12 +89,14 @@
     },
     {
       "type": "timeseries",
-      "title": "CI pipelines (queued / running / failed)",
+      "title": "CI queues and active jobs",
       "gridPos": {"h": 8, "w": 12, "x": 12, "y": 12},
       "id": 10,
       "targets": [
-        {"expr": "forged_ci_queue_depth", "legendFormat": "queued", "refId": "A"},
-        {"expr": "forged_ci_active_jobs", "legendFormat": "running", "refId": "B"}
+        {"expr": "forged_ci_queue_depth", "legendFormat": "Queued pipelines {{instance}}", "refId": "A"},
+        {"expr": "forged_ci_active_jobs", "legendFormat": "Active local jobs {{instance}}", "refId": "B"},
+        {"expr": "forged_ci_runner_queued_jobs", "legendFormat": "Queued external Runner jobs {{instance}}", "refId": "C"},
+        {"expr": "forged_ci_local_queued_jobs", "legendFormat": "Queued local jobs {{instance}}", "refId": "D"}
       ]
     }
   ],

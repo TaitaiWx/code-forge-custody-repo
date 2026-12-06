@@ -1,50 +1,48 @@
 #!/usr/bin/env bash
-# CLI smoke tests — exercise every admin subcommand against a real binary.
-#
-# Why this exists: the CLI is what an operator types when something is on
-# fire. `user passwd` to reset a locked-out engineer. `audit tail` to find
-# who deleted the repo. `backup` before a risky migration. If any of those
-# silently fail or print garbage, the operator is screwed at the worst
-# possible moment. Unit tests don't catch this because they don't actually
-# fork the binary; integration tests don't because they only exercise the
-# HTTP API path. Hence: this script.
-#
-# Each command is run as the operator would: piped stdin where needed, exit
-# codes inspected, output greppable. Failures are reported with the offending
-# stderr/stdout snippet, not just "false".
+# Verify operator commands against a disposable SQLite installation.
 #
 # Usage:
-#   ./scripts/cli-smoke.sh           # run all
-#   KEEP_TMP=1 ./scripts/cli-smoke.sh    # keep /tmp/cli-smoke-* for debugging
+#   ./scripts/cli-smoke.sh
+#   BINARY=/path/to/rust/forged ./scripts/cli-smoke.sh
+#   FORGED_TEST_RUNTIME=go CLI_COVER_DIR=/tmp/cli-cov ./scripts/cli-smoke.sh
+#   KEEP_TMP=1 ./scripts/cli-smoke.sh
 #
 # Exit codes: 0 = all pass; non-zero = first failure.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BINARY="${BINARY:-$ROOT/forged}"
+RUNTIME="${FORGED_TEST_RUNTIME:-rust}"
 
-if [[ ! -x "$BINARY" ]]; then
-  echo "==> building forged"
-  (cd "$ROOT" && make backend) >/dev/null
-fi
+case "$RUNTIME" in
+  rust|go) ;;
+  *) echo "FATAL: unsupported fixture runtime $RUNTIME" >&2; exit 2 ;;
+esac
 
-# Coverage-instrumented binary mode. When CLI_COVER_DIR is set, build a
-# `forged` binary with `-cover` so every subprocess invocation writes
-# coverage data to $CLI_COVER_DIR. The caller then merges with
-# `go tool covdata textfmt`.
-#
-# This gives `cmd/forged` real Go-coverage signal that previously was
-# stuck at ~1.6% (the package gets compiled but the subprocess fork
-# means standard `go test -cover` can't observe what runs inside the
-# child).
+# The Go compatibility lane captures coverage from subprocess invocations.
 if [[ -n "${CLI_COVER_DIR:-}" ]]; then
+  if [[ "$RUNTIME" != go || -n "${BINARY:-}" ]]; then
+    echo 'FATAL: CLI_COVER_DIR requires FORGED_TEST_RUNTIME=go and builds its own binary' >&2
+    exit 2
+  fi
   echo "==> building -cover instrumented forged for coverage capture"
   mkdir -p "$CLI_COVER_DIR"
-  (cd "$ROOT/backend" && go build -cover -o "$ROOT/forged-cover" ./cmd/forged)
+  make -C "$ROOT" go-assets
+  (cd "$ROOT/legacy/go" && go build -cover -o "$ROOT/forged-cover" ./cmd/forged)
   BINARY="$ROOT/forged-cover"
-  export GOCOVERDIR="$CLI_COVER_DIR"
+  GOCOVERDIR="$(cd "$CLI_COVER_DIR" && pwd)"
+  export GOCOVERDIR
+elif [[ -z "${BINARY:-}" ]]; then
+  echo "==> building $RUNTIME forged"
+  if [[ "$RUNTIME" == rust ]]; then
+    make -C "$ROOT" build
+    BINARY="$ROOT/forged"
+  else
+    make -C "$ROOT" go-build
+    BINARY="$ROOT/forged-go-compat"
+  fi
 fi
+[[ -x "$BINARY" && -f "$BINARY" ]] || { echo "FATAL: binary is not executable at $BINARY" >&2; exit 2; }
 
 TMP="$(mktemp -d -t cli-smoke-XXXXXXXX)"
 DATA="$TMP/data"
@@ -53,12 +51,8 @@ ADMIN_PASS="cli-smoke-$$-pw"
 PASS=0
 FAIL=0
 
-# Every CLI subcommand resolves the data dir via FORGED_DATA_DIR env (or
-# falls back to cwd). `init` and `serve` accept `--data-dir` as their own
-# flag; the others scan os.Args via peekDataDir() but expect the command
-# name to be os.Args[1]. Putting the data dir in the env is the cleanest
-# way to test every command identically.
 export FORGED_DATA_DIR="$DATA"
+export FORGED_DB_DRIVER=sqlite FORGED_DATABASE_URL='' FORGED_BACKUP_PASSPHRASE=''
 
 cleanup() {
   if [[ "${KEEP_TMP:-}" != "1" && "${EXIT_OK:-0}" == "1" ]]; then
@@ -95,16 +89,17 @@ expect_ok() {
   rm -f "$out" "$err"
 }
 
-# `expect_fail DESC -- cmd args...` runs the command and pass/fails on exit != 0.
-# Use for "should reject duplicate / bad input" assertions.
-expect_fail() {
-  local desc="$1"; shift; shift
+# `expect_rejection DESC DIAGNOSTIC -- cmd args...` checks the reason for a failed command.
+expect_rejection() {
+  local desc="$1" diagnostic="$2"; shift 3
   local out err
   out="$(mktemp)"; err="$(mktemp)"
   if "$@" >"$out" 2>"$err"; then
     fail "$desc (expected failure, got exit 0)" "$(tail -3 "$out")"
-  else
+  elif grep -Eq -- "$diagnostic" "$err"; then
     pass "$desc"
+  else
+    fail "$desc (unexpected diagnostic)" "$(cat "$out" "$err")"
   fi
   rm -f "$out" "$err"
 }
@@ -114,7 +109,7 @@ expect_stdout_contains() {
   local desc="$1" needle="$2"; shift 2; shift
   local out err
   out="$(mktemp)"; err="$(mktemp)"
-  if "$@" >"$out" 2>"$err" && grep -q -- "$needle" "$out"; then
+  if "$@" >"$out" 2>"$err" && grep -Fq -- "$needle" "$out"; then
     pass "$desc"
   else
     fail "$desc (did not find '$needle')" "$(cat "$out" "$err")"
@@ -127,24 +122,26 @@ expect_stdout_contains() {
 echo
 printf '\033[1m== T1 · forged init (first run + idempotency)\033[0m\n'
 
-# Happy path: pipe password to init, expect exit 0 and the admin password
-# echo'd back (the operator copies it down).
 out="$(mktemp)"
-if printf '%s\n' "$ADMIN_PASS" | "$BINARY" init --data-dir "$DATA" -admin admin -email a@a.com >"$out" 2>&1; then
+init_args=(init --data-dir "$DATA")
+if [[ "$RUNTIME" == rust ]]; then
+  init_args+=(--password-stdin)
+fi
+if printf '%s\n' "$ADMIN_PASS" | "$BINARY" "${init_args[@]}" --admin admin --email a@a.com >"$out" 2>&1; then
   pass "init succeeds on empty data-dir"
 else
   fail "init failed" "$(cat "$out")"
 fi
 
-# Re-running init MUST NOT silently overwrite. Either it errors, or it
-# refuses to create a second admin. Critical: a bug here could nuke the
-# existing admin row when an operator re-runs init by accident.
-if printf '%s\n' "$ADMIN_PASS" | "$BINARY" init --data-dir "$DATA" -admin admin -email a@a.com >"$out" 2>&1; then
-  # Some implementations accept re-init as a no-op. Acceptable if admin still
-  # logs in — but we should NOT have lost the original. Test below covers that.
-  pass "second init does not crash (no-op or refuse, both acceptable)"
+# Check the persisted account list after retrying setup with a different admin.
+printf '%s\n' "$ADMIN_PASS" | "$BINARY" "${init_args[@]}" --admin second-admin --email second@example.test \
+  >"$out" 2>&1 || true
+if "$BINARY" user list >"$out" 2>&1 &&
+  awk '$1 ~ /^[0-9]+$/ { count++; if ($2 == "admin" && $4 == "yes") admin = 1 }
+       END { exit !(admin && count == 1) }' "$out"; then
+  pass "reinitialization preserves only the original administrator"
 else
-  pass "second init refuses overwrite (correct)"
+  fail "reinitialization did not preserve the original administrator" "$(cat "$out")"
 fi
 rm -f "$out"
 
@@ -162,15 +159,15 @@ printf '\033[1m== T3 · user add / list / passwd / disable / enable / quota / de
 
 # Create alice. Pipe password via stdin (non-tty branch).
 out="$(mktemp)"
-if printf 'alicepass1\n' | "$BINARY" user add alice -email alice@x.com >"$out" 2>&1; then
+if printf 'alicepass1\n' | "$BINARY" user add alice --email alice@x.com >"$out" 2>&1; then
   pass "user add alice"
 else
   fail "user add alice failed" "$(cat "$out")"
 fi
 
 # Reject too-short password. The 8-char minimum is a security invariant.
-if printf 'short\n' | "$BINARY" user add bob -email bob@x.com >"$out" 2>&1; then
-  fail "user add with 7-char password should be rejected" "$(cat "$out")"
+if printf 'short\n' | "$BINARY" user add bob --email bob@x.com >"$out" 2>&1; then
+  fail "user add with a short password should be rejected" "$(cat "$out")"
 else
   pass "user add rejects sub-8-char password"
 fi
@@ -198,6 +195,9 @@ fi
 # Disable / re-enable should not error.
 expect_ok "user disable alice" -- \
   "$BINARY" user disable alice
+if [[ "$RUNTIME" == rust ]]; then
+  expect_ok "repeating user disable is safe" -- "$BINARY" user disable alice
+fi
 expect_ok "user enable alice" -- \
   "$BINARY" user enable alice
 
@@ -207,39 +207,52 @@ expect_ok "user quota alice 5GB" -- \
 expect_ok "user quota alice 0 (unlimited)" -- \
   "$BINARY" user quota alice 0
 # Reject malformed quota — important, otherwise typos silently set 0 quota.
-expect_fail "user quota alice 'abc' is rejected" -- \
+expect_rejection "user quota alice 'abc' is rejected" 'quota size|parse size' -- \
   "$BINARY" user quota alice abc
 
 # Delete and confirm gone.
 expect_ok "user delete alice" -- \
   "$BINARY" user delete alice
-out="$(mktemp)"
-"$BINARY" user list >"$out" 2>&1 || true
-if grep -q "^alice" "$out" || grep -q "alice@x.com" "$out"; then
+if ! "$BINARY" user list >"$out" 2>&1; then
+  fail "user list failed after deleting alice" "$(cat "$out")"
+elif awk '$2 == "alice" { found = 1 } END { exit !found }' "$out"; then
   fail "alice still in user list after delete" "$(cat "$out")"
 else
   pass "user list no longer shows alice after delete"
 fi
 rm -f "$out"
+expect_rejection "permanently deleted account cannot be restored" 'not found' -- \
+  "$BINARY" user enable alice
+expect_rejection "last active site administrator cannot be deleted" 'last active site administrator' -- \
+  "$BINARY" user delete admin
+if printf 'alicepass3\n' | "$BINARY" user add alice --email new@example.test >"$TMP/reserved-handle" 2>&1; then
+  fail "a deleted account's historical handle can be reused"
+else
+  pass "user add refuses a retired account's reserved handle"
+fi
 
 # ---- T4: audit tail -----------------------------------------------------
 
 echo
 printf '\033[1m== T4 · audit tail\033[0m\n'
 
-# The user lifecycle above produced events. Make sure audit tail prints
-# something — not an empty body, not a panic.
-out="$(mktemp)"
-if "$BINARY" audit tail -n 50 >"$out" 2>&1; then
-  if [[ -s "$out" ]]; then
-    pass "audit tail returns non-empty output after user lifecycle"
-  else
-    fail "audit tail produced empty output despite recent events" ""
-  fi
+if [[ "$RUNTIME" == rust ]]; then
+  out="$(mktemp)"
+  for action in user.disable user.enable user.delete; do
+    if "$BINARY" audit tail -n 50 --action "$action" >"$out" 2>&1 &&
+      awk -F '\t' -v action="$action" \
+        '$3 == action && $4 ~ /^user\/[0-9]+$/ && $6 == "{\"source\":\"cli\"}" { events++ }
+         END { exit !(events == 1 && NR == 2) }' "$out"; then
+      pass "audit tail shows one CLI event for $action"
+    else
+      fail "audit tail did not show one CLI event for $action" "$(cat "$out")"
+    fi
+  done
+  rm -f "$out"
 else
-  fail "audit tail errored" "$(cat "$out")"
+  expect_stdout_contains "audit tail prints the audit table" "ACTION" -- \
+    "$BINARY" audit tail -n 50
 fi
-rm -f "$out"
 
 # ---- T5: repo CLI -------------------------------------------------------
 
@@ -251,34 +264,37 @@ printf '\033[1m== T5 · repo list / archive / unarchive\033[0m\n'
 expect_ok "repo list (empty)" -- \
   "$BINARY" repo list
 
-# repo archive / unarchive on a nonexistent repo should fail cleanly (4xx-
-# style) — not panic. We test the cleanly-fails path because seeding a
-# real repo via CLI requires git operations covered by the integration suite.
-expect_fail "repo archive nonexistent should fail (not panic)" -- \
+# The installation and upgrade suite exercises both commands on a real repository.
+expect_rejection "repo archive rejects a missing repository" 'repo(sitory)? not found' -- \
   "$BINARY" repo archive admin/no-such-repo
+expect_rejection "repo unarchive rejects a missing repository" 'repo(sitory)? not found' -- \
+  "$BINARY" repo unarchive admin/no-such-repo
 
 # ---- T6: doctor ---------------------------------------------------------
 
 echo
 printf '\033[1m== T6 · doctor (sanity)\033[0m\n'
 
-# doctor inspects DB + dirs + ports + git binary. Should succeed on a
-# freshly-init'd install. If it fails, the failure message is the value —
-# we just want it to not crash.
-out="$(mktemp)"
-if "$BINARY" doctor >"$out" 2>&1; then
-  pass "doctor exits 0 on a healthy install"
+# Rust doctor checks Git, storage, database access and schema state.
+if [[ "$RUNTIME" == rust ]]; then
+  expect_ok "doctor exits 0 on a fresh install" -- "$BINARY" doctor
+  mv "$DATA/artifacts" "$DATA/artifacts-original"
+  touch "$DATA/artifacts"
+  expect_rejection "doctor detects unusable CI artifact storage" 'artifacts directory unavailable' -- \
+    "$BINARY" doctor
+  rm "$DATA/artifacts"
+  mv "$DATA/artifacts-original" "$DATA/artifacts"
 else
-  # doctor may return non-zero on a CI box that lacks something (e.g., no
-  # docker daemon). Acceptable as long as it didn't panic and stderr is
-  # human-readable.
-  if grep -qE "panic|nil pointer|runtime error" "$out"; then
-    fail "doctor PANICKED" "$(cat "$out")"
+  out="$(mktemp)"
+  if "$BINARY" doctor >"$out" 2>&1; then
+    pass "doctor exits 0 on a healthy install"
+  elif grep -qE "panic|nil pointer|runtime error" "$out"; then
+    fail "doctor panicked" "$(cat "$out")"
   else
-    pass "doctor exited non-zero with a readable diagnostic (acceptable in minimal env)"
+    pass "doctor reported unavailable system dependencies"
   fi
+  rm -f "$out"
 fi
-rm -f "$out"
 
 # ---- T7: backup + restore round-trip ------------------------------------
 
@@ -295,17 +311,14 @@ else
   fail "backup file is empty" ""
 fi
 
-# Restore to a fresh dir. We swap FORGED_DATA_DIR to point at the new dir
-# for these two invocations only, then swap back. Sub-shells keep the env
-# change local.
+# Restore to a fresh dir using a per-command data directory.
 DATA2="$TMP/data2"
 mkdir -p "$DATA2"
-( FORGED_DATA_DIR="$DATA2" "$BINARY" restore "$BAK" >/dev/null 2>&1 ) \
-  && pass "restore extracts into empty dir" \
-  || fail "restore extracts into empty dir" ""
+expect_ok "restore extracts into empty dir" -- \
+  env FORGED_DATA_DIR="$DATA2" "$BINARY" restore "$BAK"
 
 # Restoring into a non-empty dir should be refused (data loss guard).
-expect_fail "restore refuses to overwrite a populated data dir" -- \
+expect_rejection "restore refuses to overwrite a populated data dir" 'is not empty; pass --force' -- \
   "$BINARY" restore "$BAK"
 
 # user list against the restored dir should show admin (the seed).

@@ -1,7 +1,5 @@
 // k6 load test against forged. Run:
 //   k6 run --vus 50 --duration 60s scripts/loadtest/api.js
-// Or use stages (ramp + sustain) — see options below.
-//
 // Tests the read paths real users hit: repo home, file tree, blob, commits,
 // PR list, issue list. NO writes. Auth via PAT in env.
 //
@@ -17,15 +15,8 @@ export const options = {
   vus: __ENV.VUS ? parseInt(__ENV.VUS) : 25,
   duration: __ENV.DURATION || '30s',
 
-  // Or set via env: K6_OPTS_STAGES=1
-  // stages: [
-  //   { duration: '30s', target: 25 },   // ramp to 25
-  //   { duration: '2m',  target: 25 },   // sustain
-  //   { duration: '1m',  target: 100 },  // spike
-  //   { duration: '30s', target: 0 },    // ramp down
-  // ],
-
   thresholds: {
+    checks:                  ['rate>0.99'],
     http_req_duration:        ['p(95)<500'],   // 95% under 500ms
     http_req_failed:          ['rate<0.01'],   // < 1% errors
     'http_req_duration{kind:tree}':    ['p(95)<300'],
@@ -56,7 +47,7 @@ export default function () {
     return
   }
   const repos = r.json()
-  if (!repos || !repos.length) {
+  if (!check(repos, { 'at least one visible repository': (items) => Array.isArray(items) && items.length > 0 })) {
     sleep(1)
     return
   }
@@ -73,12 +64,14 @@ export default function () {
   check(r, { 'tree 200/404': (x) => x.status === 200 || x.status === 404 })
   treeTrend.add(r.timings.duration)
 
-  // 4. README blob if tree returned files
+  // 4. README or another file from the tree.
   if (r.status === 200) {
     const tree = r.json()
-    const readme = (tree || []).find((e) => /^readme\.md$/i.test(e.name))
-    if (readme) {
-      const b = http.get(`${BASE}/api/repos/${path}/blob/${branch}/${readme.name}`, { headers, tags: { kind: 'blob' } })
+    const files = (tree || []).filter((e) => (e.type || e.Type) === 'blob')
+    const file = files.find((e) => /^readme\.md$/i.test(e.name || e.Name)) || files[0]
+    if (file) {
+      const name = encodeURIComponent(file.name || file.Name)
+      const b = http.get(`${BASE}/api/repos/${path}/blob/${branch}/${name}`, { headers, tags: { kind: 'blob' } })
       check(b, { 'blob 200': (x) => x.status === 200 })
       blobTrend.add(b.timings.duration)
     }
@@ -89,9 +82,10 @@ export default function () {
   check(r, { 'commits 200': (x) => x.status === 200 })
 
   // 6. PRs + Issues + Pipelines
-  http.get(`${BASE}/api/repos/${path}/prs`, { headers, tags: { kind: 'prs' } })
-  http.get(`${BASE}/api/repos/${path}/issues`, { headers, tags: { kind: 'issues' } })
-  http.get(`${BASE}/api/repos/${path}/pipelines`, { headers, tags: { kind: 'pipelines' } })
+  for (const kind of ['prs', 'issues', 'pipelines']) {
+    r = http.get(`${BASE}/api/repos/${path}/${kind}`, { headers, tags: { kind } })
+    check(r, { [`${kind} 200`]: (x) => x.status === 200 })
+  }
 
   sleep(Math.random() * 2)
 }

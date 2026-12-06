@@ -1,10 +1,25 @@
 # Avoid shipping local dev artifacts into the build context.
 **/node_modules
 web/dist
-backend/internal/web/dist/assets
-backend/internal/web/dist/index.html
+web/tsconfig.tsbuildinfo
+backend/target
+legacy
+forge
 forged
+forged-go-compat
+forged-cover
+forged-runner
+dist
+test-results
+e2e/test-results
+e2e/playwright-report
+.claude
+.spec-workflow
 _data
 *.tar.gz
+*.pgdump
+*.pgdump.enc
+**/.env
+**/.env.*
 .git
 .DS_Store

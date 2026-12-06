@@ -1,0 +1,4 @@
+# Historical Go image for upgrade rehearsals. Run Compose with --no-build.
+services:
+  forged:
+    image: "${FORGED_IMAGE:?Set FORGED_IMAGE to a published Go image}"

@@ -4,18 +4,80 @@ User-visible changes, grouped by milestone (newest first). No release has been
 tagged yet; everything below is on the development branch. Detailed history,
 test-coverage rounds and per-round notes live in git (`git log`).
 
-## Unreleased — internal import (2026-10)
+## Unreleased
+
+### Installation and delivery
+
+- SQLite remains the default install. The optional Compose configuration provisions
+  PostgreSQL with a dedicated application role and volume. `forged migrate-db`
+  copies an existing SQLite instance into an empty PostgreSQL database.
+- PostgreSQL dumps and the corresponding data directory can be backed up as
+  encrypted files and restored into a fresh database and data directory.
+- Scheduled and admin backups bundle PostgreSQL and its data directory in a
+  single archive. SQLite backups take a database snapshot before archiving files.
+- A shared backup volume coordinates backup creation and scheduled retention
+  across replicas. A surviving process cleans interrupted staging files and can
+  publish a new encrypted archive. Mirroring skips archives already sent to
+  the same destination.
+- Forge persists workflow dispatch across restarts. The standalone Docker Runner
+  executes repository-scoped jobs, and workspace scheduling applies concurrency limits.
+- Top-level organization owners and admins can see current CI capacity and queue
+  usage across subgroups. Site admins can set the pipeline and Runner job limits
+  from the organization page or API.
+- Organization repository access follows current membership and collaborator
+  grants across repository listings, search, service catalog and profiles.
+- Repository names are unique within their personal or organization namespace,
+  including case variants. Account closure preserves shared repositories and
+  contribution history while revoking credentials and trashing personal assets.
+- Organization repository storage is metered across subgroups. A shared quota
+  covers Git, LFS, release assets and CI artifacts. Byte reservations prevent
+  concurrent uploads from overspending the available capacity.
+- Optional Argo CD integration synchronizes an approved GitOps revision and
+  reports application health alongside the deployment record.
+- The service catalog reads component ownership from the repository's default
+  branch and links to its latest delivery records. Empty repositories can start
+  with a service descriptor and CI workflow from a template.
+- Git LFS, CI artifacts and release assets can use shared S3-compatible storage.
+  Offline object migration supports existing uploads and local cutover. Release
+  deletion queues payload cleanup and retries storage failures.
+- OCI uploads can resume across instances using a shared POSIX registry volume.
+  Expired upload sessions and their staged files are collected in the background.
+- Registry garbage collection runs on SQLite and PostgreSQL and follows nested
+  OCI manifests. Publishers and storage workers coordinate over the shared
+  registry volume, and abandoned temporary upload files are pruned.
+- SAML login state and replay protection are stored in the instance database,
+  allowing a different replica to complete a pending login.
+- Admin-managed OIDC and SAML changes apply across replicas without a restart.
+  A pending login cannot issue a session using a superseded provider configuration.
+- Webhook dispatchers claim deliveries in the database. A surviving replica
+  retries a failed process's in-flight delivery with the same `X-Forged-Delivery` ID.
+- Webhook delivery history is scoped to the repository used for authorization.
+- Git HTTP and SSH push hooks stage ref updates in a shared journal while Git
+  holds its ref locks. A journal write failure rejects the update. Recovery
+  after an interrupted push deduplicates pipelines, webhook deliveries and
+  activity records. Native installations require Git 2.29 or newer.
+- Browser edits, service bootstraps and PR merges stage durable events before
+  guarded Git ref updates. A surviving replica can finish PR metadata and
+  downstream events after a merge process stops.
+- Git hooks are refreshed atomically for both user and organization repositories.
+  The container includes curl and CI verifies a real push to a private repository.
+- Release verification covers both database installations. Reverse proxies must
+  be configured in `FORGED_TRUSTED_PROXY_CIDRS` for forwarded headers to be honored.
 
 ### Database
 - **PostgreSQL backend** as an alternative to SQLite: `FORGED_DB_DRIVER=postgres`
   + `FORGED_DATABASE_URL` (or just a `postgres://` URL). Pure-Go pgx driver, still
   no CGO. One copy of the SQL serves both engines; Postgres twin migrations in
   `store/migrations/postgres/`; full-text search uses tsvector + GIN on Postgres.
-  Known gaps: `forged backup` does not include the Postgres DB, Litestream is
-  SQLite-only, and SQLite → Postgres data migration is manual.
+  PostgreSQL backup requires `--pg-dump` or separate database backups.
+  Litestream replicates SQLite databases.
 - Fixed `ListReposByOrg` scan bug.
 
 ### High availability
+- PostgreSQL connections select a writable server by default, and readiness
+  rejects read-only sessions. CI promotes a streaming PostgreSQL standby and
+  checks database writes, private Git, Runner claims and backup creation while
+  the original Forge process stays running.
 - `forged replicate` now emits **Litestream 0.5** config (0.3 syntax was silently
   ignored), honours `--data-dir`, forwards SIGTERM so the final sync runs, and
   supports S3-compatible endpoints (`?endpoint=&region=&forcePathStyle=&skipVerify=`)
@@ -134,12 +196,6 @@ test-coverage rounds and per-round notes live in git (`git log`).
 
 ## Known limitations
 
-- Encrypted backups (`FORGED_BACKUP_PASSPHRASE`) cannot be restored by
-  `forged restore`; there is no CLI decrypt command yet.
-- `forged backup` / `forged restore` ignore `--data-dir`.
-- Some rules in `deploy/prometheus-alerts.yml` reference metrics forged does not
-  export (`forged_last_backup_seconds`, `forged_backup_mirror_failed_total`,
-  `forged_login_attempts_failed_total`, `forged_audit_sink_last_ok_seconds`).
 - Webhooks are not emitted for `release.*` or `pipeline.*` events.
 - Litestream verified against fake S3/SFTP servers only; run the drill script
   against real storage before production.

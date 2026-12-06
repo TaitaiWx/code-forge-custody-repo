@@ -18,6 +18,5 @@ export default defineConfig({
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
   ],
-  // No webServer here — tests assume forged is already running.
-  // The fixture in tests/_fixture.ts boots a forged instance per-suite.
+  // The worker fixture starts its own Rust server with isolated data.
 })

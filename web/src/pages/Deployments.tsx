@@ -5,6 +5,7 @@ import {
   Deployments as DeployAPI,
   Environments as EnvAPI,
   type Deployment,
+  type DeploymentDelivery,
   type EnvironmentRow,
 } from '../api'
 import { useT } from '../i18n'
@@ -12,7 +13,7 @@ import { useToast } from '../components/Toast'
 import RelativeTime from '../components/RelativeTime'
 
 // Repo Deployments tab. Shows current state of every environment + history.
-// Admin can create/edit envs. Maintainers can trigger + approve / reject deploys.
+// Repository admins manage environments and approve deployments.
 export default function DeploymentsView() {
   const t = useT()
   const toast = useToast()
@@ -46,7 +47,7 @@ export default function DeploymentsView() {
     catch (e) { toast.error(e instanceof ApiError ? e.message : 'reject failed') }
   }
   async function rmEnv(envName: string) {
-    if (!confirm(`Delete environment "${envName}"? Deployment history is kept.`)) return
+    if (!confirm(t('deploy.deleteConfirm').replace('{environment}', envName))) return
     try { await EnvAPI.remove(owner, name, envName); refresh() }
     catch (e) { toast.error(e instanceof ApiError ? e.message : 'delete failed') }
   }
@@ -77,7 +78,7 @@ export default function DeploymentsView() {
         </div>
       ) : (
         <div className="grid md:grid-cols-2 gap-4">
-          {envs.map(({ environment: env, latest }) => (
+          {envs.map(({ environment: env, latest, delivery_provider }) => (
             <div key={env.id} className="panel p-4">
               <div className="flex items-baseline justify-between">
                 <div className="flex items-baseline gap-2">
@@ -93,6 +94,11 @@ export default function DeploymentsView() {
                 </button>
               </div>
               {env.description && <div className="text-xs text-fg-muted mt-1">{env.description}</div>}
+              {env.branch_pattern && (
+                <div className="mt-1 text-xs text-fg-muted">
+                  {t('deploy.field.branchPattern')} <code>{env.branch_pattern}</code>
+                </div>
+              )}
               {env.url && (
                 <div className="mt-2 text-xs">
                   <a href={env.url} target="_blank" rel="noreferrer" className="text-accent hover:underline font-mono">
@@ -123,6 +129,9 @@ export default function DeploymentsView() {
                           {t('deploy.reject')}
                         </button>
                       </div>
+                    )}
+                    {delivery_provider === 'argocd' && (
+                      <ArgoDelivery key={`${owner}/${name}/${latest.id}/${latest.state}`} owner={owner} name={name} deployment={latest} />
                     )}
                   </>
                 ) : (
@@ -159,6 +168,61 @@ export default function DeploymentsView() {
   )
 }
 
+function ArgoDelivery({ owner, name, deployment }: { owner: string; name: string; deployment: Deployment }) {
+  const t = useT()
+  const [delivery, setDelivery] = useState<DeploymentDelivery>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function request(sync: boolean) {
+    setBusy(true)
+    setError('')
+    if (sync) setDelivery((current) => current && { ...current, can_sync: false })
+    try {
+      const run = sync ? DeployAPI.sync : DeployAPI.delivery
+      setDelivery(await run(owner, name, deployment.id))
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t('deploy.delivery.loadError'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const desired = delivery?.desired_revision || deployment.gitops_revision
+  return (
+    <div className="mt-3 border-t border-line-subtle pt-3 space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium">Argo CD{delivery ? ` · ${delivery.application}` : ''}</span>
+        {delivery?.ready && <span className="text-emerald-400">{t('deploy.delivery.ready')}</span>}
+      </div>
+      <dl className="space-y-1 text-fg-muted">
+        {desired && (
+          <div className="flex flex-wrap gap-2"><dt>{t('deploy.delivery.desired')}</dt><dd><code title={desired}>{desired.slice(0, 12)}</code></dd></div>
+        )}
+        {delivery?.observed_revision && (
+          <div className="flex flex-wrap gap-2"><dt>{t('deploy.delivery.observed')}</dt><dd><code title={delivery.observed_revision}>{delivery.observed_revision.slice(0, 12)}</code></dd></div>
+        )}
+        {delivery?.sync_status && <div className="flex gap-2"><dt>{t('deploy.delivery.syncStatus')}</dt><dd>{delivery.sync_status}</dd></div>}
+        {delivery?.health_status && <div className="flex gap-2"><dt>{t('deploy.delivery.health')}</dt><dd>{delivery.health_status}</dd></div>}
+        {delivery?.operation_phase && <div className="flex gap-2"><dt>{t('deploy.delivery.operation')}</dt><dd>{delivery.operation_phase}</dd></div>}
+      </dl>
+      {delivery?.sync_request && <p className="text-fg-muted">{t(`deploy.delivery.${delivery.sync_request}`)}</p>}
+      {delivery?.observed_at && <RelativeTime date={delivery.observed_at} />}
+      {error && <p className="text-red-400" role="alert">{error}</p>}
+      <div className="flex gap-2">
+        <button type="button" className="btn-secondary text-xs" disabled={busy} onClick={() => request(false)}>
+          {busy ? t('common.loading') : t('deploy.delivery.refresh')}
+        </button>
+        {delivery?.can_sync && (
+          <button type="button" className="btn-primary text-xs" disabled={busy} onClick={() => request(true)}>
+            {t('deploy.delivery.sync')}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function StateChip({ state }: { state: Deployment['state'] }) {
   const map: Record<string, string> = {
     pending:     'bg-amber-500/15 text-amber-300',
@@ -180,6 +244,7 @@ function NewEnvForm({ owner, name, onCreated }: { owner: string; name: string; o
   const [envName, setEnvName] = useState('')
   const [url, setUrl] = useState('')
   const [description, setDescription] = useState('')
+  const [branchPattern, setBranchPattern] = useState('')
   const [requireApproval, setRequireApproval] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
@@ -188,7 +253,7 @@ function NewEnvForm({ owner, name, onCreated }: { owner: string; name: string; o
     setSubmitting(true)
     try {
       await EnvAPI.upsert(owner, name, {
-        name: envName, url, description, require_approval: requireApproval,
+        name: envName, url, description, branch_pattern: branchPattern, require_approval: requireApproval,
       })
       onCreated()
     } catch (err) {
@@ -217,6 +282,11 @@ function NewEnvForm({ owner, name, onCreated }: { owner: string; name: string; o
         <input className="input w-full text-sm"
           value={description} onChange={(e) => setDescription(e.target.value)} />
       </div>
+      <label className="block">
+        <span className="label">{t('deploy.field.branchPattern')}</span>
+        <input className="input w-full text-sm" value={branchPattern}
+          onChange={(e) => setBranchPattern(e.target.value)} placeholder="main" />
+      </label>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={requireApproval} onChange={(e) => setRequireApproval(e.target.checked)} />
         {t('deploy.field.requireApproval')}

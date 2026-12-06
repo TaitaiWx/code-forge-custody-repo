@@ -1,40 +1,65 @@
-.PHONY: all web backend build run dev test clean docker docker-run release self-test \
-        integration-test migration-test lint vuln ci-local
+.PHONY: all web web-dist backend build run dev test clean docker docker-run release self-test forge runner \
+        integration-test go-integration-test scenarios go-scenarios cli-smoke cli-smoke-cover migration-test migration-postgres-test lint vuln ci-local \
+        rust-build go-build go-web go-assets go-backend go-test go-migration-test go-lint go-vuln go-ci-local
 
 ROOT := $(CURDIR)
-BACKEND_DIST := $(ROOT)/backend/internal/web/dist
+GO_COMPAT_DIR := legacy/go
+GO_COMPAT_WEB_DIST := $(GO_COMPAT_DIR)/internal/web/dist
+GO_COMPAT_ASSETS := $(wildcard resources/migrations/*.sql resources/migrations/postgres/*.sql) \
+                    resources/api/openapi.json resources/api/swagger.html resources/systemd/forged.service
+GO_COMPAT_BIN := $(ROOT)/forged-go-compat
 # Version pulled from `git describe`. Falls back to `dev` if not in a git tree.
 VERSION ?= $(shell git -C $(ROOT) describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/fengwenxuan/forged/internal/version.Version=$(VERSION)
+RUST_TARGET_DIR := $(if $(CARGO_TARGET_DIR),$(CARGO_TARGET_DIR),$(ROOT)/backend/target)
+RUST_BIN_DIR := $(RUST_TARGET_DIR)/$(if $(CARGO_BUILD_TARGET),$(CARGO_BUILD_TARGET)/)release
+RUST_BUILD = FORGED_VERSION="$(VERSION)" CARGO_TARGET_DIR="$(RUST_TARGET_DIR)" cargo build --locked --release --manifest-path backend/Cargo.toml
 
-all: backend
+all: build
 
-# Build frontend (Vite -> dist) and copy into backend embed dir.
-# Preserves the .gitkeep so the dir stays committed when assets are gitignored.
-web:
-	cd web && pnpm install --silent && pnpm build
-	rm -rf $(BACKEND_DIST)/assets
-	rm -f $(BACKEND_DIST)/index.html
-	mkdir -p $(BACKEND_DIST)
-	touch $(BACKEND_DIST)/.gitkeep
-	cp -r web/dist/. $(BACKEND_DIST)/
+backend: build
 
-# Build the single binary. Depends on web/dist already being populated.
-backend:
-	cd backend && go build -ldflags="$(LDFLAGS)" -o $(ROOT)/forged ./cmd/forged
+build: rust-build
+	install -m 0755 "$(RUST_BIN_DIR)/forged" "$(ROOT)/forged"
 
-# Full build: web + backend.
-build: web backend
+rust-build: web-dist
+	FORGED_REQUIRE_WEB_ASSETS=1 $(RUST_BUILD) --workspace
 
-# Run the full Go test suite, same flags as CI. -timeout is per package
-# binary; the slowest packages finish in well under a minute under -race
-# on a laptop (store tests copy a pre-migrated template DB and hash
-# passwords with cheap test-only argon2 params), so 8m is generous headroom.
+web-dist:
+	cd web && pnpm install --frozen-lockfile --silent && pnpm build
+
+web: web-dist
+
+# Populate the embed directory used by the historical Go server.
+go-web: web-dist
+	rm -rf "$(GO_COMPAT_WEB_DIST)/assets"
+	rm -f "$(GO_COMPAT_WEB_DIST)/index.html"
+	mkdir -p "$(GO_COMPAT_WEB_DIST)"
+	touch "$(GO_COMPAT_WEB_DIST)/.gitkeep"
+	cp -r web/dist/. "$(GO_COMPAT_WEB_DIST)/"
+
+# Go embeds only files within its own module. Prepare its local copies of the shared assets.
+go-assets: $(addprefix $(GO_COMPAT_DIR)/,$(GO_COMPAT_ASSETS))
+
+$(GO_COMPAT_DIR)/resources/%: resources/%
+	install -d "$(@D)"
+	install -m 0644 "$<" "$@"
+
+# Go compatibility build for the manual legacy regression workflow.
+go-backend: go-assets
+	cd "$(GO_COMPAT_DIR)" && go build -ldflags="$(LDFLAGS)" -o "$(GO_COMPAT_BIN)" ./cmd/forged
+
+go-build: go-web
+	$(MAKE) go-backend
+
 test:
-	cd backend && go test -race -timeout 8m ./...
+	cd backend && cargo test --locked --workspace
 
-# Smoke test: spin the binary up against a temp dir and ping /api/health.
-self-test: backend
+go-test: go-assets
+	cd "$(GO_COMPAT_DIR)" && go test -race -timeout 8m ./...
+
+# Smoke test: start the built application with a fresh SQLite database.
+self-test: build
 	$(ROOT)/forged self-test
 
 # Run k6 load test against a local instance. Requires k6 + FORGED_PAT env.
@@ -48,16 +73,16 @@ benchmark:
 stress-git:
 	$(ROOT)/scripts/loadtest/git_push.sh "$(REPO_URL)" 10 5
 
-# Cross-compile release binaries for linux+darwin (amd64+arm64).
-# Output: dist/forged-<VERSION>-<os>-<arch> + SHA256SUMS.
+# Build the Rust release binaries for the current host.
+# Output: dist/<component>-rust-<VERSION>-<os>-<arch> + SHA256SUMS-rust.
 release:
 	$(ROOT)/scripts/release.sh
 
-# One-shot: init and serve a local instance under ./_data
+# Start a local instance under ./_data. First run opens the setup wizard.
 run: build
-	mkdir -p _data
-	test -f _data/forged.db || $(ROOT)/forged init --data-dir=_data
-	$(ROOT)/forged serve --data-dir=_data
+	FORGED_HTTP_ADDR="$${FORGED_HTTP_ADDR:-127.0.0.1:8080}" \
+	  FORGED_SSH_ADDR="$${FORGED_SSH_ADDR:-127.0.0.1:2222}" \
+	  "$(ROOT)/forged" serve --data-dir=_data --migrate
 
 # Frontend dev server (proxies /api to localhost:8080).
 dev:
@@ -65,39 +90,37 @@ dev:
 
 # Build the docker image.
 docker:
-	docker build -t forged:local .
+	docker build -t forged:rust-local .
 
-# Run via docker compose (init then up).
+# Start Compose and wait for readiness. First run opens the setup wizard.
 docker-run:
-	docker compose build
-	docker compose run --rm forged init -admin admin -email admin@example.com || true
-	docker compose up -d
-	@echo "forged is starting on http://localhost:8080 (and ssh on :2222)"
+	docker compose up -d --build --wait
+	@echo "forged is available at http://localhost:8080 (SSH on :2222)"
 
 clean:
-	rm -rf $(BACKEND_DIST) web/dist web/node_modules $(ROOT)/forged _data
+	rm -rf "$(GO_COMPAT_WEB_DIST)/assets" web/dist web/node_modules
+	rm -rf "$(GO_COMPAT_DIR)/resources/migrations" "$(GO_COMPAT_DIR)/resources/api" "$(GO_COMPAT_DIR)/resources/systemd"
+	rm -f "$(GO_COMPAT_WEB_DIST)/index.html" web/tsconfig.tsbuildinfo forged forge forged-runner forged-cover "$(GO_COMPAT_BIN)"
 
 # Run the end-to-end integration test: starts a fresh binary on random ports,
 # walks auth → repo create → git push → PR create → PR comment → clean shutdown.
-# Linux-validated in CI. See scripts/integration-test.sh for the assertions.
-integration-test: backend
-	BINARY=$(ROOT)/forged $(ROOT)/scripts/integration-test.sh
+# See scripts/integration-test.sh for the assertions.
+integration-test: build
+	FORGED_TEST_RUNTIME=rust BINARY="$(ROOT)/forged" $(ROOT)/scripts/integration-test.sh
 
-# Scenario tests — multi-actor user journeys exercised against a real binary.
-# Catches the class of bug unit tests miss: "anon visitor hits public repo
-# and the API returns 401" / "JSON DTOs leak Go field names" / "handler panics
-# on nil user". 31 assertions across 7 journeys. See scripts/scenarios.sh.
-scenarios: backend
-	BINARY=$(ROOT)/forged $(ROOT)/scripts/scenarios.sh
+go-integration-test: go-build
+	FORGED_TEST_RUNTIME=go BINARY="$(GO_COMPAT_BIN)" $(ROOT)/scripts/integration-test.sh
 
-# CLI smoke tests — exercise every admin subcommand (user add/list/passwd/
-# disable/enable/quota/delete, repo list/archive, audit tail, backup,
-# restore, doctor, version) against a real binary. Catches operator-facing
-# regressions that API and UI tests never touch: quota-string parsing,
-# password minimum enforced via the non-tty stdin path, backup tarball
-# refusing to overwrite a populated data dir, etc.
-cli-smoke: backend
-	BINARY=$(ROOT)/forged $(ROOT)/scripts/cli-smoke.sh
+# Exercise repository and CI journeys against the Rust application.
+scenarios: build
+	FORGED_TEST_RUNTIME=rust BINARY="$(ROOT)/forged" "$(ROOT)/scripts/scenarios.sh"
+
+go-scenarios: go-build
+	FORGED_TEST_RUNTIME=go BINARY="$(GO_COMPAT_BIN)" "$(ROOT)/scripts/scenarios.sh"
+
+# Exercise the Rust operator CLI against a disposable SQLite installation.
+cli-smoke: build
+	FORGED_TEST_RUNTIME=rust BINARY="$(ROOT)/forged" "$(ROOT)/scripts/cli-smoke.sh"
 
 # CLI smoke with subprocess coverage — builds a `-cover` instrumented
 # binary, runs the smoke suite against it, then exports a coverage
@@ -108,41 +131,49 @@ cli-smoke: backend
 #   make cli-smoke-cover && go tool covdata percent -i=/tmp/cli-cov
 cli-smoke-cover:
 	@rm -rf /tmp/cli-cov && mkdir -p /tmp/cli-cov
-	CLI_COVER_DIR=/tmp/cli-cov $(ROOT)/scripts/cli-smoke.sh
+	FORGED_TEST_RUNTIME=go CLI_COVER_DIR=/tmp/cli-cov "$(ROOT)/scripts/cli-smoke.sh"
 	@echo "==> coverage written to /tmp/cli-cov; view with:"
 	@echo "    go tool covdata percent -i=/tmp/cli-cov"
 	@echo "    go tool covdata textfmt -i=/tmp/cli-cov -o cli-coverage.out"
 
-# Run migration safety tests only (faster feedback during schema work).
-# Covers: clean apply, idempotent re-apply, canary data survival, step-by-step apply.
 migration-test:
-	cd backend && go test -race -timeout 5m -run 'TestMigration' ./internal/store/...
+	cd backend && cargo test --locked --package forged-store migrations::tests
 
-# Run golangci-lint with the project config. Fail fast on any new warning.
-#   make lint                         # full backend
-#   make lint LINT_ARGS='--fix'       # auto-fix what's fixable
+migration-postgres-test:
+	cd backend && cargo test --locked --package forged-store migrations::tests::postgres -- --ignored
+
+go-migration-test: go-assets
+	cd "$(GO_COMPAT_DIR)" && go test -race -timeout 5m -run 'TestMigration' ./internal/store/...
+
 lint:
+	cd backend && cargo fmt --all --check
+	cd backend && cargo check --locked --workspace --all-targets --features forged-litestream-fixtures/fixtures
+
+go-lint: go-assets
 	@which golangci-lint >/dev/null || (echo "install: brew install golangci-lint, or see https://golangci-lint.run/welcome/install/"; exit 1)
-	cd backend && golangci-lint run --timeout 5m $(LINT_ARGS)
+	cd "$(GO_COMPAT_DIR)" && golangci-lint run --timeout 5m $(LINT_ARGS)
 
-# Run govulncheck against the backend. Fails on any CVE in a reachable code path.
 vuln:
-	@which govulncheck >/dev/null || go install golang.org/x/vuln/cmd/govulncheck@latest
-	cd backend && govulncheck ./...
+	cd backend && cargo audit
 
-# Mimic CI locally: run every check the CI workflow runs. Use this before pushing
-# to catch failures before they cost you a CI roundtrip.
-#
-# Note: cli-smoke-cover supersedes cli-smoke. It runs the same suite against a
-# -cover-instrumented binary AND saves the coverage profile to /tmp/cli-cov so
-# the post-step prints a real cmd/forged number instead of the misleading 1.6%
-# you get from `go test -cover` (which can't see subprocess invocations).
-ci-local: lint vuln migration-test test integration-test scenarios cli-smoke-cover
+go-vuln: go-assets
+	@which govulncheck >/dev/null || go install golang.org/x/vuln/cmd/govulncheck@latest
+	cd "$(GO_COMPAT_DIR)" && govulncheck ./...
+
+ci-local: lint vuln test integration-test scenarios cli-smoke
+	@echo "✓ all local Rust CI checks passed"
+
+go-ci-local: go-lint go-vuln go-migration-test go-test go-integration-test go-scenarios cli-smoke-cover
 	@echo "==> cmd/forged subprocess coverage:"
 	@go tool covdata percent -i=/tmp/cli-cov 2>/dev/null | grep -E '(forged|total)' || true
-	@echo "✓ all local CI checks passed"
+	@echo "✓ all local Go compatibility checks passed"
 
 # Build the user-facing forge CLI (separate binary from forged server).
 forge:
-	cd backend && go build -ldflags="$(LDFLAGS)" -o $(ROOT)/forge ./cmd/forge
+	$(RUST_BUILD) --package forge
+	install -m 0755 "$(RUST_BIN_DIR)/forge" "$(ROOT)/forge"
+
+runner:
+	$(RUST_BUILD) --package forged-runner
+	install -m 0755 "$(RUST_BIN_DIR)/forged-runner" "$(ROOT)/forged-runner"
 

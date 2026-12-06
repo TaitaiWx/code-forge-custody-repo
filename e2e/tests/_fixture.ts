@@ -1,135 +1,174 @@
 import { test as base, expect } from '@playwright/test'
-import { execSync, spawn, ChildProcess } from 'child_process'
-import { mkdtempSync, rmSync } from 'fs'
-import { tmpdir } from 'os'
-import path from 'path'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 
-// Boots a fresh forged instance for the test session. Cheaper than docker
-// because we just spawn the binary against a temp data-dir.
-//
-// Reuse one instance for the whole file via test.describe.configure({ mode: 'serial' })
-// and the worker fixture below.
-//
-// Caller env: FORGED_BIN (default: ../forged), FORGED_PORT (auto-picked if empty).
+const BIN = path.resolve(process.env.FORGED_BIN || path.join(__dirname, '..', '..', 'forged'))
+const PASSWORD = 'testpass1234'
 
-const BIN = process.env.FORGED_BIN || path.join(__dirname, '..', '..', 'forged')
-
-function pickPort(): number {
-  // Naive: pick a high port + hope it's free. For real CI use a proper picker.
-  return 18080 + Math.floor(Math.random() * 100)
+async function pickPort(): Promise<number> {
+  const listener = createServer()
+  return new Promise((resolve, reject) => {
+    listener.once('error', reject)
+    listener.listen(0, '127.0.0.1', () => {
+      const address = listener.address()
+      listener.close((error) => {
+        if (error) reject(error)
+        else if (typeof address === 'object' && address) resolve(address.port)
+        else reject(new Error('Could not allocate an HTTP port'))
+      })
+    })
+  })
 }
 
-async function fetchHealth(p: number): Promise<boolean> {
-  try {
-    const r = await fetch(`http://127.0.0.1:${p}/api/health`)
-    return r.ok
-  } catch {
-    return false
-  }
+export type BootOpts = {
+  rateLimit?: { rps: number; burst: number }
+  pushMirrorOrigins?: string
+  passkeys?: boolean
 }
 
-// Options for bootForged. `keepRateLimit` is for the rate-limit spec
-// specifically — it explicitly tests that the rate limiter rate-limits, so
-// the bypass env must NOT be set for that one spec.
-export type BootOpts = { keepRateLimit?: boolean }
+type Instance = { proc: ChildProcess; stopped: Promise<void>; dataDir: string; cleanupDatabase: () => void }
 
-// Handle returned by bootForged. Carries everything the test needs plus
-// the process+dataDir so shutdownForged knows what to kill. Previously the
-// fixture used module-scope state, which broke when two specs (the shared
-// fixture and 08-rate-limit's dedicated one) tried to coexist.
-export type ForgeHandle = {
+export type ForgeHandle = Instance & {
   port: number
   csrf: string
   cookieJar: string
   baseURL: string
-  proc: ChildProcess
-  dataDir: string
+}
+
+function fixtureEnv(dataDir: string, opts: BootOpts): NodeJS.ProcessEnv {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('FORGED_')))
+  Object.assign(env, {
+    FORGED_DB_DRIVER: 'sqlite',
+    FORGED_REPOSITORY_LAYOUT: 'id',
+    FORGED_CI_DOCKER: 'false',
+    FORGED_CI_LOCAL_RUNNER_DIR: path.join(dataDir, 'runner'),
+    FORGED_BACKUP_SCHEDULE_HOURS: '0',
+    FORGED_PUSH_MIRROR_ORIGINS: opts.pushMirrorOrigins ?? '',
+  })
+  if (opts.rateLimit) {
+    env.FORGED_RATE_LIMIT_RPS = String(opts.rateLimit.rps)
+    env.FORGED_RATE_LIMIT_BURST = String(opts.rateLimit.burst)
+  } else {
+    env.FORGED_DISABLE_RATE_LIMIT = '1'
+  }
+  return env
+}
+
+function prepareDatabase(env: NodeJS.ProcessEnv): () => void {
+  const database = process.env.FORGED_TEST_E2E_POSTGRES_URL
+  if (!database) return () => {}
+
+  const dsn = new URL(database)
+  if (dsn.searchParams.has('search_path') || dsn.searchParams.has('options')) {
+    throw new Error('The browser fixture manages the PostgreSQL search path')
+  }
+  const schema = `forged_browser_${randomBytes(12).toString('hex')}`
+  const administrative = new URL(dsn)
+  const password = administrative.searchParams.get('password') ?? decodeURIComponent(administrative.password)
+  administrative.password = ''
+  administrative.searchParams.delete('password')
+  const sql = (statement: string) => execFileSync('psql', [
+    '-X', '-w', '--dbname', administrative.toString(), '-v', 'ON_ERROR_STOP=1', '-c', statement,
+  ], { env: { ...env, PGPASSWORD: password || env.PGPASSWORD }, stdio: 'pipe', timeout: 15_000 })
+  sql(`CREATE SCHEMA ${schema}`)
+  dsn.searchParams.set('search_path', `${schema},public`)
+  env.FORGED_DB_DRIVER = 'postgres'
+  env.FORGED_DATABASE_URL = dsn.toString()
+  return () => { sql(`DROP SCHEMA ${schema} CASCADE`) }
 }
 
 export async function bootForged(opts: BootOpts = {}): Promise<ForgeHandle> {
-  // Default env for the shared fixture: rate-limit DISABLED so specs that
-  // fire many requests in tight loops (anon public-repo endpoint sweep,
-  // PR seeding, etc.) don't false-fail mid-burst with a 429. Specs that
-  // want to assert rate-limiter behavior boot their own forged with
-  // `keepRateLimit: true`.
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    FORGED_BACKUP_SCHEDULE_HOURS: '0',
-  }
-  if (!opts.keepRateLimit) {
-    env.FORGED_DISABLE_RATE_LIMIT = '1'
-  }
-
-  // Boot loop with retry: two fixtures running in the same worker can
-  // randomly pick the same port. Up to 6 attempts, fresh data-dir each time,
-  // so a stale dir from a crashed boot doesn't poison the next try.
-  let lastErr: Error | null = null
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const dataDir = mkdtempSync(path.join(tmpdir(), 'forged-e2e-'))
-    const port = pickPort()
-    try {
-      execSync(`echo testpass1234 | ${BIN} init -data-dir=${dataDir} -admin=admin -email=admin@test.local`,
-        { stdio: 'pipe' })
-    } catch (e) {
-      lastErr = e as Error
-      try { rmSync(dataDir, { recursive: true, force: true }) } catch {}
-      continue
-    }
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'forged-e2e-'))
+  const env = fixtureEnv(dataDir, opts)
+  let instance: Instance | undefined
+  let cleanupDatabase = () => {}
+  let diagnostics = ''
+  try {
+    cleanupDatabase = prepareDatabase(env)
+    execFileSync(BIN, [
+      '--data-dir', dataDir, 'init', '--admin', 'admin', '--email', 'admin@test.local', '--password-stdin',
+    ], { input: PASSWORD + '\n', env, stdio: 'pipe', timeout: 20_000 })
+    const port = await pickPort()
+    const baseURL = `http://${opts.passkeys ? 'localhost' : '127.0.0.1'}:${port}`
+    if (opts.passkeys) env.FORGED_PUBLIC_URL = baseURL
     const proc = spawn(BIN, [
-      'serve',
-      `--data-dir=${dataDir}`,
-      `--http=127.0.0.1:${port}`,
-      `--ssh=127.0.0.1:${port + 1}`,
-    ], { env, stdio: ['ignore', 'pipe', 'pipe'] })
-    // Wait for /api/health
-    let healthy = false
-    for (let i = 0; i < 50; i++) {
-      if (await fetchHealth(port)) { healthy = true; break }
-      await new Promise((r) => setTimeout(r, 200))
+      '--data-dir', dataDir, 'serve', '--http', `127.0.0.1:${port}`, '--no-ssh',
+    ], { env, stdio: ['ignore', 'ignore', 'pipe'] })
+    const stopped = new Promise<void>((resolve) => proc.once('close', () => resolve()))
+    proc.on('error', (error) => { diagnostics += error.message })
+    proc.stderr?.on('data', (chunk: Buffer) => {
+      diagnostics = (diagnostics + chunk.toString()).slice(-8192)
+    })
+    instance = { proc, stopped, dataDir, cleanupDatabase }
+
+    const deadline = Date.now() + 15_000
+    let ready = false
+    while (Date.now() < deadline && proc.pid && proc.exitCode === null && proc.signalCode === null) {
+      try {
+        const response = await fetch(`${baseURL}/readyz`, { signal: AbortSignal.timeout(1500) })
+        await response.body?.cancel()
+        if (response.ok) {
+          ready = true
+          break
+        }
+      } catch {
+        // The listener may not be open yet.
+      }
+      await delay(200)
     }
-    if (!healthy) {
-      lastErr = new Error(`forged failed to start on port ${port} (attempt ${attempt + 1})`)
-      try { proc.kill('SIGTERM') } catch {}
-      try { rmSync(dataDir, { recursive: true, force: true }) } catch {}
-      continue
+    if (!ready) throw new Error(`Forge did not become ready at ${baseURL}`)
+
+    const login = await fetch(`${baseURL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: PASSWORD }),
+      signal: AbortSignal.timeout(5000),
+    })
+    if (!login.ok) throw new Error(`Fixture login failed with HTTP ${login.status}`)
+    const cookies = login.headers.getSetCookie().map((cookie) => cookie.split(';')[0])
+    await login.body?.cancel()
+    const cookieJar = cookies.join('; ')
+    const csrf = cookies.find((cookie) => cookie.startsWith('forged_csrf='))?.slice('forged_csrf='.length)
+    if (!csrf || !cookies.some((cookie) => cookie.startsWith('forged_session='))) {
+      throw new Error('Fixture login did not issue session and CSRF cookies')
     }
-    return finishBoot({ proc, dataDir, port })
+    return { ...instance, port, csrf, cookieJar, baseURL }
+  } catch (error) {
+    if (instance) await shutdownForged(instance)
+    else {
+      try { cleanupDatabase() }
+      finally { rmSync(dataDir, { recursive: true, force: true }) }
+    }
+    throw new Error(`Could not start the Rust Forge fixture: ${error}\n${diagnostics}`, { cause: error })
   }
-  throw lastErr ?? new Error('forged failed to start after retries')
 }
 
-async function finishBoot(b: { proc: ChildProcess; dataDir: string; port: number }): Promise<ForgeHandle> {
-  const { proc, dataDir, port } = b
-  // Login + capture session cookie + CSRF
-  const loginResp = await fetch(`http://127.0.0.1:${port}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: 'admin', password: 'testpass1234' }),
-  })
-  if (!loginResp.ok) throw new Error('login failed')
-  const setCookies = loginResp.headers.getSetCookie?.() || []
-  const cookieJar = setCookies.map((c) => c.split(';')[0]).join('; ')
-  const csrfMatch = /forged_csrf=([^;]+)/.exec(cookieJar)
-  const csrf = csrfMatch ? csrfMatch[1] : ''
-  return { port, csrf, cookieJar, baseURL: `http://127.0.0.1:${port}`, proc, dataDir }
+export async function shutdownForged({ proc, stopped, dataDir, cleanupDatabase }: Instance): Promise<void> {
+  const kill = setTimeout(() => proc.kill('SIGKILL'), 5000)
+  try {
+    proc.kill('SIGTERM')
+    await stopped
+  } finally {
+    clearTimeout(kill)
+    try { cleanupDatabase() }
+    finally { rmSync(dataDir, { recursive: true, force: true }) }
+  }
 }
 
-export function shutdownForged(h?: ForgeHandle) {
-  if (!h) return
-  try { h.proc.kill('SIGTERM') } catch {}
-  try { rmSync(h.dataDir, { recursive: true, force: true }) } catch {}
-}
-
-// Per-worker fixture: one instance for all tests in a worker. The handle
-// includes proc+dataDir so we tear down cleanly.
-type Fixtures = { forge: ForgeHandle }
-
-export const test = base.extend<{}, Fixtures>({
+export const test = base.extend<{}, { forge: ForgeHandle }>({
   forge: [async ({}, use) => {
-    const f = await bootForged()
-    await use(f)
-    shutdownForged(f)
-  }, { scope: 'worker', auto: false }],
+    const instance = await bootForged()
+    try {
+      await use(instance)
+    } finally {
+      await shutdownForged(instance)
+    }
+  }, { scope: 'worker' }],
 })
 
 export { expect }

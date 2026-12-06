@@ -7,18 +7,17 @@ export default function AuditLog() {
   const t = useT()
   const [rows, setRows] = useState<AuditEvent[]>([])
   const [filter, setFilter] = useState({ action: '', target_type: '' })
+  const [appliedQuery, setAppliedQuery] = useState({ ...filter, limit: 200 })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const query = { ...filter, limit: 200 }
 
   async function load() {
     setLoading(true)
     try {
-      const r = await Audit.list({
-        action: filter.action || undefined,
-        target_type: filter.target_type || undefined,
-        limit: 200,
-      })
+      const r = await Audit.list(query)
       setRows(r)
+      setAppliedQuery(query)
       setError(null)
     } catch (e) {
       setError(String(e))
@@ -39,21 +38,23 @@ export default function AuditLog() {
 
       <div className="flex flex-wrap gap-2 items-end">
         <div>
-          <div className="text-xs text-fg-subtle mb-1">action</div>
-          <input className="input text-xs w-48" placeholder="e.g. repo.delete"
+          <label className="block text-xs text-fg-subtle mb-1" htmlFor="audit-action">action</label>
+          <input id="audit-action" className="input text-xs w-48" placeholder="e.g. repo.delete"
             value={filter.action} onChange={(e) => setFilter({ ...filter, action: e.target.value })} />
         </div>
         <div>
-          <div className="text-xs text-fg-subtle mb-1">target_type</div>
-          <select className="input text-xs w-40"
+          <label className="block text-xs text-fg-subtle mb-1" htmlFor="audit-target">target_type</label>
+          <select id="audit-target" className="input text-xs w-40"
             value={filter.target_type} onChange={(e) => setFilter({ ...filter, target_type: e.target.value })}>
             <option value="">{t('audit.allTargets')}</option>
+            <option value="org">org</option>
             <option value="repo">repo</option>
             <option value="user">user</option>
             <option value="secret">secret</option>
           </select>
         </div>
-        <button className="btn-primary text-xs" onClick={load}>{t('audit.refresh')}</button>
+        <button className="btn-primary text-xs" disabled={loading} onClick={load}>{t('audit.refresh')}</button>
+        <a className="btn-secondary text-xs" href={Audit.exportCSV(appliedQuery)}>{t('audit.exportCSV')}</a>
       </div>
 
       <div className="panel rows text-sm">

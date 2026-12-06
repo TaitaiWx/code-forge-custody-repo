@@ -1,0 +1,8 @@
+# Compatibility overlay for Rust images published with a plain "serve" command.
+services:
+  forged:
+    build:
+      context: .
+      target: rust-runtime
+    image: "${FORGED_IMAGE:-forged:rust-local}"
+    command: ["serve", "--migrate"]

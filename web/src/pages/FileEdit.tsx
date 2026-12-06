@@ -2,15 +2,14 @@ import { FormEvent, useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ApiError, Files, Repos as RepoApi } from '../api'
 import { confirm } from '../components/Confirm'
+import { repositoryFilePage, repositoryFileParams } from '../repoPaths'
 
 // Route: /<owner>/<name>/edit/<ref>/<path...>
 export default function FileEdit() {
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   const loc = useLocation()
   const navigate = useNavigate()
-  const segs = loc.pathname.split('/').filter(Boolean)
-  const ref = segs[3] || ''
-  const path = segs.slice(4).join('/')
+  const { ref, path } = repositoryFileParams(loc.pathname)
 
   const [content, setContent] = useState('')
   const [message, setMessage] = useState('')
@@ -31,11 +30,12 @@ export default function FileEdit() {
     setError(null)
     setSubmitting(true)
     try {
+      const targetPath = isNew ? prompt('New file path:', '') || '' : path
       const r = await Files.edit(owner, name, {
-        branch: ref, path: isNew ? prompt('New file path:', '') || '' : path,
-        content, message: message || (isNew ? `Add ${path}` : `Update ${path}`),
+        branch: ref, path: targetPath,
+        content, message: message || (isNew ? `Add ${targetPath}` : `Update ${targetPath}`),
       })
-      navigate(`/${owner}/${name}/blob/${r.branch}/${path || ''}`.replace(/\/$/, ''))
+      navigate(repositoryFilePage(owner, name, 'blob', r.branch, targetPath))
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Save failed')
       setSubmitting(false)
@@ -46,7 +46,7 @@ export default function FileEdit() {
     setSubmitting(true)
     try {
       await Files.remove(owner, name, { branch: ref, path, message: message || `Delete ${path}` })
-      navigate(`/${owner}/${name}/tree/${ref}/${path.split('/').slice(0, -1).join('/')}`)
+      navigate(repositoryFilePage(owner, name, 'tree', ref, path.split('/').slice(0, -1).join('/')))
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Delete failed')
       setSubmitting(false)
@@ -59,7 +59,7 @@ export default function FileEdit() {
         <h2 className="text-lg font-semibold">
           {isNew ? 'New file' : 'Edit file'}: <span className="font-mono text-accent">{path}</span>
         </h2>
-        <Link to={`/${owner}/${name}/blob/${ref}/${path}`} className="btn-ghost text-xs">Cancel</Link>
+        <Link to={repositoryFilePage(owner, name, 'blob', ref, path)} className="btn-ghost text-xs">Cancel</Link>
       </div>
       <div className="text-xs text-fg-subtle">Branch: <span className="font-mono">{ref}</span></div>
       {!loaded ? (

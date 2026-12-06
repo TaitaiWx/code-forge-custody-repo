@@ -1,8 +1,9 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Auth, ApiError, OIDC, SAML, SiteInfo, type OIDCProvider, type SAMLProvider, type User } from '../api'
+import { Auth, ApiError, OIDC, Passkeys, SAML, SiteInfo, type LoginResult, type OIDCProvider, type SAMLProvider, type User } from '../api'
 import { useT } from '../i18n'
 import { useDocumentTitle } from '../hooks'
+import { loginWithPasskey, supportsPasskeys } from '../passkeys'
 
 export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const t = useT()
@@ -11,10 +12,12 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const [allowRegister, setAllowRegister] = useState(false)
   const [ssoProviders, setSsoProviders] = useState<OIDCProvider[]>([])
   const [samlProviders, setSamlProviders] = useState<SAMLProvider[]>([])
+  const [passkeysAvailable, setPasskeysAvailable] = useState(false)
   useEffect(() => {
     SiteInfo.get().then((s) => setAllowRegister(s.allow_registration)).catch(() => {})
     OIDC.list().then(setSsoProviders).catch(() => {})
     SAML.list().then(setSamlProviders).catch(() => {})
+    if (supportsPasskeys()) Passkeys.available().then((r) => setPasskeysAvailable(r.available)).catch(() => {})
   }, [])
   const [step, setStep] = useState<'creds' | 'totp'>('creds')
   const [username, setUsername] = useState('')
@@ -24,21 +27,35 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  function completeLogin(result: LoginResult) {
+    if (result.kind === 'totp') {
+      setTotpToken(result.totpToken)
+      setStep('totp')
+    } else {
+      onLogin(result.user)
+      navigate('/repos', { replace: true })
+    }
+  }
+
   async function submitCreds(e: FormEvent) {
     e.preventDefault()
     setError(null)
     setSubmitting(true)
     try {
-      const r = await Auth.login(username, password)
-      if (r.kind === 'totp') {
-        setTotpToken(r.totpToken)
-        setStep('totp')
-      } else {
-        onLogin(r.user)
-        navigate('/repos', { replace: true })
-      }
+      completeLogin(await Auth.login(username, password))
     } catch (err) {
       setError(err instanceof ApiError && err.status === 401 ? t('login.bad') : t('common.failed'))
+    } finally { setSubmitting(false) }
+  }
+
+  async function submitPasskey() {
+    setError(null)
+    setSubmitting(true)
+    try {
+      const result = await loginWithPasskey()
+      if (result !== null) completeLogin(result)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t('passkey.browser_failed'))
     } finally { setSubmitting(false) }
   }
 
@@ -51,7 +68,7 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
       if (r.kind === 'totp') {
         // Wrong code; server re-staged. Tell user.
         setTotpToken(r.totpToken)
-        setError(t('login.bad'))
+        setError(t('login.bad_code'))
         setCode('')
       } else {
         onLogin(r.user)
@@ -128,6 +145,11 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
 
         {step === 'creds' && (
           <>
+            {passkeysAvailable && (
+              <button type="button" onClick={submitPasskey} disabled={submitting} className="btn-secondary w-full justify-center">
+                {t('passkey.login')}
+              </button>
+            )}
             <div className="flex items-center justify-between text-xs">
               <Link to="/forgot" className="text-fg-muted hover:text-accent">{t('login.forgot')}</Link>
               {allowRegister && (

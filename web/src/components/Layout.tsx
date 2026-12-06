@@ -85,6 +85,7 @@ export default function Layout({ user, onLogout, children }: Props) {
     orgsItem,
     navItem('/discover', t('nav.discover')),
     navItem('/packages', t('nav.packages')),
+    user ? navItem('/catalog', t('nav.catalog')) : null,
     navItem('/import', t('nav.import')),
     navItem('/settings/keys', t('nav.settings')),
     user?.is_admin ? navItem('/admin', t('nav.admin')) : null,

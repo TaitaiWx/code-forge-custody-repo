@@ -8,7 +8,7 @@ import { useToast } from '../components/Toast'
 //   - source repo (fork they pushed to)
 //   - source branch
 //   - target branch (in the upstream repo we're already on)
-// And opens a PR whose head is fetched into the upstream as refs/forks/<id>/<branch>.
+// Forge imports the fork's head as a review snapshot in the upstream repository.
 export default function CrossForkPRPage() {
   const t = useT()
   const toast = useToast()

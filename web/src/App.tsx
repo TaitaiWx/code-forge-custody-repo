@@ -39,6 +39,7 @@ import ShortcutCheatsheet from './components/ShortcutCheatsheet'
 import RepoRedirectToDefault from './components/RepoRedirect'
 import Landing from './pages/Landing'
 import DeploymentsView from './pages/Deployments'
+import { RepoServiceCatalog, ServiceCatalogPage } from './pages/ServiceCatalog'
 
 export default function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined)
@@ -114,16 +115,17 @@ export default function App() {
         <Route path="/search" element={<SearchResults />} />
         <Route path="/discover" element={<DiscoverPage />} />
         <Route path="/packages" element={<PackagesPage />} />
+        <Route path="/catalog" element={<ServiceCatalogPage />} />
         <Route path="/admin/audit" element={<AdminGuard user={user}><AuditLogPage /></AdminGuard>} />
         <Route path="/admin/storage" element={<AdminGuard user={user}><StorageAdminPage /></AdminGuard>} />
         <Route path="/admin/sso" element={<AdminGuard user={user}><SSOAdminPage /></AdminGuard>} />
         <Route path="/admin/alerts" element={<AdminGuard user={user}><AlertsAdminPage /></AdminGuard>} />
         <Route path="/import" element={<ImportRepoPage />} />
         <Route path="/orgs/new" element={<NewOrgPage />} />
-        <Route path="/orgs/:name" element={<OrgPage />} />
+        <Route path="/orgs/:name" element={<OrgPage user={user} />} />
         <Route path="/verify-email" element={<VerifyEmailPage />} />
 
-        <Route path="/:owner/:name" element={<RepoLayout />}>
+        <Route path="/:owner/:name" element={<RepoLayout showCatalog />}>
           <Route index element={<TreeView />} />
           <Route path="tree/*" element={<TreeView />} />
           <Route path="blob/*" element={<BlobView />} />
@@ -150,6 +152,7 @@ export default function App() {
           <Route path="wiki/:page" element={<WikiPageView />} />
           <Route path="insights" element={<InsightsView />} />
           <Route path="deployments" element={<DeploymentsView />} />
+          <Route path="catalog" element={<RepoServiceCatalog />} />
           <Route path="prs/from-fork" element={<CrossForkPRPage />} />
           <Route path="settings" element={<RepoSettings />} />
         </Route>

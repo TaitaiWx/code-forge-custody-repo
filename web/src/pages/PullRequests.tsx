@@ -81,7 +81,7 @@ export default function PullRequests() {
               </div>
               <div className="text-xs text-fg-subtle mt-1">
                 #{p.number} · opened by {p.author} · <RelativeTime date={p.created_at} /> ·
-                <span className="font-mono ml-1">{p.source_branch} → {p.target_branch}</span>
+                <span className="font-mono ml-1">{p.source_branch_name ?? p.source_branch} → {p.target_branch}</span>
               </div>
             </Link>
           ))

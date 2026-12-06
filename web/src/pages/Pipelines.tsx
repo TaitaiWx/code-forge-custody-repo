@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AI, AIStream, ApiError, Dispatch, ManualJob, Pipelines as PipeApi, RepoCI, Repos as RepoApi, type Artifact, type Job, type LogLine, type Pipeline } from '../api'
 import Markdown from '../components/Markdown'
+import DependencyReports from '../components/DependencyReports'
+import SASTReports from '../components/SASTReports'
 import StatusBadge from '../components/StatusBadge'
 import RelativeTime from '../components/RelativeTime'
 import { toast } from '../components/Toast'
@@ -161,7 +163,7 @@ export function PipelineDetail() {
             </button>
           )}
           {running && <button onClick={doCancel} className="btn-secondary" disabled={busy}>Cancel</button>}
-          {!running && <button onClick={doRetry} className="btn-secondary" disabled={busy}>Re-run</button>}
+          {!running && pipe.trigger !== 'merge_queue' && <button onClick={doRetry} className="btn-secondary" disabled={busy}>Re-run</button>}
         </div>
       </header>
 
@@ -218,6 +220,9 @@ export function PipelineDetail() {
           )}
         </div>
       </div>
+
+      <DependencyReports owner={owner} name={name} pipelineID={pid} status={pipe.status} />
+      <SASTReports key={pid} owner={owner} name={name} pipelineID={pid} status={pipe.status} />
 
       {artifacts.length > 0 && (
         <section className="space-y-2">

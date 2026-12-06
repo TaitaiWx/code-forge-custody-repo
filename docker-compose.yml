@@ -1,9 +1,10 @@
-# forged - single-binary self-hosted code platform.
+# Forge self-hosted code platform, using the Rust application.
+#
+# SQLite is the default. See docker-compose.postgres.yml for a bundled PostgreSQL.
 #
 # First run:
-#   docker compose run --rm forged init -admin admin -email admin@example.com
-#   (you'll be prompted for the admin password)
-#   docker compose up -d
+#   docker compose up -d --build --wait
+# Then set up the administrator in the web interface.
 #
 # Subsequent runs:
 #   docker compose up -d
@@ -13,13 +14,15 @@
 
 services:
   forged:
-    build: .
-    image: forged:local
-    container_name: forged
+    build:
+      context: .
+      target: rust-runtime
+    image: "${FORGED_IMAGE:-forged:rust-local}"
+    user: "${FORGED_CONTAINER_USER:-}"
     restart: unless-stopped
     ports:
-      - "8080:8080"   # HTTP (web UI + API + smart-http git)
-      - "2222:2222"   # SSH (git push/pull)
+      - "${FORGED_HTTP_PUBLISH:-127.0.0.1:8080}:8080"
+      - "${FORGED_SSH_PUBLISH:-127.0.0.1:2222}:2222"
     volumes:
       - forged-data:/data
     environment:
@@ -27,15 +30,46 @@ services:
       # Set this to whatever you point your reverse proxy at.
       FORGED_HTTP_ADDR: ":8080"
       FORGED_SSH_ADDR:  ":2222"
+      FORGED_PUBLIC_URL: "${FORGED_PUBLIC_URL:-}"
+      FORGED_SSH_PUBLIC_HOST: "${FORGED_SSH_PUBLIC_HOST:-}"
+      FORGED_TRUSTED_PROXY_CIDRS: "${FORGED_TRUSTED_PROXY_CIDRS:-}"
+      FORGED_DB_DRIVER: "${FORGED_DB_DRIVER:-}"
+      FORGED_REPOSITORY_LAYOUT: "${FORGED_REPOSITORY_LAYOUT:-}"
+      FORGED_DATABASE_URL: "${FORGED_DATABASE_URL:-}"
+
+      # Optional shared storage for LFS, CI artifacts, caches and release assets.
+      FORGED_S3_BUCKET: "${FORGED_S3_BUCKET:-}"
+      FORGED_S3_PREFIX: "${FORGED_S3_PREFIX:-}"
+      FORGED_S3_ENDPOINT: "${FORGED_S3_ENDPOINT:-}"
+      AWS_REGION: "${AWS_REGION:-}"
+      AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-}"
+      AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY:-}"
+      AWS_SESSION_TOKEN: "${AWS_SESSION_TOKEN:-}"
 
       # Auto-backup every N hours and keep last M tarballs.
       # 0 disables. See /admin/system → Backups.
-      FORGED_BACKUP_SCHEDULE_HOURS: "24"
-      FORGED_BACKUP_RETAIN:         "7"
+      FORGED_BACKUP_SCHEDULE_HOURS: "${FORGED_BACKUP_SCHEDULE_HOURS:-24}"
+      FORGED_BACKUP_RETAIN:         "${FORGED_BACKUP_RETAIN:-7}"
+      FORGED_BACKUP_POSTGRES_DUMP:  "${FORGED_BACKUP_POSTGRES_DUMP:-true}"
+      FORGED_BACKUP_PASSPHRASE:     "${FORGED_BACKUP_PASSPHRASE:-}"
 
-      # CI: docker-in-docker is OFF by default (we don't mount the host socket).
-      # Set to "false" to fall back to plain os/exec runners.
+      # Execute CI on registered runners by default. A trusted local instance
+      # can use shell jobs with FORGED_CI_REQUIRE_EXTERNAL_RUNNER=false and
+      # FORGED_CI_LOCAL_RUNNER_DIR=/data/ci-runner.
       FORGED_CI_DOCKER: "false"
+      FORGED_CI_REQUIRE_EXTERNAL_RUNNER: "${FORGED_CI_REQUIRE_EXTERNAL_RUNNER:-true}"
+      FORGED_CI_LOCAL_RUNNER_DIR: "${FORGED_CI_LOCAL_RUNNER_DIR:-}"
+      FORGED_CI_PROTECT_SECRETS: "${FORGED_CI_PROTECT_SECRETS:-}"
+      FORGED_OSV_RESCAN_URL: "${FORGED_OSV_RESCAN_URL:-}"
+      FORGED_OSV_RESCAN_INTERVAL: "${FORGED_OSV_RESCAN_INTERVAL:-6h}"
+      FORGED_CACHE_RETAIN_DAYS: "${FORGED_CACHE_RETAIN_DAYS:-7}"
+      FORGED_PUSH_MIRROR_ORIGINS: "${FORGED_PUSH_MIRROR_ORIGINS:-}"
+      FORGED_GIT_MERGE_DRIVERS: "${FORGED_GIT_MERGE_DRIVERS:-}"
+      FORGED_WEBHOOK_PUBLIC_ONLY: "${FORGED_WEBHOOK_PUBLIC_ONLY:-}"
+      FORGED_OTEL_EXPORTER: "${FORGED_OTEL_EXPORTER:-}"
+      FORGED_OTEL_ENDPOINT: "${FORGED_OTEL_ENDPOINT:-}"
+      FORGED_OTEL_HEADERS: "${FORGED_OTEL_HEADERS:-}"
+      FORGED_OTEL_SAMPLE: "${FORGED_OTEL_SAMPLE:-}"
 
       # Optional SMTP for password reset / email verify / mention emails.
       # FORGED_SMTP_HOST: smtp.example.com
@@ -50,7 +84,7 @@ services:
       # FORGED_AI_API_KEY: sk-...
       # FORGED_AI_MODEL:   deepseek-chat
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/api/health || exit 1"]
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/readyz"]
       interval: 30s
       timeout: 5s
       retries: 3

@@ -1,0 +1,137 @@
+package migrate
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/fengwenxuan/forged/internal/auth"
+	"github.com/fengwenxuan/forged/internal/http/httpx"
+	"github.com/fengwenxuan/forged/internal/importer"
+	"github.com/fengwenxuan/forged/internal/store"
+)
+
+// --- GitHub / generic git URL import ---
+
+type importReq struct {
+	URL   string `json:"url"`
+	Name  string `json:"name"`  // optional override
+	Token string `json:"token"` // optional auth token
+}
+
+func (h *Handler) ImportStart(w http.ResponseWriter, r *http.Request) {
+	u := auth.FromContext(r.Context())
+	var req importReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if req.URL == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "url required")
+		return
+	}
+	name := req.Name
+	if name == "" {
+		name = importer.SuggestNameFromURL(req.URL)
+	}
+	if !httpx.ValidRepoName(name) {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid name (couldn't infer; pass `name`)")
+		return
+	}
+	if _, err := h.Store.GetRepo(r.Context(), u.Username, name); err == nil {
+		httpx.WriteError(w, http.StatusConflict, "you already have a repo with that name")
+		return
+	}
+	id, err := h.Store.CreateImport(r.Context(), u.ID, req.URL)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	go h.runImport(id, u, req.URL, name, req.Token)
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"import_id": id})
+}
+
+func (h *Handler) runImport(importID int64, u *store.User, sourceURL, name, token string) {
+	// Cap at 30m. Anything larger is almost certainly a network stall — the
+	// customer should see a real error instead of a job that hangs forever.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	_ = h.Store.UpdateImport(ctx, importID, "running", "", nil)
+	dest := h.Git.Path(u.Username, name)
+	res, err := importer.CloneAny(ctx, sourceURL, dest, token)
+	if err != nil {
+		msg := err.Error()
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			msg = "import timed out after 30m (network stall or repo too large): " + msg
+		}
+		_ = h.Store.UpdateImport(ctx, importID, "failure", msg, nil)
+		return
+	}
+	repoID, err := h.Store.CreateRepo(ctx, u.ID, name, "Imported from "+sourceURL, false)
+	if err != nil {
+		_ = h.Store.UpdateImport(ctx, importID, "failure", "create repo row: "+err.Error(), nil)
+		return
+	}
+	_ = h.Git.WriteReceiveHooks(dest)
+	h.Store.RecordActivity(ctx, repoID, u.ID, "repo.imported", map[string]any{
+		"source_url": sourceURL, "branches": res.BranchCount,
+	})
+	_ = h.Store.UpdateImport(ctx, importID, "success", "", &repoID)
+	slog.Info("import complete", "user", u.Username, "name", name, "branches", res.BranchCount)
+}
+
+func (h *Handler) ImportStatus(w http.ResponseWriter, r *http.Request) {
+	u := auth.FromContext(r.Context())
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	im, err := h.Store.GetImport(r.Context(), id)
+	if err != nil {
+		httpx.WriteError(w, http.StatusNotFound, "import not found")
+		return
+	}
+	if im.UserID != u.ID && !u.IsAdmin {
+		httpx.WriteError(w, http.StatusForbidden, "not yours")
+		return
+	}
+	out := map[string]any{
+		"id": im.ID, "url": im.SourceURL, "status": im.Status, "error": im.Error,
+		"created_at": im.CreatedAt.Format("2006-01-02T15:04:05Z"),
+	}
+	if im.TargetRepo != nil {
+		out["target_repo_id"] = *im.TargetRepo
+	}
+	if im.FinishedAt != nil {
+		out["finished_at"] = im.FinishedAt.Format("2006-01-02T15:04:05Z")
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) ImportList(w http.ResponseWriter, r *http.Request) {
+	u := auth.FromContext(r.Context())
+	ims, err := h.Store.ListImports(r.Context(), u.ID, 30)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := make([]map[string]any, 0, len(ims))
+	for _, im := range ims {
+		row := map[string]any{
+			"id": im.ID, "url": im.SourceURL, "status": im.Status, "error": im.Error,
+			"created_at": im.CreatedAt.Format("2006-01-02T15:04:05Z"),
+		}
+		if im.TargetRepo != nil {
+			row["target_repo_id"] = *im.TargetRepo
+		}
+		out = append(out, row)
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+}

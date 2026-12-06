@@ -1,6 +1,7 @@
+import type { Page } from '@playwright/test'
 import { test, expect } from './_fixture'
 
-async function login(page, baseURL: string) {
+async function login(page: Page, baseURL: string) {
   await page.goto(`${baseURL}/login`)
   await page.getByRole('textbox').first().fill('admin')
   await page.locator('input[type="password"]').fill('testpass1234')

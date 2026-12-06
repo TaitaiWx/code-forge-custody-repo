@@ -22,6 +22,8 @@ import { useToast } from '../components/Toast'
 import { useT } from '../i18n'
 import { useDocumentTitle } from '../hooks'
 import { confirm } from '../components/Confirm'
+import PasskeySettings from '../components/PasskeySettings'
+import IdentitySettings from '../components/IdentitySettings'
 
 export default function AccountPage() {
   const [me, setMe] = useState<User | null>(null)
@@ -38,6 +40,8 @@ export default function AccountPage() {
       <ProfileForm me={me} onUpdate={setMe} />
       <PasswordForm />
       <TOTPSection />
+      <PasskeySettings />
+      <IdentitySettings />
       <RecoveryCodesSection />
       <SessionsSection />
       <NotifPrefsSection />

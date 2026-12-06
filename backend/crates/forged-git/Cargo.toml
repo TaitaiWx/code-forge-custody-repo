@@ -1,0 +1,21 @@
+[package]
+name = "forged-git"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+chrono = { workspace = true, features = ["serde"] }
+fs2 = "0.4"
+getrandom.workspace = true
+hex.workspace = true
+libc = "0.2"
+regex = "1"
+sequoia-openpgp = { version = "2.5.1", default-features = false, features = ["crypto-openssl"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2 = "0.10"
+tempfile.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "process", "sync"] }

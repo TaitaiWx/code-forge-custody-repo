@@ -35,7 +35,7 @@ export default function DiscoverPage() {
       ) : (
         <div className="panel rows">
           {items.map((r) => (
-            <Link key={`${r.owner}/${r.name}`} to={`/${r.owner}/${r.name}`} className="block p-4 row-hover">
+            <Link key={`${r.owner}/${r.name}`} to={`/${encodeURIComponent(r.owner)}/${encodeURIComponent(r.name)}`} className="block p-4 row-hover">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-medium text-fg">
                   {r.owner}/<span className="text-accent">{r.name}</span>

@@ -1,0 +1,1 @@
+ALTER TABLE sso_providers ADD COLUMN revision TEXT NOT NULL DEFAULT '';

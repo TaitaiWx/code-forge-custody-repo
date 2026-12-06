@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Navigate, useParams } from 'react-router-dom'
 import { Repos } from '../api'
+import { repositoryPage } from '../repoPaths'
 
 // Resolves bare repo subroutes (e.g. `/owner/name/commits` with no branch
 // segment) to their default-branch equivalent (`/owner/name/commits/branch/main`).
@@ -21,10 +22,10 @@ export default function RepoRedirectToDefault({ to }: { to: string }) {
       .catch(() => { setError(true); setBranch('main') })
   }, [owner, name])
 
-  if (error || !branch) {
+  if (error || !branch || !owner || !name) {
     return (
       <div className="p-8 text-center text-sm text-fg-subtle">Loading…</div>
     )
   }
-  return <Navigate to={`/${owner}/${name}/${to}/${branch}`} replace />
+  return <Navigate to={`${repositoryPage(owner, name)}/${to}/${encodeURIComponent(branch)}`} replace />
 }

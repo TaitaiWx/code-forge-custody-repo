@@ -1,0 +1,27 @@
+services:
+  forged:
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      FORGED_DB_DRIVER: postgres
+      FORGED_DATABASE_URL: "postgres://forged:${FORGED_POSTGRES_PASSWORD:?Set FORGED_POSTGRES_PASSWORD to a generated hex password}@postgres:5432/forged?sslmode=disable"
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: forged
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: "${FORGED_POSTGRES_ADMIN_PASSWORD:?Set FORGED_POSTGRES_ADMIN_PASSWORD to a generated hex password}"
+      FORGED_POSTGRES_PASSWORD: "${FORGED_POSTGRES_PASSWORD:?Set FORGED_POSTGRES_PASSWORD to a generated hex password}"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "forged", "-d", "forged"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./deploy/postgres-init.sh:/docker-entrypoint-initdb.d/10-forged.sh:ro
+
+volumes:
+  postgres-data:

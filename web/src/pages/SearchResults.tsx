@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Search, SiteSearch, type EntityHit, type SearchHit } from '../api'
+import { repositoryFilePage } from '../repoPaths'
 
 // Semantic search hits (migration 0022). Shape kept inline because the only
 // consumer is this page.
@@ -182,7 +183,7 @@ export default function SearchResults() {
           {results.map((h, i) => (
             <Link
               key={i}
-              to={`/${h.owner}/${h.repo}/blob/${h.ref}/${h.path}`}
+              to={repositoryFilePage(h.owner, h.repo, 'blob', h.ref, h.path)}
               className="block panel p-4 row-hover"
             >
               <div className="flex items-center gap-2">

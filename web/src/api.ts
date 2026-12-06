@@ -1,7 +1,9 @@
 // API wrappers for the forged backend.
 
+import { repositoryFileSegment } from './repoPaths'
+
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public data?: unknown) {
     super(message)
   }
 }
@@ -54,7 +56,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       ? (data as { error?: unknown }).error
       : undefined
     const msg = errField || data || res.statusText
-    throw new ApiError(res.status, typeof msg === 'string' ? msg : JSON.stringify(msg))
+    throw new ApiError(res.status, typeof msg === 'string' ? msg : JSON.stringify(msg), data)
   }
   return data as T
 }
@@ -94,6 +96,7 @@ export type Repo = {
   description: string
   is_private: boolean
   is_archived: boolean
+  can_write?: boolean
   default_branch: string
   updated_at: string
   parent_id?: number | null
@@ -108,9 +111,15 @@ export type WikiPage = {
 export type Tag = {
   name: string
   commit: string
+  object_id: string
   annotated: boolean
   message: string
+  protected: boolean
+  can_delete: boolean
 }
+
+export type TagCreateAccess = 'administrators' | 'writers' | 'nobody'
+export type TagProtection = { id: number; pattern: string; allowed_to_create: TagCreateAccess; created_at: string }
 
 export type Asset = {
   id: number
@@ -141,6 +150,8 @@ export type Protection = {
   require_pr: boolean
   block_force_push: boolean
   block_deletion: boolean
+  require_codeowner_review: boolean
+  required_approvals: number
   created_at: string
 }
 
@@ -277,12 +288,59 @@ export type Collaborator = {
 
 export type MergeStyle = 'ff' | 'squash' | 'rebase'
 
+export type SecretProtectionMode = 'disabled' | 'monitor' | 'block'
+export const secretProtectionModes = ['disabled', 'monitor', 'block'] as const satisfies readonly SecretProtectionMode[]
+export type SecretProtectionPolicy = {
+  mode: SecretProtectionMode
+  inherited_minimum: SecretProtectionMode
+  effective_mode: SecretProtectionMode
+}
+export type SecretFinding = { rule: string; object?: string; kind: 'blob' | 'tag' | 'commit'; line: number }
+export type SecretScanResult = { complete: boolean; findings: SecretFinding[] | null }
+export type SecretHistoryScan = {
+  generation: number
+  status: 'queued' | 'running' | 'complete' | 'partial' | 'failed' | 'canceled'
+  total_objects: number
+  checked_objects: number
+  skipped_objects: number
+  finding_count: number
+  requested_at: string
+  snapshot_at?: string
+  finished_at?: string
+  cleanup_pending: boolean
+  reason?: string
+  complete: boolean
+  findings: SecretFinding[]
+  next_after?: string
+}
+export type SecretScanEvent = SecretScanResult & {
+  id: number
+  at: string
+  actor: string
+  origin: 'push' | 'web' | 'fork' | 'history'
+  outcome: 'blocked' | 'reported' | 'scanned'
+  reason?: 'scan_limit' | 'timeout' | 'unavailable'
+}
+
+export type MergeQueueSetting = { branch: string; workflow: string; dependency_scan_job?: string; sast_scan_job?: string }
+export type MergeQueueEntry = {
+  id: number
+  pr_number: number
+  target_branch: string
+  head_sha: string
+  candidate_sha?: string
+  pipeline_id?: number
+  status: 'queued' | 'checking' | 'merged' | 'failed' | 'canceled'
+  reason?: string
+}
+
 export type PR = {
   id: number
   number: number
   title: string
   description: string
   source_branch: string
+  source_branch_name?: string
   target_branch: string
   state: 'open' | 'merged' | 'closed'
   is_draft: boolean
@@ -297,7 +355,13 @@ export type PR = {
     armed_by: string
     armed_at: string
     head_sha: string
+    requires_confirmation?: boolean
   }
+  merge_queue_required?: boolean
+  merge_queue_entry?: MergeQueueEntry
+  can_manage_merge_queue?: boolean
+  can_refresh_fork?: boolean
+  organization_approvals?: { required: number; approved: number }
 }
 
 export type Issue = {
@@ -344,6 +408,54 @@ export type Pipeline = {
   finished_at?: string
 }
 
+export type DependencyReportSummary = {
+  job_id: number
+  job_name: string
+  job_status: string
+  package_count: number
+  finding_count: number
+  created_at: string
+  rescan?: {
+    status: 'pending' | 'complete' | 'unavailable'
+    checked_at?: string
+    finding_count: number
+  }
+}
+
+export type DependencyFinding = {
+  id: string
+  ecosystem: string
+  package: string
+  version: string
+  source?: string
+}
+
+export type DependencyReport = DependencyReportSummary & {
+  findings: DependencyFinding[]
+  rescan_findings?: DependencyFinding[]
+}
+
+export type SASTReportSummary = {
+  job_id: number
+  job_name: string
+  job_status: string
+  scanner: string
+  scanned_files: number
+  complete: boolean
+  finding_count: number
+  created_at: string
+}
+
+export type SASTFinding = {
+  tool: string
+  rule: string
+  severity: string
+  path?: string
+  line?: number
+}
+
+export type SASTReport = SASTReportSummary & { findings: SASTFinding[] }
+
 export type Job = {
   id: number
   name: string
@@ -369,24 +481,24 @@ export type LoginResult =
   | { kind: 'user'; user: User }
   | { kind: 'totp'; totpToken: string }
 
+function loginResult(response: User | LoginTOTPChallenge): LoginResult {
+  if ('totp_required' in response) return { kind: 'totp', totpToken: response.totp_token }
+  return { kind: 'user', user: response }
+}
+
 export const Auth = {
   me: () => api.get<User>('/api/auth/me'),
-  login: async (username: string, password: string): Promise<LoginResult> => {
-    const r = await api.post<User | LoginTOTPChallenge>('/api/auth/login', { username, password })
-    if (r && 'totp_required' in r && r.totp_required) return { kind: 'totp', totpToken: r.totp_token }
-    return { kind: 'user', user: r as User }
-  },
+  login: async (username: string, password: string): Promise<LoginResult> =>
+    loginResult(await api.post<User | LoginTOTPChallenge>('/api/auth/login', { username, password })),
   loginTOTP: async (totpToken: string, code: string): Promise<LoginResult> => {
     try {
       const r = await api.post<User>('/api/auth/login/totp', { totp_token: totpToken, code })
       return { kind: 'user', user: r }
     } catch (e) {
       // Server returns 401 with {error, totp_token} on wrong code → re-prompt.
-      if (e instanceof ApiError && e.status === 401) {
-        try {
-          const parsed = JSON.parse(e.message)
-          if (parsed && parsed.totp_token) return { kind: 'totp', totpToken: parsed.totp_token }
-        } catch {}
+      if (e instanceof ApiError && e.status === 401 && e.data && typeof e.data === 'object'
+        && 'totp_token' in e.data && typeof e.data.totp_token === 'string') {
+        return { kind: 'totp', totpToken: e.data.totp_token }
       }
       throw e
     }
@@ -394,7 +506,43 @@ export const Auth = {
   logout: () => api.post<void>('/api/auth/logout'),
 }
 
-const repoBase = (o: string, n: string) => `/api/repos/${o}/${n}`
+export type Passkey = {
+  id: number
+  name: string
+  rp_id: string
+  created_at: string
+  last_used_at?: string
+}
+type PasskeyChallenge<Options> = { challenge_id: string; public_key: Options }
+type PasskeyVerification = { password: string; totp_code?: string }
+
+export const Passkeys = {
+  available: () => api.get<{ available: boolean }>('/api/auth/passkeys'),
+  list: () => api.get<{ available: boolean; passkeys: Passkey[]; totp_enabled: boolean }>('/api/account/passkeys'),
+  beginRegistration: (input: PasskeyVerification & { name: string }) =>
+    api.post<PasskeyChallenge<PublicKeyCredentialCreationOptionsJSON>>('/api/account/passkeys/register/begin', input),
+  finishRegistration: (challenge_id: string, credential: unknown) =>
+    api.post<Passkey>('/api/account/passkeys/register/finish', { challenge_id, credential }),
+  remove: (id: number, input: PasskeyVerification) => api.delete<void>(`/api/account/passkeys/${id}`, input),
+  beginLogin: () => api.post<PasskeyChallenge<PublicKeyCredentialRequestOptionsJSON>>('/api/auth/passkeys/login/begin'),
+  finishLogin: async (challenge_id: string, credential: unknown) =>
+    loginResult(await api.post<User | LoginTOTPChallenge>('/api/auth/passkeys/login/finish', { challenge_id, credential })),
+}
+
+export type ExternalIdentity = { id: number; provider: string; email: string; created_at: string; available: boolean }
+export type IdentityProvider = { kind: 'oidc' | 'saml'; name: string; display_name: string }
+type IdentityCredentials = { password?: string; totp_code?: string }
+
+export const Identities = {
+  list: () => api.get<{ identities: ExternalIdentity[]; providers: IdentityProvider[]; recent: boolean; totp_enabled: boolean }>('/api/account/identities'),
+  begin: (provider: IdentityProvider, credentials: IdentityCredentials) => api.post<{ authorization_url: string }>(
+    `/api/account/identities/${provider.kind}/${encodeURIComponent(provider.name)}/begin`, credentials),
+  preview: (token: string) => api.post<{ provider: string; email: string }>('/api/account/identities/preview', { token }),
+  confirm: (token: string) => api.post<ExternalIdentity>('/api/account/identities/confirm', { token }),
+  unlink: (id: number, credentials: IdentityCredentials) => api.delete<void>(`/api/account/identities/${id}`, credentials),
+}
+
+const repoBase = (o: string, n: string) => `/api/repos/${encodeURIComponent(o)}/${encodeURIComponent(n)}`
 
 export const Repos = {
   list: () => api.get<Repo[]>('/api/repos'),
@@ -416,11 +564,11 @@ export const Repos = {
   compare: (o: string, n: string, base: string, head: string) =>
     api.get<CompareDetail>(`${repoBase(o, n)}/compare?base=${encodeURIComponent(base)}&head=${encodeURIComponent(head)}`),
   tree: (o: string, n: string, ref: string, path = '') =>
-    api.get<TreeEntry[]>(`${repoBase(o, n)}/tree/${ref}/${path}`),
+    api.get<TreeEntry[]>(`${repoBase(o, n)}/tree/${repositoryFileSegment(ref, path)}`),
   blobURL: (o: string, n: string, ref: string, path: string) =>
-    `${repoBase(o, n)}/blob/${ref}/${path}`,
+    `${repoBase(o, n)}/blob/${repositoryFileSegment(ref, path)}`,
   blobText: async (o: string, n: string, ref: string, path: string) => {
-    const r = await fetch(`${repoBase(o, n)}/blob/${ref}/${path}`, { credentials: 'include' })
+    const r = await fetch(`${repoBase(o, n)}/blob/${repositoryFileSegment(ref, path)}`, { credentials: 'include' })
     if (!r.ok) throw new ApiError(r.status, `HTTP ${r.status}`)
     return r.text()
   },
@@ -500,10 +648,60 @@ export const Pipelines = {
     api.post<{ new_pipeline_id: number }>(`${repoBase(o, n)}/pipelines/${id}/retry`),
   artifacts: (o: string, n: string, id: number) =>
     api.get<Artifact[]>(`${repoBase(o, n)}/pipelines/${id}/artifacts`),
+  dependencyReports: (o: string, n: string, id: number) =>
+    api.get<DependencyReportSummary[]>(`${repoBase(o, n)}/pipelines/${id}/dependency-reports`),
+  dependencyReport: (o: string, n: string, id: number, jobID: number) =>
+    api.get<DependencyReport>(`${repoBase(o, n)}/pipelines/${id}/dependency-reports/${jobID}`),
+  sastReports: (o: string, n: string, id: number) =>
+    api.get<SASTReportSummary[]>(`${repoBase(o, n)}/pipelines/${id}/sast-reports`),
+  sastReport: (o: string, n: string, id: number, jobID: number) =>
+    api.get<SASTReport>(`${repoBase(o, n)}/pipelines/${id}/sast-reports/${jobID}`),
 }
 
 export const Tags = {
   list: (o: string, n: string) => api.get<Tag[]>(`${repoBase(o, n)}/tags`),
+  create: (o: string, n: string, name: string, target: string) =>
+    api.post<Tag>(`${repoBase(o, n)}/tags`, { name, target }),
+  remove: (o: string, n: string, tag: Tag) =>
+    api.delete<void>(`${repoBase(o, n)}/tags?${new URLSearchParams({ name: tag.name, object_id: tag.object_id })}`),
+}
+
+export const TagProtections = {
+  list: (o: string, n: string) => api.get<TagProtection[]>(`${repoBase(o, n)}/tag-protections`),
+  save: (o: string, n: string, pattern: string, allowed_to_create: TagCreateAccess) =>
+    api.post<{ id: number }>(`${repoBase(o, n)}/tag-protections`, { pattern, allowed_to_create }),
+  remove: (o: string, n: string, id: number) => api.delete<void>(`${repoBase(o, n)}/tag-protections/${id}`),
+}
+
+export type PushMirror = {
+  id: number
+  url: string
+  username: string
+  has_credential: boolean
+  enabled: boolean
+  prune_deleted: boolean
+  overwrite_diverged: boolean
+  status: 'pending' | 'running' | 'success' | 'failed' | 'diverged' | 'paused'
+  last_error?: string
+  last_success_at?: string
+  next_run_at_ms: number
+}
+
+type PushMirrorChanges = Partial<Pick<PushMirror, 'username' | 'enabled' | 'prune_deleted' | 'overwrite_diverged'>> & {
+  token?: string
+}
+
+export const PushMirrors = {
+  list: (o: string, n: string) =>
+    api.get<{ available: boolean; mirrors: PushMirror[] }>(`${repoBase(o, n)}/push-mirrors`),
+  create: (o: string, n: string, body: PushMirrorChanges & { url: string }) =>
+    api.post<PushMirror>(`${repoBase(o, n)}/push-mirrors`, body),
+  update: (o: string, n: string, id: number, body: PushMirrorChanges) =>
+    api.patch<PushMirror>(`${repoBase(o, n)}/push-mirrors/${id}`, body),
+  sync: (o: string, n: string, id: number) =>
+    api.post<PushMirror>(`${repoBase(o, n)}/push-mirrors/${id}/sync`),
+  remove: (o: string, n: string, id: number) =>
+    api.delete<void>(`${repoBase(o, n)}/push-mirrors/${id}`),
 }
 
 export const Releases = {
@@ -530,7 +728,7 @@ export const Releases = {
 
 export const Protections = {
   list: (o: string, n: string) => api.get<Protection[]>(`${repoBase(o, n)}/protections`),
-  create: (o: string, n: string, body: { pattern: string; require_pr: boolean; block_force_push: boolean; block_deletion: boolean }) =>
+  create: (o: string, n: string, body: Omit<Protection, 'id' | 'created_at'>) =>
     api.post<{ id: number }>(`${repoBase(o, n)}/protections`, body),
   remove: (o: string, n: string, id: number) =>
     api.delete<void>(`${repoBase(o, n)}/protections/${id}`),
@@ -549,6 +747,7 @@ export const Reviews = {
     num: number,
     body: {
       verdict: 'approve' | 'request_changes' | 'comment'
+      head_sha?: string
       body: string
       comments: { file: string; line: number; start_line?: number; side?: 'old' | 'new'; body: string }[]
     },
@@ -579,7 +778,7 @@ export const AutoMerge = {
     o: string,
     n: string,
     num: number,
-    body: { style: 'ff' | 'squash' | 'rebase'; title?: string; body?: string },
+    body: { style?: MergeStyle; title?: string; body?: string; head_sha?: string; confirm?: boolean },
   ) =>
     api.put<{ armed: true; style: string; armed_by: string; head_sha: string }>(
       `${repoBase(o, n)}/pulls/${num}/auto-merge`,
@@ -587,6 +786,30 @@ export const AutoMerge = {
     ),
   disable: (o: string, n: string, num: number) =>
     api.delete<void>(`${repoBase(o, n)}/pulls/${num}/auto-merge`),
+}
+
+export const MergeQueue = {
+  settings: (o: string, n: string) => api.get<MergeQueueSetting[]>(`${repoBase(o, n)}/merge-queue`),
+  configure: (o: string, n: string, setting: MergeQueueSetting) =>
+    api.put<MergeQueueSetting>(`${repoBase(o, n)}/merge-queue`, setting),
+  history: (o: string, n: string, branch: string) =>
+    api.get<MergeQueueEntry[]>(`${repoBase(o, n)}/merge-queue?branch=${encodeURIComponent(branch)}`),
+  add: (o: string, n: string, num: number) =>
+    api.put<MergeQueueEntry>(`${repoBase(o, n)}/pulls/${num}/merge-queue`),
+  remove: (o: string, n: string, num: number) =>
+    api.delete<void>(`${repoBase(o, n)}/pulls/${num}/merge-queue`),
+}
+
+export const SecretProtection = {
+  get: (o: string, n: string) =>
+    api.get<SecretProtectionPolicy & { events: SecretScanEvent[] }>(`${repoBase(o, n)}/secret-protection`),
+  set: (o: string, n: string, mode: SecretProtectionMode) =>
+    api.put<SecretProtectionPolicy>(`${repoBase(o, n)}/secret-protection`, { mode }),
+  scan: (o: string, n: string) =>
+    api.post<SecretHistoryScan>(`${repoBase(o, n)}/secret-protection/scan?background=1`),
+  history: (o: string, n: string, cursor?: { generation: number; after: string }) =>
+    api.get<SecretHistoryScan | null>(`${repoBase(o, n)}/secret-protection/scan${cursor
+      ? `?generation=${cursor.generation}&after=${encodeURIComponent(cursor.after)}` : ''}`),
 }
 
 // Manual job trigger (when: manual gate).
@@ -617,9 +840,9 @@ export const Stars = {
 
 export const FileOps = {
   history: (o: string, n: string, ref: string, path: string) =>
-    api.get<Commit[]>(`${repoBase(o, n)}/history/${ref}/${path}`),
+    api.get<Commit[]>(`${repoBase(o, n)}/history/${repositoryFileSegment(ref, path)}`),
   blame: (o: string, n: string, ref: string, path: string) =>
-    api.get<BlameLine[]>(`${repoBase(o, n)}/blame/${ref}/${path}`),
+    api.get<BlameLine[]>(`${repoBase(o, n)}/blame/${repositoryFileSegment(ref, path)}`),
   languages: (o: string, n: string) =>
     api.get<{ languages: Record<string, number>; total: number }>(`${repoBase(o, n)}/languages`),
   activity: (o: string, n: string, limit = 30) =>
@@ -664,11 +887,11 @@ export const Profile = {
     api.get<{ user: User; repos: Repo[]; starred: Repo[]; activity: ActivityEntry[] }>(`/api/users/${encodeURIComponent(username)}`),
 }
 
-export const Health = () => api.get<{ status: string; db: boolean; go_version: string; goroutines: number; num_cpu: number; git_present: boolean }>('/api/health')
+export const Health = () => api.get<{ status: string; db: boolean; runtime?: 'go' | 'rust'; version?: string; go_version: string; goroutines: number; num_cpu: number; git_present: boolean }>('/api/health')
 
 export type Label = { id: number; name: string; color: string; description: string }
 export type Milestone = { id: number; title: string; description: string; state: 'open' | 'closed'; due_at?: string; created_at: string }
-export type Reviewer = { user_id: number; username: string; state: 'pending' | 'approved' | 'changes_requested'; decided_at?: string }
+export type Reviewer = { user_id: number; username: string; state: 'pending' | 'approved' | 'changes_requested'; decided_at?: string; stale?: boolean }
 export type Secret = { id: number; name: string; updated_at: string }
 export type Notif = { id: number; kind: string; summary: string; url: string; created_at: string; read_at?: string | null; repo_id?: number }
 
@@ -752,8 +975,8 @@ export const Reviewers = {
     api.post<void>(`${repoBase(o, n)}/prs/${num}/reviewers`, { username }),
   remove: (o: string, n: string, num: number, userID: number) =>
     api.delete<void>(`${repoBase(o, n)}/prs/${num}/reviewers/${userID}`),
-  action: (o: string, n: string, num: number, action: 'approve' | 'request_changes') =>
-    api.post<void>(`${repoBase(o, n)}/prs/${num}/review-action`, { action }),
+  action: (o: string, n: string, num: number, action: 'approve' | 'request_changes', head_sha?: string) =>
+    api.post<void>(`${repoBase(o, n)}/prs/${num}/review-action`, { action, head_sha }),
 }
 
 export const Secrets = {
@@ -867,13 +1090,86 @@ export const Import = {
 
 // --- Round 8: orgs, transfer, saved replies, body reactions ---
 
-export type Org = { id: number; name: string; description: string; created_at: string }
+export type Org = { id: number; name: string; description: string; created_at: string; parent_id?: number }
 export type OrgMember = { username: string; role: 'owner' | 'admin' | 'member'; joined_at: string }
+type OrgCILimits = { pipeline_limit: number; runner_job_limit: number }
+export type OrgCICapacity = OrgCILimits & {
+  reserved_pipelines: number
+  queued_pipelines: number
+  running_runner_jobs: number
+  queued_runner_jobs: number
+}
+export type OrgStorageUsage = {
+  quota_bytes: number
+  used_bytes: number
+  git_bytes: number
+  lfs_bytes: number
+  release_bytes: number
+  artifact_bytes: number
+  cache_bytes: number
+  package_bytes: number
+  reserved_bytes: number
+}
+export type OrgUsageHistory = {
+  org_id: number
+  tracked_since: string
+  from: string
+  until: string
+  days: {
+    date: string
+    storage: (OrgStorageUsage & { observed_at: string }) | null
+    ci: {
+      attempts_started: number
+      attempts_finished: number
+      interrupted_attempts: number
+      local_run_ms: number
+      runner_run_ms: number
+    } | null
+  }[]
+}
+export type OrgUsageStatement = {
+  format_version: number
+  month: string
+  period_closed: boolean
+  storage_sample_days: number
+  ci_covered_days: number
+  storage_byte_days: string
+  ci_local_run_ms: string
+  ci_runner_run_ms: string
+  open_ci_attempts: number
+  finalized_at: string | null
+  report: OrgUsageHistory
+}
 export type SavedReply = { id: number; title: string; body: string }
+
+export type GroupMergeApprovals = {
+  group_id: number
+  editable: boolean
+  rules: { group_id: number; group: string; branch: string; required_approvals: number }[]
+}
 
 export const Orgs = {
   create: (name: string, description: string) => api.post<Org>('/api/orgs', { name, description }),
   get: (name: string) => api.get<{ org: Org; members: OrgMember[]; repos: Repo[] }>(`/api/orgs/${encodeURIComponent(name)}`),
+  subgroups: (name: string) => api.get<Org[]>(`/api/groups/subgroups?${new URLSearchParams({ parent_path: name })}`),
+  secretProtection: (name: string) =>
+    api.get<SecretProtectionPolicy & { editable: boolean }>(`/api/groups/secret-protection?${new URLSearchParams({ path: name })}`),
+  setSecretProtection: (name: string, mode: SecretProtectionMode) =>
+    api.put<SecretProtectionPolicy & { editable: boolean }>(`/api/groups/secret-protection?${new URLSearchParams({ path: name })}`, { mode }),
+  mergeApprovals: (name: string) =>
+    api.get<GroupMergeApprovals>(`/api/groups/merge-approvals?${new URLSearchParams({ path: name })}`),
+  setMergeApproval: (name: string, branch: string, required_approvals: number) =>
+    api.put<GroupMergeApprovals>(`/api/groups/merge-approvals?${new URLSearchParams({ path: name })}`, { branch, required_approvals }),
+  ciCapacity: (name: string) => api.get<OrgCICapacity>(`/api/orgs/${encodeURIComponent(name)}/ci-capacity`),
+  setCILimits: (name: string, limits: OrgCILimits) => api.put<void>(`/api/orgs/${encodeURIComponent(name)}/ci-capacity`, limits),
+  storageUsage: (name: string) => api.get<OrgStorageUsage>(`/api/orgs/${encodeURIComponent(name)}/storage`),
+  usageHistory: (name: string, range?: { from: string; until: string }) =>
+    api.get<OrgUsageHistory>(`/api/orgs/${encodeURIComponent(name)}/usage${range ? '?' + new URLSearchParams(range) : ''}`),
+  monthlyUsage: (name: string, month: string) =>
+    api.get<OrgUsageStatement>(`/api/orgs/${encodeURIComponent(name)}/usage/monthly/${encodeURIComponent(month)}`),
+  finalizeMonthlyUsage: (name: string, month: string) =>
+    api.put<OrgUsageStatement>(`/api/orgs/${encodeURIComponent(name)}/usage/monthly/${encodeURIComponent(month)}`),
+  setStorageQuota: (name: string, quota_bytes: number) => api.put<void>(`/api/orgs/${encodeURIComponent(name)}/storage`, { quota_bytes }),
   update: (name: string, description: string) => api.patch<Org>(`/api/orgs/${encodeURIComponent(name)}`, { description }),
   addMember: (org: string, username: string, role: 'owner' | 'admin' | 'member') =>
     api.post<void>(`/api/orgs/${encodeURIComponent(org)}/members`, { username, role }),
@@ -995,6 +1291,8 @@ export const Admin = {
       `/api/admin/users/${encodeURIComponent(username)}/admin`, { admin }),
   disableTOTP: (username: string) =>
     api.post<void>(`/api/admin/users/${encodeURIComponent(username)}/disable-totp`),
+  revokePasskeys: (username: string) =>
+    api.delete<void>(`/api/admin/users/${encodeURIComponent(username)}/passkeys`),
   siteSettings: () => api.get<SiteSettings>('/api/admin/site-settings'),
   updateSiteSettings: (body: Partial<SiteSettings>) =>
     api.patch<SiteSettings>('/api/admin/site-settings', body),
@@ -1251,6 +1549,7 @@ export const Deliveries = {
 // --- Round 9: system console ---
 
 export type SystemStats = {
+  runtime?: 'go'
   hostname: string
   go_version: string
   num_cpu: number
@@ -1274,6 +1573,22 @@ export type SystemStats = {
   assets_bytes: number
   artifacts_bytes: number
   started_at: string
+} | {
+  runtime: 'rust'
+  version: string
+  hostname: string | null
+  num_cpu: number
+  uptime_sec: number
+  threads: number | null
+  resident_bytes: number | null
+  peak_resident_bytes: number | null
+  load_avg: [number, number, number] | null
+  disk: { total_bytes: number; available_bytes: number; used_bytes: number } | null
+  db_size_bytes: number | null
+  repos_bytes: number
+  assets_bytes: number
+  artifacts_bytes: number
+  started_at: string
 }
 
 export type RepoSize = { owner: string; name: string; bytes: number }
@@ -1282,12 +1597,18 @@ export type BackupFile = { name: string; bytes: number; entries?: number; create
 
 export type SystemQueues = {
   ci?: {
+    runtime?: 'go'
     workers: number
     queue_depth: number
     queue_cap: number
     use_docker: boolean
     active_cancels: number
     issued_tokens: number
+  } | {
+    runtime: 'rust'
+    queue_depth: number
+    running_jobs: number
+    online_runners: number
   }
   webhooks?: { pending: number; recent_failed: number }
   imports?: { active: number }
@@ -1377,6 +1698,45 @@ export const RepoTemplates = {
   pr: (o: string, n: string) => api.get<IssueTemplate | null>(`${repoBase(o, n)}/templates/pr`),
 }
 
+export type ServiceComponent = {
+  name: string
+  title?: string
+  description?: string
+  type: string
+  lifecycle: string
+  owner: string
+  system?: string
+}
+
+export type ServiceCatalogEntry = {
+  repository: Repo
+  component?: ServiceComponent
+  revision?: string
+  issue?: 'missing' | 'invalid' | 'unavailable'
+}
+
+export type RepoCatalogEntry = ServiceCatalogEntry & {
+  registered: boolean
+  can_manage: boolean
+  can_bootstrap: boolean
+  latest_pipeline?: { id: number; ref: string; commit_sha: string; status: string }
+  latest_deployment?: {
+    environment: string
+    commit_sha: string
+    state: string
+    observation?: { observed_at: string; sync_status?: string; health_status?: string }
+  }
+}
+
+export const ServiceCatalog = {
+  list: (query: URLSearchParams) => api.get<{ items: ServiceCatalogEntry[]; next?: number }>(`/api/catalog?${query}`),
+  get: (owner: string, repo: string) => api.get<RepoCatalogEntry>(`${repoBase(owner, repo)}/catalog`),
+  register: (owner: string, repo: string) => api.put<RepoCatalogEntry>(`${repoBase(owner, repo)}/catalog`),
+  unregister: (owner: string, repo: string) => api.delete<void>(`${repoBase(owner, repo)}/catalog`),
+  bootstrap: (owner: string, repo: string, serviceOwner: string) =>
+    api.post<{ revision: string }>(`${repoBase(owner, repo)}/catalog/bootstrap`, { owner: serviceOwner }),
+}
+
 export type ForkSource = { id: number; owner: string; name: string; is_root: boolean }
 export const CrossForkPR = {
   sources: (o: string, n: string) => api.get<ForkSource[]>(`${repoBase(o, n)}/fork-sources`),
@@ -1385,6 +1745,8 @@ export const CrossForkPR = {
     body: { title: string; description: string; source_owner: string; source_name: string; source_branch: string; target_branch: string },
   ) => api.post<{ id: number; number: number; head_ref: string; source_repo: { id: number; owner: string; name: string } }>(
     `${repoBase(o, n)}/cross-fork-prs`, body),
+  refresh: (o: string, n: string, num: number) =>
+    api.post<{ head_sha: string }>(`${repoBase(o, n)}/pulls/${num}/refresh-fork`),
 }
 
 export type AuditEvent = {
@@ -1392,14 +1754,19 @@ export type AuditEvent = {
   action: string; target_type: string; target_id: number; target_name: string
   ip: string; user_agent: string; detail: string
 }
+type AuditFilters = { action?: string; actor_id?: number; target_type?: string; target_id?: number; limit?: number; cursor?: number; since?: string; until?: string }
+
+function auditEventsURL(params: AuditFilters & { format?: 'csv' }) {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '' && value !== 0) query.set(key, String(value))
+  }
+  return query.size ? `/api/admin/audit?${query}` : '/api/admin/audit'
+}
+
 export const Audit = {
-  list: (params: { action?: string; actor_id?: number; target_type?: string; target_id?: number; limit?: number; cursor?: number; since?: string; until?: string } = {}) => {
-    const q = Object.entries(params)
-      .filter(([_, v]) => v !== undefined && v !== '' && v !== 0)
-      .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&')
-    return api.get<AuditEvent[]>(`/api/admin/audit${q ? '?' + q : ''}`)
-  },
-  exportCSV: () => `/api/admin/audit.csv`,
+  list: (params: AuditFilters = {}) => api.get<AuditEvent[]>(auditEventsURL(params)),
+  exportCSV: (params: AuditFilters = {}) => auditEventsURL({ ...params, format: 'csv' }),
 }
 
 // ----- Packages + registry tokens -----
@@ -1425,7 +1792,7 @@ export type PackageVersion = {
 }
 export const Packages = {
   listMine: () => api.get<Package[]>('/api/packages'),
-  listOwner: (owner: string) => api.get<Package[]>(`/api/packages/${owner}`),
+  listOwner: (owner: string) => api.get<Package[]>(`/api/packages/${encodeURIComponent(owner)}`),
   get: (owner: string, registry: string, name: string, scope?: string) => {
     const q = scope ? `?scope=${encodeURIComponent(scope)}` : ''
     return api.get<{ package: Package; versions: PackageVersion[] }>(
@@ -1589,6 +1956,7 @@ export type Deployment = {
   environment_id: number
   environment_name: string
   commit_sha: string
+  gitops_revision?: string
   branch?: string
   state: 'pending' | 'in_progress' | 'success' | 'failed' | 'rejected'
   pipeline_id?: number
@@ -1603,7 +1971,21 @@ export type Deployment = {
   finished_at?: string
 }
 
-export type EnvironmentRow = { environment: Environment; latest?: Deployment }
+export type EnvironmentRow = { environment: Environment; latest?: Deployment; delivery_provider?: 'argocd' }
+
+export type DeploymentDelivery = {
+  provider: 'argocd'
+  application: string
+  desired_revision?: string
+  observed_revision?: string
+  sync_status?: string
+  health_status?: string
+  operation_phase?: string
+  sync_request?: 'dispatching' | 'submitted' | 'unknown'
+  observed_at?: string
+  ready: boolean
+  can_sync: boolean
+}
 
 export const Environments = {
   list: (o: string, n: string) =>
@@ -1619,7 +2001,7 @@ export const Deployments = {
     const q = env ? `?env=${encodeURIComponent(env)}` : ''
     return api.get<Deployment[]>(`${repoBase(o, n)}/deployments${q}`)
   },
-  create: (o: string, n: string, env: string, body: { commit_sha: string; branch?: string; description?: string; log_url?: string }) =>
+  create: (o: string, n: string, env: string, body: { commit_sha: string; gitops_revision?: string; branch?: string; description?: string; log_url?: string }) =>
     api.post<Deployment>(`${repoBase(o, n)}/environments/${encodeURIComponent(env)}/deployments`, body),
   update: (o: string, n: string, id: number, body: { state: string; log_url?: string }) =>
     api.patch<Deployment>(`${repoBase(o, n)}/deployments/${id}`, body),
@@ -1627,6 +2009,10 @@ export const Deployments = {
     api.post<Deployment>(`${repoBase(o, n)}/deployments/${id}/approve`),
   reject: (o: string, n: string, id: number) =>
     api.post<Deployment>(`${repoBase(o, n)}/deployments/${id}/reject`),
+  delivery: (o: string, n: string, id: number) =>
+    api.get<DeploymentDelivery>(`${repoBase(o, n)}/deployments/${id}/delivery`),
+  sync: (o: string, n: string, id: number) =>
+    api.post<DeploymentDelivery>(`${repoBase(o, n)}/deployments/${id}/sync`),
 }
 
 export type SAMLProvider = { name: string; display_name: string }

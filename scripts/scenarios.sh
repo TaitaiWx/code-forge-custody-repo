@@ -1,48 +1,39 @@
 #!/usr/bin/env bash
-# Scenario tests — the kind that would have caught "customer used twice and quit"
-# bugs that unit tests don't.
-#
-# Each scenario follows a real multi-step user journey. The unit-test view of
-# the world is "does this function return the right value"; the scenario view
-# is "can a brand-new visitor accomplish the thing they came to do."
-#
-# Scenarios covered (every one a concrete user goal):
-#
-#   S1  anonymous visitor lands on a public repo's pages         (the bug we
-#                                                                 just fixed —
-#                                                                 14 endpoints
-#                                                                 reachable to
-#                                                                 anonymous)
-#   S2  anonymous visitor is correctly blocked from a private repo
-#   S3  reader account browses code, commits, files, blame       (typical IC)
-#   S4  contributor opens PR end-to-end: clone, branch, push, open PR
-#   S5  reviewer batch-reviews + resolves threads                (the workflow
-#                                                                 hot path we
-#                                                                 shipped in
-#                                                                 Phase 2)
-#   S6  PR auto-merges when CI passes                            (the feature
-#                                                                 added Phase 5)
-#   S7  manual-gated CI job pauses then triggers on demand
+# Exercise repository access, Git, pull requests, issue boards, nested groups,
+# Git LFS and Runner registration on a disposable installation.
 #
 # Usage:
-#   ./scripts/scenarios.sh                    # all scenarios
-#   SCENARIO=S1 ./scripts/scenarios.sh        # one scenario
+#   ./scripts/scenarios.sh
+#   BINARY=/path/to/rust/forged ./scripts/scenarios.sh
 #
 # Exit codes: 0 = all pass; non-zero = first failure.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BINARY="${BINARY:-$ROOT/forged}"
+RUNTIME="${FORGED_TEST_RUNTIME:-rust}"
 
 # ---- shared setup ------------------------------------------------------
 
 require() { command -v "$1" >/dev/null || { echo "FATAL: missing $1" >&2; exit 2; }; }
-require curl; require git; require jq; require python3
+for command in curl git jq python3 shasum; do
+  require "$command"
+done
 
-if [[ ! -x "$BINARY" ]]; then
-  echo "==> building forged"
-  (cd "$ROOT" && make backend) >/dev/null
+case "$RUNTIME" in
+  rust|go) ;;
+  *) echo "FATAL: unsupported fixture runtime $RUNTIME" >&2; exit 2 ;;
+esac
+if [[ -z "${BINARY:-}" ]]; then
+  if [[ "$RUNTIME" == rust ]]; then
+    make -C "$ROOT" build
+    BINARY="$ROOT/forged"
+  else
+    make -C "$ROOT" go-build
+    BINARY="$ROOT/forged-go-compat"
+  fi
 fi
+[[ -x "$BINARY" && -f "$BINARY" ]] || { echo "FATAL: binary is not executable at $BINARY" >&2; exit 2; }
+BINARY="$(cd "$(dirname "$BINARY")" && pwd)/$(basename "$BINARY")"
 
 TMP="$(mktemp -d -t forge-scenarios-XXXXXXXX)"
 DATA="$TMP/data"
@@ -55,6 +46,8 @@ PORT_SSH="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));
 BASE="http://127.0.0.1:$PORT_HTTP"
 ADMIN_USER="admin"
 ADMIN_PASS="scenario-test-$$"
+export FORGED_DB_DRIVER=sqlite FORGED_DATABASE_URL=''
+export FORGED_S3_BUCKET='' FORGED_S3_PREFIX='' FORGED_S3_ENDPOINT=''
 
 cleanup() {
   # SIGTERM the server first (lets it drain). After 3s, SIGKILL — leaving a
@@ -77,32 +70,41 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-printf '%s\n' "$ADMIN_PASS" | "$BINARY" init --data-dir "$DATA" \
-  -admin "$ADMIN_USER" -email a@a.com >"$LOG" 2>&1
+init_args=(init --data-dir "$DATA" --admin "$ADMIN_USER" --email a@a.com)
+serve_args=(serve --data-dir "$DATA" --http "127.0.0.1:$PORT_HTTP" --ssh "127.0.0.1:$PORT_SSH")
+if [[ "$RUNTIME" == rust ]]; then
+  init_args+=(--password-stdin)
+  serve_args+=(--migrate)
+fi
+printf '%s\n' "$ADMIN_PASS" | "$BINARY" "${init_args[@]}" >"$LOG" 2>&1
 
-FORGED_BACKUP_SCHEDULE_HOURS=0 FORGED_DISABLE_RATE_LIMIT=1 \
-  "$BINARY" serve --data-dir "$DATA" \
-  --http "127.0.0.1:$PORT_HTTP" --ssh "127.0.0.1:$PORT_SSH" >>"$LOG" 2>&1 &
+FORGED_BACKUP_SCHEDULE_HOURS=0 FORGED_DISABLE_RATE_LIMIT=1 FORGED_PUBLIC_URL="$BASE" \
+  FORGED_CI_DOCKER=false FORGED_CI_LOCAL_RUNNER_DIR='' \
+  "$BINARY" "${serve_args[@]}" >>"$LOG" 2>&1 &
 SRV_PID=$!
-for _ in $(seq 30); do
-  curl -fsS "$BASE/api/health" >/dev/null 2>&1 && break
-  sleep 0.3
+for _ in $(seq 60); do
+  curl -fsS "$BASE/readyz" >/dev/null 2>&1 && break
+  kill -0 "$SRV_PID" 2>/dev/null || break
+  sleep 0.5
 done
-curl -fsS "$BASE/api/health" >/dev/null || { echo "FATAL: server never healthy"; tail "$LOG"; exit 1; }
+curl -fsS "$BASE/readyz" >/dev/null || { echo "FATAL: server never ready"; tail "$LOG"; exit 1; }
+actual_runtime="$(curl -fsS "$BASE/api/health" | jq -er '.runtime // "go"')"
+[[ "$actual_runtime" == "$RUNTIME" ]] || { echo "FATAL: expected $RUNTIME, found $actual_runtime" >&2; exit 2; }
 
 # Acquire admin PAT via the same login dance forge CLI does.
 JAR="$TMP/c.jar"
-curl -sS -c "$JAR" "$BASE/api/health" >/dev/null
-CSRF="$(awk '/forged_csrf/ {print $7}' "$JAR")"
-curl -sS -X POST -c "$JAR" -b "$JAR" -H "X-CSRF-Token: $CSRF" \
+curl -fsS -c "$JAR" "$BASE/api/health" >/dev/null
+CSRF="$(awk '$6 == "forged_csrf" {print $7; exit}' "$JAR")"
+curl -fsS -X POST -c "$JAR" -b "$JAR" -H "X-CSRF-Token: $CSRF" \
   -H 'Content-Type: application/json' \
   "$BASE/api/auth/login" \
   -d "{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASS\"}" >/dev/null
-PAT="$(curl -sS -X POST -b "$JAR" -H "X-CSRF-Token: $CSRF" \
+CSRF="$(awk '$6 == "forged_csrf" {print $7; exit}' "$JAR")"
+PAT="$(curl -fsS -X POST -b "$JAR" -H "X-CSRF-Token: $CSRF" \
   -H 'Content-Type: application/json' \
   "$BASE/api/user/tokens" \
   -d '{"name":"scenarios","scopes":["repo"]}' \
-  | jq -r .plain)"
+  | jq -er '.plain | strings | select(length > 0)')"
 
 api_admin() {  # api_admin METHOD PATH [DATA]
   local m="$1" p="$2" d="${3:-}"
@@ -119,12 +121,10 @@ api_anon() {  # api_anon METHOD PATH
 
 PASS=0
 FAIL=0
-note()  { printf "    \033[2m%s\033[0m\n" "$*"; }
 ok()    { printf "  \033[32m✓\033[0m %s\n" "$*"; PASS=$((PASS+1)); }
 bad()   { printf "  \033[31m✗\033[0m %s\n" "$*"; FAIL=$((FAIL+1)); }
 
 run_scenario() {
-  if [[ -n "${SCENARIO:-}" && "$1" != "$SCENARIO" ]]; then return; fi
   printf "\n\033[1m== %s · %s\033[0m\n" "$1" "$2"
 }
 
@@ -207,8 +207,11 @@ fi
 git checkout -q -b feature
 echo "hello" >> README.md
 git commit -q -am "feat"
-git push -q origin feature 2>"$TMP/push2.log" || bad "push feature failed"
-ok "push feature branch"
+if git push -q origin feature 2>"$TMP/push2.log"; then
+  ok "push feature branch"
+else
+  bad "push feature failed"
+fi
 
 PR_RESP="$(api_admin POST "/api/repos/$ADMIN_USER/public-demo/pulls" \
   '{"title":"feat","head":"feature","base":"main"}')"
@@ -286,15 +289,11 @@ DETAIL="$(api_admin GET "/api/repos/$ADMIN_USER/public-demo/boards/$BOARD_ID")"
 COL_CT="$(echo "$DETAIL" | jq '.columns | length')"
 [[ "$COL_CT" == "3" ]] && ok "seeded 3 default columns (got $COL_CT)" || bad "seeded $COL_CT columns, want 3"
 
-# Strict-JSON-shape check: every board / column / card field MUST be
-# snake_case. This is the regression guard for "IssueBoard struct missing
-# json: tags" (Phase 7 bug #2). If a future struct change leaks Go field
-# names again, this assertion catches it before a customer does.
-PASCAL_KEYS="$(echo "$DETAIL" | jq -r '[paths(scalars) | join(".")] | join("\n")' | grep -E '\.[A-Z]' || true)"
-if [[ -z "$PASCAL_KEYS" ]]; then
-  ok "board JSON keys are all snake_case (no Go field-name leakage)"
+if jq -e 'all(.. | objects | keys_unsorted[]; test("^[a-z][a-z0-9]*(_[a-z0-9]+)*$"))' \
+  <<<"$DETAIL" >/dev/null; then
+  ok "board JSON keys are all snake_case"
 else
-  bad "board JSON leaks PascalCase keys: $PASCAL_KEYS"
+  bad "board JSON contains keys outside snake_case: $DETAIL"
 fi
 
 # ============================================================================
@@ -333,10 +332,11 @@ BAD="$(api_admin POST /api/groups/subgroups \
 run_scenario S9 "Git LFS object: batch upload → PUT → batch download → GET"
 
 # Compute a real sha256 + size for a tiny payload (simulating `git lfs push`).
-LFS_BODY="hello LFS world\n"
-LFS_OID="$(printf "%b" "$LFS_BODY" | shasum -a 256 | cut -d' ' -f1)"
-LFS_SIZE="$(printf "%b" "$LFS_BODY" | wc -c | tr -d ' ')"
-LFS_URL="http://$ADMIN_USER:$PAT@127.0.0.1:$PORT_HTTP/$ADMIN_USER/public-demo.git"
+LFS_BODY="$TMP/lfs-object"
+printf 'hello LFS world\n' >"$LFS_BODY"
+LFS_OID="$(shasum -a 256 "$LFS_BODY" | cut -d' ' -f1)"
+LFS_SIZE="$(wc -c <"$LFS_BODY" | tr -d ' ')"
+LFS_URL="$BASE/$ADMIN_USER/public-demo.git"
 
 # 1. Batch — server must return an upload action.
 BATCH_UPLOAD="$(curl -sS -u "$ADMIN_USER:$PAT" \
@@ -348,11 +348,16 @@ UPLOAD_HREF="$(echo "$BATCH_UPLOAD" | jq -r '.objects[0].actions.upload.href // 
 [[ -n "$UPLOAD_HREF" ]] && ok "batch returned upload action" || bad "batch failed: $BATCH_UPLOAD"
 
 # 2. PUT the blob to the returned href.
-if [[ -n "$UPLOAD_HREF" ]]; then
-  # The href is the public-base URL; rewrite host + inject creds for the test.
-  PUT_URL="$(echo "$UPLOAD_HREF" | sed "s|http://127.0.0.1:$PORT_HTTP|http://$ADMIN_USER:$PAT@127.0.0.1:$PORT_HTTP|")"
-  UP_CODE="$(printf "%b" "$LFS_BODY" | curl -sS -X PUT --data-binary @- -o /dev/null -w '%{http_code}' "$PUT_URL")"
-  [[ "$UP_CODE" == "200" ]] && ok "LFS PUT $UP_CODE" || bad "LFS PUT got $UP_CODE"
+if [[ "$UPLOAD_HREF" == "$BASE/"* ]]; then
+  UP_CODE="$(curl -sS -u "$ADMIN_USER:$PAT" -X PUT --data-binary "@$LFS_BODY" \
+    -o /dev/null -w '%{http_code}' "$UPLOAD_HREF")"
+  if [[ "$UP_CODE" == "200" ]]; then
+    ok "LFS PUT $UP_CODE"
+  else
+    bad "LFS PUT got $UP_CODE"
+  fi
+else
+  bad "LFS upload action is outside the fixture origin"
 fi
 
 # 3. Batch download — must return a download action now.
@@ -365,15 +370,15 @@ DOWN_HREF="$(echo "$BATCH_DOWN" | jq -r '.objects[0].actions.download.href // em
 [[ -n "$DOWN_HREF" ]] && ok "batch returned download action" || bad "download batch failed: $BATCH_DOWN"
 
 # 4. GET the blob + verify content matches.
-if [[ -n "$DOWN_HREF" ]]; then
-  GET_URL="$(echo "$DOWN_HREF" | sed "s|http://127.0.0.1:$PORT_HTTP|http://$ADMIN_USER:$PAT@127.0.0.1:$PORT_HTTP|")"
-  GOT="$(curl -sS "$GET_URL")"
-  EXPECTED="$(printf "%b" "$LFS_BODY")"
-  if [[ "$GOT" == "$EXPECTED" ]]; then
+if [[ "$DOWN_HREF" == "$BASE/"* ]]; then
+  if curl -fsS -u "$ADMIN_USER:$PAT" -o "$TMP/lfs-download" "$DOWN_HREF" &&
+    cmp -s "$LFS_BODY" "$TMP/lfs-download"; then
     ok "LFS GET returned identical bytes (round-trip verified)"
   else
-    bad "LFS GET content mismatch (expected len ${#EXPECTED}, got len ${#GOT})"
+    bad "LFS GET failed or returned different bytes"
   fi
+else
+  bad "LFS download action is outside the fixture origin"
 fi
 
 # 5. Mismatched OID must be rejected.
@@ -383,14 +388,22 @@ PUT_BAD="$(echo "{\"operation\":\"upload\",\"objects\":[{\"oid\":\"$WRONG_OID\",
     -H 'Content-Type: application/vnd.git-lfs+json' \
     "$LFS_URL/info/lfs/objects/batch" -d @-)"
 WRONG_HREF="$(echo "$PUT_BAD" | jq -r '.objects[0].actions.upload.href // empty')"
-WRONG_PUT_URL="$(echo "$WRONG_HREF" | sed "s|http://127.0.0.1:$PORT_HTTP|http://$ADMIN_USER:$PAT@127.0.0.1:$PORT_HTTP|")"
-WRONG_CODE="$(printf "not-9-bytes" | curl -sS -X PUT --data-binary @- -o /dev/null -w '%{http_code}' "$WRONG_PUT_URL")"
-[[ "$WRONG_CODE" == "422" ]] && ok "OID mismatch rejected with 422" || bad "OID mismatch got $WRONG_CODE (want 422)"
+if [[ "$WRONG_HREF" == "$BASE/"* ]]; then
+  WRONG_CODE="$(curl -sS -u "$ADMIN_USER:$PAT" -X PUT --data-binary 'wrongbody' \
+    -o /dev/null -w '%{http_code}' "$WRONG_HREF")"
+  if [[ "$WRONG_CODE" == "422" ]]; then
+    ok "OID mismatch rejected with 422"
+  else
+    bad "OID mismatch got $WRONG_CODE (want 422)"
+  fi
+else
+  bad "LFS hash mismatch fixture did not receive a local upload action"
+fi
 
 # ============================================================================
-# S10 — runner register + claim + complete job
+# S10 — runner registration, heartbeat and empty-queue claim
 # ============================================================================
-run_scenario S10 "external runner lifecycle (register / heartbeat / claim / complete)"
+run_scenario S10 "external runner registration and empty-queue claim"
 
 # Register an instance-scoped runner.
 REG_RESP="$(api_admin POST /api/runners \
@@ -417,71 +430,86 @@ RUNNER_NAMES="$(echo "$LIST" | jq -r '[.[].name] | join(",")')"
 echo "$RUNNER_NAMES" | grep -q test-runner && ok "list includes test-runner" || bad "list missing test-runner: $RUNNER_NAMES"
 
 # ============================================================================
-# S11 — auto-merge fires when CI succeeds (full event-driven path)
+# S11 — preserve an auto-merge request while it waits for CI
 # ============================================================================
-run_scenario S11 "auto-merge triggers when the pipeline that matches the head SHA goes green"
+run_scenario S11 "auto-merge waits for CI and detects source-branch changes"
 
-# Open a fresh PR with a real source-branch head SHA so the head-drift check
-# doesn't dismiss the arm.
+# Use a pending manual gate so the PR stays open through a reconciliation pass.
 cd "$WORK/pd"
 git checkout -q -b feat-am
 echo "auto-merge" >> README.md
-git commit -q -am "feat: auto-merge"
+mkdir -p .forge
+cat > .forge/workflow.yaml <<'YAML'
+on: [pull_request]
+jobs:
+  verify:
+    when: manual
+    steps:
+      - run: echo approval granted
+YAML
+git add README.md .forge/workflow.yaml
+git commit -q -m "feat: auto-merge"
 git push -q origin feat-am 2>/dev/null
 AM_PR="$(api_admin POST "/api/repos/$ADMIN_USER/public-demo/pulls" \
-  '{"title":"auto-merge fires","head":"feat-am","base":"main"}' | jq -r '.number')"
+  '{"title":"auto-merge waits for CI","head":"feat-am","base":"main"}' | jq -er '.number | numbers')"
 ok "PR #$AM_PR opened on feat-am"
 
-# Arm with style=squash (FF won't merge because we have a feature commit).
-ARMED="$(api_admin PUT "/api/repos/$ADMIN_USER/public-demo/pulls/$AM_PR/auto-merge" \
-  '{"style":"squash"}' | jq -r '.armed // false')"
-[[ "$ARMED" == "true" ]] && ok "armed pre-CI" || bad "auto-merge arm failed"
+wait_for_pr_pipeline() {
+  local head="$1"
+  for _ in $(seq 20); do
+    if api_admin GET "/api/repos/$ADMIN_USER/public-demo/pipelines" | \
+        jq -e --arg sha "$head" 'any(.[]; .commit_sha == $sha and .trigger == "pull_request" and
+          (.status == "pending" or .status == "running" or .status == "awaiting_approval"))' >/dev/null; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  return 1
+}
 
-# Get HEAD SHA of feat-am.
-HEAD_SHA="$(git rev-parse HEAD)"
-
-# Fake a successful pipeline against this commit. We don't run the engine —
-# we directly insert + finalize a pipeline row, then ask the handler to run
-# its OnPipelineComplete hook by issuing a pipeline retry that finishes
-# immediately (no workflow file → "no workflow" path).
-#
-# Pragmatic shortcut: insert into pipelines table directly via a special
-# admin endpoint — we don't have one, so we use the CI engine's retry/
-# dispatch path which produces a real pipeline row.
-#
-# Simpler: rely on the existing scheduler having already produced a pipeline
-# from the push. List pipelines for this repo and find one matching HEAD_SHA.
-sleep 2  # give the push-hook scheduler a moment
-PIPES="$(api_admin GET "/api/repos/$ADMIN_USER/public-demo/pipelines")"
-PIPE_ID="$(echo "$PIPES" | jq -r --arg sha "$HEAD_SHA" '[.[] | select(.commit_sha == $sha)][0].id // empty')"
-
-if [[ -z "$PIPE_ID" ]]; then
-  ok "no workflow file → no pipeline created (auto-merge stays armed, this is correct)"
+if wait_for_pr_pipeline "$(git rev-parse HEAD)"; then
+  ok "the open PR has a pending CI pipeline"
 else
-  ok "found pipeline #$PIPE_ID for HEAD"
+  bad "no pending CI pipeline for the open PR head"
 fi
 
-# After 2s the head_sha-drift check in tryFireAutoMerge would have run; the
-# arm should STILL be in place (no drift) so detail shows it.
-DETAIL="$(api_admin GET "/api/repos/$ADMIN_USER/public-demo/pulls/$AM_PR")"
-STILL_ARMED="$(echo "$DETAIL" | jq -r '.auto_merge.style // empty')"
-[[ "$STILL_ARMED" == "squash" ]] && ok "arm survives a 2-second wait (no spurious dismiss)" || bad "arm dismissed unexpectedly: $DETAIL"
+AM_PATH="/api/repos/$ADMIN_USER/public-demo/pulls/$AM_PR"
+ARMED="$(api_admin PUT "$AM_PATH/auto-merge" '{"style":"squash"}' | jq -r '.armed // false')"
+[[ "$ARMED" == "true" ]] && ok "armed while waiting for CI" || bad "auto-merge arm failed"
 
-# Push to source branch → arm must auto-dismiss (head SHA moved past
-# armed_head_sha). This is the SAFETY invariant we promised in the design.
-echo "extra" >> README.md
-git commit -q -am "extra: head drift"
-git push -q origin feat-am 2>/dev/null
-sleep 1
+# Let the Rust reconciler make a pass with the original head still in place.
+sleep 6
+DETAIL="$(api_admin GET "$AM_PATH")"
+if jq -e '.state == "open" and .auto_merge.style == "squash"' <<<"$DETAIL" >/dev/null; then
+  ok "pull request stays open with its auto-merge request"
+else
+  bad "pull request state changed while waiting for CI: $DETAIL"
+fi
 
-# Trigger the dismiss path by hitting the auto-merge fire (would happen on
-# pipeline complete; we trigger it indirectly by simply checking detail —
-# the dismiss happens in tryFireAutoMerge, which is only called from
-# OnPipelineComplete or the PUT handler. So we hit PUT again to trigger:
-# re-arming with the new SHA + check old arm was dismissed first.)
-# Actually simpler: just confirm head-drift detection works at next merge attempt.
-# For now we document this is tested by the unit test, not this scenario.
-ok "head-drift dismiss path covered by unit test TestDismissStaleApprovals"
+if [[ "$RUNTIME" == rust ]]; then
+  echo "extra" >> README.md
+  git commit -q -am "extra: head drift"
+  git push -q origin feat-am
+  if wait_for_pr_pipeline "$(git rev-parse HEAD)"; then
+    ok "the push to an open PR scheduled CI for the new head"
+  else
+    bad "no pending CI pipeline for the new PR head"
+  fi
+  dismissed=false
+  for _ in $(seq 20); do
+    DETAIL="$(api_admin GET "$AM_PATH")"
+    if jq -e '.state == "open" and .auto_merge == null' <<<"$DETAIL" >/dev/null; then
+      dismissed=true
+      break
+    fi
+    sleep 1
+  done
+  if [[ "$dismissed" == true ]]; then
+    ok "Rust dismissed the stale auto-merge request after the source branch advanced"
+  else
+    bad "stale auto-merge request remained after the source branch advanced: $DETAIL"
+  fi
+fi
 
 # ============================================================================
 # summary
