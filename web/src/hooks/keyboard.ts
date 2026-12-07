@@ -1,4 +1,4 @@
-import { useEffect, type DependencyList } from 'react'
+import { useLayoutEffect, type DependencyList } from 'react'
 
 // useGlobalShortcuts wires document-level keyboard shortcuts. Skips if the user
 // is typing into an input / textarea / contenteditable so we don't hijack their
@@ -7,7 +7,7 @@ import { useEffect, type DependencyList } from 'react'
 // The bindings map is captured fresh each render so callers can safely close
 // over local state. Use sparingly — too many global keys = accidental triggers.
 export function useGlobalShortcuts(bindings: Record<string, () => void>, deps: DependencyList = []) {
-  useEffect(() => {
+  useLayoutEffect(() => {
     function onKey(e: KeyboardEvent) {
       const t = e.target as HTMLElement | null
       if (t) {

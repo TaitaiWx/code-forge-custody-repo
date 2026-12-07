@@ -142,7 +142,18 @@ start_sftp() {
   command -v ssh-keygen >/dev/null || die "SFTP requires ssh-keygen"
   command -v sftp >/dev/null || die "SFTP requires the OpenSSH sftp client"
   ssh-keygen -q -t ed25519 -N '' -f "$WORK/sftp_key"
+  # Litestream verifies the negotiated key against a single pinned public key.
+  cat >"$WORK/sftp_sshd_config" <<'SSHD'
+HostKey /etc/ssh/ssh_host_ed25519_key
+PasswordAuthentication no
+PermitRootLogin no
+DisableForwarding yes
+ChrootDirectory %h
+ForceCommand internal-sftp
+Subsystem sftp internal-sftp
+SSHD
   SFTP_CONTAINER="$(docker run -d --rm --platform linux/amd64 -p 127.0.0.1::22 \
+    -v "$WORK/sftp_sshd_config:/etc/ssh/sshd_config:ro" \
     -v "$WORK/sftp_key.pub:/home/$SFTP_USER/.ssh/keys/id.pub:ro" \
     atmoz/sftp:debian@sha256:54efe2a6cda236d713042e17a836d970342eea5a7568e4f60800432cec4da205 \
     "$SFTP_USER::1001::upload")"
