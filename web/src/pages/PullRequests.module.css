@@ -1,0 +1,89 @@
+.section > :not([hidden]) ~ :not([hidden]) { margin-top: 1.5rem; margin-bottom: 0; }
+.split {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.subheading {
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+}
+.action { font-size: 0.875rem; line-height: 1.25rem; }
+.row {
+  display: flex;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.detail {
+  padding: 1rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.detail-centered {
+  padding: 2rem;
+  text-align: center;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.link { display: block; padding: 1rem; }
+.detail-2 { font-weight: 500; color: rgb(var(--c-fg)); }
+.detail-compact {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.identifier {
+  margin-left: 0.25rem;
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.filter-link-link {
+  border-radius: 8px;
+  padding-left: 0.625rem;
+  padding-right: 0.625rem;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  transition-property: color, background-color, border-color, text-decoration-color, fill, stroke;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  transition-duration: 150ms;
+}
+.new-pull-request-form { max-width: 42rem; }
+.new-pull-request-form > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem; margin-bottom: 0; }
+.new-pull-request-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.new-pull-request-editor { height: 8rem; }
+.new-pull-request-status {
+  border-radius: 8px;
+  border-width: 1px;
+  border-color: rgb(127 29 29 / 0.4);
+  background-color: rgb(69 10 10 / 0.3);
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(248 113 113);
+}
+:global(:root.light) .new-pull-request-status {
+  border-color: rgb(207 34 46 / 0.35);
+  background-color: rgb(207 34 46 / 0.08);
+  color: #cf222e;
+}
+.new-pull-request-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+.filter-link-selected { background-color: rgb(var(--c-bg-hover)); color: rgb(var(--c-fg)); }
+.filter-link-muted { color: rgb(var(--c-fg-muted)); }
+.filter-link-muted:hover { background-color: rgb(var(--c-bg-hover)); color: rgb(var(--c-fg)); }

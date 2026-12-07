@@ -1,0 +1,15 @@
+.action {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.caption {
+  margin-left: 0.125rem;
+  border-radius: 9999px;
+  background-color: rgb(var(--c-bg-hover));
+  padding-left: 0.375rem;
+  padding-right: 0.375rem;
+  color: rgb(var(--c-fg-subtle));
+}

@@ -1,8 +1,10 @@
+import { Button, Card, Select, SelectItem } from 'minerva-design'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AI, ApiError, RepoInsightsAPI, type AIRiskReport, type RepoInsights } from '../api'
 import { useLang, useT } from '../i18n'
 import { repositoryFilePage } from '../repoPaths'
+import viewStyles from './Insights.module.css'
 
 // Repo insights tab — "is this repo alive?" view at a glance.
 export default function InsightsView() {
@@ -23,8 +25,8 @@ export default function InsightsView() {
     [d],
   )
 
-  if (error) return <div className="text-sm text-red-400">{error}</div>
-  if (!d) return <div className="text-sm text-fg-subtle">{t('common.loading')}</div>
+  if (error) return <div className="validation-message">{error}</div>
+  if (!d) return <div className="quiet-copy">{t('common.loading')}</div>
 
   // Defensive: API may return null instead of [] (older instances or empty repos).
   const commitsPerWeek  = d.commits_per_week  ?? []
@@ -32,9 +34,9 @@ export default function InsightsView() {
   const topContributors = d.top_contributors  ?? []
 
   return (
-    <div className="space-y-6">
+    <div className={viewStyles['insights-view-section']}>
       {/* Headline numbers */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className={viewStyles['insights-view-grid']}>
         <Stat label={t('insights.commits')} value={d.total_commits.toString()} />
         <Stat label={t('insights.contributors')} value={d.total_contributors.toString()} />
         <Stat label={t('insights.defaultBranch')} value={d.default_branch} mono />
@@ -42,69 +44,69 @@ export default function InsightsView() {
       </div>
 
       {/* Commits per week sparkline */}
-      <div className="panel p-4">
-        <div className="text-sm font-semibold mb-3">{t('insights.commitsPerWeek')}</div>
+      <Card padding="none" className={viewStyles['insights-view-content']}>
+        <div className={viewStyles['insights-view-detail']}>{t('insights.commitsPerWeek')}</div>
         {max === 0 ? (
-          <div className="text-xs text-fg-subtle">{t('insights.noCommits')}</div>
+          <div className="quiet-caption">{t('insights.noCommits')}</div>
         ) : (
-          <div className="flex items-end gap-[2px] h-24">
+          <div className={viewStyles['insights-view-row']}>
             {commitsPerWeek.map((w, i) => (
               <div
                 key={i}
-                className="flex-1 bg-accent/40 hover:bg-accent rounded-sm transition-colors"
+                className={viewStyles['insights-view-content-2']}
                 style={{ height: max ? `${Math.max(2, (w.count / max) * 100)}%` : '2px' }}
                 title={`${w.week_start}: ${w.count} commits`}
               />
             ))}
           </div>
         )}
-        <div className="flex items-baseline justify-between mt-1 text-[10px] text-fg-subtle font-mono">
+        <div className={viewStyles['insights-view-split']}>
           <span>{commitsPerWeek[0]?.week_start}</span>
           <span>{t('insights.now')}</span>
         </div>
-      </div>
+      </Card>
 
       {/* Languages bar */}
       {languages.length > 0 && (
-        <div className="panel p-4">
-          <div className="text-sm font-semibold mb-3">{t('insights.languages')}</div>
-          <div className="flex h-2 rounded overflow-hidden">
+        <Card padding="none" className={viewStyles['insights-view-content']}>
+          <div className={viewStyles['insights-view-detail']}>{t('insights.languages')}</div>
+          <div className={viewStyles['insights-view-viewport']}>
             {languages.map((l, i) => (
               <div key={l.lang} title={`${l.lang}: ${l.pct}%`}
                 style={{ width: `${l.pct}%`, backgroundColor: langColor(i) }} />
             ))}
           </div>
-          <div className="flex flex-wrap gap-3 mt-2 text-xs">
+          <div className={viewStyles['insights-view-row-flow']}>
             {languages.map((l, i) => (
-              <div key={l.lang} className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: langColor(i) }} />
-                <span className="text-fg-muted">{l.lang}</span>
-                <span className="text-fg-subtle">{l.pct}%</span>
+              <div key={l.lang} className={viewStyles['insights-view-row-2']}>
+                <span className={viewStyles['insights-view-detail-2']} style={{ backgroundColor: langColor(i) }} />
+                <span className="muted-copy">{l.lang}</span>
+                <span className="secondary-copy">{l.pct}%</span>
               </div>
             ))}
           </div>
-        </div>
+        </Card>
       )}
 
       {owner && name && <RiskFilesPanel owner={owner} name={name} branch={d.default_branch} />}
 
       {/* Top contributors */}
       {topContributors.length > 0 && (
-        <div className="panel p-4">
-          <div className="text-sm font-semibold mb-3">{t('insights.topContributors')}</div>
-          <div className="rows-inset text-sm">
+        <Card padding="none" className={viewStyles['insights-view-content']}>
+          <div className={viewStyles['insights-view-detail']}>{t('insights.topContributors')}</div>
+          <div className={`rows-inset ${viewStyles['insights-view-detail-small']}`}>
             {topContributors.map((c) => (
-              <div key={c.email} className="py-2 flex items-center gap-3">
-                <span className="text-fg-muted">
-                  {c.login ? <Link to={`/users/${c.login}`} className="hover:text-fg">{c.login}</Link> : c.name}
+              <div key={c.email} className={viewStyles['insights-view-row-3']}>
+                <span className="muted-copy">
+                  {c.login ? <Link to={`/users/${c.login}`} className={viewStyles['insights-view-link']}>{c.login}</Link> : c.name}
                 </span>
-                <span className="ml-auto text-xs text-fg-subtle">
+                <span className={viewStyles['insights-view-caption']}>
                   {c.commits} commits · last {new Date(c.last_seen).toLocaleDateString()}
                 </span>
               </div>
             ))}
           </div>
-        </div>
+        </Card>
       )}
     </div>
   )
@@ -141,63 +143,63 @@ function RiskFilesPanel({ owner, name, branch }: { owner: string; name: string; 
   const picked = new Set((report?.picks ?? []).map((p) => p.path))
 
   return (
-    <div className="panel p-4 space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="text-sm font-semibold">{t('insights.riskFiles')}</div>
-        <select
-          value={days}
-          onChange={(e) => setDays(parseInt(e.target.value, 10))}
-          className="input py-1 text-xs w-auto ml-auto"
+    <Card padding="none" className={viewStyles['risk-files-panel-section']}>
+      <div className={viewStyles['risk-files-panel-row']}>
+        <div className={viewStyles['risk-files-panel-detail']}>{t('insights.riskFiles')}</div>
+        <Select size="small"
+          value={String(days)}
+          onChange={(value) => setDays(parseInt(value, 10))}
+          className={viewStyles['risk-files-panel-choice']}
         >
           {[30, 90, 180, 365].map((d) => (
-            <option key={d} value={d}>{t('insights.riskWindow', { n: d })}</option>
+            <SelectItem key={d} value={String(d)}>{t('insights.riskWindow', { n: d })}</SelectItem>
           ))}
-        </select>
-        <button onClick={run} disabled={busy} className="btn-secondary text-xs">
+        </Select>
+        <Button variant="outline" color="neutral" size="small" onClick={run} disabled={busy} className={viewStyles['risk-files-panel-action']}>
           {busy ? t('insights.riskRunning') : '✨ ' + t('insights.riskRun')}
-        </button>
+        </Button>
       </div>
-      {!report && !error && <div className="text-xs text-fg-subtle">{t('insights.riskHint')}</div>}
-      {error && <div className="text-xs text-red-400">{error}</div>}
+      {!report && !error && <div className="quiet-caption">{t('insights.riskHint')}</div>}
+      {error && <div className="validation-caption">{error}</div>}
       {report && (
-        <div className="space-y-3">
-          <div className="text-sm">{report.headline}</div>
+        <div className={viewStyles['risk-files-panel-section-2']}>
+          <div className={viewStyles['insights-view-detail-small']}>{report.headline}</div>
           {report.picks.length > 0 && (
-            <div className="space-y-2">
+            <div className={viewStyles['risk-files-panel-section-3']}>
               {report.picks.map((p) => (
-                <div key={p.path} className="rounded-md border border-line bg-bg-subtle p-3 space-y-1">
-                  <Link to={repositoryFilePage(owner, name, 'blob', branch, p.path)} className="font-mono text-sm text-accent hover:underline">{p.path}</Link>
-                  <div className="text-xs text-fg-muted">{p.why_risky}</div>
-                  <div className="text-xs"><span className="text-fg-subtle">{t('insights.riskSuggestion')}:</span> {p.refactor_suggestion}</div>
+                <div key={p.path} className={viewStyles['risk-files-panel-section-4']}>
+                  <Link to={repositoryFilePage(owner, name, 'blob', branch, p.path)} className={viewStyles['risk-files-panel-link']}>{p.path}</Link>
+                  <div className="supporting-caption">{p.why_risky}</div>
+                  <div className={viewStyles['risk-files-panel-action']}><span className="secondary-copy">{t('insights.riskSuggestion')}:</span> {p.refactor_suggestion}</div>
                 </div>
               ))}
             </div>
           )}
           {report.files.length > 0 && (
-            <div className="rows-inset text-xs">
+            <div className={`rows-inset ${viewStyles['risk-files-panel-action']}`}>
               {report.files.map((f) => (
-                <div key={f.path} className="py-1.5 flex items-center gap-3">
-                  <span className={'font-mono ' + (picked.has(f.path) ? 'text-amber-400' : 'text-fg-muted')}>{f.path}</span>
-                  <span className="ml-auto text-fg-subtle">
+                <div key={f.path} className={viewStyles['risk-files-panel-row-2']}>
+                  <span className={`${viewStyles['risk-files-panel-identifier']} ` + (picked.has(f.path) ? viewStyles['risk-files-panel-warning'] : "muted-copy")}>{f.path}</span>
+                  <span className={viewStyles['risk-files-panel-caption']}>
                     {f.commits} commits · {f.authors} authors · {f.has_test_pair ? t('insights.riskHasTest') : t('insights.riskNoTest')}
                   </span>
                 </div>
               ))}
             </div>
           )}
-          <div className="text-[10px] text-fg-subtle">{report.model} · {report.lookback_days}d</div>
+          <div className={viewStyles['risk-files-panel-detail-muted']}>{report.model} · {report.lookback_days}d</div>
         </div>
       )}
-    </div>
+    </Card>
   )
 }
 
 function Stat({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div className="panel p-3">
-      <div className="text-[11px] text-fg-subtle uppercase tracking-wide">{label}</div>
-      <div className={'text-lg ' + (mono ? 'font-mono' : 'font-semibold')}>{value}</div>
-    </div>
+    <Card padding="none" className={viewStyles['stat-content']}>
+      <div className={viewStyles['stat-detail']}>{label}</div>
+      <div className={`${viewStyles['stat-content-large']} ` + (mono ? viewStyles['risk-files-panel-identifier'] : viewStyles['stat-variant'])}>{value}</div>
+    </Card>
   )
 }
 

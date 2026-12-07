@@ -1,3 +1,4 @@
+import { Button, Card, Input, Textarea } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, Issues as IssueApi, type Comment, type Issue } from '../api'
@@ -8,6 +9,7 @@ import ReactionsPicker from '../components/ReactionsPicker'
 import SavedReplyMenu from '../components/SavedReplyMenu'
 import { toast } from '../components/Toast'
 import { useT } from '../i18n'
+import viewStyles from './Issues.module.css'
 
 export default function IssueList() {
   const t = useT()
@@ -30,22 +32,22 @@ export default function IssueList() {
   }, [owner, name, state])
 
   return (
-    <div className="space-y-6">
-      <header className="flex items-baseline justify-between flex-wrap gap-2">
-        <h2 className="text-lg font-semibold">{t('issues.title')}</h2>
-        <button className="btn-secondary" onClick={() => navigate(`/${owner}/${name}/issues/new`)}>
+    <div className={viewStyles['issue-list-section']}>
+      <header className={viewStyles['issue-list-split']}>
+        <h2 className={viewStyles['issue-list-subheading']}>{t('issues.title')}</h2>
+        <Button variant="outline" color="neutral" size="small"  onClick={() => navigate(`/${owner}/${name}/issues/new`)}>
           {t('issues.new')}
-        </button>
+        </Button>
       </header>
 
-      <div className="flex gap-2 text-sm">
+      <div className={viewStyles['issue-list-row']}>
         {(['open', 'closed', 'all'] as const).map((s) => (
           <Link
             key={s}
             to={`/${owner}/${name}/issues?state=${s}`}
             className={
-              'rounded-md px-2.5 py-1 text-sm transition-colors ' +
-              (state === s ? 'bg-bg-hover text-fg' : 'text-fg-muted hover:text-fg hover:bg-bg-hover')
+              `${viewStyles['issue-list-link']} ` +
+              (state === s ? viewStyles['issue-list-selected'] : viewStyles['issue-list-muted'])
             }
           >
             {t('issues.tab.' + s)}
@@ -53,27 +55,27 @@ export default function IssueList() {
         ))}
       </div>
 
-      {error && <div className="text-sm text-red-400">{error}</div>}
+      {error && <div className="validation-message">{error}</div>}
 
-      <div className="panel rows">
+      <Card padding="none" className="rows">
         {issues === null ? (
-          <div className="p-4 text-sm text-fg-subtle">{t('common.loading')}</div>
+          <div className={viewStyles['issue-list-detail']}>{t('common.loading')}</div>
         ) : issues.length === 0 ? (
-          <div className="p-8 text-center text-sm text-fg-muted">{t('issues.empty')}</div>
+          <div className={viewStyles['issue-list-detail-centered']}>{t('issues.empty')}</div>
         ) : (
           issues.map((i) => (
-            <Link key={i.id} to={`/${owner}/${name}/issues/${i.number}`} className="block p-4 row-hover">
-              <div className="flex items-center gap-2">
+            <Link key={i.id} to={`/${owner}/${name}/issues/${i.number}`} className={`row-hover ${viewStyles['issue-list-link-2']}`}>
+              <div className="inline-controls">
                 <StatusBadge status={i.state} />
-                <span className="font-medium text-fg">{i.title}</span>
+                <span className={viewStyles['issue-list-detail-2']}>{i.title}</span>
               </div>
-              <div className="text-xs text-fg-subtle mt-1">
+              <div className={viewStyles['issue-list-detail-compact']}>
                 #{i.number} · opened by {i.author} · <RelativeTime date={i.created_at} />
               </div>
             </Link>
           ))
         )}
-      </div>
+      </Card>
     </div>
   )
 }
@@ -101,26 +103,26 @@ export function NewIssue() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 max-w-2xl">
-      <h2 className="text-lg font-semibold">{t('issues.new')}</h2>
+    <form onSubmit={handleSubmit} className={viewStyles['new-issue-form']}>
+      <h2 className={viewStyles['issue-list-subheading']}>{t('issues.new')}</h2>
       <div>
         <label className="label">{t('issues.field.title')}</label>
-        <input value={title} onChange={(e) => setTitle(e.target.value)} className="input" required />
+        <Input value={title} onChange={(e) => setTitle(e.target.value)}  required />
       </div>
       <div>
         <label className="label">{t('issues.field.description')}</label>
-        <textarea value={description} onChange={(e) => setDescription(e.target.value)} className="input h-40" />
+        <Textarea value={description} onChange={(e) => setDescription(e.target.value)} className={viewStyles['new-issue-editor']} />
       </div>
       {error && (
-        <div className="text-sm text-red-400 bg-red-950/30 border border-red-900/40 rounded-md px-3 py-2">{error}</div>
+        <div className={viewStyles['new-issue-status']}>{error}</div>
       )}
-      <div className="flex justify-end gap-2">
-        <button type="button" className="btn-ghost" onClick={() => navigate(`/${owner}/${name}/issues`)}>
+      <div className={viewStyles['new-issue-row']}>
+        <Button variant="ghost" color="neutral" size="small" type="button"  onClick={() => navigate(`/${owner}/${name}/issues`)}>
           {t('common.cancel')}
-        </button>
-        <button type="submit" className="btn-primary" disabled={submitting || !title.trim()}>
+        </Button>
+        <Button variant="solid" size="small" type="submit"  disabled={submitting || !title.trim()}>
           {submitting ? t('issues.creating') : t('issues.submit')}
-        </button>
+        </Button>
       </div>
     </form>
   )
@@ -169,64 +171,64 @@ export function IssueDetail() {
     }
   }
 
-  if (error) return <div className="text-sm text-red-400">{error}</div>
-  if (!issue) return <div className="text-sm text-fg-subtle">Loading…</div>
+  if (error) return <div className="validation-message">{error}</div>
+  if (!issue) return <div className="quiet-copy">Loading…</div>
 
   return (
-    <div className="space-y-5">
-      <div className="space-y-2">
-        <div className="flex items-baseline gap-3">
-          <h2 className="text-xl font-semibold">{issue.title}</h2>
-          <span className="text-fg-subtle">#{issue.number}</span>
+    <div className={viewStyles['issue-detail-section']}>
+      <div className={viewStyles['issue-detail-section-2']}>
+        <div className={viewStyles['issue-detail-row']}>
+          <h2 className={viewStyles['issue-detail-subheading']}>{issue.title}</h2>
+          <span className="secondary-copy">#{issue.number}</span>
         </div>
-        <div className="flex items-center gap-3 text-sm">
+        <div className={viewStyles['issue-detail-row-small']}>
           <StatusBadge status={issue.state} />
-          <span className="text-fg-muted">
-            opened by <strong className="text-fg">{issue.author}</strong>
+          <span className="muted-copy">
+            opened by <strong className={viewStyles['issue-detail-emphasis']}>{issue.author}</strong>
           </span>
-          <span className="text-fg-subtle">·</span>
+          <span className="secondary-copy">·</span>
           <RelativeTime date={issue.created_at} />
         </div>
       </div>
 
-      <div className="panel p-5">
-        <div className="text-xs text-fg-subtle mb-2">{t('issues.opened_by', { author: issue.author })}</div>
+      <Card padding="none" className={viewStyles['issue-detail-content']}>
+        <div className={viewStyles['issue-detail-detail']}>{t('issues.opened_by', { author: issue.author })}</div>
         {issue.description ? (
           <Markdown>{issue.description}</Markdown>
         ) : (
-          <div className="text-sm text-fg-subtle italic">{t('issues.no_description')}</div>
+          <div className={viewStyles['issue-detail-detail-small']}>{t('issues.no_description')}</div>
         )}
         <ReactionsPicker body="issue" owner={owner} repo={name} num={num} />
-      </div>
+      </Card>
 
       {comments && comments.map((c) => (
-        <div key={c.id} className="panel p-5">
-          <div className="text-xs text-fg-subtle mb-2">
-            <strong className="text-fg">{c.author}</strong> {t('issues.commented_by', { author: '' }).replace('  ', ' ')}{' '}
+        <Card padding="none" key={c.id} className={viewStyles['issue-detail-content']}>
+          <div className={viewStyles['issue-detail-detail']}>
+            <strong className={viewStyles['issue-detail-emphasis']}>{c.author}</strong> {t('issues.commented_by', { author: '' }).replace('  ', ' ')}{' '}
             <RelativeTime date={c.created_at} />
           </div>
           <Markdown>{c.body}</Markdown>
           <ReactionsPicker kind="issue" id={c.id} />
-        </div>
+        </Card>
       ))}
 
-      <form onSubmit={postComment} className="panel p-5 space-y-3">
-        <textarea
+      <form onSubmit={postComment} className={`panel ${viewStyles['issue-detail-form']}`}>
+        <Textarea
           value={body}
           onChange={(e) => setBody(e.target.value)}
-          className="input h-28"
+          className={viewStyles['issue-detail-editor']}
           placeholder={t('issues.comment.placeholder')}
         />
-        <div className="flex justify-end -mt-2">
+        <div className={viewStyles['issue-detail-content-2']}>
           <SavedReplyMenu onInsert={(s) => setBody((prev) => (prev ? prev + '\n\n' + s : s))} />
         </div>
-        <div className="flex justify-between gap-2">
-          <button type="button" className="btn-secondary" onClick={toggleState}>
+        <div className={viewStyles['issue-detail-split']}>
+          <Button variant="outline" color="neutral" size="small" type="button"  onClick={toggleState}>
             {issue.state === 'open' ? t('issues.close') : t('issues.reopen')}
-          </button>
-          <button type="submit" className="btn-primary" disabled={!body.trim()}>
+          </Button>
+          <Button variant="solid" size="small" type="submit"  disabled={!body.trim()}>
             {t('issues.comment.submit')}
-          </button>
+          </Button>
         </div>
       </form>
     </div>

@@ -887,7 +887,7 @@ export const Profile = {
     api.get<{ user: User; repos: Repo[]; starred: Repo[]; activity: ActivityEntry[] }>(`/api/users/${encodeURIComponent(username)}`),
 }
 
-export const Health = () => api.get<{ status: string; db: boolean; runtime?: 'go' | 'rust'; version?: string; go_version: string; goroutines: number; num_cpu: number; git_present: boolean }>('/api/health')
+export const Health = () => api.get<{ status: string; db: boolean; runtime: 'rust'; version: string; num_cpu: number; git_present: boolean }>('/api/health')
 
 export type Label = { id: number; name: string; color: string; description: string }
 export type Milestone = { id: number; title: string; description: string; state: 'open' | 'closed'; due_at?: string; created_at: string }
@@ -1084,9 +1084,6 @@ export const Import = {
   status: (id: number) => api.get<ImportStatus>(`/api/import/${id}`),
   list: () => api.get<ImportStatus[]>('/api/imports'),
 }
-
-// (Audit declared further down with full Round 23 surface; this stub kept the
-// CSV-export URL helper around — moved in there.)
 
 // --- Round 8: orgs, transfer, saved replies, body reactions ---
 
@@ -1549,31 +1546,6 @@ export const Deliveries = {
 // --- Round 9: system console ---
 
 export type SystemStats = {
-  runtime?: 'go'
-  hostname: string
-  go_version: string
-  num_cpu: number
-  goroutines: number
-  uptime_sec: number
-  heap_alloc_bytes: number
-  heap_sys_bytes: number
-  heap_inuse_bytes: number
-  stack_inuse_bytes: number
-  num_gc: number
-  gc_pause_ms_recent: number
-  load_avg_1: number
-  load_avg_5: number
-  load_avg_15: number
-  disk_total_bytes: number
-  disk_free_bytes: number
-  disk_used_bytes: number
-  disk_used_pct: number
-  db_size_bytes: number
-  repos_bytes: number
-  assets_bytes: number
-  artifacts_bytes: number
-  started_at: string
-} | {
   runtime: 'rust'
   version: string
   hostname: string | null
@@ -1597,14 +1569,6 @@ export type BackupFile = { name: string; bytes: number; entries?: number; create
 
 export type SystemQueues = {
   ci?: {
-    runtime?: 'go'
-    workers: number
-    queue_depth: number
-    queue_cap: number
-    use_docker: boolean
-    active_cancels: number
-    issued_tokens: number
-  } | {
     runtime: 'rust'
     queue_depth: number
     running_jobs: number

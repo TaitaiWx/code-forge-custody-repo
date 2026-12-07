@@ -1,0 +1,35 @@
+.viewport {
+  display: flex;
+  overflow: hidden;
+  border-radius: 8px;
+  border-width: 1px;
+  border-color: rgb(var(--c-line));
+  background-color: rgb(var(--c-bg-subtle));
+}
+.detail {
+  min-width: 3em;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+  background-color: rgb(var(--c-bg-panel));
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+  padding-left: 0.75rem;
+  padding-right: 0.5rem;
+  text-align: right;
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.content { line-height: 1.625; }
+.code {
+  flex: 1 1 0%;
+  overflow: auto;
+  padding-left: 1rem;
+  padding-right: 1rem;
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1.625;
+}

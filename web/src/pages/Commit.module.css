@@ -1,0 +1,66 @@
+.commit-content-section > :not([hidden]) ~ :not([hidden]) { margin-top: 1.25rem; margin-bottom: 0; }
+.commit-content-section-2 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.5rem; margin-bottom: 0; }
+.commit-content-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+.commit-content-subheading {
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+}
+.commit-content-detail {
+  border-radius: 6px;
+  padding-left: 0.375rem;
+  padding-right: 0.375rem;
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.commit-content-code {
+  white-space: pre-wrap;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, Helvetica Neue, Arial, sans-serif;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.commit-content-row-compact {
+  display: flex;
+  gap: 0.75rem;
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.commit-content-link:hover { color: rgb(var(--c-fg)); }
+.commit-content-detail-compact {
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.commit-content-success {
+  border-width: 1px;
+  border-color: rgb(6 78 59 / 0.5);
+  background-color: rgb(2 44 34 / 0.4);
+  color: rgb(110 231 183);
+}
+:global(:root.light) .commit-content-success {
+  border-color: rgb(26 127 55 / 0.35);
+  background-color: rgb(26 127 55 / 0.10);
+  color: #1a7f37;
+}
+.commit-content-warning {
+  border-width: 1px;
+  border-color: rgb(120 53 15 / 0.5);
+  background-color: rgb(69 26 3 / 0.4);
+  color: rgb(252 211 77);
+}
+:global(:root.light) .commit-content-warning {
+  border-color: rgb(154 103 0 / 0.35);
+  background-color: rgb(212 167 44 / 0.15);
+  color: #9a6700;
+}

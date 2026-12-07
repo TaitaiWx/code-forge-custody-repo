@@ -1,3 +1,4 @@
+import { Button, Card, Checkbox, Input, Select, SelectItem } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import {
@@ -31,6 +32,7 @@ import SecretProtectionSettings from '../components/SecretProtectionSettings'
 import PushMirrorSettings from '../components/PushMirrorSettings'
 import { confirm } from '../components/Confirm'
 import { useT } from '../i18n'
+import viewStyles from './RepoSettings.module.css'
 
 export default function RepoSettings() {
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
@@ -72,36 +74,36 @@ export default function RepoSettings() {
   }
 
   return (
-    <div className="space-y-10">
-      <section className="space-y-4">
-        <h2 className="text-lg font-semibold">General</h2>
-        <form onSubmit={handleSave} className="panel p-5 space-y-4">
+    <div className={viewStyles['section']}>
+      <section className={viewStyles['section-2']}>
+        <h2 className={viewStyles['subheading']}>General</h2>
+        <form onSubmit={handleSave} className={`panel ${viewStyles['form']}`}>
           <div>
             <label className="label">Description</label>
-            <input value={description} onChange={(e) => setDescription(e.target.value)} className="input" />
+            <Input value={description} onChange={(e) => setDescription(e.target.value)}  />
           </div>
           <div>
             <label className="label">Default branch</label>
-            <input value={defaultBranch} onChange={(e) => setDefaultBranch(e.target.value)} className="input font-mono" />
+            <Input value={defaultBranch} onChange={(e) => setDefaultBranch(e.target.value)} className={viewStyles['field']} />
           </div>
           <div>
             <label className="label">Visibility</label>
-            <select
+            <Select size="small"
               value={isPrivate ? 'private' : 'public'}
-              onChange={(e) => setIsPrivate(e.target.value === 'private')}
-              className="input"
+              onChange={(value) => setIsPrivate(value === 'private')}
+
             >
-              <option value="private">Private</option>
-              <option value="public">Public</option>
-            </select>
+              <SelectItem value="private">Private</SelectItem>
+              <SelectItem value="public">Public</SelectItem>
+            </Select>
           </div>
           {error && (
-            <div className="text-sm text-red-400 bg-red-950/30 border border-red-900/40 rounded-md px-3 py-2">{error}</div>
+            <div className={viewStyles['status']}>{error}</div>
           )}
-          <div className="flex justify-end">
-            <button type="submit" className="btn-primary">
+          <div className={viewStyles['content']}>
+            <Button variant="solid" size="small" type="submit" >
               Save
-            </button>
+            </Button>
           </div>
         </form>
       </section>
@@ -118,19 +120,19 @@ export default function RepoSettings() {
       <ArchiveSection owner={owner} name={name} repo={repo} onChange={(r) => setRepo(r)} />
       <TransferSection owner={owner} name={name} />
 
-      <section className="space-y-4">
-        <h2 className="text-lg font-semibold text-red-400">Danger zone</h2>
-        <div className="panel p-5 border-red-900/50 bg-red-950/10 flex items-center justify-between">
+      <section className={viewStyles['section-2']}>
+        <h2 className={viewStyles['subheading-large']}>Danger zone</h2>
+        <Card padding="none" className={viewStyles['toolbar']}>
           <div>
-            <div className="text-sm font-medium">Delete this repository</div>
-            <div className="text-xs text-fg-muted mt-1">
+            <div className={viewStyles['detail']}>Delete this repository</div>
+            <div className={viewStyles['detail-compact']}>
               Removes all git data, PRs, issues, pipelines, webhooks, and collaborators.
             </div>
           </div>
-          <button onClick={handleDelete} className="btn-secondary text-red-400 border-red-900/50">
+          <Button variant="outline" color="neutral" size="small" onClick={handleDelete} className={viewStyles['action']}>
             Delete
-          </button>
-        </div>
+          </Button>
+        </Card>
       </section>
     </div>
   )
@@ -197,12 +199,12 @@ function MergeQueueSettings({ owner, name, defaultBranch }: { owner: string; nam
   }
 
   return (
-    <section className="space-y-4" aria-label={t('merge_queue.title')}>
-      <h2 className="text-lg font-semibold">{t('merge_queue.title')}</h2>
-      <p className="text-sm text-fg-muted">{t('merge_queue.requirement')}</p>
-      {settings === null && !error && <p role="status" className="text-sm text-fg-muted">{t('common.loading')}</p>}
+    <section className={viewStyles['section-2']} aria-label={t('merge_queue.title')}>
+      <h2 className={viewStyles['subheading']}>{t('merge_queue.title')}</h2>
+      <p className="supporting-copy">{t('merge_queue.requirement')}</p>
+      {settings === null && !error && <p role="status" className="supporting-copy">{t('common.loading')}</p>}
       {settings && (
-        <form className="panel grid gap-3 p-5 sm:grid-cols-2 sm:items-end xl:grid-cols-[1fr_2fr_1fr_1fr_auto]" onSubmit={(e) => {
+        <form className={`panel ${viewStyles['merge-queue-settings-form']}`} onSubmit={(e) => {
           e.preventDefault()
           void save({
             branch: branch.trim(),
@@ -213,47 +215,47 @@ function MergeQueueSettings({ owner, name, defaultBranch }: { owner: string; nam
         }}>
           <label>
             <span className="label">{t('merge_queue.branch')}</span>
-            <input className="input font-mono" value={branch} onChange={(e) => setBranch(e.target.value)} required />
+            <Input className={viewStyles['field']} value={branch} onChange={(e) => setBranch(e.target.value)} required />
           </label>
           <label>
             <span className="label">{t('merge_queue.workflow')}</span>
-            <input className="input font-mono" value={workflow} onChange={(e) => setWorkflow(e.target.value)} required />
+            <Input className={viewStyles['field']} value={workflow} onChange={(e) => setWorkflow(e.target.value)} required />
           </label>
           <label>
             <span className="label">{t('merge_queue.dependency_scan_job')}</span>
-            <input className="input font-mono" value={dependencyScanJob} onChange={(e) => setDependencyScanJob(e.target.value)} maxLength={128}
+            <Input className={viewStyles['field']} value={dependencyScanJob} onChange={(e) => setDependencyScanJob(e.target.value)} maxLength={128}
               placeholder={t('merge_queue.dependency_scan_job.placeholder')} />
           </label>
           <label>
             <span className="label">{t('merge_queue.sast_scan_job')}</span>
-            <input className="input font-mono" value={sastScanJob} onChange={(e) => setSASTScanJob(e.target.value)} maxLength={128}
+            <Input className={viewStyles['field']} value={sastScanJob} onChange={(e) => setSASTScanJob(e.target.value)} maxLength={128}
               placeholder={t('merge_queue.dependency_scan_job.placeholder')} />
           </label>
-          <button className="btn-primary justify-self-start" type="submit" disabled={busy || !branch.trim() || !workflow.trim()}>{t('common.save')}</button>
+          <Button variant="solid" size="small" className={viewStyles['merge-queue-settings-action']} type="submit" disabled={busy || !branch.trim() || !workflow.trim()}>{t('common.save')}</Button>
         </form>
       )}
-      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+      {error && <p className="validation-message" role="alert">{error}</p>}
       {settings && settings.length > 0 && (
-        <ul className="panel rows">
+        <Card as="ul" padding="none" className="rows">
           {settings.map((setting) => (
-            <li className="flex flex-wrap items-center justify-between gap-3 p-3" key={setting.branch}>
-              <div className="flex flex-wrap gap-3 font-mono text-sm">
+            <li className={viewStyles['merge-queue-settings-toolbar']} key={setting.branch}>
+              <div className={viewStyles['merge-queue-settings-row']}>
                 <span>{setting.branch}</span>
-                <span className="text-fg-muted">{setting.workflow}</span>
+                <span className="muted-copy">{setting.workflow}</span>
                 {setting.dependency_scan_job && (
-                  <span className="text-fg-muted">{t('merge_queue.required_scan', { job: setting.dependency_scan_job })}</span>
+                  <span className="muted-copy">{t('merge_queue.required_scan', { job: setting.dependency_scan_job })}</span>
                 )}
                 {setting.sast_scan_job && (
-                  <span className="text-fg-muted">{t('merge_queue.required_sast', { job: setting.sast_scan_job })}</span>
+                  <span className="muted-copy">{t('merge_queue.required_sast', { job: setting.sast_scan_job })}</span>
                 )}
               </div>
-              <div className="flex items-center gap-2">
-                <button className="btn-ghost" disabled={busy} onClick={() => edit(setting)} type="button">{t('merge_queue.edit')}</button>
-                <button className="btn-ghost" disabled={busy} onClick={() => disable(setting)} type="button">{t('merge_queue.disable')}</button>
+              <div className="inline-controls">
+                <Button variant="ghost" color="neutral" size="small"  disabled={busy} onClick={() => edit(setting)} type="button">{t('merge_queue.edit')}</Button>
+                <Button variant="ghost" color="neutral" size="small"  disabled={busy} onClick={() => disable(setting)} type="button">{t('merge_queue.disable')}</Button>
               </div>
             </li>
           ))}
-        </ul>
+        </Card>
       )}
     </section>
   )
@@ -287,38 +289,38 @@ function CollabsSection({ owner, name }: { owner: string; name: string }) {
   }
 
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold">Collaborators</h2>
-      <form onSubmit={handleAdd} className="panel p-5 flex gap-3 items-end">
-        <div className="flex-1">
+    <section className={viewStyles['section-2']}>
+      <h2 className={viewStyles['subheading']}>Collaborators</h2>
+      <form onSubmit={handleAdd} className={`panel ${viewStyles['collabs-section-form']}`}>
+        <div className={viewStyles['collabs-section-content']}>
           <label className="label">Username</label>
           <UserPicker value={username} onChange={setUsername} />
         </div>
         <div>
           <label className="label">Permission</label>
-          <select value={perm} onChange={(e) => setPerm(e.target.value)} className="input">
-            <option value="read">Read</option>
-            <option value="write">Write</option>
-            <option value="admin">Admin</option>
-          </select>
+          <Select size="small" value={perm} onChange={(value) => setPerm(value)} >
+            <SelectItem value="read">Read</SelectItem>
+            <SelectItem value="write">Write</SelectItem>
+            <SelectItem value="admin">Admin</SelectItem>
+          </Select>
         </div>
-        <button type="submit" className="btn-primary" disabled={!username.trim()}>
+        <Button variant="solid" size="small" type="submit"  disabled={!username.trim()}>
           Add
-        </button>
+        </Button>
       </form>
-      {error && <div className="text-sm text-red-400">{error}</div>}
-      <div className="panel rows">
+      {error && <div className="validation-message">{error}</div>}
+      <Card padding="none" className="rows">
         {list.length === 0 ? (
-          <div className="p-4 text-sm text-fg-subtle">No collaborators (only the owner has access).</div>
+          <div className={viewStyles['collabs-section-detail']}>No collaborators (only the owner has access).</div>
         ) : (
           list.map((c) => (
-            <div key={c.user_id} className="p-3 flex items-center justify-between">
-              <div className="text-sm">
-                <strong className="text-fg">{c.username}</strong>{' '}
-                <span className="text-fg-muted text-xs ml-2">{c.perm}</span>
+            <div key={c.user_id} className={viewStyles['collabs-section-toolbar']}>
+              <div className={viewStyles['collabs-section-detail-small']}>
+                <strong className={viewStyles['collabs-section-emphasis']}>{c.username}</strong>{' '}
+                <span className={viewStyles['collabs-section-caption']}>{c.perm}</span>
               </div>
-              <button
-                className="btn-ghost text-red-400"
+              <Button variant="ghost" color="neutral" size="small"
+                className={viewStyles['collabs-section-action']}
                 onClick={async () => {
                   if (!(await confirm(`Remove ${c.username}?`))) return
                   await Collabs.remove(owner, name, c.user_id)
@@ -326,11 +328,11 @@ function CollabsSection({ owner, name }: { owner: string; name: string }) {
                 }}
               >
                 Remove
-              </button>
+              </Button>
             </div>
           ))
         )}
-      </div>
+      </Card>
     </section>
   )
 }
@@ -343,25 +345,25 @@ function LabelsSection({ owner, name }: { owner: string; name: string }) {
   async function refresh() { setList((await Labels.list(owner, name)) ?? []) }
   useEffect(() => { refresh() }, [owner, name])
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold">Labels</h2>
-      <form onSubmit={async (e) => { e.preventDefault(); await Labels.create(owner, name, { name: n, color: c, description: d }); setN(''); setD(''); refresh() }} className="panel p-4 flex items-end gap-2">
-        <div className="flex-1"><label className="label">Name</label><input value={n} onChange={(e) => setN(e.target.value)} className="input" required /></div>
-        <div><label className="label">Color</label><input value={c} onChange={(e) => setC(e.target.value)} type="color" className="input w-16 h-9 p-1" /></div>
-        <div className="flex-1"><label className="label">Description</label><input value={d} onChange={(e) => setD(e.target.value)} className="input" /></div>
-        <button type="submit" className="btn-primary" disabled={!n.trim()}>Create</button>
+    <section className={viewStyles['section-2']}>
+      <h2 className={viewStyles['subheading']}>Labels</h2>
+      <form onSubmit={async (e) => { e.preventDefault(); await Labels.create(owner, name, { name: n, color: c, description: d }); setN(''); setD(''); refresh() }} className={`panel ${viewStyles['labels-section-form']}`}>
+        <div className={viewStyles['collabs-section-content']}><label className="label">Name</label><Input value={n} onChange={(e) => setN(e.target.value)}  required /></div>
+        <div><label className="label">Color</label><input value={c} onChange={(e) => setC(e.target.value)} type="color" className={`input ${viewStyles['labels-section-field']}`} /></div>
+        <div className={viewStyles['collabs-section-content']}><label className="label">Description</label><Input value={d} onChange={(e) => setD(e.target.value)}  /></div>
+        <Button variant="solid" size="small" type="submit"  disabled={!n.trim()}>Create</Button>
       </form>
-      <div className="panel rows">
-        {list.length === 0 ? <div className="p-4 text-sm text-fg-subtle">No labels.</div> : list.map((l) => (
-          <div key={l.id} className="p-3 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span style={{ backgroundColor: l.color + '33', color: l.color, border: `1px solid ${l.color}66` }} className="px-2 py-0.5 rounded text-xs font-medium">{l.name}</span>
-              {l.description && <span className="text-xs text-fg-muted">{l.description}</span>}
+      <Card padding="none" className="rows">
+        {list.length === 0 ? <div className={viewStyles['collabs-section-detail']}>No labels.</div> : list.map((l) => (
+          <div key={l.id} className={viewStyles['collabs-section-toolbar']}>
+            <div className="inline-controls">
+              <span style={{ backgroundColor: l.color + '33', color: l.color, border: `1px solid ${l.color}66` }} className={viewStyles['labels-section-caption']}>{l.name}</span>
+              {l.description && <span className="supporting-caption">{l.description}</span>}
             </div>
-            <button onClick={async () => { if (await confirm(`Delete label "${l.name}"?`)) { await Labels.remove(owner, name, l.id); refresh() } }} className="btn-ghost text-red-400 text-xs">Delete</button>
+            <Button variant="ghost" color="neutral" size="small" onClick={async () => { if (await confirm(`Delete label "${l.name}"?`)) { await Labels.remove(owner, name, l.id); refresh() } }} className="validation-caption">Delete</Button>
           </div>
         ))}
-      </div>
+      </Card>
     </section>
   )
 }
@@ -376,26 +378,26 @@ function SecretsSection({ owner, name }: { owner: string; name: string }) {
   }
   useEffect(() => { refresh() }, [owner, name])
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold">CI secrets</h2>
-      <p className="text-sm text-fg-muted">Encrypted at rest. Reference in <code className="font-mono text-xs">.forge/workflow.yaml</code> as <code className="font-mono text-xs">${"${{ secrets.NAME }}"}</code>.</p>
-      <form onSubmit={async (e) => { e.preventDefault(); setError(null); try { await Secrets.put(owner, name, n, v); setN(''); setV(''); refresh() } catch (e) { setError(e instanceof ApiError ? e.message : 'Failed') } }} className="panel p-4 flex items-end gap-2">
-        <div className="flex-1"><label className="label">Name (UPPER_SNAKE)</label><input value={n} onChange={(e) => setN(e.target.value.toUpperCase())} className="input font-mono" pattern="[A-Z0-9_]+" required /></div>
-        <div className="flex-1"><label className="label">Value</label><input value={v} onChange={(e) => setV(e.target.value)} type="password" className="input font-mono" required /></div>
-        <button type="submit" className="btn-primary">Save</button>
+    <section className={viewStyles['section-2']}>
+      <h2 className={viewStyles['subheading']}>CI secrets</h2>
+      <p className="supporting-copy">Encrypted at rest. Reference in <code className="inline-code">.forge/workflow.yaml</code> as <code className="inline-code">${"${{ secrets.NAME }}"}</code>.</p>
+      <form onSubmit={async (e) => { e.preventDefault(); setError(null); try { await Secrets.put(owner, name, n, v); setN(''); setV(''); refresh() } catch (e) { setError(e instanceof ApiError ? e.message : 'Failed') } }} className={`panel ${viewStyles['labels-section-form']}`}>
+        <div className={viewStyles['collabs-section-content']}><label className="label">Name (UPPER_SNAKE)</label><Input value={n} onChange={(e) => setN(e.target.value.toUpperCase())} className={viewStyles['field']} pattern="[A-Z0-9_]+" required /></div>
+        <div className={viewStyles['collabs-section-content']}><label className="label">Value</label><Input value={v} onChange={(e) => setV(e.target.value)} type="password" className={viewStyles['field']} required /></div>
+        <Button variant="solid" size="small" type="submit" >Save</Button>
       </form>
-      {error && <div className="text-sm text-red-400">{error}</div>}
-      <div className="panel rows">
-        {list.length === 0 ? <div className="p-4 text-sm text-fg-subtle">No secrets.</div> : list.map((s) => (
-          <div key={s.id} className="p-3 flex items-center justify-between text-sm">
-            <span className="font-mono">{s.name}</span>
-            <div className="flex items-center gap-3">
-              <span className="text-xs text-fg-subtle">updated {new Date(s.updated_at).toLocaleDateString()}</span>
-              <button onClick={async () => { if (await confirm(`Delete secret ${s.name}?`)) { await Secrets.remove(owner, name, s.name); refresh() } }} className="btn-ghost text-red-400 text-xs">Delete</button>
+      {error && <div className="validation-message">{error}</div>}
+      <Card padding="none" className="rows">
+        {list.length === 0 ? <div className={viewStyles['collabs-section-detail']}>No secrets.</div> : list.map((s) => (
+          <div key={s.id} className={viewStyles['secrets-section-toolbar']}>
+            <span className={viewStyles['field']}>{s.name}</span>
+            <div className="inline-controls-spaced">
+              <span className="quiet-caption">updated {new Date(s.updated_at).toLocaleDateString()}</span>
+              <Button variant="ghost" color="neutral" size="small" onClick={async () => { if (await confirm(`Delete secret ${s.name}?`)) { await Secrets.remove(owner, name, s.name); refresh() } }} className="validation-caption">Delete</Button>
             </div>
           </div>
         ))}
-      </div>
+      </Card>
     </section>
   )
 }
@@ -462,52 +464,52 @@ function ProtectionsSection({ owner, name }: { owner: string; name: string }) {
   }
 
   return (
-    <section className="space-y-4" aria-labelledby="branch-protection-heading">
-      <h2 className="text-lg font-semibold" id="branch-protection-heading">Branch protection</h2>
-      <p className="text-sm text-fg-muted">
+    <section className={viewStyles['section-2']} aria-labelledby="branch-protection-heading">
+      <h2 className={viewStyles['subheading']} id="branch-protection-heading">Branch protection</h2>
+      <p className="supporting-copy">
         Limit direct changes to matching branches and require approvals for paths listed in CODEOWNERS.
       </p>
-      <form onSubmit={handleAdd} className="panel p-5 space-y-3">
+      <form onSubmit={handleAdd} className={`panel ${viewStyles['protections-section-form']}`}>
         <div>
           <label className="label" htmlFor="protected-branch-pattern">Branch pattern (glob)</label>
-          <input id="protected-branch-pattern" value={pattern} onChange={(e) => setPattern(e.target.value)} className="input font-mono" placeholder="main, release/*" required disabled={editing} />
+          <Input id="protected-branch-pattern" value={pattern} onChange={(e) => setPattern(e.target.value)} className={viewStyles['field']} placeholder="main, release/*" required disabled={editing} />
         </div>
-        <div className="flex flex-wrap gap-4 text-sm">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={requirePR || requireCodeowners || Number(requiredApprovals) > 0} disabled={requireCodeowners || Number(requiredApprovals) > 0} onChange={(e) => setRequirePR(e.target.checked)} /> Require pull request</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={blockForce} onChange={(e) => setBlockForce(e.target.checked)} /> Block force push</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={blockDel || requireCodeowners} disabled={requireCodeowners} onChange={(e) => setBlockDel(e.target.checked)} /> Block deletion</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={requireCodeowners} onChange={(e) => setRequireCodeowners(e.target.checked)} /> Require code owner approval</label>
+        <div className={viewStyles['protections-section-row']}>
+          <div className="inline-controls"><Checkbox checked={requirePR || requireCodeowners || Number(requiredApprovals) > 0} disabled={requireCodeowners || Number(requiredApprovals) > 0} onChange={(checked) => setRequirePR(checked)}>Require pull request</Checkbox></div>
+          <div className="inline-controls"><Checkbox checked={blockForce} onChange={(checked) => setBlockForce(checked)}>Block force push</Checkbox></div>
+          <div className="inline-controls"><Checkbox checked={blockDel || requireCodeowners} disabled={requireCodeowners} onChange={(checked) => setBlockDel(checked)}>Block deletion</Checkbox></div>
+          <div className="inline-controls"><Checkbox checked={requireCodeowners} onChange={(checked) => setRequireCodeowners(checked)}>Require code owner approval</Checkbox></div>
         </div>
         <div>
           <label className="label" htmlFor="protected-branch-approvals">{t('branch_protection.required_approvals')}</label>
-          <input id="protected-branch-approvals" className="input max-w-28" type="number" min={0} max={100} step={1}
+          <Input id="protected-branch-approvals" className={viewStyles['protections-section-protected-branch-approvals-field']} type="number" min={0} max={100} step={1}
             value={requiredApprovals} onChange={(e) => setRequiredApprovals(e.target.value)} required />
         </div>
-        {requireCodeowners && <p className="text-xs text-fg-muted">Add a CODEOWNERS file to the target branch before enabling this rule.</p>}
-        {error && <div className="text-sm text-red-400">{error}</div>}
-        <div className="flex justify-end gap-2">
-          {editing && <button type="button" className="btn-secondary" onClick={resetProtectionForm}>Cancel</button>}
-          <button type="submit" className="btn-primary" disabled={!pattern.trim()}>{editing ? 'Save rule' : 'Add rule'}</button>
+        {requireCodeowners && <p className="supporting-caption">Add a CODEOWNERS file to the target branch before enabling this rule.</p>}
+        {error && <div className="validation-message">{error}</div>}
+        <div className={viewStyles['protections-section-row-spaced']}>
+          {editing && <Button variant="outline" color="neutral" size="small" type="button"  onClick={resetProtectionForm}>Cancel</Button>}
+          <Button variant="solid" size="small" type="submit"  disabled={!pattern.trim()}>{editing ? 'Save rule' : 'Add rule'}</Button>
         </div>
       </form>
-      <div className="panel rows">
+      <Card padding="none" className="rows">
         {list.length === 0 ? (
-          <div className="p-4 text-sm text-fg-subtle">No protected branches.</div>
+          <div className={viewStyles['collabs-section-detail']}>No protected branches.</div>
         ) : (
           list.map((p) => (
-            <div key={p.id} className="p-3 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <span className="font-mono text-sm">{p.pattern}</span>
-                <span className="text-xs text-fg-subtle">
+            <div key={p.id} className={viewStyles['collabs-section-toolbar']}>
+              <div className="inline-controls-spaced">
+                <span className="code-copy">{p.pattern}</span>
+                <span className="quiet-caption">
                   {[(p.require_pr || p.require_codeowner_review) && 'PR required', p.block_force_push && 'no force-push',
                     (p.block_deletion || p.require_codeowner_review) && 'no delete', p.require_codeowner_review && 'code owner approval',
                     p.required_approvals > 0 && t('branch_protection.minimum', { count: p.required_approvals })].filter(Boolean).join(' · ')}
                 </span>
               </div>
-              <div className="flex gap-1">
-                <button type="button" className="btn-ghost text-xs" onClick={() => editProtection(p)}>Edit</button>
-                <button
-                className="btn-ghost text-red-400"
+              <div className={viewStyles['protections-section-row-dense']}>
+                <Button variant="ghost" color="neutral" size="small" type="button" className={viewStyles['protections-section-action']} onClick={() => editProtection(p)}>Edit</Button>
+                <Button variant="ghost" color="neutral" size="small"
+                className={viewStyles['collabs-section-action']}
                 onClick={async () => {
                   if (!(await confirm(`Remove protection for ${p.pattern}?`))) return
                   await Protections.remove(owner, name, p.id)
@@ -515,12 +517,12 @@ function ProtectionsSection({ owner, name }: { owner: string; name: string }) {
                 }}
                 >
                   Remove
-                </button>
+                </Button>
               </div>
             </div>
           ))
         )}
-      </div>
+      </Card>
     </section>
   )
 }
@@ -577,45 +579,45 @@ function TagProtectionsSection({ owner, name }: { owner: string; name: string })
   }
 
   return (
-    <section aria-label={t('tags.protection')} className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold">{t('tags.protection')}</h2>
-        <Link className="btn-ghost text-sm" to="../branches?tab=tags">{t('tags.view')}</Link>
+    <section aria-label={t('tags.protection')} className={viewStyles['tag-protections-section-protection-section']}>
+      <div className={viewStyles['tag-protections-section-toolbar']}>
+        <h2 className={viewStyles['subheading']}>{t('tags.protection')}</h2>
+        <Link className={`btn-ghost ${viewStyles['collabs-section-detail-small']}`} to="../branches?tab=tags">{t('tags.view')}</Link>
       </div>
-      {error && <div role="alert" className="text-sm text-red-400">{error}</div>}
-      {rules === null && !error && <p className="text-sm text-fg-muted">{t('common.loading')}</p>}
+      {error && <div role="alert" className="validation-message">{error}</div>}
+      {rules === null && !error && <p className="supporting-copy">{t('common.loading')}</p>}
       {rules && (
         <>
-          <form onSubmit={save} className="panel flex flex-wrap items-end gap-3 p-4">
-            <label className="space-y-1">
+          <form onSubmit={save} className={`panel ${viewStyles['tag-protections-section-form']}`}>
+            <label className={viewStyles['tag-protections-section-field-label']}>
               <span className="label">{t('tags.pattern')}</span>
-              <input className="input font-mono" placeholder="release/*" value={pattern}
+              <Input className={viewStyles['field']} placeholder="release/*" value={pattern}
                 onChange={(e) => setPattern(e.target.value)} required disabled={busy} />
             </label>
-            <label className="space-y-1">
+            <label className={viewStyles['tag-protections-section-field-label']}>
               <span className="label">{t('tags.allowed_to_create')}</span>
-              <select className="input" value={access} onChange={(e) => setAccess(e.target.value as TagCreateAccess)} disabled={busy}>
-                <option value="administrators">{t('tags.access.administrators')}</option>
-                <option value="writers">{t('tags.access.writers')}</option>
-                <option value="nobody">{t('tags.access.nobody')}</option>
-              </select>
+              <Select size="small"  value={access} onChange={(value) => setAccess(value as TagCreateAccess)} disabled={busy}>
+                <SelectItem value="administrators">{t('tags.access.administrators')}</SelectItem>
+                <SelectItem value="writers">{t('tags.access.writers')}</SelectItem>
+                <SelectItem value="nobody">{t('tags.access.nobody')}</SelectItem>
+              </Select>
             </label>
-            <button className="btn-primary" disabled={busy || !pattern.trim()}>{t('common.save')}</button>
+            <Button type="submit" variant="solid" size="small"  disabled={busy || !pattern.trim()}>{t('common.save')}</Button>
           </form>
           {rules.length > 0 && (
-            <ul className="panel rows">
+            <Card as="ul" padding="none" className="rows">
               {rules.map((rule) => (
-                <li key={rule.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <code className="text-sm">{rule.pattern}</code>
-                    <span className="text-xs text-fg-muted">{t(`tags.access.${rule.allowed_to_create}`)}</span>
+                <li key={rule.id} className={viewStyles['tag-protections-section-toolbar-spaced']}>
+                  <div className={viewStyles['tag-protections-section-row']}>
+                    <code className={viewStyles['collabs-section-detail-small']}>{rule.pattern}</code>
+                    <span className="supporting-caption">{t(`tags.access.${rule.allowed_to_create}`)}</span>
                   </div>
-                  <button className="btn-ghost text-xs text-red-400" onClick={() => void remove(rule)} disabled={busy}>
+                  <Button variant="ghost" color="neutral" size="small" className="validation-caption" onClick={() => void remove(rule)} disabled={busy}>
                     {t('common.delete')}
-                  </button>
+                  </Button>
                 </li>
               ))}
-            </ul>
+            </Card>
           )}
         </>
       )}
@@ -637,21 +639,21 @@ function ArchiveSection({ owner, name, repo, onChange }: { owner: string; name: 
     }
   }
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold">Archive</h2>
-      <div className="panel p-5 flex items-center justify-between">
+    <section className={viewStyles['section-2']}>
+      <h2 className={viewStyles['subheading']}>Archive</h2>
+      <Card padding="none" className={viewStyles['archive-section-toolbar']}>
         <div>
-          <div className="text-sm font-medium">
+          <div className={viewStyles['detail']}>
             {repo.is_archived ? 'This repository is archived (read-only).' : 'Archive this repository'}
           </div>
-          <div className="text-xs text-fg-muted mt-1">
+          <div className={viewStyles['detail-compact']}>
             Archiving makes the repository read-only: no pushes, no PR merges, no issue/PR creation.
           </div>
         </div>
-        <button onClick={toggle} className="btn-secondary" disabled={busy}>
+        <Button variant="outline" color="neutral" size="small" onClick={toggle}  disabled={busy}>
           {repo.is_archived ? 'Unarchive' : 'Archive'}
-        </button>
-      </div>
+        </Button>
+      </Card>
     </section>
   )
 }
@@ -691,21 +693,21 @@ function TransferSection({ owner, name }: { owner: string; name: string }) {
   }
 
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold">Transfer ownership</h2>
-      <form onSubmit={submit} className="panel p-5 space-y-3 border-amber-900/40 bg-amber-950/10">
-        <p className="text-sm text-fg-muted">
+    <section className={viewStyles['section-2']}>
+      <h2 className={viewStyles['subheading']}>Transfer ownership</h2>
+      <form onSubmit={submit} className={`panel ${viewStyles['transfer-section-form']}`}>
+        <p className="supporting-copy">
           Move this repo to another user or to one of your organizations. The on-disk path
-          changes to <code className="font-mono text-xs">&lt;new-owner&gt;/{name}.git</code>;
+          changes to <code className="inline-code">&lt;new-owner&gt;/{name}.git</code>;
           existing clone URLs will need to be updated.
         </p>
-        <div className="grid grid-cols-2 gap-3">
+        <div className={viewStyles['transfer-section-grid']}>
           <div>
             <label className="label">New owner (username or org)</label>
-            <input
+            <Input
               value={target}
               onChange={(e) => setTarget(e.target.value)}
-              className="input font-mono"
+              className={viewStyles['field']}
               placeholder="username or org-name"
               list="transfer-orgs"
               required
@@ -714,26 +716,26 @@ function TransferSection({ owner, name }: { owner: string; name: string }) {
               {orgs.map((o) => <option key={o.id} value={o.name} />)}
             </datalist>
             {orgs.length > 0 && (
-              <div className="text-[11px] text-fg-subtle mt-1">
+              <div className={viewStyles['transfer-section-detail']}>
                 Your orgs: {orgs.map((o) => o.name).join(', ')}
               </div>
             )}
           </div>
           <div>
-            <label className="label">Type <span className="font-mono text-fg">{owner}/{name}</span> to confirm</label>
-            <input
+            <label className="label">Type <span className={viewStyles['transfer-section-identifier']}>{owner}/{name}</span> to confirm</label>
+            <Input
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
-              className="input font-mono"
+              className={viewStyles['field']}
               required
             />
           </div>
         </div>
-        {error && <div className="text-sm text-red-400">{error}</div>}
-        <div className="flex justify-end">
-          <button type="submit" className="btn-secondary text-amber-400 border-amber-900/50" disabled={busy}>
+        {error && <div className="validation-message">{error}</div>}
+        <div className={viewStyles['content']}>
+          <Button variant="outline" color="neutral" size="small" type="submit" className={viewStyles['transfer-section-action']} disabled={busy}>
             {busy ? 'Transferring…' : 'Transfer'}
-          </button>
+          </Button>
         </div>
       </form>
     </section>
@@ -773,57 +775,57 @@ function WebhooksSection({ owner, name }: { owner: string; name: string }) {
   }
 
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold">Webhooks</h2>
-      <form onSubmit={handleAdd} className="panel p-5 space-y-3">
+    <section className={viewStyles['section-2']}>
+      <h2 className={viewStyles['subheading']}>Webhooks</h2>
+      <form onSubmit={handleAdd} className={`panel ${viewStyles['protections-section-form']}`}>
         <div>
           <label className="label">Payload URL</label>
-          <input value={url} onChange={(e) => setUrl(e.target.value)} className="input" placeholder="https://example.com/hook" required />
+          <Input value={url} onChange={(e) => setUrl(e.target.value)}  placeholder="https://example.com/hook" required />
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className={viewStyles['webhooks-section-grid']}>
           <div>
             <label className="label">Secret (optional)</label>
-            <input value={secret} onChange={(e) => setSecret(e.target.value)} className="input font-mono" />
+            <Input value={secret} onChange={(e) => setSecret(e.target.value)} className={viewStyles['field']} />
           </div>
           <div>
             <label className="label">Events</label>
-            <input value={events} onChange={(e) => setEvents(e.target.value)} className="input font-mono" />
+            <Input value={events} onChange={(e) => setEvents(e.target.value)} className={viewStyles['field']} />
           </div>
         </div>
         <div>
           <label className="label">{t('webhook.transformer')}</label>
-          <select value={transformer} onChange={(e) => setTransformer(e.target.value as WebhookTransformer)} className="input">
-            <option value="raw">{t('webhook.transformer.raw')}</option>
-            <option value="slack">{t('webhook.transformer.slack')}</option>
-            <option value="dingtalk">{t('webhook.transformer.dingtalk')}</option>
-            <option value="feishu">{t('webhook.transformer.feishu')}</option>
-          </select>
-          <div className="text-[11px] text-fg-subtle mt-1">{t('webhook.transformer.help')}</div>
+          <Select size="small" value={transformer} onChange={(value) => setTransformer(value as WebhookTransformer)} >
+            <SelectItem value="raw">{t('webhook.transformer.raw')}</SelectItem>
+            <SelectItem value="slack">{t('webhook.transformer.slack')}</SelectItem>
+            <SelectItem value="dingtalk">{t('webhook.transformer.dingtalk')}</SelectItem>
+            <SelectItem value="feishu">{t('webhook.transformer.feishu')}</SelectItem>
+          </Select>
+          <div className={viewStyles['transfer-section-detail']}>{t('webhook.transformer.help')}</div>
         </div>
-        {error && <div className="text-sm text-red-400">{error}</div>}
-        <div className="flex justify-end">
-          <button type="submit" className="btn-primary" disabled={!url.trim()}>
+        {error && <div className="validation-message">{error}</div>}
+        <div className={viewStyles['content']}>
+          <Button variant="solid" size="small" type="submit"  disabled={!url.trim()}>
             Add webhook
-          </button>
+          </Button>
         </div>
       </form>
-      <div className="panel rows">
+      <Card padding="none" className="rows">
         {list.length === 0 ? (
-          <div className="p-4 text-sm text-fg-subtle">No webhooks.</div>
+          <div className={viewStyles['collabs-section-detail']}>No webhooks.</div>
         ) : (
           list.map((w) => (
-            <div key={w.id} className="p-3 flex items-center justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-mono truncate">{w.url}</div>
-                <div className="text-[11px] text-fg-subtle mt-1">
-                  {w.events} · {(w.transformer || 'raw') !== 'raw' && <span className="text-accent">{w.transformer}</span>}
+            <div key={w.id} className={viewStyles['webhooks-section-toolbar']}>
+              <div className="flexible-content">
+                <div className={viewStyles['webhooks-section-title']}>{w.url}</div>
+                <div className={viewStyles['transfer-section-detail']}>
+                  {w.events} · {(w.transformer || 'raw') !== 'raw' && <span className={viewStyles['webhooks-section-detail']}>{w.transformer}</span>}
                   {(w.transformer || 'raw') !== 'raw' && ' · '}
                   status {w.last_status || '—'}
                   {w.last_at && <> · {new Date(w.last_at).toLocaleString()}</>}
                 </div>
               </div>
-              <button
-                className="btn-ghost text-red-400"
+              <Button variant="ghost" color="neutral" size="small"
+                className={viewStyles['collabs-section-action']}
                 onClick={async () => {
                   if (!(await confirm('Delete this webhook?'))) return
                   await Webhooks.remove(owner, name, w.id)
@@ -831,11 +833,11 @@ function WebhooksSection({ owner, name }: { owner: string; name: string }) {
                 }}
               >
                 Delete
-              </button>
+              </Button>
             </div>
           ))
         )}
-      </div>
+      </Card>
     </section>
   )
 }

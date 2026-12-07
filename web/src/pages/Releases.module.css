@@ -1,0 +1,149 @@
+.releases-page-section > :not([hidden]) ~ :not([hidden]) { margin-top: 1.5rem; margin-bottom: 0; }
+.releases-page-split {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.releases-page-subheading {
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+}
+.releases-page-description {
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.releases-page-section-2 > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem; margin-bottom: 0; }
+.releases-page-detail {
+  padding: 2rem;
+  text-align: center;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.releases-page-detail-compact {
+  margin-top: 0.5rem;
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.release-card-section > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem; margin-bottom: 0; }
+.release-card-section { padding: 1.25rem; }
+.release-card-split {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.release-card-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+.release-card-group-heading {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+}
+.release-card-identifier {
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-accent));
+}
+.release-card-status {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgb(251 191 36);
+}
+:global(:root.light) .release-card-status { color: #9a6700; }
+.release-card-detail {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.release-card-action { font-size: 0.75rem; line-height: 1rem; }
+.release-card-detail-small { font-size: 0.875rem; line-height: 1.25rem; }
+.release-card-section-2 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.5rem; margin-bottom: 0; }
+.release-card-content {
+  border-radius: 6px;
+  border-width: 1px;
+  border-color: rgb(var(--c-line));
+}
+.release-card-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.release-card-link {
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: rgb(var(--c-accent));
+}
+.release-card-link:hover { text-decoration-line: underline; }
+.release-card-identifier-muted {
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.release-card-field-label {
+  display: inline-flex;
+  cursor: pointer;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-muted));
+}
+.release-card-field { display: none; }
+.release-edit-form-form > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem; margin-bottom: 0; }
+.release-edit-form-form {
+  border-radius: 6px;
+  border-width: 1px;
+  border-color: rgb(var(--c-line));
+  padding: 0.75rem;
+}
+.release-edit-form-field { width: 100%; }
+.release-edit-form-row {
+  display: flex;
+  gap: 1rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.release-edit-form-row-spaced { display: flex; gap: 0.5rem; }
+.new-release-form-form > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem; margin-bottom: 0; }
+.new-release-form-form { padding: 1.25rem; }
+.new-release-form-grid {
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  gap: 1rem;
+}
+.new-release-form-field {
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.new-release-form-detail {
+  margin-top: 0.25rem;
+  font-size: 11px;
+  color: rgb(var(--c-fg-subtle));
+}
+.new-release-form-editor { height: 8rem; }
+.new-release-form-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+@media (min-width: 640px) {
+  .new-release-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

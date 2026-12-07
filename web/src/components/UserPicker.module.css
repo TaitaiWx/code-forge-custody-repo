@@ -1,0 +1,50 @@
+.content { position: relative; }
+.viewport {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 50;
+  margin-top: 0.25rem;
+  max-height: 16rem;
+  overflow: auto;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+}
+.detail {
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.action {
+  display: block;
+  width: 100%;
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
+  text-align: left;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.detail-2 { font-weight: 500; }
+.caption {
+  margin-left: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.status {
+  margin-left: 0.5rem;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgb(251 191 36);
+}
+:global(:root.light) .status { color: #9a6700; }
+.selected { background-color: rgb(var(--c-bg-hover)); color: rgb(var(--c-fg)); }
+.muted { color: rgb(var(--c-fg-muted)); }
+.muted:hover { background-color: rgb(var(--c-bg-hover)); color: rgb(var(--c-fg)); }

@@ -1,3 +1,4 @@
+import { Button, Card, Checkbox, Select, SelectItem } from 'minerva-design'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AI, AIStream, ApiError, Dispatch, ManualJob, Pipelines as PipeApi, RepoCI, Repos as RepoApi, type Artifact, type Job, type LogLine, type Pipeline } from '../api'
@@ -8,6 +9,7 @@ import StatusBadge from '../components/StatusBadge'
 import RelativeTime from '../components/RelativeTime'
 import { toast } from '../components/Toast'
 import { useT } from '../i18n'
+import viewStyles from './Pipelines.module.css'
 
 export default function PipelineList() {
   const t = useT()
@@ -29,40 +31,40 @@ export default function PipelineList() {
   }, [owner, name])
 
   return (
-    <div className="space-y-6">
-      <header className="flex items-baseline justify-between flex-wrap gap-3">
+    <div className={viewStyles['pipeline-list-section']}>
+      <header className={viewStyles['pipeline-list-split']}>
         <div>
-          <h2 className="text-lg font-semibold">{t('pipelines.title')}</h2>
-          <p className="text-sm text-fg-muted mt-1">{t('pipelines.help')}</p>
+          <h2 className={viewStyles['pipeline-list-subheading']}>{t('pipelines.title')}</h2>
+          <p className={viewStyles['pipeline-list-description']}>{t('pipelines.help')}</p>
         </div>
         <DispatchButton owner={owner} name={name} onTriggered={refresh} />
       </header>
-      {error && <div className="text-sm text-red-400">{error}</div>}
-      <div className="panel rows">
+      {error && <div className="validation-message">{error}</div>}
+      <Card padding="none" className="rows">
         {pipes === null ? (
-          <div className="p-4 text-sm text-fg-subtle">{t('common.loading')}</div>
+          <div className={viewStyles['pipeline-list-detail']}>{t('common.loading')}</div>
         ) : pipes.length === 0 ? (
-          <div className="p-8 text-center space-y-3">
-            <div className="text-sm text-fg-muted">{t('pipelines.empty')}</div>
+          <div className={viewStyles['pipeline-list-section-centered']}>
+            <div className="supporting-copy">{t('pipelines.empty')}</div>
             <ScaffoldButton owner={owner} name={name} />
           </div>
         ) : (
           pipes.map((p) => (
-            <Link key={p.id} to={`/${owner}/${name}/pipelines/${p.id}`} className="block p-4 row-hover">
-              <div className="flex items-center gap-3">
+            <Link key={p.id} to={`/${owner}/${name}/pipelines/${p.id}`} className={`row-hover ${viewStyles['pipeline-list-link']}`}>
+              <div className="inline-controls-spaced">
                 <StatusBadge status={p.status} />
-                <span className="font-mono text-sm text-fg">{p.commit_sha.slice(0, 7)}</span>
-                <span className="text-sm text-fg-muted">on</span>
-                <span className="font-mono text-sm text-accent">{p.ref}</span>
+                <span className={viewStyles['pipeline-list-identifier']}>{p.commit_sha.slice(0, 7)}</span>
+                <span className="supporting-copy">on</span>
+                <span className={viewStyles['pipeline-list-identifier-small']}>{p.ref}</span>
               </div>
-              <div className="text-xs text-fg-subtle mt-1">
+              <div className={viewStyles['pipeline-list-detail-compact']}>
                 #{p.id} · {p.trigger} · <RelativeTime date={p.created_at} />
                 {p.finished_at && <> · finished <RelativeTime date={p.finished_at} /></>}
               </div>
             </Link>
           ))
         )}
-      </div>
+      </Card>
     </div>
   )
 }
@@ -125,8 +127,8 @@ export function PipelineDetail() {
     }
   }
 
-  if (error) return <div className="text-sm text-red-400">{error}</div>
-  if (!pipe) return <div className="text-sm text-fg-subtle">Loading…</div>
+  if (error) return <div className="validation-message">{error}</div>
+  if (!pipe) return <div className="quiet-copy">Loading…</div>
 
   async function doCancel() {
     setBusy(true)
@@ -145,58 +147,58 @@ export function PipelineDetail() {
   const running = pipe.status === 'pending' || pipe.status === 'running'
 
   return (
-    <div className="space-y-5">
-      <header className="flex items-baseline justify-between gap-3">
-        <div className="space-y-2">
-          <div className="flex items-baseline gap-3">
-            <h2 className="text-xl font-semibold">Pipeline #{pipe.id}</h2>
+    <div className={viewStyles['pipeline-detail-section']}>
+      <header className={viewStyles['pipeline-detail-split']}>
+        <div className={viewStyles['pipeline-detail-section-2']}>
+          <div className={viewStyles['pipeline-detail-row']}>
+            <h2 className={viewStyles['pipeline-detail-subheading']}>Pipeline #{pipe.id}</h2>
             <StatusBadge status={pipe.status} />
           </div>
-          <div className="text-xs text-fg-subtle font-mono">
+          <div className={viewStyles['pipeline-detail-detail']}>
             {pipe.commit_sha.slice(0, 7)} · {pipe.ref} · {pipe.workflow}
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className={viewStyles['pipeline-detail-row-spaced']}>
           {aiEnabled && pipe.status === 'failure' && (
-            <button onClick={diagnose} className="btn-secondary" disabled={aiBusy}>
+            <Button variant="outline" color="neutral" size="small" onClick={diagnose}  disabled={aiBusy}>
               {aiBusy ? 'Diagnosing…' : '✨ AI diagnose'}
-            </button>
+            </Button>
           )}
-          {running && <button onClick={doCancel} className="btn-secondary" disabled={busy}>Cancel</button>}
-          {!running && pipe.trigger !== 'merge_queue' && <button onClick={doRetry} className="btn-secondary" disabled={busy}>Re-run</button>}
+          {running && <Button variant="outline" color="neutral" size="small" onClick={doCancel}  disabled={busy}>Cancel</Button>}
+          {!running && pipe.trigger !== 'merge_queue' && <Button variant="outline" color="neutral" size="small" onClick={doRetry}  disabled={busy}>Re-run</Button>}
         </div>
       </header>
 
       {diagnosis && (
-        <div className="panel p-5 bg-bg-subtle">
-          <div className="text-xs text-fg-subtle mb-2 flex items-center justify-between">
+        <Card padding="none" className={viewStyles['pipeline-detail-content']}>
+          <div className={viewStyles['pipeline-detail-toolbar']}>
             <span>🤖 AI diagnosis</span>
-            <button className="btn-ghost text-xs" onClick={() => setDiagnosis(null)}>dismiss</button>
+            <Button variant="ghost" color="neutral" size="small" className={viewStyles['pipeline-detail-action']} onClick={() => setDiagnosis(null)}>dismiss</Button>
           </div>
           <Markdown>{diagnosis}</Markdown>
-        </div>
+        </Card>
       )}
 
-      <div className="grid grid-cols-[240px_1fr] gap-4">
-        <div className="panel rows">
+      <div className={viewStyles['pipeline-detail-grid']}>
+        <Card padding="none" className="rows">
           {jobs.map((j) => (
-            <button
+            <Button variant="ghost" color="neutral" size="small"
               key={j.id}
               onClick={() => setActiveJob(j.id)}
               className={
-                'block w-full text-left px-3 py-2 row-hover ' +
-                (activeJob === j.id ? 'bg-bg-hover' : '')
+                `row-hover ${viewStyles['pipeline-detail-action-wide']} ` +
+                (activeJob === j.id ? viewStyles['pipeline-detail-selected'] : '')
               }
             >
-              <div className="flex items-center gap-2">
+              <div className="inline-controls">
                 <StatusBadge status={j.status} />
-                <span className="text-sm text-fg">{j.name}</span>
+                <span className={viewStyles['pipeline-detail-caption']}>{j.name}</span>
               </div>
-              <div className="text-[11px] text-fg-subtle mt-1 font-mono">{j.image}</div>
-            </button>
+              <div className={viewStyles['pipeline-detail-detail-muted']}>{j.image}</div>
+            </Button>
           ))}
-        </div>
-        <div className="min-w-0 space-y-3">
+        </Card>
+        <div className={viewStyles['pipeline-detail-section-3']}>
           {activeJob !== null && (() => {
             const j = jobs.find((x) => x.id === activeJob)
             if (j && j.status === 'manual_pending') {
@@ -216,7 +218,7 @@ export function PipelineDetail() {
           {activeJob !== null ? (
             <JobLog owner={owner} name={name} jobID={activeJob} />
           ) : (
-            <div className="text-sm text-fg-subtle">Select a job to view logs.</div>
+            <div className="quiet-copy">Select a job to view logs.</div>
           )}
         </div>
       </div>
@@ -225,16 +227,16 @@ export function PipelineDetail() {
       <SASTReports key={pid} owner={owner} name={name} pipelineID={pid} status={pipe.status} />
 
       {artifacts.length > 0 && (
-        <section className="space-y-2">
-          <h3 className="text-sm font-medium text-fg-muted uppercase tracking-wider">Artifacts</h3>
-          <div className="panel rows">
+        <section className={viewStyles['pipeline-detail-section-2']}>
+          <h3 className={viewStyles['pipeline-detail-group-heading']}>Artifacts</h3>
+          <Card padding="none" className="rows">
             {artifacts.map((a) => (
-              <div key={a.id} className="flex items-center justify-between p-3 text-sm">
-                <a href={a.url} className="text-accent hover:underline font-mono">{a.name}</a>
-                <span className="text-xs text-fg-subtle font-mono">{formatBytes(a.size)}</span>
+              <div key={a.id} className={viewStyles['pipeline-detail-toolbar-small']}>
+                <a href={a.url} className={viewStyles['pipeline-detail-link']}>{a.name}</a>
+                <span className={viewStyles['pipeline-detail-detail']}>{formatBytes(a.size)}</span>
               </div>
             ))}
-          </div>
+          </Card>
         </section>
       )}
     </div>
@@ -253,9 +255,9 @@ function ScaffoldButton({ owner, name }: { owner: string; name: string }) {
     finally { setBusy(false) }
   }
   return (
-    <button onClick={go} disabled={busy} className="btn-primary text-sm">
+    <Button variant="solid" size="small" onClick={go} disabled={busy} className={viewStyles['scaffold-button-action']}>
       {busy ? t('pipelines.scaffold.scaffolding') : t('pipelines.scaffold')}
-    </button>
+    </Button>
   )
 }
 
@@ -283,14 +285,14 @@ function DispatchButton({ owner, name, onTriggered }: { owner: string; name: str
       setBusy(false)
     }
   }
-  if (!open) return <button onClick={() => setOpen(true)} className="btn-secondary">Run workflow</button>
+  if (!open) return <Button variant="outline" color="neutral" size="small" onClick={() => setOpen(true)} >Run workflow</Button>
   return (
-    <div className="flex items-end gap-2">
-      <select value={branch} onChange={(e) => setBranch(e.target.value)} className="input py-1 text-xs w-auto">
-        {branches.map((b) => <option key={b} value={b}>{b}</option>)}
-      </select>
-      <button onClick={trigger} className="btn-primary text-xs" disabled={busy || !branch}>{busy ? 'Triggering…' : 'Run'}</button>
-      <button onClick={() => setOpen(false)} className="btn-ghost text-xs">Cancel</button>
+    <div className={viewStyles['dispatch-button-row']}>
+      <Select size="small" value={branch} onChange={(value) => setBranch(value)} className={viewStyles['dispatch-button-choice']}>
+        {branches.map((b) => <SelectItem key={b} value={b}>{b}</SelectItem>)}
+      </Select>
+      <Button variant="solid" size="small" onClick={trigger} className={viewStyles['pipeline-detail-action']} disabled={busy || !branch}>{busy ? 'Triggering…' : 'Run'}</Button>
+      <Button variant="ghost" color="neutral" size="small" onClick={() => setOpen(false)} className={viewStyles['pipeline-detail-action']}>Cancel</Button>
     </div>
   )
 }
@@ -335,25 +337,22 @@ function JobLog({ owner, name, jobID }: { owner: string; name: string; jobID: nu
   }, [lines, autoScroll])
 
   return (
-    <div className="panel overflow-hidden">
-      <div className="flex items-center justify-between px-3 py-2 bg-bg-subtle text-xs text-fg-muted">
+    <Card padding="none" className={viewStyles['job-log-viewport']}>
+      <div className={viewStyles['job-log-toolbar']}>
         <span>{lines.length} log line{lines.length === 1 ? '' : 's'}</span>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={autoScroll} onChange={(e) => setAutoScroll(e.target.checked)} />
-          Auto-scroll
-        </label>
+        <div className="inline-controls"><Checkbox checked={autoScroll} onChange={(checked) => setAutoScroll(checked)}>Auto-scroll</Checkbox></div>
       </div>
-      <div ref={ref} className="overflow-auto max-h-[60vh] bg-bg">
-        <pre className="text-xs font-mono leading-relaxed p-3">
+      <div ref={ref} className={viewStyles['job-log-viewport-2']}>
+        <pre className={viewStyles['job-log-code']}>
           {lines.map((l, i) => (
-            <div key={i} className={l.stream === 'stderr' ? 'text-red-300' : l.stream === 'system' ? 'text-accent' : 'text-fg'}>
+            <div key={i} className={l.stream === 'stderr' ? viewStyles['job-log-error'] : l.stream === 'system' ? viewStyles['job-log-variant'] : viewStyles['job-log-variant-2']}>
               {l.line}
             </div>
           ))}
-          {lines.length === 0 && <div className="text-fg-subtle">Waiting for logs…</div>}
+          {lines.length === 0 && <div className="secondary-copy">Waiting for logs…</div>}
         </pre>
       </div>
-    </div>
+    </Card>
   )
 }
 
@@ -383,19 +382,19 @@ function ManualTriggerPanel({
     }
   }
   return (
-    <div className="panel p-4 border-amber-500/60 bg-amber-950/20 flex items-center justify-between">
+    <Card padding="none" className={viewStyles['manual-trigger-panel-toolbar']}>
       <div>
-        <div className="text-sm text-fg">
-          <strong className="text-amber-400">Manual gate</strong>{' '}
-          — <span className="font-mono">{jobName}</span> is waiting for you.
+        <div className={viewStyles['pipeline-detail-caption']}>
+          <strong className={viewStyles['manual-trigger-panel-emphasis']}>Manual gate</strong>{' '}
+          — <span className={viewStyles['manual-trigger-panel-identifier']}>{jobName}</span> is waiting for you.
         </div>
-        <div className="text-xs text-fg-subtle mt-1">
+        <div className={viewStyles['pipeline-list-detail-compact']}>
           Workflow says <code>when: manual</code>. Click trigger to release.
         </div>
       </div>
-      <button onClick={trigger} disabled={busy} className="btn-primary text-sm">
+      <Button variant="solid" size="small" onClick={trigger} disabled={busy} className={viewStyles['scaffold-button-action']}>
         {busy ? 'Triggering…' : '▶︎ Trigger job'}
-      </button>
-    </div>
+      </Button>
+    </Card>
   )
 }

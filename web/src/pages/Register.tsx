@@ -1,8 +1,10 @@
+import { Button, Card, Input } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ApiError, Register, SiteInfo, type User } from '../api'
 import { useT } from '../i18n'
 import PasswordStrength from '../components/PasswordStrength'
+import viewStyles from './Register.module.css'
 
 export default function RegisterPage({ onLogin }: { onLogin: (u: User) => void }) {
   const t = useT()
@@ -34,52 +36,52 @@ export default function RegisterPage({ onLogin }: { onLogin: (u: User) => void }
   }
 
   if (allowed === null) {
-    return <div className="min-h-screen flex items-center justify-center text-fg-subtle">{t('common.loading')}</div>
+    return <div className={viewStyles['register-page-detail']}>{t('common.loading')}</div>
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
-      <div className="w-full max-w-sm space-y-5 panel p-6 sm:p-8">
+    <div className={viewStyles['register-page-content']}>
+      <Card padding="none" className={viewStyles['register-page-section']}>
         <div>
-          <div className="text-2xl font-semibold tracking-tight">forged</div>
-          <div className="text-sm text-fg-muted mt-1">{t('register.title')}</div>
+          <div className={viewStyles['register-page-content-2']}>forged</div>
+          <div className={viewStyles['register-page-detail-small']}>{t('register.title')}</div>
         </div>
         {!allowed ? (
           <>
-            <div className="text-sm text-amber-300 bg-amber-950/20 border border-amber-900/40 rounded px-3 py-2">
+            <div className={viewStyles['register-page-status']}>
               {t('register.disabled')}
             </div>
-            <Link to="/login" className="block text-center text-xs text-fg-muted hover:text-accent">{t('forgot.back')}</Link>
+            <Link to="/login" className={viewStyles['register-page-link']}>{t('forgot.back')}</Link>
           </>
         ) : (
-          <form onSubmit={submit} className="space-y-4">
+          <form onSubmit={submit} className={viewStyles['register-page-form']}>
             <div>
               <label className="label">{t('register.username')}</label>
-              <input value={username} onChange={(e) => setUsername(e.target.value)} className="input font-mono" autoFocus required pattern="[A-Za-z][\w-]*" />
+              <Input value={username} onChange={(e) => setUsername(e.target.value)} className={viewStyles['register-page-field']} autoFocus required pattern="[A-Za-z][\w-]*" />
             </div>
             <div>
               <label className="label">{t('register.email')}</label>
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="input" required />
+              <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)}  required />
             </div>
             <div>
               <label className="label">{t('register.password')}</label>
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="input" minLength={8} required />
+              <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)}  minLength={8} required />
               <PasswordStrength password={password} />
             </div>
             <div>
               <label className="label">{t('reset.confirm')}</label>
-              <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className="input" minLength={8} required />
+              <Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)}  minLength={8} required />
             </div>
-            {err && <div className="text-sm text-red-400">{err}</div>}
-            <button type="submit" disabled={busy} className="btn-primary w-full">
+            {err && <div className="validation-message">{err}</div>}
+            <Button variant="solid" size="small" type="submit" disabled={busy} className={viewStyles['register-page-action']}>
               {busy ? t('register.signing') : t('register.submit')}
-            </button>
-            <div className="text-center text-xs text-fg-muted">
-              {t('register.have')} <Link to="/login" className="text-accent">{t('register.signin')}</Link>
+            </Button>
+            <div className={viewStyles['register-page-detail-centered']}>
+              {t('register.have')} <Link to="/login" className={viewStyles['register-page-link-2']}>{t('register.signin')}</Link>
             </div>
           </form>
         )}
-      </div>
+      </Card>
     </div>
   )
 }

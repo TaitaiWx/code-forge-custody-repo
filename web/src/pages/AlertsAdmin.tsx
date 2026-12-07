@@ -1,6 +1,8 @@
+import { Button, Card, Checkbox, Input, Select, SelectItem } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { ApiError, Alerts, type Alert } from '../api'
 import { useToast } from '../components/Toast'
+import viewStyles from './AlertsAdmin.module.css'
 
 // Threshold-based alerts. Each rule fires a webhook on state transition
 // (ok→firing) and again on recovery (firing→ok). Backed by a 30s evaluator
@@ -72,151 +74,143 @@ export default function AlertsAdminPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-baseline justify-between">
+    <div className={viewStyles['alerts-admin-page-section']}>
+      <div className={viewStyles['alerts-admin-page-split']}>
         <div>
-          <h1 className="text-xl font-semibold">Alerts</h1>
-          <div className="text-xs text-fg-subtle mt-1">
+          <h1 className={viewStyles['alerts-admin-page-heading']}>Alerts</h1>
+          <div className={viewStyles['alerts-admin-page-detail']}>
             POST a webhook when a metric crosses a threshold. Re-fires on recovery. Evaluated every 30s.
           </div>
         </div>
-        <button onClick={load} className="btn-ghost text-xs">refresh</button>
+        <Button variant="ghost" color="neutral" size="small" onClick={load} className={viewStyles['alerts-admin-page-action']}>refresh</Button>
       </div>
-      {error && <div className="text-sm text-red-400">{error}</div>}
+      {error && <div className="validation-message">{error}</div>}
 
-      <div className="panel p-4">
-        <div className="flex items-center justify-between mb-3">
-          <div className="text-sm font-semibold">Configured ({rows.length})</div>
-          <button onClick={() => setCreating(!creating)} className="btn-primary text-xs">
+      <Card padding="none" className={viewStyles['alerts-admin-page-content']}>
+        <div className={viewStyles['alerts-admin-page-toolbar']}>
+          <div className={viewStyles['alerts-admin-page-detail-small']}>Configured ({rows.length})</div>
+          <Button variant="solid" size="small" onClick={() => setCreating(!creating)} className={viewStyles['alerts-admin-page-action']}>
             {creating ? 'cancel' : '+ add alert'}
-          </button>
+          </Button>
         </div>
 
         {creating && (
-          <div className="border border-line rounded p-3 mb-4 space-y-3 bg-bg-elevated">
-            <div className="grid grid-cols-2 gap-3">
-              <label className="text-xs">
+          <div className={viewStyles['alerts-admin-page-section-2']}>
+            <div className={viewStyles['alerts-admin-page-grid']}>
+              <label className={viewStyles['alerts-admin-page-action']}>
                 Name
-                <input
+                <Input
                   value={draft.name}
                   onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                   placeholder="prod-queue-jam"
-                  className="block input text-sm mt-1 w-full"
+                  className={viewStyles['alerts-admin-page-field']}
                 />
               </label>
-              <label className="text-xs">
+              <label className={viewStyles['alerts-admin-page-action']}>
                 Metric
-                <select
+                <Select size="small"
                   value={draft.metric}
-                  onChange={(e) => setDraft({ ...draft, metric: e.target.value })}
-                  className="block input text-sm mt-1 w-full"
+                  onChange={(value) => setDraft({ ...draft, metric: value })}
+                  className={viewStyles['alerts-admin-page-field']}
                 >
                   {METRICS.map((m) => (
-                    <option key={m.key} value={m.key}>{m.label}</option>
+                    <SelectItem key={m.key} value={m.key}>{m.label}</SelectItem>
                   ))}
-                </select>
+                </Select>
               </label>
-              <label className="text-xs">
+              <label className={viewStyles['alerts-admin-page-action']}>
                 Operator
-                <select
+                <Select size="small"
                   value={draft.op}
-                  onChange={(e) => setDraft({ ...draft, op: e.target.value as '>' | '<' })}
-                  className="block input text-sm mt-1 w-full"
+                  onChange={(value) => setDraft({ ...draft, op: value as '>' | '<' })}
+                  className={viewStyles['alerts-admin-page-field']}
                 >
-                  <option value=">">{'>'}</option>
-                  <option value="<">{'<'}</option>
-                </select>
+                  <SelectItem value=">">{'>'}</SelectItem>
+                  <SelectItem value="<">{'<'}</SelectItem>
+                </Select>
               </label>
-              <label className="text-xs">
+              <label className={viewStyles['alerts-admin-page-action']}>
                 Threshold
-                <input
+                <Input
                   type="number"
                   value={draft.threshold}
                   onChange={(e) => setDraft({ ...draft, threshold: parseFloat(e.target.value) })}
-                  className="block input text-sm mt-1 w-full"
+                  className={viewStyles['alerts-admin-page-field']}
                 />
               </label>
-              <label className="text-xs col-span-2">
+              <label className={viewStyles['alerts-admin-page-field-label']}>
                 Webhook URL
-                <input
+                <Input
                   value={draft.webhook_url}
                   onChange={(e) => setDraft({ ...draft, webhook_url: e.target.value })}
                   placeholder="https://hooks.slack.com/services/..."
-                  className="block input text-sm mt-1 w-full"
+                  className={viewStyles['alerts-admin-page-field']}
                 />
               </label>
-              <label className="text-xs">
+              <label className={viewStyles['alerts-admin-page-action']}>
                 Transformer
-                <select
+                <Select size="small"
                   value={draft.transformer}
-                  onChange={(e) => setDraft({ ...draft, transformer: e.target.value as 'raw' | 'slack' })}
-                  className="block input text-sm mt-1 w-full"
+                  onChange={(value) => setDraft({ ...draft, transformer: value as 'raw' | 'slack' })}
+                  className={viewStyles['alerts-admin-page-field']}
                 >
-                  <option value="slack">slack ({`{text:...}`})</option>
-                  <option value="raw">raw JSON payload</option>
-                </select>
+                  <SelectItem value="slack">slack ({`{text:...}`})</SelectItem>
+                  <SelectItem value="raw">raw JSON payload</SelectItem>
+                </Select>
               </label>
-              <label className="text-xs flex items-end gap-2">
-                <input
-                  type="checkbox"
-                  checked={draft.enabled}
-                  onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
-                  className="mb-1"
-                />
-                <span className="mb-1">enabled</span>
-              </label>
+              <div className={viewStyles['alerts-admin-page-field-label-compact']}><Checkbox checked={draft.enabled} onChange={(checked) => setDraft({ ...draft, enabled: checked })} className={viewStyles['alerts-admin-page-field-2']}><span className={viewStyles['alerts-admin-page-field-2']}>enabled</span></Checkbox></div>
             </div>
-            <div className="flex justify-end gap-2">
-              <button onClick={() => setCreating(false)} className="btn-ghost text-xs">cancel</button>
-              <button onClick={submit} disabled={!draft.name || !draft.webhook_url} className="btn-primary text-xs">
+            <div className={viewStyles['alerts-admin-page-row']}>
+              <Button variant="ghost" color="neutral" size="small" onClick={() => setCreating(false)} className={viewStyles['alerts-admin-page-action']}>cancel</Button>
+              <Button variant="solid" size="small" onClick={submit} disabled={!draft.name || !draft.webhook_url} className={viewStyles['alerts-admin-page-action']}>
                 save
-              </button>
+              </Button>
             </div>
           </div>
         )}
 
         {rows.length === 0 ? (
-          <div className="text-sm text-fg-subtle">No alerts configured.</div>
+          <div className="quiet-copy">No alerts configured.</div>
         ) : (
-          <table className="w-full text-sm">
-            <thead className="text-xs text-fg-subtle">
+          <table className={viewStyles['alerts-admin-page-table']}>
+            <thead className="quiet-caption">
               <tr>
-                <th className="text-left py-1">Name</th>
-                <th className="text-left py-1">Rule</th>
-                <th className="text-left py-1">State</th>
-                <th className="text-left py-1">Last value</th>
+                <th className={viewStyles['alerts-admin-page-column-heading']}>Name</th>
+                <th className={viewStyles['alerts-admin-page-column-heading']}>Rule</th>
+                <th className={viewStyles['alerts-admin-page-column-heading']}>State</th>
+                <th className={viewStyles['alerts-admin-page-column-heading']}>Last value</th>
                 <th />
               </tr>
             </thead>
             <tbody className="rows-table">
               {rows.map((a) => (
                 <tr key={a.id}>
-                  <td className="py-2 font-mono">{a.name}</td>
-                  <td className="py-2 text-xs font-mono">
+                  <td className={viewStyles['alerts-admin-page-cell']}>{a.name}</td>
+                  <td className={viewStyles['alerts-admin-page-cell-compact']}>
                     {a.metric} {a.op} {a.threshold}
                   </td>
-                  <td className="py-2">
+                  <td className={viewStyles['alerts-admin-page-cell-2']}>
                     <span
                       className={
                         a.state === 'firing'
-                          ? 'text-[11px] px-1.5 py-0.5 rounded bg-red-900/40 text-red-200'
-                          : 'text-[11px] px-1.5 py-0.5 rounded bg-emerald-900/40 text-emerald-200'
+                          ? viewStyles['alerts-admin-page-error']
+                          : viewStyles['alerts-admin-page-success']
                       }
                     >
                       {a.state}
                     </span>
                   </td>
-                  <td className="py-2 font-mono text-xs">{a.last_value.toFixed(2)}</td>
-                  <td className="py-2 text-right space-x-2">
-                    <button onClick={() => test(a.id)} className="btn-ghost text-xs">test</button>
-                    <button onClick={() => remove(a.id)} className="btn-ghost text-xs">delete</button>
+                  <td className={viewStyles['alerts-admin-page-cell-compact']}>{a.last_value.toFixed(2)}</td>
+                  <td className={viewStyles['alerts-admin-page-cell-right-aligned']}>
+                    <Button variant="ghost" color="neutral" size="small" onClick={() => test(a.id)} className={viewStyles['alerts-admin-page-action']}>test</Button>
+                    <Button variant="ghost" color="neutral" size="small" onClick={() => remove(a.id)} className={viewStyles['alerts-admin-page-action']}>delete</Button>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
-      </div>
+      </Card>
     </div>
   )
 }

@@ -8,8 +8,10 @@ use std::collections::BTreeSet;
 #[cfg(test)]
 mod tests;
 
-static MIGRATIONS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../../resources/migrations");
+static MIGRATIONS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/migrations");
 
+// Versions 1 through 80 were used by pre-release builds.
+const FIRST_RELEASE_SCHEMA_VERSION: i64 = 81;
 const CREATE_VERSIONS: &str =
     "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)";
 const SELECT_VERSIONS: &str = "SELECT CAST(version AS BIGINT) FROM schema_version ORDER BY version";
@@ -31,13 +33,10 @@ pub(crate) struct Migration {
 }
 
 pub(crate) fn files(postgres: bool) -> Result<Vec<Migration>> {
-    let dir = if postgres {
-        MIGRATIONS
-            .get_dir("postgres")
-            .context("PostgreSQL migrations missing from build")?
-    } else {
-        &MIGRATIONS
-    };
+    let backend = if postgres { "postgres" } else { "sqlite" };
+    let dir = MIGRATIONS
+        .get_dir(backend)
+        .with_context(|| format!("{backend} migrations missing from build"))?;
     let mut migrations = Vec::new();
     for file in dir.files() {
         if file.path().extension().and_then(|part| part.to_str()) != Some("sql") {
@@ -56,7 +55,11 @@ pub(crate) fn files(postgres: bool) -> Result<Vec<Migration>> {
         });
     }
     migrations.sort_unstable_by_key(|file| file.version);
-    ensure!(!migrations.is_empty(), "empty migration set");
+    let first = migrations.first().context("empty migration set")?;
+    ensure!(
+        first.version == FIRST_RELEASE_SCHEMA_VERSION,
+        "migration set must start at version {FIRST_RELEASE_SCHEMA_VERSION}",
+    );
     ensure!(
         migrations
             .windows(2)
@@ -114,8 +117,12 @@ impl Store {
     }
 }
 
-fn verify_history(applied: &[i64], migrations: &[Migration]) -> Result<()> {
+pub(crate) fn verify_history(applied: &[i64], migrations: &[Migration]) -> Result<()> {
     for version in applied {
+        ensure!(
+            !(1..FIRST_RELEASE_SCHEMA_VERSION).contains(version),
+            "pre-release Forge database at migration {version} cannot be upgraded to this release; use a fresh database",
+        );
         ensure!(
             migrations
                 .binary_search_by_key(version, |entry| entry.version)
@@ -123,6 +130,14 @@ fn verify_history(applied: &[i64], migrations: &[Migration]) -> Result<()> {
             "schema includes migration {version}, which this version of forged does not recognize",
         );
     }
+    ensure!(
+        migrations
+            .iter()
+            .take(applied.len())
+            .map(|migration| migration.version)
+            .eq(applied.iter().copied()),
+        "installed Forge migration history is incomplete",
+    );
     Ok(())
 }
 
@@ -146,12 +161,25 @@ async fn migrate_postgres(pool: &PostgresPool) -> Result<()> {
         .fetch_all(&mut *transaction)
         .await?;
     verify_history(&applied, &migrations)?;
-    for migration in &migrations {
-        if applied.binary_search(&migration.version).is_err() {
-            apply_postgres(&mut transaction, migration)
-                .await
-                .with_context(|| format!("apply {}", migration.name))?;
-        }
+    if applied.is_empty() {
+        let empty: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS (
+                SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = current_schema() AND c.relkind IN ('r','p','v','m','f','S')
+                  AND c.relname <> 'schema_version'
+            )",
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        ensure!(
+            empty,
+            "first Forge release requires an empty PostgreSQL schema"
+        );
+    }
+    for migration in &migrations[applied.len()..] {
+        apply_postgres(&mut transaction, migration)
+            .await
+            .with_context(|| format!("apply {}", migration.name))?;
     }
     transaction.commit().await?;
     Ok(())
@@ -161,11 +189,10 @@ pub(crate) async fn check_postgres_schema(connection: &mut PgConnection) -> Resu
     let applied: Vec<i64> = sqlx::query_scalar(SELECT_VERSIONS)
         .fetch_all(connection)
         .await?;
+    let migrations = files(true)?;
+    verify_history(&applied, &migrations)?;
     ensure!(
-        files(true)?
-            .into_iter()
-            .map(|migration| migration.version)
-            .eq(applied),
+        migrations.len() == applied.len(),
         "PostgreSQL endpoint schema must match this Forge build"
     );
     Ok(())
@@ -175,13 +202,6 @@ pub(crate) async fn apply_postgres(
     connection: &mut PgConnection,
     migration: &Migration,
 ) -> Result<()> {
-    if migration.version == 40 {
-        let query = duplicate_names("LOWER(r.name COLLATE \"C\")");
-        let collision: Option<(String, String)> = sqlx::query_as(query)
-            .fetch_optional(&mut *connection)
-            .await?;
-        check_duplicate(collision)?;
-    }
     sqlx::raw_sql(migration.sql)
         .execute(&mut *connection)
         .await?;
@@ -198,9 +218,6 @@ async fn migrate_sqlite(pool: &SqlitePool) -> Result<()> {
     // Detach so a cancelled migration with foreign keys temporarily disabled
     // cannot return a misconfigured connection to the pool.
     let mut connection = pool.acquire().await?.detach();
-    sqlx::query(CREATE_VERSIONS)
-        .execute(&mut connection)
-        .await?;
     for migration in &migrations {
         run_sqlite_migration(&mut connection, &migrations, migration).await?;
     }
@@ -234,6 +251,9 @@ async fn apply_sqlite(
     rebuild: bool,
 ) -> Result<()> {
     let mut transaction = connection.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query(CREATE_VERSIONS)
+        .execute(&mut *transaction)
+        .await?;
     let applied: Vec<i64> = sqlx::query_scalar(SELECT_VERSIONS)
         .fetch_all(&mut *transaction)
         .await?;
@@ -242,12 +262,19 @@ async fn apply_sqlite(
         transaction.commit().await?;
         return Ok(());
     }
-    if migration.version == 40 {
-        let query = duplicate_names("LOWER(r.name)");
-        let collision = sqlx::query_as(query)
-            .fetch_optional(&mut *transaction)
-            .await?;
-        check_duplicate(collision)?;
+    if applied.is_empty() {
+        let empty: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS (
+                SELECT 1 FROM main.sqlite_schema
+                WHERE name <> 'schema_version' AND name NOT GLOB 'sqlite_*'
+            )",
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        ensure!(
+            empty,
+            "first Forge release requires an empty SQLite database"
+        );
     }
     sqlx::raw_sql(migration.sql)
         .execute(&mut *transaction)
@@ -266,22 +293,5 @@ async fn apply_sqlite(
         .execute(&mut *transaction)
         .await?;
     transaction.commit().await?;
-    Ok(())
-}
-
-fn duplicate_names(folded: &'static str) -> AssertSqlSafe<String> {
-    AssertSqlSafe(format!(
-        "SELECT CAST(COALESCE(o.name, u.username) AS TEXT), MIN(r.name)
-         FROM repos r JOIN users u ON u.id = r.owner_id LEFT JOIN orgs o ON o.id = r.org_id
-         GROUP BY r.org_id, CASE WHEN r.org_id IS NULL THEN r.owner_id END,
-                  COALESCE(o.name, u.username), {folded}
-         HAVING COUNT(*) > 1 ORDER BY 1, 2 LIMIT 1"
-    ))
-}
-
-fn check_duplicate(collision: Option<(String, String)>) -> Result<()> {
-    if let Some((namespace, name)) = collision {
-        bail!("duplicate repository {name:?} in namespace {namespace:?}");
-    }
     Ok(())
 }

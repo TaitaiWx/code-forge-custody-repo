@@ -1,6 +1,8 @@
+import { Button, Card, Input, Select, SelectItem, Textarea } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { ApiError, SSOAdmin, type SSOProviderRow } from '../api'
 import { useToast } from '../components/Toast'
+import viewStyles from './SSOAdmin.module.css'
 
 // Admin-only SSO provider config — add/remove SAML and OIDC IdPs at runtime
 // without restarting the server. Providers added via env vars
@@ -80,117 +82,117 @@ export default function SSOAdminPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-baseline justify-between">
+    <div className={viewStyles['sso-admin-page-section']}>
+      <div className={viewStyles['sso-admin-page-split']}>
         <div>
-          <h1 className="text-xl font-semibold">SSO Providers</h1>
-          <div className="text-xs text-fg-subtle mt-1">
+          <h1 className={viewStyles['sso-admin-page-heading']}>SSO Providers</h1>
+          <div className={viewStyles['sso-admin-page-detail']}>
             Add SAML / OIDC identity providers without restarting forged. Env-defined providers (FORGED_*_PROVIDERS) are read-only here.
           </div>
         </div>
-        <button onClick={load} className="btn-ghost text-xs">refresh</button>
+        <Button variant="ghost" color="neutral" size="small" onClick={load} className={viewStyles['sso-admin-page-action']}>refresh</Button>
       </div>
-      {error && <div className="text-sm text-red-400">{error}</div>}
+      {error && <div className="validation-message">{error}</div>}
 
-      <div className="panel p-4">
-        <div className="flex items-center justify-between mb-3">
-          <div className="text-sm font-semibold">Configured providers ({rows.length})</div>
-          <button onClick={() => setCreating(!creating)} className="btn-primary text-xs">
+      <Card padding="none" className={viewStyles['sso-admin-page-content']}>
+        <div className={viewStyles['sso-admin-page-toolbar']}>
+          <div className={viewStyles['sso-admin-page-detail-small']}>Configured providers ({rows.length})</div>
+          <Button variant="solid" size="small" onClick={() => setCreating(!creating)} className={viewStyles['sso-admin-page-action']}>
             {creating ? 'cancel' : '+ add provider'}
-          </button>
+          </Button>
         </div>
 
         {creating && (
-          <div className="border border-line rounded p-3 mb-4 space-y-3 bg-bg-elevated">
-            <div className="flex gap-3">
-              <label className="text-xs">
+          <div className={viewStyles['sso-admin-page-section-2']}>
+            <div className={viewStyles['sso-admin-page-row']}>
+              <label className={viewStyles['sso-admin-page-action']}>
                 Kind
-                <select
+                <Select size="small"
                   value={draftKind}
-                  onChange={(e) => {
-                    const k = e.target.value as Kind
+                  onChange={(value) => {
+                    const k = value as Kind
                     setDraftKind(k)
                     setDraftJSON(k === 'oidc' ? oidcSample() : samlSample())
                   }}
-                  className="block input text-sm mt-1"
+                  className={viewStyles['sso-admin-page-choice']}
                 >
-                  <option value="oidc">OIDC</option>
-                  <option value="saml">SAML</option>
-                </select>
+                  <SelectItem value="oidc">OIDC</SelectItem>
+                  <SelectItem value="saml">SAML</SelectItem>
+                </Select>
               </label>
-              <label className="text-xs flex-1">
+              <label className={viewStyles['sso-admin-page-field-label']}>
                 Name (slug, [a-z0-9_-])
-                <input
+                <Input
                   value={draftName}
                   onChange={(e) => setDraftName(e.target.value)}
                   placeholder="okta"
-                  className="block input text-sm mt-1 w-full"
+                  className={viewStyles['sso-admin-page-field']}
                 />
               </label>
-              <label className="text-xs flex-1">
+              <label className={viewStyles['sso-admin-page-field-label']}>
                 Display name (button label)
-                <input
+                <Input
                   value={draftDisplay}
                   onChange={(e) => setDraftDisplay(e.target.value)}
                   placeholder="Sign in with Okta"
-                  className="block input text-sm mt-1 w-full"
+                  className={viewStyles['sso-admin-page-field']}
                 />
               </label>
             </div>
-            <label className="text-xs block">
+            <label className={viewStyles['sso-admin-page-field-label-compact']}>
               Config (JSON)
-              <textarea
+              <Textarea
                 value={draftJSON}
                 onChange={(e) => setDraftJSON(e.target.value)}
                 rows={draftKind === 'saml' ? 12 : 6}
                 spellCheck={false}
-                className="block input text-xs font-mono mt-1 w-full"
+                className={viewStyles['sso-admin-page-editor']}
               />
             </label>
-            <div className="flex justify-end gap-2">
-              <button onClick={() => setCreating(false)} className="btn-ghost text-xs">cancel</button>
-              <button onClick={submit} disabled={submitting || !draftName} className="btn-primary text-xs">
+            <div className={viewStyles['sso-admin-page-row-spaced']}>
+              <Button variant="ghost" color="neutral" size="small" onClick={() => setCreating(false)} className={viewStyles['sso-admin-page-action']}>cancel</Button>
+              <Button variant="solid" size="small" onClick={submit} disabled={submitting || !draftName} className={viewStyles['sso-admin-page-action']}>
                 {submitting ? 'validating with IdP…' : 'save'}
-              </button>
+              </Button>
             </div>
           </div>
         )}
 
         {rows.length === 0 ? (
-          <div className="text-sm text-fg-subtle">No providers configured.</div>
+          <div className="quiet-copy">No providers configured.</div>
         ) : (
-          <table className="w-full text-sm">
-            <thead className="text-xs text-fg-subtle">
+          <table className={viewStyles['sso-admin-page-table']}>
+            <thead className="quiet-caption">
               <tr>
-                <th className="text-left py-1">Kind</th>
-                <th className="text-left py-1">Name</th>
-                <th className="text-left py-1">Display</th>
-                <th className="text-left py-1">Source</th>
+                <th className={viewStyles['sso-admin-page-column-heading']}>Kind</th>
+                <th className={viewStyles['sso-admin-page-column-heading']}>Name</th>
+                <th className={viewStyles['sso-admin-page-column-heading']}>Display</th>
+                <th className={viewStyles['sso-admin-page-column-heading']}>Source</th>
                 <th />
               </tr>
             </thead>
             <tbody className="rows-table">
               {rows.map((p) => (
                 <tr key={`${p.kind}/${p.name}`}>
-                  <td className="py-2 font-mono text-xs uppercase">{p.kind}</td>
-                  <td className="py-2 font-mono">{p.name}</td>
-                  <td className="py-2">{p.display_name}</td>
-                  <td className="py-2">
+                  <td className={viewStyles['sso-admin-page-cell']}>{p.kind}</td>
+                  <td className={viewStyles['sso-admin-page-cell-2']}>{p.name}</td>
+                  <td className={viewStyles['sso-admin-page-cell-3']}>{p.display_name}</td>
+                  <td className={viewStyles['sso-admin-page-cell-3']}>
                     <span
                       className={
                         p.source === 'env'
-                          ? 'text-[11px] px-1.5 py-0.5 rounded bg-amber-900/40 text-amber-200'
-                          : 'text-[11px] px-1.5 py-0.5 rounded bg-emerald-900/40 text-emerald-200'
+                          ? viewStyles['sso-admin-page-warning']
+                          : viewStyles['sso-admin-page-success']
                       }
                     >
                       {p.source}
                     </span>
                   </td>
-                  <td className="py-2 text-right">
+                  <td className={viewStyles['sso-admin-page-cell-right-aligned']}>
                     {p.source === 'db' && (
-                      <button onClick={() => remove(p.kind, p.name)} className="btn-ghost text-xs">
+                      <Button variant="ghost" color="neutral" size="small" onClick={() => remove(p.kind, p.name)} className={viewStyles['sso-admin-page-action']}>
                         delete
-                      </button>
+                      </Button>
                     )}
                   </td>
                 </tr>
@@ -198,7 +200,7 @@ export default function SSOAdminPage() {
             </tbody>
           </table>
         )}
-      </div>
+      </Card>
     </div>
   )
 }

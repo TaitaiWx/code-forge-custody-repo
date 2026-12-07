@@ -43,15 +43,7 @@ impl Store {
                     .await?,
             ),
         };
-        let has_tags = storage_query!(
-            &mut tx,
-            sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS (SELECT 1 FROM schema_version WHERE version = 68)"
-            ),
-            fetch_one
-        )
-        .context("check npm metadata schema")?;
-        let state = npm_state(&mut tx, id, has_tags).await?;
+        let state = npm_state(&mut tx, id).await?;
         tx.commit().await.context("finish npm metadata read")?;
         Ok(state)
     }
@@ -68,7 +60,7 @@ impl Store {
         let mut publication = self
             .open_registry_publication(&target, actor, credential)
             .await?;
-        let mut existing = npm_state(&mut publication.tx, publication.id, true).await?;
+        let mut existing = npm_state(&mut publication.tx, publication.id).await?;
         for release in releases {
             publication
                 .record_blob(release.digest, release.size, "application/octet-stream")
@@ -121,7 +113,7 @@ impl Store {
         if publication.id != expected_package {
             return Err(RegistryPublishError::Conflict);
         }
-        let state = npm_state(&mut publication.tx, publication.id, true).await?;
+        let state = npm_state(&mut publication.tx, publication.id).await?;
         if state.revision != revision {
             return Err(RegistryPublishError::Conflict);
         }
@@ -179,7 +171,7 @@ impl Store {
     }
 }
 
-async fn npm_state(tx: &mut UploadTransaction, id: i64, has_tags: bool) -> Result<NpmPackageState> {
+async fn npm_state(tx: &mut UploadTransaction, id: i64) -> Result<NpmPackageState> {
     let sql = format!(
         "SELECT {VERSION_FIELDS} FROM package_versions WHERE package_id = $1
         ORDER BY rtrim(uploaded_at, 'Z') DESC, id DESC"
@@ -190,16 +182,12 @@ async fn npm_state(tx: &mut UploadTransaction, id: i64, has_tags: bool) -> Resul
         fetch_all
     )
     .context("load npm package versions")?;
-    let rows: Vec<(String, String)> = if has_tags {
-        storage_query!(
-            tx,
-            sqlx::query_as("SELECT tag, version FROM npm_dist_tags WHERE package_id = $1").bind(id),
-            fetch_all
-        )
-        .context("load npm distribution tags")?
-    } else {
-        Vec::new()
-    };
+    let rows: Vec<(String, String)> = storage_query!(
+        tx,
+        sqlx::query_as("SELECT tag, version FROM npm_dist_tags WHERE package_id = $1").bind(id),
+        fetch_all
+    )
+    .context("load npm distribution tags")?;
     let mut tags: BTreeMap<_, _> = rows.into_iter().collect();
     if tags.is_empty()
         && let Some(latest) = versions.first()

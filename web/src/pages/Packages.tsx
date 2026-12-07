@@ -1,3 +1,4 @@
+import { Button, Card, Input } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
@@ -5,6 +6,7 @@ import {
 } from '../api'
 import { useT } from '../i18n'
 import { useToast } from '../components/Toast'
+import viewStyles from './Packages.module.css'
 
 // Combined Packages page: lists user's packages across all 4 registries +
 // manages registry tokens (the things you paste into `docker login` / `npm config`).
@@ -64,75 +66,75 @@ export default function Packages() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className={viewStyles['section']}>
       <div>
-        <h1 className="text-xl font-semibold">{t('packages.title')}</h1>
-        <p className="text-sm text-fg-muted mt-1">{t('packages.help')}</p>
+        <h1 className={viewStyles['heading']}>{t('packages.title')}</h1>
+        <p className={viewStyles['description']}>{t('packages.help')}</p>
       </div>
 
-      {error && <div className="text-sm text-red-400">{error}</div>}
+      {error && <div className="validation-message">{error}</div>}
 
       {/* Tokens panel */}
-      <div className="panel p-4 space-y-3">
-        <div className="flex items-center justify-between">
+      <Card padding="none" className={viewStyles['section-2']}>
+        <div className="split-header">
           <div>
-            <div className="text-sm font-semibold">{t('packages.token.section')}</div>
-            <p className="text-xs text-fg-muted">{t('packages.token.help')}</p>
+            <div className={viewStyles['detail']}>{t('packages.token.section')}</div>
+            <p className="supporting-caption">{t('packages.token.help')}</p>
           </div>
-          <button onClick={() => setShowCreateToken((v) => !v)} className="btn-primary text-xs">
+          <Button variant="solid" size="small" onClick={() => setShowCreateToken((v) => !v)} className={viewStyles['action']}>
             {t('packages.token.new')}
-          </button>
+          </Button>
         </div>
 
         {showCreateToken && (
-          <form onSubmit={createToken} className="flex gap-2 items-end">
-            <input
+          <form onSubmit={createToken} className={viewStyles['form']}>
+            <Input
               autoFocus required
               placeholder="token name (e.g. my-laptop)"
               value={newTokenName}
               onChange={(e) => setNewTokenName(e.target.value)}
-              className="input flex-1 text-sm"
+              className={viewStyles['field']}
             />
-            <button className="btn-primary text-sm">{t('common.create')}</button>
+            <Button type="submit" variant="solid" size="small" className={viewStyles['action-small']}>{t('common.create')}</Button>
           </form>
         )}
 
         {createdToken && (
-          <div className="border border-amber-700/50 bg-amber-950/20 rounded p-3 space-y-2">
-            <div className="text-xs text-amber-400">{t('packages.token.saveNow')}</div>
-            <div className="flex items-center gap-2">
-              <code className="font-mono text-xs flex-1 break-all bg-bg-subtle border border-line rounded px-2 py-1">
+          <div className={viewStyles['section-3']}>
+            <div className={viewStyles['status']}>{t('packages.token.saveNow')}</div>
+            <div className="inline-controls">
+              <code className={viewStyles['code']}>
                 {createdToken.token}
               </code>
-              <button onClick={() => copy(createdToken.token)} className="btn-ghost text-xs">copy</button>
+              <Button variant="ghost" color="neutral" size="small" onClick={() => copy(createdToken.token)} className={viewStyles['action']}>copy</Button>
             </div>
-            <button onClick={() => setCreatedToken(null)} className="btn-ghost text-xs">{t('common.dismiss')}</button>
+            <Button variant="ghost" color="neutral" size="small" onClick={() => setCreatedToken(null)} className={viewStyles['action']}>{t('common.dismiss')}</Button>
           </div>
         )}
 
-        <div className="rows-inset text-sm">
-          {tokens.length === 0 && <div className="text-fg-subtle text-xs py-2">{t('packages.token.none')}</div>}
+        <div className={`rows-inset ${viewStyles['action-small']}`}>
+          {tokens.length === 0 && <div className={viewStyles['detail-muted']}>{t('packages.token.none')}</div>}
           {tokens.map((tk) => (
-            <div key={tk.id} className="flex items-center justify-between py-2">
+            <div key={tk.id} className={viewStyles['toolbar']}>
               <div>
-                <div className="font-mono">{tk.name}</div>
-                <div className="text-xs text-fg-subtle">
+                <div className={viewStyles['content']}>{tk.name}</div>
+                <div className="quiet-caption">
                   {t('packages.token.created')}: {new Date(tk.created_at).toLocaleString()}
                   {tk.last_used_at && ` · ${t('packages.token.lastUsed')}: ${new Date(tk.last_used_at).toLocaleString()}`}
                 </div>
               </div>
-              <button onClick={() => deleteToken(tk.id)} className="btn-ghost text-xs text-red-400">
+              <Button variant="ghost" color="neutral" size="small" onClick={() => deleteToken(tk.id)} className="validation-caption">
                 {t('common.delete')}
-              </button>
+              </Button>
             </div>
           ))}
         </div>
-      </div>
+      </Card>
 
       {/* Quickstart */}
-      <div className="panel p-4 space-y-2">
-        <div className="text-sm font-semibold">{t('packages.quickstart.title')}</div>
-        <pre className="bg-bg-subtle border border-line rounded p-2 text-xs font-mono whitespace-pre-wrap">
+      <Card padding="none" className={viewStyles['section-4']}>
+        <div className={viewStyles['detail']}>{t('packages.quickstart.title')}</div>
+        <pre className={viewStyles['code-compact']}>
 {`# Docker
 docker login <forge-host>
 docker tag myimage <forge-host>/<your-username>/myimage:v1
@@ -151,32 +153,32 @@ npm publish --registry https://<forge-host>/api/registry/npm/
 # PyPI (twine)
 twine upload --repository-url https://<forge-host>/api/registry/pypi/ -u <username> -p <token> dist/*`}
         </pre>
-      </div>
+      </Card>
 
       {/* Packages list */}
-      <div className="panel p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-sm font-semibold">{owner ? t('packages.list.owner', { owner }) : t('packages.list.title')}</div>
-          {owner && <Link className="btn-ghost text-xs" to="/packages">{t('packages.list.title')}</Link>}
+      <Card padding="none" className={viewStyles['section-2']}>
+        <div className="split-controls">
+          <div className={viewStyles['detail']}>{owner ? t('packages.list.owner', { owner }) : t('packages.list.title')}</div>
+          {owner && <Link className={`btn-ghost ${viewStyles['action']}`} to="/packages">{t('packages.list.title')}</Link>}
         </div>
         {pkgs === null ? (
-          <div className="text-xs text-fg-subtle">{t('common.loading')}</div>
+          <div className="quiet-caption">{t('common.loading')}</div>
         ) : pkgs.length === 0 ? (
-          <div className="text-xs text-fg-subtle">{t('packages.list.empty')}</div>
+          <div className="quiet-caption">{t('packages.list.empty')}</div>
         ) : (
           <div className="rows-inset">
             {pkgs.map((p) => (
-              <div key={p.id} className="flex items-center gap-3 py-2">
-                <span className="text-[10px] uppercase font-mono text-accent w-16">{p.registry}</span>
-                <span className="text-sm font-mono">{p.scope ? `${p.scope}/` : ''}{p.name}</span>
-                <span className="ml-auto text-xs text-fg-subtle">
+              <div key={p.id} className={viewStyles['row']}>
+                <span className={viewStyles['identifier']}>{p.registry}</span>
+                <span className="code-copy">{p.scope ? `${p.scope}/` : ''}{p.name}</span>
+                <span className={viewStyles['caption']}>
                   {p.version_count} {t('packages.versions')} · {new Date(p.updated_at).toLocaleDateString()}
                 </span>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </Card>
     </div>
   )
 }

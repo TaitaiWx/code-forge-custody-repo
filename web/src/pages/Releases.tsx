@@ -1,3 +1,4 @@
+import { Button, Card, Checkbox, Input, Textarea } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ApiError, Releases as RelApi, Tags as TagApi, type Release, type Tag } from '../api'
@@ -7,6 +8,7 @@ import StatusBadge from '../components/StatusBadge'
 import { toast } from '../components/Toast'
 import { useT } from '../i18n'
 import { confirm } from '../components/Confirm'
+import viewStyles from './Releases.module.css'
 
 export default function ReleasesPage() {
   const t = useT()
@@ -30,17 +32,17 @@ export default function ReleasesPage() {
   }, [owner, name])
 
   return (
-    <div className="space-y-6">
-      <header className="flex items-baseline justify-between flex-wrap gap-3">
+    <div className={viewStyles['releases-page-section']}>
+      <header className={viewStyles['releases-page-split']}>
         <div>
-          <h2 className="text-lg font-semibold">{t('releases.title')}</h2>
-          <p className="text-sm text-fg-muted mt-1">
+          <h2 className={viewStyles['releases-page-subheading']}>{t('releases.title')}</h2>
+          <p className={viewStyles['releases-page-description']}>
             {tags.length} tag{tags.length === 1 ? '' : 's'}
           </p>
         </div>
-        <button onClick={() => setShowForm((v) => !v)} className="btn-secondary">
+        <Button variant="outline" color="neutral" size="small" onClick={() => setShowForm((v) => !v)} >
           {showForm ? t('common.cancel') : t('releases.new')}
-        </button>
+        </Button>
       </header>
 
       {showForm && (
@@ -57,20 +59,20 @@ export default function ReleasesPage() {
         />
       )}
 
-      {error && <div className="text-sm text-red-400">{error}</div>}
+      {error && <div className="validation-message">{error}</div>}
 
-      <div className="space-y-4">
+      <div className={viewStyles['releases-page-section-2']}>
         {releases === null ? (
-          <div className="text-sm text-fg-subtle">{t('common.loading')}</div>
+          <div className="quiet-copy">{t('common.loading')}</div>
         ) : releases.length === 0 ? (
-          <div className="panel p-8 text-center text-sm text-fg-muted">
+          <Card padding="none" className={viewStyles['releases-page-detail']}>
             {t('releases.empty')}
             {tags.length > 0 && (
-              <div className="text-xs text-fg-subtle mt-2 font-mono">
+              <div className={viewStyles['releases-page-detail-compact']}>
                 {tags[0].name}
               </div>
             )}
-          </div>
+          </Card>
         ) : (
           releases.map((r) => <ReleaseCard key={r.id} owner={owner} name={name} rel={r} onChange={refresh} />)
         )}
@@ -104,58 +106,58 @@ function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: stri
   const displayName = rel.name?.trim() ? rel.name : rel.tag
   const showSeparateTag = rel.name?.trim() && rel.name !== rel.tag
   return (
-    <div className="panel p-5 space-y-3">
-      <div className="flex items-baseline justify-between gap-3">
+    <Card padding="none" className={viewStyles['release-card-section']}>
+      <div className={viewStyles['release-card-split']}>
         <div>
-          <div className="flex items-baseline gap-3 flex-wrap">
-            <h3 className="text-base font-semibold">{displayName}</h3>
+          <div className={viewStyles['release-card-row']}>
+            <h3 className={viewStyles['release-card-group-heading']}>{displayName}</h3>
             {showSeparateTag && (
-              <span className="font-mono text-sm text-accent">{rel.tag}</span>
+              <span className={viewStyles['release-card-identifier']}>{rel.tag}</span>
             )}
             {rel.is_draft && <StatusBadge status="pending" />}
-            {rel.is_prerelease && <span className="text-[10px] uppercase tracking-wider text-amber-400">prerelease</span>}
+            {rel.is_prerelease && <span className={viewStyles['release-card-status']}>prerelease</span>}
           </div>
-          <div className="text-xs text-fg-subtle mt-1">
+          <div className={viewStyles['release-card-detail']}>
             by {rel.author} · <RelativeTime date={rel.created_at} />
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <button onClick={() => setEditing((v) => !v)} className="btn-ghost text-xs">
+        <div className="inline-controls">
+          <Button variant="ghost" color="neutral" size="small" onClick={() => setEditing((v) => !v)} className={viewStyles['release-card-action']}>
             {editing ? t('common.cancel') : t('common.edit') || 'Edit'}
-          </button>
-          <button onClick={handleDelete} className="btn-ghost text-red-400 text-xs">
+          </Button>
+          <Button variant="ghost" color="neutral" size="small" onClick={handleDelete} className="validation-caption">
             {t('common.delete')}
-          </button>
+          </Button>
         </div>
       </div>
       {editing && (
         <ReleaseEditForm rel={rel} onSaved={(updated) => { setEditing(false); onChanged(updated) }} owner={owner} name={name} />
       )}
       {rel.body && (
-        <div className="text-sm">
+        <div className={viewStyles['release-card-detail-small']}>
           <Markdown>{rel.body}</Markdown>
         </div>
       )}
-      <div className="space-y-2">
-        <div className="text-xs text-fg-subtle">Assets</div>
+      <div className={viewStyles['release-card-section-2']}>
+        <div className="quiet-caption">Assets</div>
         {rel.assets && rel.assets.length > 0 ? (
-          <div className="rounded border border-line rows">
+          <div className={`rows ${viewStyles['release-card-content']}`}>
             {rel.assets.map((a) => (
-              <div key={a.id} className="flex items-center justify-between p-2 text-sm">
-                <a href={a.url} className="text-accent hover:underline font-mono">{a.name}</a>
-                <span className="text-fg-subtle text-xs font-mono">
+              <div key={a.id} className={viewStyles['release-card-toolbar']}>
+                <a href={a.url} className={viewStyles['release-card-link']}>{a.name}</a>
+                <span className={viewStyles['release-card-identifier-muted']}>
                   {formatBytes(a.size)} · {a.download_count} dl
                 </span>
               </div>
             ))}
           </div>
         ) : (
-          <div className="text-xs text-fg-subtle">No assets attached.</div>
+          <div className="quiet-caption">No assets attached.</div>
         )}
-        <label className="inline-flex items-center gap-2 text-xs text-fg-muted cursor-pointer">
+        <label className={viewStyles['release-card-field-label']}>
           <input
             type="file"
-            className="hidden"
+            className={viewStyles['release-card-field']}
             disabled={uploading}
             onChange={(e) => {
               const f = e.target.files?.[0]
@@ -165,7 +167,7 @@ function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: stri
           <span className="btn-ghost">{uploading ? 'Uploading…' : '+ Attach asset'}</span>
         </label>
       </div>
-    </div>
+    </Card>
   )
 }
 
@@ -190,24 +192,24 @@ function ReleaseEditForm({ rel, owner, name, onSaved }: { rel: Release; owner: s
     } finally { setSubmitting(false) }
   }
   return (
-    <form onSubmit={save} className="border border-line rounded p-3 space-y-3">
+    <form onSubmit={save} className={viewStyles['release-edit-form-form']}>
       <div>
         <label className="label">{t('releases.field.name')}</label>
-        <input className="input w-full" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={rel.tag} />
+        <Input className={viewStyles['release-edit-form-field']} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={rel.tag} />
       </div>
       <div>
         <label className="label">{t('releases.field.body')}</label>
-        <textarea className="input w-full" rows={5} value={body} onChange={(e) => setBody(e.target.value)} />
+        <Textarea className={viewStyles['release-edit-form-field']} rows={5} value={body} onChange={(e) => setBody(e.target.value)} />
       </div>
-      <div className="flex gap-4 text-sm">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={isDraft} onChange={(e) => setIsDraft(e.target.checked)} /> {t('releases.field.draft')}</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={isPre} onChange={(e) => setIsPre(e.target.checked)} /> {t('releases.field.prerelease')}</label>
+      <div className={viewStyles['release-edit-form-row']}>
+        <div className="inline-controls"><Checkbox checked={isDraft} onChange={(checked) => setIsDraft(checked)}>{t('releases.field.draft')}</Checkbox></div>
+        <div className="inline-controls"><Checkbox checked={isPre} onChange={(checked) => setIsPre(checked)}>{t('releases.field.prerelease')}</Checkbox></div>
       </div>
-      {error && <div className="text-xs text-red-400">{error}</div>}
-      <div className="flex gap-2">
-        <button type="submit" className="btn-primary text-sm" disabled={submitting}>
+      {error && <div className="validation-caption">{error}</div>}
+      <div className={viewStyles['release-edit-form-row-spaced']}>
+        <Button variant="solid" size="small" type="submit" className={viewStyles['release-card-detail-small']} disabled={submitting}>
           {submitting ? t('common.saving') : t('common.save')}
-        </button>
+        </Button>
       </div>
     </form>
   )
@@ -244,34 +246,34 @@ function NewReleaseForm({
     }
   }
   return (
-    <form onSubmit={handleSubmit} className="panel p-5 space-y-4">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+    <form onSubmit={handleSubmit} className={`panel ${viewStyles['new-release-form-form']}`}>
+      <div className={viewStyles['new-release-form-grid']}>
         <div>
           <label className="label">{t('releases.field.tag')}</label>
-          <input value={tag} onChange={(e) => setTag(e.target.value)} className="input font-mono" required />
+          <Input value={tag} onChange={(e) => setTag(e.target.value)} className={viewStyles['new-release-form-field']} required />
           {tags.length > 0 && (
-            <div className="text-[11px] text-fg-subtle mt-1">
+            <div className={viewStyles['new-release-form-detail']}>
               {tags.slice(0, 5).map((tg) => tg.name).join(', ')}
             </div>
           )}
         </div>
         <div>
           <label className="label">{t('releases.field.name')}</label>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} className="input" />
+          <Input value={title} onChange={(e) => setTitle(e.target.value)}  />
         </div>
       </div>
       <div>
         <label className="label">{t('releases.field.body')}</label>
-        <textarea value={body} onChange={(e) => setBody(e.target.value)} className="input h-32" />
+        <Textarea value={body} onChange={(e) => setBody(e.target.value)} className={viewStyles['new-release-form-editor']} />
       </div>
-      <div className="flex gap-4 text-sm">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={isDraft} onChange={(e) => setIsDraft(e.target.checked)} /> {t('releases.field.draft')}</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={isPre} onChange={(e) => setIsPre(e.target.checked)} /> {t('releases.field.prerelease')}</label>
+      <div className={viewStyles['release-edit-form-row']}>
+        <div className="inline-controls"><Checkbox checked={isDraft} onChange={(checked) => setIsDraft(checked)}>{t('releases.field.draft')}</Checkbox></div>
+        <div className="inline-controls"><Checkbox checked={isPre} onChange={(checked) => setIsPre(checked)}>{t('releases.field.prerelease')}</Checkbox></div>
       </div>
-      {error && <div className="text-sm text-red-400">{error}</div>}
-      <div className="flex justify-end gap-2">
-        <button type="button" className="btn-ghost" onClick={onCancel}>{t('common.cancel')}</button>
-        <button type="submit" className="btn-primary" disabled={submitting || !tag}>{submitting ? t('common.loading') : t('releases.create')}</button>
+      {error && <div className="validation-message">{error}</div>}
+      <div className={viewStyles['new-release-form-row']}>
+        <Button variant="ghost" color="neutral" size="small" type="button"  onClick={onCancel}>{t('common.cancel')}</Button>
+        <Button variant="solid" size="small" type="submit"  disabled={submitting || !tag}>{submitting ? t('common.loading') : t('releases.create')}</Button>
       </div>
     </form>
   )

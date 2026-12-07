@@ -1,7 +1,9 @@
+import { Button, Card, Select, SelectItem } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { ApiError, SecretProtection, secretProtectionModes, type SecretFinding, type SecretHistoryScan, type SecretProtectionMode, type SecretProtectionPolicy, type SecretScanEvent } from '../api'
 import { useT } from '../i18n'
 import RelativeTime from './RelativeTime'
+import viewStyles from './SecretProtectionSettings.module.css'
 
 export default function SecretProtectionSettings({ owner, name }: { owner: string; name: string }) {
   const t = useT()
@@ -109,62 +111,62 @@ export default function SecretProtectionSettings({ owner, name }: { owner: strin
   }
 
   return (
-    <section className="space-y-4" aria-label={t('secret_protection.title')}>
-      <h2 className="text-lg font-semibold">{t('secret_protection.title')}</h2>
-      <p className="text-sm text-fg-muted">{t('secret_protection.description')}</p>
-      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+    <section className={viewStyles['title-section']} aria-label={t('secret_protection.title')}>
+      <h2 className={viewStyles['subheading']}>{t('secret_protection.title')}</h2>
+      <p className="supporting-copy">{t('secret_protection.description')}</p>
+      {error && <p className="validation-message" role="alert">{error}</p>}
       {saved !== null && (
         <>
           <SecretProtectionStatus policy={saved} />
-          <form className="panel flex flex-wrap items-end gap-3 p-5" onSubmit={save}>
-            <label className="min-w-40">
+          <form className={`panel ${viewStyles['form']}`} onSubmit={save}>
+            <label className={viewStyles['field-label']}>
               <span className="label">{t('secret_protection.mode')}</span>
-              <select className="input" value={mode} onChange={(e) => setMode(e.target.value as SecretProtectionMode)}>
-                {secretProtectionModes.map((value) => <option key={value} value={value}>{t(`secret_protection.mode.${value}`)}</option>)}
-              </select>
+              <Select size="small"  value={mode} onChange={(value) => setMode(value as SecretProtectionMode)}>
+                {secretProtectionModes.map((value) => <SelectItem key={value} value={value}>{t(`secret_protection.mode.${value}`)}</SelectItem>)}
+              </Select>
             </label>
-            <button type="submit" className="btn-primary" disabled={running !== null || saved.mode === mode}>{t('common.save')}</button>
-            <button type="button" className="btn-secondary ml-auto" onClick={scan} disabled={running !== null || refreshScan || loadingFindings}>
+            <Button variant="solid" size="small" type="submit"  disabled={running !== null || saved.mode === mode}>{t('common.save')}</Button>
+            <Button variant="outline" color="neutral" size="small" type="button" className={viewStyles['action']} onClick={scan} disabled={running !== null || refreshScan || loadingFindings}>
               {t(running === 'scan' || scanActive ? 'secret_protection.scanning' : 'secret_protection.scan')}
-            </button>
+            </Button>
           </form>
           {result && (
-            <div className="panel space-y-2 p-4 text-sm">
+            <Card padding="none" className={viewStyles['section']}>
               <p role="status">
                 {result.status === 'running'
                   ? t('secret_protection.progress', { checked: result.checked_objects, total: result.total_objects })
                   : t(`secret_protection.history.${result.status}`, { count: result.finding_count })}
               </p>
-              {result.reason === 'shallow_history' && <p className="text-fg-muted">{t('secret_protection.reason.shallow_history')}</p>}
-              {result.skipped_objects > 0 && <p className="text-fg-muted">
+              {result.reason === 'shallow_history' && <p className="muted-copy">{t('secret_protection.reason.shallow_history')}</p>}
+              {result.skipped_objects > 0 && <p className="muted-copy">
                 {t('secret_protection.skipped', { count: result.skipped_objects })}
               </p>}
               <FindingList findings={result.findings} />
               {!scanActive && result.next_after && (
-                <button type="button" className="btn-ghost" onClick={loadMore} disabled={loadingFindings}>
+                <Button variant="ghost" color="neutral" size="small" type="button"  onClick={loadMore} disabled={loadingFindings}>
                   {t('secret_protection.more_findings')}
-                </button>
+                </Button>
               )}
-            </div>
+            </Card>
           )}
           {events.length > 0 && (
-            <div className="panel p-4">
-              <h3 className="mb-3 text-sm font-semibold">{t('secret_protection.activity')}</h3>
-              <ul className="space-y-3 text-sm">
+            <Card padding="none" className={viewStyles['content']}>
+              <h3 className={viewStyles['group-heading']}>{t('secret_protection.activity')}</h3>
+              <ul className={viewStyles['list']}>
                 {events.map((event) => (
-                  <li key={event.id} className="rounded-lg border border-border-subtle px-3 py-2">
-                    <div className="flex flex-wrap gap-x-3 gap-y-1">
-                      <span className="font-medium">{t(`secret_protection.outcome.${event.outcome}`)}</span>
-                      <span className="text-fg-muted">{t(`secret_protection.origin.${event.origin}`)}</span>
-                      <span className="text-fg-muted">{event.actor}</span>
-                      <span className="text-fg-subtle"><RelativeTime date={event.at} /></span>
+                  <li key={event.id} className={viewStyles['item']}>
+                    <div className={viewStyles['row']}>
+                      <span className={viewStyles['detail']}>{t(`secret_protection.outcome.${event.outcome}`)}</span>
+                      <span className="muted-copy">{t(`secret_protection.origin.${event.origin}`)}</span>
+                      <span className="muted-copy">{event.actor}</span>
+                      <span className="secondary-copy"><RelativeTime date={event.at} /></span>
                     </div>
-                    {event.reason && <p className="text-fg-muted">{t(`secret_protection.reason.${event.reason}`)}</p>}
+                    {event.reason && <p className="muted-copy">{t(`secret_protection.reason.${event.reason}`)}</p>}
                     <FindingList findings={event.findings} />
                   </li>
                 ))}
               </ul>
-            </div>
+            </Card>
           )}
         </>
       )}
@@ -182,7 +184,7 @@ function keepHistoryPages(current: SecretHistoryScan | null, next: SecretHistory
 export function SecretProtectionStatus({ policy }: { policy: SecretProtectionPolicy }) {
   const t = useT()
   return (
-    <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-fg-muted">
+    <div className={viewStyles['secret-protection-status-row']}>
       <p>{t('secret_protection.effective', { mode: t(`secret_protection.mode.${policy.effective_mode}`) })}</p>
       {policy.inherited_minimum !== 'disabled' &&
         <p>{t('secret_protection.inherited', { mode: t(`secret_protection.mode.${policy.inherited_minimum}`) })}</p>}
@@ -194,10 +196,10 @@ function FindingList({ findings }: { findings: SecretFinding[] | null }) {
   const t = useT()
   if (!findings?.length) return null
   return (
-    <ul className="space-y-1 text-xs text-fg-muted">
+    <ul className={viewStyles['finding-list-list']}>
       {findings.map((finding) => (
-        <li key={`${finding.rule}-${finding.object ?? finding.kind}-${finding.line}`} className="flex flex-wrap gap-2">
-          <span className="font-mono">{finding.rule}</span>
+        <li key={`${finding.rule}-${finding.object ?? finding.kind}-${finding.line}`} className={viewStyles['finding-list-item']}>
+          <span className={viewStyles['finding-list-identifier']}>{finding.rule}</span>
           <span>{t(`secret_protection.object.${finding.kind}`)}</span>
           {finding.object && <code title={finding.object}>{finding.object.slice(0, 12)}</code>}
           <span>{t('secret_protection.line', { line: finding.line })}</span>

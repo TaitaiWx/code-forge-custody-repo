@@ -8,6 +8,9 @@ test-coverage rounds and per-round notes live in git (`git log`).
 
 ### Installation and delivery
 
+- Web end-to-end tests use the installed Chrome browser and run from `web/`.
+- New installations initialize from a single schema for each database engine.
+  Upgrade automation uses published Rust releases.
 - SQLite remains the default install. The optional Compose configuration provisions
   PostgreSQL with a dedicated application role and volume. `forged migrate-db`
   copies an existing SQLite instance into an empty PostgreSQL database.
@@ -84,7 +87,7 @@ test-coverage rounds and per-round notes live in git (`git log`).
   and SFTP with `--sftp-key` / `--sftp-host-key-file`.
 - New `--metrics-addr`; the old `LitestreamLagging` alert used a non-existent
   metric and was replaced by stalled / errors / down rules.
-- `scripts/litestream-ha-test.sh [file|s3|sftp|all]` verifies live replicate →
+- `backend/tests/acceptance/test-litestream-recovery.sh [file|s3|sftp|all]` verifies live replicate →
   restore → integrity check → boot on the restored DB; passes on file, S3 and
   SFTP with Litestream 0.5.11.
 
@@ -137,8 +140,7 @@ test-coverage rounds and per-round notes live in git (`git log`).
 - Listing PR reviews as an anonymous user crashed the request.
 - Duplicate route registration now panics at startup instead of silently
   overriding.
-- `scripts/scenarios.sh` (multi-actor journeys against the real binary) and more
-  Playwright specs added to CI.
+- CI runs multi-actor scenarios through `backend/tests/acceptance/test-repository-workflows.sh` and browser tests.
 - `FORGED_DISABLE_RATE_LIMIT` (tests only; logs a warning).
 
 ## Milestone: GitLab-CE parity

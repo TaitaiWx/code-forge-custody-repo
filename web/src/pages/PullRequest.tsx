@@ -1,3 +1,4 @@
+import { Button, Card, Select, SelectItem, Textarea } from 'minerva-design'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AI, ApiError, type AIPRNudge, AutoMerge, csrfHeader, Labels, PRDrafts, PRs as PRApi, Reviewers, Reviews as ReviewApi, type BatchReview, type Comment, type CompareDetail, type FileDiff, type Label, type MergeStyle, type PR, type Reviewer, type ReviewComment } from '../api'
@@ -13,6 +14,7 @@ import UserPicker from '../components/UserPicker'
 import { useLang } from '../i18n'
 import { CrossForkPR, MergeQueue, type MergeQueueEntry } from '../api'
 import { useT } from '../i18n'
+import viewStyles from './PullRequest.module.css'
 
 export default function PullRequest() {
   const { owner = '', name = '', number = '' } = useParams<{ owner: string; name: string; number: string }>()
@@ -254,74 +256,74 @@ export default function PullRequest() {
     }
   }
 
-  if (error) return <div className="text-sm text-red-400">{error}</div>
-  if (!pr) return <div className="text-sm text-fg-subtle">Loading…</div>
+  if (error) return <div className="validation-message">{error}</div>
+  if (!pr) return <div className="quiet-copy">Loading…</div>
 
   return (
-    <div className="space-y-5">
-      <div className="space-y-2">
-        <div className="flex items-baseline gap-3">
-          <h2 className="text-xl font-semibold">{pr.title}</h2>
-          <span className="text-fg-subtle">#{pr.number}</span>
+    <div className={viewStyles['section']}>
+      <div className={viewStyles['section-2']}>
+        <div className={viewStyles['row']}>
+          <h2 className={viewStyles['subheading']}>{pr.title}</h2>
+          <span className="secondary-copy">#{pr.number}</span>
         </div>
-        <div className="flex items-center gap-3 text-sm">
+        <div className={viewStyles['row-small']}>
           <StatusBadge status={pr.state} />
-          {pr.is_draft && <span className="text-[10px] uppercase tracking-wider text-amber-400 border border-amber-900/50 rounded px-1.5 py-0.5">draft</span>}
-          <span className="text-fg-muted">
-            <strong className="text-fg">{pr.author}</strong> wants to merge{' '}
-            <span className="font-mono text-accent">{pr.source_branch_name ?? pr.source_branch}</span> into{' '}
-            <span className="font-mono">{pr.target_branch}</span>
+          {pr.is_draft && <span className={viewStyles['status']}>draft</span>}
+          <span className="muted-copy">
+            <strong className={viewStyles['emphasis']}>{pr.author}</strong> wants to merge{' '}
+            <span className={viewStyles['identifier']}>{pr.source_branch_name ?? pr.source_branch}</span> into{' '}
+            <span className={viewStyles['identifier-2']}>{pr.target_branch}</span>
           </span>
-          <span className="text-fg-subtle">·</span>
+          <span className="secondary-copy">·</span>
           <RelativeTime date={pr.created_at} />
           {pr.state === 'open' && (
-            <button
+            <Button variant="ghost" color="neutral" size="small"
               onClick={async () => { await PRDrafts.setDraft(owner, name, num, !pr.is_draft); refresh() }}
-              className="btn-ghost text-xs ml-auto"
+              className={viewStyles['action']}
             >
               {pr.is_draft ? 'Mark ready for review' : 'Convert to draft'}
-            </button>
+            </Button>
           )}
         </div>
       </div>
 
-      <nav className="flex flex-wrap items-center gap-2">
+      <nav className={viewStyles['nav']}>
         <div className="tabs">
           <Tab active={tab === 'conversation'} onClick={() => setTab('conversation')}>
-            Conversation {comments && comments.length > 0 && <span className="text-fg-subtle ml-1">{comments.length}</span>}
+            Conversation {comments && comments.length > 0 && <span className={viewStyles['caption']}>{comments.length}</span>}
           </Tab>
           <Tab active={tab === 'commits'} onClick={() => setTab('commits')}>
-            Commits {diff && <span className="text-fg-subtle ml-1">{diff.ahead}</span>}
+            Commits {diff && <span className={viewStyles['caption']}>{diff.ahead}</span>}
           </Tab>
           <Tab active={tab === 'diff'} onClick={() => setTab('diff')}>
-            Files {diff && <span className="text-fg-subtle ml-1">{diff.files.length}</span>}
+            Files {diff && <span className={viewStyles['caption']}>{diff.files.length}</span>}
           </Tab>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className={viewStyles['row-spaced']}>
           {pr.state === 'open' && !batchOpen && (
-            <button onClick={startBatchReview} className="btn-secondary text-xs">
+            <Button variant="outline" color="neutral" size="small" onClick={startBatchReview} className={viewStyles['action-compact']}>
               Start review
-            </button>
+            </Button>
           )}
           {batchOpen && (
-            <span className="text-xs text-amber-400">
+            <span className={viewStyles['status-compact']}>
               Review in progress · {pending.length} pending comment{pending.length === 1 ? '' : 's'}
             </span>
           )}
           {aiEnabled && pr.state === 'open' && (
-            <button onClick={runAIReview} disabled={aiBusy} className="btn-secondary text-xs">
+            <Button variant="outline" color="neutral" size="small" onClick={runAIReview} disabled={aiBusy} className={viewStyles['action-compact']}>
               {aiBusy ? 'Reviewing…' : '✨ AI review'}
-            </button>
+            </Button>
           )}
           {aiEnabled && pr.state === 'open' && (
-            <button
+            <Button variant="outline" color="neutral" size="small"
               onClick={runAINudge}
               disabled={nudgeBusy}
-              className="btn-secondary text-xs"
+              className={viewStyles['action-compact']}
               title="Ask AI why this PR is stuck and draft a nudge for the blocker"
             >
               {nudgeBusy ? 'Analyzing…' : '✨ Unblock'}
-            </button>
+            </Button>
           )}
         </div>
       </nav>
@@ -336,111 +338,111 @@ export default function PullRequest() {
 
       <ReviewersPanel owner={owner} name={name} num={num} reviewers={reviewers} onChange={refresh} />
       {pr.organization_approvals && (
-        <p className="text-sm text-fg-muted" role="status">
+        <p className="supporting-copy" role="status">
           {t('group_approvals.progress', pr.organization_approvals)}
         </p>
       )}
       <LabelsPanel owner={owner} name={name} num={num} kind="pr" labels={labels} all={allLabels} onChange={refresh} />
 
       {tab === 'conversation' && (
-        <div className="space-y-4">
+        <div className={viewStyles['section-3']}>
           {pr.description && (
-            <div className="panel p-5">
-              <div className="text-xs text-fg-subtle mb-2">{pr.author} opened this PR</div>
+            <Card padding="none" className={viewStyles['content']}>
+              <div className={viewStyles['detail']}>{pr.author} opened this PR</div>
               <Markdown>{pr.description}</Markdown>
               <ReactionsPicker body="pr" owner={owner} repo={name} num={num} />
-            </div>
+            </Card>
           )}
           {!pr.description && (
-            <div className="panel p-5">
-              <div className="text-xs text-fg-subtle mb-1">{pr.author} opened this PR (no description)</div>
+            <Card padding="none" className={viewStyles['content']}>
+              <div className={viewStyles['detail-compact']}>{pr.author} opened this PR (no description)</div>
               <ReactionsPicker body="pr" owner={owner} repo={name} num={num} />
-            </div>
+            </Card>
           )}
           {comments && comments.map((c) => (
-            <div key={c.id} className="panel p-5">
-              <div className="text-xs text-fg-subtle mb-2">
-                <strong className="text-fg">{c.author}</strong> commented{' '}
+            <Card padding="none" key={c.id} className={viewStyles['content']}>
+              <div className={viewStyles['detail']}>
+                <strong className={viewStyles['emphasis']}>{c.author}</strong> commented{' '}
                 <RelativeTime date={c.created_at} />
               </div>
               <Markdown>{c.body}</Markdown>
               <ReactionsPicker kind="pr" id={c.id} />
-            </div>
+            </Card>
           ))}
 
           {submittedReviews.length > 0 && (
-            <div className="panel p-5">
-              <div className="text-xs text-fg-subtle mb-3 uppercase tracking-wider">Review history</div>
-              <ul className="space-y-3">
+            <Card padding="none" className={viewStyles['content']}>
+              <div className={viewStyles['detail-muted']}>Review history</div>
+              <ul className={viewStyles['list']}>
                 {submittedReviews.map((r) => (
-                  <li key={r.id} className="rounded-md border bg-bg-subtle px-3 py-2 text-sm" style={{ borderColor: verdictColor(r.verdict) }}>
-                    <div className="text-xs text-fg-subtle mb-1">
-                      <strong className="text-fg">{r.author}</strong>{' '}
+                  <li key={r.id} className={viewStyles['item']} style={{ borderColor: verdictColor(r.verdict) }}>
+                    <div className={viewStyles['detail-compact']}>
+                      <strong className={viewStyles['emphasis']}>{r.author}</strong>{' '}
                       <span style={{ color: verdictColor(r.verdict) }}>{verdictLabel(r.verdict)}</span>{' '}
                       <RelativeTime date={r.submitted_at} />
-                      {r.head_sha && <span className="ml-2 font-mono text-fg-muted">@{r.head_sha.slice(0, 7)}</span>}
+                      {r.head_sha && <span className={viewStyles['identifier-muted']}>@{r.head_sha.slice(0, 7)}</span>}
                     </div>
                     {r.body && <Markdown>{r.body}</Markdown>}
                   </li>
                 ))}
               </ul>
-            </div>
+            </Card>
           )}
 
           {pr.state === 'open' && (
-            <div className="panel p-5 space-y-3">
-              <form onSubmit={postComment} className="space-y-3">
-                <textarea
+            <Card padding="none" className={viewStyles['section-4']}>
+              <form onSubmit={postComment} className={viewStyles['list']}>
+                <Textarea
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
-                  className="input h-28"
+                  className={viewStyles['editor']}
                   placeholder="Add a comment (Markdown supported)"
                 />
-                <div className="flex justify-end -mt-2">
+                <div className={viewStyles['content-2']}>
                   <SavedReplyMenu onInsert={(t) => setBody((prev) => (prev ? prev + '\n\n' + t : t))} />
                 </div>
-                <div className="flex flex-wrap justify-between items-center gap-2">
-                  <div className="flex flex-wrap gap-2 items-center">
-                    <button
+                <div className={viewStyles['toolbar']}>
+                  <div className={viewStyles['nav']}>
+                    <Button variant="outline" color="neutral" size="small"
                       type="button"
-                      className="btn-secondary whitespace-nowrap"
+                      className={viewStyles['action-2']}
                       disabled={actionInProgress}
                       onClick={() => doAction('close')}
                     >
                       Close PR
-                    </button>
+                    </Button>
                     {pr.can_refresh_fork && (
-                      <button className="btn-secondary" type="button"
+                      <Button variant="outline" color="neutral" size="small"  type="button"
                         disabled={actionInProgress} onClick={refreshFork}>
                         {t('pull_request.refresh_fork')}
-                      </button>
+                      </Button>
                     )}
                     {pr.merge_queue_required ? (
                       pr.can_manage_merge_queue && !pr.is_draft && (
-                        <button className={queueActive ? 'btn-secondary' : 'btn-primary'} type="button"
+                        <Button variant="solid" size="small" className={queueActive ? 'btn-secondary' : 'btn-primary'} type="button"
                           disabled={actionInProgress} onClick={updateMergeQueue}>
                           {t(queueActive ? 'merge_queue.remove' : 'merge_queue.add')}
-                        </button>
+                        </Button>
                       )
                     ) : (
                     <>
-                    <select
+                    <Select size="small"
                       value={mergeStyle}
-                      onChange={(e) => setMergeStyle(e.target.value as MergeStyle)}
-                      className="input py-1 text-xs w-auto"
+                      onChange={(value) => setMergeStyle(value as MergeStyle)}
+                      className={viewStyles['choice']}
                     >
-                      <option value="ff">Fast-forward</option>
-                      <option value="squash">Squash + merge</option>
-                      <option value="rebase">Rebase + merge</option>
-                    </select>
-                    <button
+                      <SelectItem value="ff">Fast-forward</SelectItem>
+                      <SelectItem value="squash">Squash + merge</SelectItem>
+                      <SelectItem value="rebase">Rebase + merge</SelectItem>
+                    </Select>
+                    <Button variant="solid" size="small"
                       type="button"
-                      className="btn-primary"
+
                       disabled={actionInProgress}
                       onClick={() => doAction('merge')}
                     >
                       {actionInProgress ? 'Working…' : 'Merge'}
-                    </button>
+                    </Button>
                     {!pr.is_draft && (
                       <AutoMergeButton
                         owner={owner}
@@ -455,12 +457,12 @@ export default function PullRequest() {
                     </>
                     )}
                   </div>
-                  <button type="submit" className="btn-secondary ml-auto" disabled={!body.trim()}>
+                  <Button variant="outline" color="neutral" size="small" type="submit" className={viewStyles['action-3']} disabled={!body.trim()}>
                     Comment
-                  </button>
+                  </Button>
                 </div>
               </form>
-            </div>
+            </Card>
           )}
 
           {(pr.merge_queue_required || pr.merge_queue_entry) && (
@@ -468,60 +470,60 @@ export default function PullRequest() {
           )}
 
           {pr.state === 'open' && pr.auto_merge && !pr.merge_queue_required && (
-            <div className="panel p-3 border-amber-500/60 bg-amber-950/20 text-sm flex justify-between items-center">
+            <Card padding="none" className={viewStyles['toolbar-small']}>
               <span>
-                <strong className="text-amber-400">
+                <strong className={viewStyles['emphasis-2']}>
                   {pr.auto_merge.requires_confirmation ? 'Auto-merge awaiting confirmation' : 'Auto-merge armed'}
                 </strong>{' '}
-                <span className="text-fg-subtle">
-                  · style <span className="font-mono">{pr.auto_merge.style}</span>
-                  {pr.auto_merge.armed_by && <> · by <strong className="text-fg">{pr.auto_merge.armed_by}</strong></>}
+                <span className="secondary-copy">
+                  · style <span className={viewStyles['identifier-2']}>{pr.auto_merge.style}</span>
+                  {pr.auto_merge.armed_by && <> · by <strong className={viewStyles['emphasis']}>{pr.auto_merge.armed_by}</strong></>}
                   {pr.auto_merge.head_sha && (
-                    <> · at <span className="font-mono">{pr.auto_merge.head_sha.slice(0, 7)}</span></>
+                    <> · at <span className={viewStyles['identifier-2']}>{pr.auto_merge.head_sha.slice(0, 7)}</span></>
                   )}
                 </span>
               </span>
-              <span className="text-xs text-fg-subtle">
+              <span className="quiet-caption">
                 {pr.auto_merge.requires_confirmation
                   ? 'Review the current changes before confirming the source commit.'
                   : 'Will merge automatically when CI and merge requirements pass.'}
               </span>
-            </div>
+            </Card>
           )}
 
           {pr.state !== 'open' && (
-            <div className="panel p-5 text-sm">
+            <Card padding="none" className={viewStyles['detail-small']}>
               {pr.state === 'merged' ? (
                 <div>
-                  Merged at <span className="font-mono text-accent">{pr.merge_commit?.slice(0, 7)}</span>
+                  Merged at <span className={viewStyles['identifier']}>{pr.merge_commit?.slice(0, 7)}</span>
                   {pr.closed_at && <> · <RelativeTime date={pr.closed_at} /></>}
                 </div>
               ) : (
                 <div>
                   Closed{pr.closed_at && <> · <RelativeTime date={pr.closed_at} /></>}
-                  <button className="btn-ghost ml-3" onClick={() => doAction('reopen')}>
+                  <Button variant="ghost" color="neutral" size="small" className={viewStyles['action-4']} onClick={() => doAction('reopen')}>
                     Reopen
-                  </button>
+                  </Button>
                 </div>
               )}
-            </div>
+            </Card>
           )}
         </div>
       )}
 
       {tab === 'commits' && diff && (
-        <div className="panel rows">
+        <Card padding="none" className="rows">
           {diff.commits.length === 0 ? (
-            <div className="p-6 text-sm text-fg-muted">No commits to compare.</div>
+            <div className={viewStyles['detail-2']}>No commits to compare.</div>
           ) : (
             diff.commits.map((c) => (
               <Link
                 key={c.Hash}
                 to={`/${owner}/${name}/commits/${c.Hash}`}
-                className="block px-4 py-3 row-hover"
+                className={`row-hover ${viewStyles['link']}`}
               >
-                <div className="text-sm text-fg">{c.Subject}</div>
-                <div className="text-xs text-fg-subtle mt-1 font-mono flex gap-3">
+                <div className={viewStyles['detail-3']}>{c.Subject}</div>
+                <div className={viewStyles['row-compact']}>
                   <span>{c.Hash.slice(0, 7)}</span>
                   <span>{c.Author}</span>
                   <span>{new Date(c.Timestamp).toLocaleString()}</span>
@@ -529,11 +531,11 @@ export default function PullRequest() {
               </Link>
             ))
           )}
-        </div>
+        </Card>
       )}
 
       {tab === 'diff' && diff && (
-        <div className="space-y-3">
+        <div className={viewStyles['list']}>
           {batchOpen && (
             <BatchSubmitBar
               pending={pending}
@@ -590,35 +592,35 @@ function MergeQueuePanel({ owner, name, branch, entry }: {
   }
   const path = `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
   return (
-    <section className="panel space-y-3 p-5 text-sm" aria-label={t('merge_queue.title')}>
-      <div className="flex flex-wrap items-center gap-3">
-        <h2 className="font-semibold">{t('merge_queue.title')}</h2>
-        <span className="font-mono text-xs text-fg-muted">{branch}</span>
+    <Card as="section" padding="none" className={viewStyles['merge-queue-panel-title-section']} aria-label={t('merge_queue.title')}>
+      <div className={viewStyles['merge-queue-panel-row']}>
+        <h2 className={viewStyles['merge-queue-panel-subheading']}>{t('merge_queue.title')}</h2>
+        <span className={viewStyles['merge-queue-panel-identifier']}>{branch}</span>
         {entry && <span role="status">{t(`merge_queue.status.${entry.status}`)}</span>}
         {entry?.pipeline_id && (
           <Link className="link" to={`${path}/pipelines/${entry.pipeline_id}`}>{t('merge_queue.pipeline')}</Link>
         )}
       </div>
-      {entry?.reason && <p className="text-fg-muted">{entry.reason}</p>}
+      {entry?.reason && <p className="muted-copy">{entry.reason}</p>}
       {!!entry?.pipeline_id && (
         <SASTReports key={entry.pipeline_id} owner={owner} name={name} pipelineID={entry.pipeline_id} status={entry.status} />
       )}
       <details onToggle={(e) => { if (e.currentTarget.open) void load() }}>
-        <summary className="cursor-pointer text-fg-muted">{t('merge_queue.history')}</summary>
+        <summary className={viewStyles['merge-queue-panel-expander']}>{t('merge_queue.history')}</summary>
         {error && <p role="alert">{error}</p>}
-        {rows?.length === 0 && <p className="mt-2 text-fg-muted">{t('merge_queue.empty')}</p>}
+        {rows?.length === 0 && <p className={viewStyles['merge-queue-panel-description']}>{t('merge_queue.empty')}</p>}
         {rows && rows.length > 0 && (
-          <ul className="mt-2 space-y-2">
+          <ul className={viewStyles['merge-queue-panel-list']}>
             {rows.map((row) => (
-              <li key={row.id} className="flex items-baseline gap-3">
-                <Link className="link font-mono" to={`${path}/prs/${row.pr_number}`}>#{row.pr_number}</Link>
+              <li key={row.id} className={viewStyles['row']}>
+                <Link className={`link ${viewStyles['identifier-2']}`} to={`${path}/prs/${row.pr_number}`}>#{row.pr_number}</Link>
                 <span>{t(`merge_queue.status.${row.status}`)}</span>
               </li>
             ))}
           </ul>
         )}
       </details>
-    </section>
+    </Card>
   )
 }
 
@@ -663,11 +665,11 @@ function ReviewableDiff({
   }, [pending])
 
   if (!files || files.length === 0) {
-    return <div className="text-sm text-fg-subtle">No file changes.</div>
+    return <div className="quiet-copy">No file changes.</div>
   }
   return (
-    <div className="space-y-3">
-      <div className="text-xs text-fg-muted">
+    <div className={viewStyles['list']}>
+      <div className="supporting-caption">
         {files.length} file{files.length === 1 ? '' : 's'} changed · click any line to{' '}
         {batchOpen ? 'add a pending review comment' : 'add a review comment'}
       </div>
@@ -734,36 +736,36 @@ function ReviewableFile({
   }, [pending])
 
   return (
-    <div className="rounded-md border border-line overflow-hidden bg-bg-subtle">
-      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center gap-2 px-3 py-2 text-left text-sm row-hover bg-bg-panel">
-        <span className="text-fg-subtle text-xs">{open ? '▾' : '▸'}</span>
-        <span className="font-mono text-sm text-fg">{path}</span>
+    <div className={viewStyles['reviewable-file-viewport']}>
+      <Button variant="ghost" color="neutral" size="small" onClick={() => setOpen((v) => !v)} className={`row-hover ${viewStyles['reviewable-file-action']}`}>
+        <span className="quiet-caption">{open ? '▾' : '▸'}</span>
+        <span className={viewStyles['reviewable-file-identifier']}>{path}</span>
         {comments.length > 0 && (
-          <span className="ml-auto text-[10px] uppercase tracking-wider text-amber-400">
+          <span className={viewStyles['reviewable-file-status']}>
             {comments.length} comment{comments.length === 1 ? '' : 's'}
           </span>
         )}
-      </button>
+      </Button>
       {open && (
         <div>
-          <pre className="overflow-x-auto text-xs font-mono leading-relaxed">
+          <pre className={viewStyles['reviewable-file-code']}>
             {lines.map((l, i) => (
               <div key={i}>
                 <div
                   onClick={() => l.newLineNo && setComposing(l.newLineNo)}
                   className={
-                    'flex px-2 cursor-pointer hover:bg-bg-hover/50 ' +
-                    (l.kind === 'add' ? 'bg-emerald-950/30 text-emerald-200' :
-                     l.kind === 'del' ? 'bg-red-950/30 text-red-200' :
-                     l.kind === 'hunk' ? 'bg-bg-hover text-accent' :
-                     l.kind === 'meta' ? 'text-fg-subtle italic' : 'text-fg')
+                    `${viewStyles['reviewable-file-content']} ` +
+                    (l.kind === 'add' ? viewStyles['reviewable-file-success'] :
+                     l.kind === 'del' ? viewStyles['reviewable-file-error'] :
+                     l.kind === 'hunk' ? viewStyles['reviewable-file-selected'] :
+                     l.kind === 'meta' ? viewStyles['reviewable-file-muted'] : viewStyles['emphasis'])
                   }
                 >
-                  <span className="select-none text-fg-subtle inline-block w-10 text-right pr-2">{l.newLineNo || ''}</span>
-                  <span className="select-none text-fg-subtle inline-block w-4">
+                  <span className={viewStyles['reviewable-file-caption']}>{l.newLineNo || ''}</span>
+                  <span className={viewStyles['reviewable-file-caption-muted']}>
                     {l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '}
                   </span>
-                  <span className="flex-1">{l.text}</span>
+                  <span className={viewStyles['reviewable-file-detail']}>{l.text}</span>
                 </div>
                 {!!l.newLineNo && byLine.has(l.newLineNo) && (
                   <ThreadCluster
@@ -773,36 +775,36 @@ function ReviewableFile({
                   />
                 )}
                 {!!l.newLineNo && pendingByLine.has(l.newLineNo) && (
-                  <div className="m-2 p-1 space-y-1 rounded-md border border-amber-500/60 bg-amber-950/30">
+                  <div className={viewStyles['reviewable-file-section']}>
                     {pendingByLine.get(l.newLineNo)!.map((p) => (
-                      <div key={p.tempId} className="rounded px-3 py-2 text-xs even:bg-amber-900/20">
-                        <div className="text-amber-400 flex justify-between">
+                      <div key={p.tempId} className={viewStyles['reviewable-file-detail-compact']}>
+                        <div className={viewStyles['reviewable-file-split']}>
                           <span>Pending · will be sent on Submit review</span>
-                          <button
-                            className="text-amber-300 hover:text-amber-100 text-[10px] uppercase tracking-wider"
+                          <Button variant="ghost" color="neutral" size="small"
+                            className={viewStyles['reviewable-file-action-2']}
                             onClick={() => onRemovePending(p.tempId)}
                           >
                             Discard
-                          </button>
+                          </Button>
                         </div>
-                        <div className="text-fg mt-1 whitespace-pre-wrap">{p.body}</div>
+                        <div className={viewStyles['reviewable-file-content-flow']}>{p.body}</div>
                       </div>
                     ))}
                   </div>
                 )}
                 {l.newLineNo === composing && (
-                  <div className={'m-2 rounded-md border p-3 space-y-2 ' + (batchOpen ? 'bg-amber-950/30 border-amber-500/60' : 'bg-bg-panel border-accent/60')}>
-                    <textarea
+                  <div className={`${viewStyles['reviewable-file-section-2']} ` + (batchOpen ? viewStyles['reviewable-file-warning'] : viewStyles['reviewable-file-variant'])}>
+                    <Textarea
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
                       autoFocus
                       placeholder={batchOpen ? `Add pending comment on line ${l.newLineNo}…` : `Add a comment on line ${l.newLineNo}…`}
-                      className="input h-20 text-xs"
+                      className={viewStyles['reviewable-file-editor']}
                     />
-                    <div className="flex justify-end gap-2">
-                      <button className="btn-ghost text-xs" onClick={() => { setComposing(null); setDraft('') }}>Cancel</button>
-                      <button
-                        className="btn-primary text-xs"
+                    <div className={viewStyles['reviewable-file-row']}>
+                      <Button variant="ghost" color="neutral" size="small" className={viewStyles['action-compact']} onClick={() => { setComposing(null); setDraft('') }}>Cancel</Button>
+                      <Button variant="solid" size="small"
+                        className={viewStyles['action-compact']}
                         disabled={!draft.trim()}
                         onClick={async () => {
                           if (batchOpen) {
@@ -815,7 +817,7 @@ function ReviewableFile({
                         }}
                       >
                         {batchOpen ? 'Add to review' : 'Submit'}
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 )}
@@ -872,30 +874,30 @@ function ReviewersPanel({ owner, name, num, reviewers, onChange }: { owner: stri
   const [username, setUsername] = useState('')
   if (reviewers.length === 0 && !adding) {
     return (
-      <div className="text-xs text-fg-subtle flex items-center gap-2">
+      <div className={viewStyles['reviewers-panel-row']}>
         <span>No reviewers</span>
-        <button onClick={() => setAdding(true)} className="btn-ghost text-xs">+ Request review</button>
+        <Button variant="ghost" color="neutral" size="small" onClick={() => setAdding(true)} className={viewStyles['action-compact']}>+ Request review</Button>
       </div>
     )
   }
   return (
-    <div className="flex items-center gap-2 flex-wrap text-xs">
-      <span className="text-fg-muted">Reviewers:</span>
+    <div className={viewStyles['reviewers-panel-row-spaced']}>
+      <span className="muted-copy">Reviewers:</span>
       {reviewers.map((r) => (
-        <span key={r.user_id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-bg-panel border border-line">
-          <strong className="text-fg">{r.username}</strong>
+        <span key={r.user_id} className={viewStyles['reviewers-panel-detail']}>
+          <strong className={viewStyles['emphasis']}>{r.username}</strong>
           <span className={
-            r.state === 'approved' ? 'text-emerald-400' :
-            r.state === 'changes_requested' ? 'text-red-400' : 'text-fg-subtle'
+            r.state === 'approved' ? viewStyles['reviewers-panel-success'] :
+            r.state === 'changes_requested' ? viewStyles['reviewers-panel-error'] : "secondary-copy"
           }>· {r.stale ? 'review required for current commit' : r.state.replace('_', ' ')}</span>
-          <button
+          <Button variant="ghost" color="neutral" size="small"
             onClick={async () => { await Reviewers.remove(owner, name, num, r.user_id); onChange() }}
-            className="text-red-400 hover:text-red-300 ml-1">×</button>
+            className={viewStyles['reviewers-panel-action']}>×</Button>
         </span>
       ))}
       {adding ? (
         <form
-          className="flex items-center gap-1"
+          className={viewStyles['reviewers-panel-form']}
           onSubmit={async (e) => {
             e.preventDefault()
             if (!username.trim()) return
@@ -903,12 +905,12 @@ function ReviewersPanel({ owner, name, num, reviewers, onChange }: { owner: stri
             catch (e) { toast.error((e instanceof Error ? e.message : String(e)) || 'failed') }
           }}
         >
-          <div className="w-48"><UserPicker value={username} onChange={setUsername} placeholder="username" autoFocus /></div>
-          <button type="submit" className="btn-ghost text-xs">Add</button>
-          <button type="button" onClick={() => setAdding(false)} className="btn-ghost text-xs">Cancel</button>
+          <div className={viewStyles['reviewers-panel-content']}><UserPicker value={username} onChange={setUsername} placeholder="username" autoFocus /></div>
+          <Button variant="ghost" color="neutral" size="small" type="submit" className={viewStyles['action-compact']}>Add</Button>
+          <Button variant="ghost" color="neutral" size="small" type="button" onClick={() => setAdding(false)} className={viewStyles['action-compact']}>Cancel</Button>
         </form>
       ) : (
-        <button onClick={() => setAdding(true)} className="btn-ghost text-xs">+ Request</button>
+        <Button variant="ghost" color="neutral" size="small" onClick={() => setAdding(true)} className={viewStyles['action-compact']}>+ Request</Button>
       )}
     </div>
   )
@@ -926,20 +928,20 @@ function LabelsPanel({ owner, name, num, kind, labels, all, onChange }: {
     onChange()
   }
   return (
-    <div className="flex items-center gap-2 flex-wrap text-xs mt-2">
-      <span className="text-fg-muted">Labels:</span>
-      {labels.length === 0 && <span className="text-fg-subtle">none</span>}
+    <div className={viewStyles['labels-panel-row']}>
+      <span className="muted-copy">Labels:</span>
+      {labels.length === 0 && <span className="secondary-copy">none</span>}
       {labels.map((l) => (
         <span key={l.id} style={{ backgroundColor: l.color + '33', color: l.color, border: `1px solid ${l.color}66` }}
-              className="px-2 py-0.5 rounded text-xs font-medium">{l.name}</span>
+              className={viewStyles['labels-panel-caption']}>{l.name}</span>
       ))}
-      <button onClick={() => setPicking((v) => !v)} className="btn-ghost text-xs">+</button>
+      <Button variant="ghost" color="neutral" size="small" onClick={() => setPicking((v) => !v)} className={viewStyles['action-compact']}>+</Button>
       {picking && (
-        <div className="absolute mt-8 panel p-2 z-50 max-w-xs">
+        <Card padding="none" className={viewStyles['labels-panel-content']}>
           {all.length === 0 ? (
-            <div className="text-fg-subtle text-xs p-2">No labels defined yet (create in repo Settings).</div>
+            <div className={viewStyles['labels-panel-detail']}>No labels defined yet (create in repo Settings).</div>
           ) : all.map((l) => (
-            <button
+            <Button variant="ghost" color="neutral" size="small"
               key={l.id}
               onClick={async () => {
                 const next = labels.find((x) => x.id === l.id)
@@ -947,12 +949,12 @@ function LabelsPanel({ owner, name, num, kind, labels, all, onChange }: {
                   : [...labels.map((x) => x.id), l.id]
                 await setIds(next)
               }}
-              className="block w-full text-left px-2 py-1 rounded hover:bg-bg-hover text-xs"
+              className={viewStyles['labels-panel-action']}
             >
               <span style={{ color: l.color }}>●</span> {l.name}
-            </button>
+            </Button>
           ))}
-        </div>
+        </Card>
       )}
     </div>
   )
@@ -960,14 +962,14 @@ function LabelsPanel({ owner, name, num, kind, labels, all, onChange }: {
 
 function Tab({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button
+    <Button variant="ghost" color="neutral" size="small"
       onClick={onClick}
       className={
         'tab' + (active ? ' tab-active' : '')
       }
     >
       {children}
-    </button>
+    </Button>
   )
 }
 
@@ -1005,46 +1007,46 @@ function BatchSubmitBar({
   submitting: boolean
 }) {
   return (
-    <div className="panel p-4 border-amber-500/60 bg-amber-950/20 space-y-3">
-      <div className="flex items-center justify-between">
-        <div className="text-sm">
-          <strong className="text-amber-400">Review in progress</strong>
-          <span className="ml-2 text-fg-subtle">
+    <Card padding="none" className={viewStyles['batch-submit-bar-section']}>
+      <div className="split-header">
+        <div className={viewStyles['batch-submit-bar-detail']}>
+          <strong className={viewStyles['emphasis-2']}>Review in progress</strong>
+          <span className={viewStyles['batch-submit-bar-caption']}>
             {pending.length} pending inline comment{pending.length === 1 ? '' : 's'}
           </span>
         </div>
-        <button className="btn-ghost text-xs" onClick={onCancel}>
+        <Button variant="ghost" color="neutral" size="small" className={viewStyles['action-compact']} onClick={onCancel}>
           Discard review
-        </button>
+        </Button>
       </div>
-      <textarea
+      <Textarea
         value={body}
         onChange={(e) => setBody(e.target.value)}
         placeholder="Overall review body (Markdown supported, optional)"
-        className="input h-20 text-sm"
+        className={viewStyles['batch-submit-bar-editor']}
       />
-      <div className="flex items-center justify-between gap-3">
-        <label className="text-xs text-fg-subtle">
+      <div className={viewStyles['batch-submit-bar-toolbar']}>
+        <label className="quiet-caption">
           Verdict:{' '}
-          <select
-            className="input py-1 text-xs w-auto"
+          <Select size="small"
+            className={viewStyles['choice']}
             value={verdict}
-            onChange={(e) => setVerdict(e.target.value as BatchReview['verdict'])}
+            onChange={(value) => setVerdict(value as BatchReview['verdict'])}
           >
-            <option value="comment">Comment</option>
-            <option value="approve">Approve</option>
-            <option value="request_changes">Request changes</option>
-          </select>
+            <SelectItem value="comment">Comment</SelectItem>
+            <SelectItem value="approve">Approve</SelectItem>
+            <SelectItem value="request_changes">Request changes</SelectItem>
+          </Select>
         </label>
-        <button
-          className="btn-primary text-sm"
+        <Button variant="solid" size="small"
+          className={viewStyles['batch-submit-bar-detail']}
           onClick={onSubmit}
           disabled={submitting}
         >
           {submitting ? 'Submitting…' : 'Submit review'}
-        </button>
+        </Button>
       </div>
-    </div>
+    </Card>
   )
 }
 
@@ -1061,23 +1063,23 @@ function ThreadCluster({
 }) {
   const resolved = comments.some((c) => c.resolved_at)
   return (
-    <div className={'m-2 p-1 space-y-1 rounded-md border font-sans whitespace-normal ' + (resolved ? 'bg-bg-subtle border-emerald-600/60' : 'bg-bg-panel border-accent/60')}>
+    <div className={`${viewStyles['thread-cluster-section']} ` + (resolved ? viewStyles['thread-cluster-variant'] : viewStyles['reviewable-file-variant'])}>
       {comments.map((c) => (
-        <div key={c.id} className="rounded px-3 py-2 text-xs even:bg-bg-hover/50">
-          <div className="text-fg-subtle">
-            <strong className="text-fg">{c.author}</strong> commented
-            {c.resolved_at && <span className="ml-2 text-emerald-400">· resolved</span>}
+        <div key={c.id} className={viewStyles['thread-cluster-detail']}>
+          <div className="secondary-copy">
+            <strong className={viewStyles['emphasis']}>{c.author}</strong> commented
+            {c.resolved_at && <span className={viewStyles['thread-cluster-status']}>· resolved</span>}
           </div>
-          <div className="text-fg mt-1 text-sm"><Markdown>{c.body}</Markdown></div>
+          <div className={viewStyles['thread-cluster-detail-flow']}><Markdown>{c.body}</Markdown></div>
         </div>
       ))}
-      <div className="px-3 py-1 flex justify-end">
-        <button
-          className="text-[10px] uppercase tracking-wider text-fg-subtle hover:text-fg"
+      <div className={viewStyles['thread-cluster-content']}>
+        <Button variant="ghost" color="neutral" size="small"
+          className={viewStyles['thread-cluster-action']}
           onClick={resolved ? onUnresolve : onResolve}
         >
           {resolved ? 'Unresolve' : 'Resolve conversation'}
-        </button>
+        </Button>
       </div>
     </div>
   )
@@ -1135,24 +1137,24 @@ function AutoMergeButton({
   return (
     <>
       {armed?.requires_confirmation && (
-        <button
+        <Button variant="outline" color="neutral" size="small"
           type="button"
           onClick={() => update(true)}
           disabled={busy || !headSHA}
-          className="btn-secondary text-xs whitespace-nowrap"
+          className={viewStyles['auto-merge-button-action']}
         >
           {headSHA ? `Confirm auto-merge for ${headSHA.slice(0, 7)}` : 'Confirm auto-merge'}
-        </button>
+        </Button>
       )}
-      <button
+      <Button variant="outline" color="neutral" size="small"
         type="button"
         onClick={() => update(false)}
         disabled={busy}
-        className={(armed ? 'btn-ghost' : 'btn-secondary') + ' text-xs whitespace-nowrap'}
+        className={(armed ? 'btn-ghost' : 'btn-secondary') + ` ${viewStyles['auto-merge-button-action']}`}
         title={armed ? 'Cancel auto-merge' : 'Auto-merge using the selected merge style'}
       >
         {busy ? '…' : armed ? 'Cancel auto-merge' : '⚡ Auto-merge when ready'}
-      </button>
+      </Button>
     </>
   )
 }
@@ -1168,39 +1170,39 @@ function NudgePanel({ nudge, onPost, onClose }: { nudge: AIPRNudge; onPost: () =
     )
   }
   return (
-    <div className="panel p-4 space-y-3">
-      <div className="flex items-start gap-3">
-        <div className="space-y-1">
-          <div className="text-sm font-semibold">{nudge.headline}</div>
-          <div className="text-xs text-fg-subtle">
-            open {s.days_open}d · idle {s.days_idle}d · blocked on <span className="text-fg">{nudge.blocked_on}</span>
+    <Card padding="none" className={viewStyles['nudge-panel-section']}>
+      <div className={viewStyles['nudge-panel-row']}>
+        <div className={viewStyles['nudge-panel-section-2']}>
+          <div className={viewStyles['nudge-panel-detail']}>{nudge.headline}</div>
+          <div className="quiet-caption">
+            open {s.days_open}d · idle {s.days_idle}d · blocked on <span className={viewStyles['emphasis']}>{nudge.blocked_on}</span>
             {' '}· {s.files_changed} files (+{s.additions} −{s.deletions})
             {s.pipeline_state && <> · CI {s.pipeline_state}</>}
             {' '}· {nudge.model}
           </div>
         </div>
-        <button onClick={onClose} className="btn-ghost text-xs ml-auto">Dismiss</button>
+        <Button variant="ghost" color="neutral" size="small" onClick={onClose} className={viewStyles['action']}>Dismiss</Button>
       </div>
-      {nudge.next_action && <div className="text-sm text-fg-muted">→ {nudge.next_action}</div>}
+      {nudge.next_action && <div className="supporting-copy">→ {nudge.next_action}</div>}
       {nudge.review_comment && (
-        <div className="rounded-md border border-line bg-bg-subtle p-3 space-y-2">
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-fg-subtle uppercase tracking-wider">Suggested review comment</span>
-            <button onClick={() => copy(nudge.review_comment)} className="btn-ghost text-xs ml-auto">copy</button>
-            <button onClick={onPost} className="btn-secondary text-xs">Post as comment</button>
+        <div className={viewStyles['nudge-panel-section-3']}>
+          <div className="inline-controls">
+            <span className={viewStyles['nudge-panel-caption']}>Suggested review comment</span>
+            <Button variant="ghost" color="neutral" size="small" onClick={() => copy(nudge.review_comment)} className={viewStyles['action']}>copy</Button>
+            <Button variant="outline" color="neutral" size="small" onClick={onPost} className={viewStyles['action-compact']}>Post as comment</Button>
           </div>
           <Markdown>{nudge.review_comment}</Markdown>
         </div>
       )}
       {nudge.nudge_message && (
-        <div className="rounded-md border border-line bg-bg-subtle p-3 space-y-2">
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-fg-subtle uppercase tracking-wider">Chat nudge (DingTalk / Feishu / Slack)</span>
-            <button onClick={() => copy(nudge.nudge_message)} className="btn-ghost text-xs ml-auto">copy</button>
+        <div className={viewStyles['nudge-panel-section-3']}>
+          <div className="inline-controls">
+            <span className={viewStyles['nudge-panel-caption']}>Chat nudge (DingTalk / Feishu / Slack)</span>
+            <Button variant="ghost" color="neutral" size="small" onClick={() => copy(nudge.nudge_message)} className={viewStyles['action']}>copy</Button>
           </div>
-          <div className="text-sm whitespace-pre-wrap">{nudge.nudge_message}</div>
+          <div className={viewStyles['nudge-panel-detail-small']}>{nudge.nudge_message}</div>
         </div>
       )}
-    </div>
+    </Card>
   )
 }

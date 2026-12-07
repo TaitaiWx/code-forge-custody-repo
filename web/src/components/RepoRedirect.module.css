@@ -1,0 +1,7 @@
+.repo-redirect-to-default-detail {
+  padding: 2rem;
+  text-align: center;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-subtle));
+}

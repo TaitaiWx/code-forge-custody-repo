@@ -109,9 +109,6 @@ async fn health(State(state): State<HealthState>) -> impl IntoResponse {
         "db": db_ready,
         "version": state.version,
         "runtime": "rust",
-        // These two keys remain for web clients that read the Go payload.
-        "go_version": "n/a",
-        "goroutines": 0,
         "num_cpu": thread::available_parallelism().map_or(1, usize::from),
         "git_present": git.unwrap_or(false),
     }))

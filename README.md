@@ -14,7 +14,7 @@ GitLab/Gitee 的轻量替代,定位 30–200 人团队、私有化部署、首�
   GitHub 组织批量导入、codeload 兼容的源码 tarball(pnpm/npm 依赖直接可用)。
 - **CI/CD**:兼容 GitHub Actions YAML 子集(也支持 `.forge/workflow.yaml`)、Docker/exec 执行、
   矩阵、`needs`、service 容器、手动 job、部署审批、独立 Docker Runner、缓存、制品、加密 secrets、
-  日志 SSE 流式、定时调度、硬超时、依赖和静态扫描报告与合并门槛，以及可选的 Argo CD 同步与健康状态。
+  日志 SSE 流式、定时调度、硬超时，以及依赖和静态扫描报告与合并门槛。
 - **包仓库**:Docker(OCI)、npm、Maven、PyPI。
 - **平台工程**:仓库内服务描述、服务目录、空仓库服务模板，以及流水线和部署记录入口。
 - **系统管理**:运行时统计、磁盘 top-N、CI 队列、实时日志、备份(定时/加密/异地镜像/完整性校验)、
@@ -24,7 +24,7 @@ GitLab/Gitee 的轻量替代,定位 30–200 人团队、私有化部署、首�
   SSH key、PAT、GPG key、CSRF、限速。
 - **AI(内置,OpenAI 兼容端点,默认 DeepSeek)**:PR review(可自动)、卡住 PR 催办、风险文件分析、
   流水线失败诊断(可自动)、代码解释、commit message 生成、仓库问答、语义搜索,以及 JSON-RPC 2.0 MCP server。
-- **前端**:React 18 + Vite + Tailwind,深色/浅色主题,中文/English(默认中文),移动端适配。
+- **前端**采用 React 19、Vite、Minerva Design 和 CSS Modules，支持深浅主题、中英文及移动端布局。
 
 ---
 
@@ -41,20 +41,20 @@ make run
 ```
 
 PostgreSQL 安装可以连接已有实例，也可以用 Compose 启动配套数据库。每个 Forge 实例使用一个数据库。
-[PostgreSQL 安装](docs/DEPLOY.md#d-docker-compose) · [SQLite 迁移到 PostgreSQL](docs/DEPLOY.md#5-可选postgresql-后端)
+[PostgreSQL 安装](docs/deploy-01.md#docker-compose) · [SQLite 迁移到 PostgreSQL](docs/deploy-01.md#sqlite-迁移到-postgresql)
 
-Compose 和 systemd 安装默认用独立 Runner 执行 CI 作业。 [启动独立 Runner](docs/USER_GUIDE.md#启动独立-runner)
+Compose 和 systemd 安装默认用独立 Runner 执行 CI 作业。 [启动独立 Runner](docs/user-guide-03.md#启动独立-runner)
 
-systemd、反向代理和其余部署参数见 [部署文档](docs/DEPLOY.md)。
+systemd、反向代理和其余部署参数见 [部署文档](docs/deploy-01.md)。
 
 ## 文档
 
 | 文档 | 内容 |
 |---|---|
-| [docs/DEPLOY.md](docs/DEPLOY.md) | 安装、反向代理、配置参考、PostgreSQL、SQLite 容灾、从 GitHub 迁移 |
-| [docs/OPERATE.md](docs/OPERATE.md) | 用户管理、备份恢复、监控告警、性能、故障排查、安全 |
-| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | 开发者上手:仓库、PR、CI、包仓库 |
-| [docs/API.md](docs/API.md) | REST API 速查、Webhook、MCP 接入 |
+| [deploy-01.md](docs/deploy-01.md) | 安装、配置、升级和存储 |
+| [operate-02.md](docs/operate-02.md) | 备份恢复、监控、故障排查和上线验收 |
+| [user-guide-03.md](docs/user-guide-03.md) | 仓库、PR、CI、Runner 和包仓库 |
+| [api-04.md](docs/api-04.md) | REST API、Webhook、审计和 MCP |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更 |
 
 运行时:`/api/docs`(OpenAPI 浏览器)、`/metrics`、`/readyz`。
@@ -69,22 +69,30 @@ systemd、反向代理和其余部署参数见 [部署文档](docs/DEPLOY.md)。
 | `backend/apps/forge/` | 用户 CLI（`make forge`），用于登录、仓库、PR、CI 和批量导入 |
 | `backend/apps/forged-runner/` | 独立 CI 执行器（`make runner`）及服务端复用的作业执行逻辑 |
 | `backend/crates/` | 按数据库、Git、备份和对象存储拆分的共享实现 |
-| `backend/tools/` | Litestream 恢复演练使用的回环 S3 和 SFTP 工具 |
-| `resources/` | 两种数据库的 SQL 迁移、OpenAPI 文档和安装模板 |
-| `web/` | React + Vite 前端。`make build` 将 `web/dist/` 嵌入 Rust 服务端 |
-| `deploy/` | systemd unit、nginx / Caddy 样板、Grafana 大盘、Prometheus 告警规则 |
+| `resources/` | OpenAPI 文档和安装模板 |
+| `web/` | React + Vite 前端和 `web/e2e/` 端到端验收。`make build` 将 `web/dist/` 嵌入 Rust 服务端 |
+| `deploy/` | 发行包安装、PostgreSQL 初始化、代理样板和监控配置 |
+| `.github/` | CI 工作流和发行包自动化 |
+| `tests/` | 系统验收和性能测试 |
 | `docs/` | 部署 / 运维 / 用户 / API 文档 |
-| `e2e/` | Playwright 端到端测试 |
-| `scripts/` | 安装、发布、集成 / 场景 / CLI 冒烟测试、压测、Litestream 恢复演练 |
 
 容易混淆的几点:
 
 - `backend/apps/forged/` 是默认构建的源码。根目录的 `./forged` 是构建产物。
 - `make web` 生成 `web/dist/`。`make build` 把这份前端产物嵌入 Rust 服务端。
-- 新增数据库迁移时，在 `resources/migrations/` 和它的 `postgres/` 子目录中维护同号文件。
-  Postgres 版类型映射:`INTEGER→BIGINT`、`AUTOINCREMENT→BIGSERIAL`、`BLOB→BYTEA`、`REAL→DOUBLE PRECISION`、`COLLATE NOCASE→CITEXT`。
+- 首发数据库在 [`forged-store/migrations/`](backend/crates/forged-store/migrations) 各有一份 SQLite 和 PostgreSQL 基线。首发后在两个目录新增同名的 `版本号_变更用途.sql`，从 `0082` 开始递增。
 - Rust 持久化代码在 `backend/crates/forged-store/`，通过 SQLx 在两种数据库上使用 `$N` 绑定参数。
 ---
+
+## 交付与验收
+
+| 用途 | 入口 |
+|---|---|
+| 安装和发布 | [`install.sh`](deploy/install.sh) 校验并安装发行包。 [`build-assets.sh`](.github/release/build-assets.sh) 生成发行包和校验清单。 |
+| 升级与回滚 | [`fetch-previous-binary.sh`](.github/release/fetch-previous-binary.sh) 为 CI 下载并校验上一稳定版。 [`test-install-and-upgrade.sh`](backend/tests/acceptance/test-install-and-upgrade.sh) 验证安装、数据升级和回滚。 |
+| 功能验收 | `make cli-smoke` 检查管理 CLI，`make scenarios` 检查仓库流程。独立 Runner 使用 [`test-runner.py`](backend/tests/acceptance/test-runner.py) 验收。 |
+| 存储和恢复演练 | [`test-shared-storage.py`](backend/tests/acceptance/test-shared-storage.py) 验证双实例、共享存储和故障切换。 [`test-litestream-recovery.sh`](backend/tests/acceptance/test-litestream-recovery.sh) 验证 SQLite 持续复制与恢复。 |
+| 性能测试 | [`backend/tests/performance/`](backend/tests/performance) 覆盖 API、并发 Git 推送，以及 Git、PR 和 CI 的混合负载。 |
 
 ## 开发
 
@@ -101,12 +109,9 @@ make ci-local                                # Rust 检查、依赖审计、测�
 - `make vuln` 和 `make ci-local` 使用 `cargo-audit`，可通过 `cargo install cargo-audit --locked` 安装。
 - 默认 CI 和发布门槛构建 Rust。升级和回滚演练通过历史发行二进制覆盖旧版数据。
 - **PostgreSQL 迁移回归**由 CI 提供测试数据库。手动运行 `make migration-postgres-test` 时，用 `FORGED_TEST_POSTGRES_URL` 指向尚未安装 `citext` 的可丢弃数据库。数据库账号需要创建 schema 和 `citext` 扩展的权限。
-- **E2E（Playwright）** 每个 worker 启动独立的 Rust `forged`，使用 ID 仓库布局和内置 shell Runner。默认使用临时 SQLite，CI 也在 PostgreSQL 上运行同一套用例。手动验证 PostgreSQL 时，将 `FORGED_TEST_E2E_POSTGRES_URL` 指向已在 `public` 安装 `citext` 的独立测试数据库，测试账号须能创建 schema。可用 `make build` 生成 `./forged`，或通过 `FORGED_BIN` 指定已构建的 Rust 二进制。
+- **Web 端到端验收**使用 Node.js 24。浏览器用例通过 `puppeteer-core` 驱动已安装的 Chrome，HTTP 用例用 Supertest 请求实际运行的 Forge 服务。可用 `FORGED_TEST_CHROME_PATH` 指定 Chromium 路径，设 `FORGED_TEST_HEADED=1` 可显示浏览器窗口。
 
-  ```bash
-  cd e2e && npm ci && npx playwright install chromium
-  npm test              # 无头;npm run test:headed / test:ui / report
-  ```
+  CI 用 `forged init` 和 `forged serve` 先部署两个隔离实例，再运行同一套 SQLite 和 PostgreSQL 验收。本地可按 [CI 的部署配置](.github/workflows/ci.yml) 启动同样的环境。每次运行使用新的数据目录和数据库空间，因为测试会通过真实 API 写入数据。
 
-  新用例放 `e2e/tests/*.spec.ts`,使用 `./_fixture` 提供的 `forge.baseURL` 与预置的 admin 认证。
-- **压测**:`make benchmark` / `make stress-git`,见 docs/OPERATE.md 第 4 节。
+  在 `web/` 安装锁定依赖后执行 `pnpm test:e2e`。用 `FORGED_TEST_BASE_URL` 指向主实例，用 `FORGED_TEST_RATE_LIMIT_URL` 指向独立的限流实例，用 `FORGED_TEST_ADMIN_PASSWORD` 传入两台实例的测试管理员 `admin` 密码。通行密钥场景需要主实例的 `FORGED_PUBLIC_URL` 与浏览器访问地址一致。
+- 压测入口为 `make benchmark`、`make stress-git` 和 `backend/tests/performance/mixed.py`。 [运维手册](docs/operate-02.md)

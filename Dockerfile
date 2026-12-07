@@ -16,7 +16,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       cmake libclang-dev libssl-dev pkg-config && \
     rm -rf /var/lib/apt/lists/*
 COPY backend/ ./backend/
-COPY resources/migrations/ ./resources/migrations/
 COPY resources/api/ ./resources/api/
 COPY resources/systemd/ ./resources/systemd/
 COPY --from=web /web/dist/ ./web/dist/

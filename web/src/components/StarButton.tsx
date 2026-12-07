@@ -1,5 +1,7 @@
+import { Button } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { Stars } from '../api'
+import viewStyles from './StarButton.module.css'
 
 export default function StarButton({ owner, name }: { owner: string; name: string }) {
   const [state, setState] = useState<{ starred: boolean; count: number } | null>(null)
@@ -21,10 +23,10 @@ export default function StarButton({ owner, name }: { owner: string; name: strin
     }
   }
   return (
-    <button onClick={toggle} disabled={busy} className="btn-secondary text-xs flex items-center gap-1.5">
+    <Button variant="outline" color="neutral" size="small" onClick={toggle} disabled={busy} className={viewStyles['action']}>
       <span>{state.starred ? '★' : '☆'}</span>
       <span>{state.starred ? 'Starred' : 'Star'}</span>
-      <span className="text-fg-subtle bg-bg-hover rounded-full px-1.5 ml-0.5">{state.count}</span>
-    </button>
+      <span className={viewStyles['caption']}>{state.count}</span>
+    </Button>
   )
 }

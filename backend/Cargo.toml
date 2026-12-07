@@ -7,7 +7,6 @@ members = [
     "crates/forged-git",
     "crates/forged-objectstore",
     "crates/forged-store",
-    "tools/litestream-fixtures",
 ]
 resolver = "3"
 

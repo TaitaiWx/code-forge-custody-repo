@@ -217,7 +217,7 @@ jobs:
           export FORGED_RELEASE_OUTPUT_DIR="$RUNNER_TEMP/forged-rust-$ARCH"
           developer_dir=$(xcode-select -p)
           export LIBCLANG_PATH="$developer_dir/Toolchains/XcodeDefault.xctoolchain/usr/lib"
-          ./scripts/release.sh
+          ./.github/release/build-assets.sh
           cd "$FORGED_RELEASE_OUTPUT_DIR"
           shasum -a 256 -c SHA256SUMS-rust
           "./forged-rust-$VERSION-darwin-$ARCH" self-test

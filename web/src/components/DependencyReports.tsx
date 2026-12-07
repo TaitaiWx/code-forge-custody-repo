@@ -1,8 +1,10 @@
+import { Card } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { ApiError, Pipelines, type DependencyFinding, type DependencyReport, type DependencyReportSummary } from '../api'
 import { useT } from '../i18n'
 import RelativeTime from './RelativeTime'
 import StatusBadge from './StatusBadge'
+import viewStyles from './DependencyReports.module.css'
 
 type PipelineRef = { owner: string; name: string; pipelineID: number }
 
@@ -37,13 +39,13 @@ export default function DependencyReports({ owner, name, pipelineID, status }: P
 
   if (!reports.length) return null
   return (
-    <section className="space-y-2" aria-label={t('dependency_reports.title')}>
-      <h3 className="text-sm font-medium text-fg-muted">{t('dependency_reports.title')}</h3>
-      <div className="panel rows">
+    <section className={viewStyles['title-section']} aria-label={t('dependency_reports.title')}>
+      <h3 className={viewStyles['group-heading']}>{t('dependency_reports.title')}</h3>
+      <Card padding="none" className="rows">
         {reports.map((report) => (
           <DependencyReportCard key={report.job_id} owner={owner} name={name} pipelineID={pipelineID} report={report} />
         ))}
-      </div>
+      </Card>
     </section>
   )
 }
@@ -71,34 +73,34 @@ function DependencyReportCard({ owner, name, pipelineID, report }: PipelineRef &
   }, [open, owner, name, pipelineID, report.job_id, report.created_at, report.rescan?.status, report.rescan?.checked_at, t])
 
   return (
-    <details className="p-4" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-sm">
-        <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="font-semibold">{report.job_name}</span>
+    <details className={viewStyles['dependency-report-card-details']} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className={viewStyles['dependency-report-card-expander']}>
+        <span className={viewStyles['dependency-report-card-detail']}>
+          <span className={viewStyles['dependency-report-card-detail-2']}>{report.job_name}</span>
           <StatusBadge status={report.job_status} />
-          <span className="text-fg-muted">{t('dependency_reports.packages', { count: report.package_count })}</span>
-          <span className={report.finding_count ? 'text-amber-400' : 'text-fg-muted'}>
+          <span className="muted-copy">{t('dependency_reports.packages', { count: report.package_count })}</span>
+          <span className={report.finding_count ? viewStyles['dependency-report-card-warning'] : "muted-copy"}>
             {t('dependency_reports.findings', { count: report.finding_count })}
           </span>
-          <span className="text-xs text-fg-subtle"><RelativeTime date={report.created_at} /></span>
+          <span className="quiet-caption"><RelativeTime date={report.created_at} /></span>
           {report.rescan && (
-            <span className={report.rescan.finding_count || report.rescan.status === 'unavailable' ? 'text-amber-400' : 'text-fg-muted'}>
+            <span className={report.rescan.finding_count || report.rescan.status === 'unavailable' ? viewStyles['dependency-report-card-warning'] : "muted-copy"}>
               {t(`dependency_reports.rescan.${report.rescan.status}`, { count: report.rescan.finding_count })}
             </span>
           )}
         </span>
       </summary>
-      {loading && <p className="mt-3 text-sm text-fg-muted">{t('dependency_reports.loading')}</p>}
-      {error && <p className="mt-3 text-sm text-red-400" role="alert">{error}</p>}
+      {loading && <p className={viewStyles['dependency-report-card-description']}>{t('dependency_reports.loading')}</p>}
+      {error && <p className={viewStyles['dependency-report-card-status']} role="alert">{error}</p>}
       {detail && (
         <>
-          {detail.rescan && <h4 className="mt-3 text-sm font-medium">{t('dependency_reports.ci_results')}</h4>}
+          {detail.rescan && <h4 className={viewStyles['dependency-report-card-h4']}>{t('dependency_reports.ci_results')}</h4>}
           <FindingList findings={detail.findings} count={detail.finding_count} />
           {detail.rescan?.checked_at && (
-            <div className="mt-4">
-              <h4 className="flex flex-wrap items-center gap-x-2 text-sm font-medium">
+            <div className={viewStyles['dependency-report-card-content']}>
+              <h4 className={viewStyles['dependency-report-card-h4-small']}>
                 {t('dependency_reports.rescan_results')}
-                <span className="text-xs font-normal text-fg-subtle"><RelativeTime date={detail.rescan.checked_at} /></span>
+                <span className={viewStyles['dependency-report-card-caption']}><RelativeTime date={detail.rescan.checked_at} /></span>
               </h4>
               <FindingList findings={detail.rescan_findings ?? []} count={detail.rescan.finding_count} />
             </div>
@@ -111,23 +113,23 @@ function DependencyReportCard({ owner, name, pipelineID, report }: PipelineRef &
 
 function FindingList({ findings, count }: { findings: DependencyFinding[]; count: number }) {
   const t = useT()
-  if (findings.length === 0) return <p className="mt-2 text-sm text-fg-muted">{t('dependency_reports.clean')}</p>
+  if (findings.length === 0) return <p className={viewStyles['finding-list-description']}>{t('dependency_reports.clean')}</p>
   return (
     <>
-      <ul className="mt-2 space-y-2 text-sm">
+      <ul className={viewStyles['finding-list-list']}>
         {findings.map((finding) => (
           <li key={JSON.stringify([finding.ecosystem, finding.package, finding.version, finding.id])}
-            className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg border p-2">
-            <span className="font-mono">{finding.package}@{finding.version}</span>
-            <span className="text-fg-muted">{finding.ecosystem}</span>
-            {finding.source && <span className="break-all text-xs text-fg-muted">{finding.source}</span>}
-            <a className="ml-auto text-accent hover:underline" href={`https://osv.dev/vulnerability/${encodeURIComponent(finding.id)}`}
+            className={viewStyles['finding-list-item']}>
+            <span className={viewStyles['finding-list-identifier']}>{finding.package}@{finding.version}</span>
+            <span className="muted-copy">{finding.ecosystem}</span>
+            {finding.source && <span className={viewStyles['finding-list-caption']}>{finding.source}</span>}
+            <a className={viewStyles['finding-list-link']} href={`https://osv.dev/vulnerability/${encodeURIComponent(finding.id)}`}
               rel="noreferrer" target="_blank">{finding.id}</a>
           </li>
         ))}
       </ul>
       {count > findings.length && (
-        <p className="mt-2 text-xs text-fg-muted">{t('dependency_reports.limited', { count: findings.length })}</p>
+        <p className={viewStyles['finding-list-description-flow']}>{t('dependency_reports.limited', { count: findings.length })}</p>
       )}
     </>
   )

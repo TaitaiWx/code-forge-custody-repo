@@ -1,8 +1,10 @@
+import { Button, Input } from 'minerva-design'
 import { useEffect, useState, type FormEvent } from 'react'
 import { ApiError, Passkeys, type Passkey } from '../api'
 import { useT } from '../i18n'
 import { registerPasskey, supportsPasskeys } from '../passkeys'
 import RelativeTime from './RelativeTime'
+import viewStyles from './PasskeySettings.module.css'
 
 export default function PasskeySettings() {
   const t = useT()
@@ -50,52 +52,52 @@ export default function PasskeySettings() {
   }
 
   return (
-    <section className="space-y-4" aria-label={t('passkey.title')}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <section className={viewStyles['title-section']} aria-label={t('passkey.title')}>
+      <div className={viewStyles['split']}>
         <div>
-          <h2 className="text-lg font-semibold">{t('passkey.title')}</h2>
-          <p className="text-sm text-fg-muted">{t('passkey.description')}</p>
+          <h2 className={viewStyles['subheading']}>{t('passkey.title')}</h2>
+          <p className="supporting-copy">{t('passkey.description')}</p>
         </div>
-        {settings?.available && supported && <button type="button" disabled={editor !== null} className="btn-secondary" onClick={() => setEditor('new')}>
+        {settings?.available && supported && <Button variant="outline" color="neutral" size="small" type="button" disabled={editor !== null}  onClick={() => setEditor('new')}>
           {t('passkey.add')}
-        </button>}
+        </Button>}
       </div>
-      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-      {settings?.available === false && <p className="text-sm text-fg-muted">{t('passkey.unavailable')}</p>}
-      {settings?.available && !supported && <p className="text-sm text-fg-muted">{t('passkey.unsupported')}</p>}
+      {error && <p role="alert" className="validation-message">{error}</p>}
+      {settings?.available === false && <p className="supporting-copy">{t('passkey.unavailable')}</p>}
+      {settings?.available && !supported && <p className="supporting-copy">{t('passkey.unsupported')}</p>}
       {editor && (
-        <form onSubmit={submit} className="panel p-4" key={editor === 'new' ? 'new' : editor.id}>
-          <fieldset disabled={busy} className="space-y-3">
-            {editor === 'new' ? <label className="block">
+        <form onSubmit={submit} className={`panel ${viewStyles['form']}`} key={editor === 'new' ? 'new' : editor.id}>
+          <fieldset disabled={busy} className={viewStyles['fieldset']}>
+            {editor === 'new' ? <label className={viewStyles['field-label']}>
               <span className="label">{t('passkey.name')}</span>
-              <input name="name" className="input" maxLength={64} required autoFocus />
-            </label> : <p className="font-medium">{t('passkey.remove_confirm', { name: editor.name })}</p>}
-            <label className="block">
+              <Input name="name"  maxLength={64} required autoFocus />
+            </label> : <p className={viewStyles['copy']}>{t('passkey.remove_confirm', { name: editor.name })}</p>}
+            <label className={viewStyles['field-label']}>
               <span className="label">{t('passkey.password')}</span>
-              <input name="password" className="input" type="password" autoComplete="current-password" required />
+              <Input name="password"  type="password" autoComplete="current-password" required />
             </label>
-            {settings?.totp_enabled && <label className="block">
+            {settings?.totp_enabled && <label className={viewStyles['field-label']}>
               <span className="label">{t('account.totp.code')}</span>
-              <input name="totp_code" className="input font-mono" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required />
+              <Input name="totp_code" className={viewStyles['totp-code-field']} inputMode="numeric" autoComplete="one-time-code" maxLength={6} required />
             </label>}
-            <div className="flex justify-end gap-2">
-              <button type="button" className="btn-secondary" onClick={() => setEditor(null)}>{t('common.cancel')}</button>
-              <button type="submit" className="btn-primary">{t(editor === 'new' ? 'common.save' : 'passkey.remove')}</button>
+            <div className={viewStyles['row']}>
+              <Button variant="outline" color="neutral" size="small" type="button"  onClick={() => setEditor(null)}>{t('common.cancel')}</Button>
+              <Button variant="solid" size="small" type="submit" >{t(editor === 'new' ? 'common.save' : 'passkey.remove')}</Button>
             </div>
           </fieldset>
         </form>
       )}
-      {settings?.available && settings.passkeys.length === 0 && editor === null && <p className="text-sm text-fg-muted">{t('passkey.empty')}</p>}
+      {settings?.available && settings.passkeys.length === 0 && editor === null && <p className="supporting-copy">{t('passkey.empty')}</p>}
       {settings && settings.passkeys.length > 0 && (
-        <ul className="space-y-3">
+        <ul className={viewStyles['fieldset']}>
           {settings.passkeys.map((key) => (
-            <li key={key.id} className="panel flex flex-wrap items-center justify-between gap-3 p-4">
-              <div className="min-w-0 space-y-1">
-                <p className="break-words font-medium">{key.name}</p>
-                <p className="text-xs text-fg-muted">{key.rp_id}</p>
-                {key.last_used_at && <p className="text-xs text-fg-muted">{t('passkey.last_used')} <RelativeTime date={key.last_used_at} /></p>}
+            <li key={key.id} className={`panel ${viewStyles['toolbar']}`}>
+              <div className={viewStyles['section']}>
+                <p className={viewStyles['copy-2']}>{key.name}</p>
+                <p className="supporting-caption">{key.rp_id}</p>
+                {key.last_used_at && <p className="supporting-caption">{t('passkey.last_used')} <RelativeTime date={key.last_used_at} /></p>}
               </div>
-              <button type="button" className="btn-secondary" disabled={editor !== null} onClick={() => setEditor(key)}>{t('passkey.remove')}</button>
+              <Button variant="outline" color="neutral" size="small" type="button"  disabled={editor !== null} onClick={() => setEditor(key)}>{t('passkey.remove')}</Button>
             </li>
           ))}
         </ul>

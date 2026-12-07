@@ -1,0 +1,42 @@
+.content { position: relative; display: inline-block; }
+.action {
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.viewport {
+  position: absolute;
+  z-index: 50;
+  margin-top: 0.25rem;
+  max-height: 16rem;
+  width: 16rem;
+  overflow: auto;
+  padding: 0.25rem;
+}
+.action-wide {
+  display: block;
+  width: 100%;
+  border-radius: 6px;
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  text-align: left;
+}
+.action-wide:hover { background-color: rgb(var(--c-bg-hover)); }
+.detail {
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg));
+}
+.title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: rgb(var(--c-fg-subtle));
+}

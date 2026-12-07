@@ -1,0 +1,158 @@
+.new-org-page-form { max-width: 36rem; }
+.new-org-page-form > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem; margin-bottom: 0; }
+.new-org-page-heading {
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+}
+.new-org-page-field { font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.new-org-page-detail {
+  margin-top: 0.25rem;
+  font-size: 11px;
+  color: rgb(var(--c-fg-subtle));
+}
+.new-org-page-content { display: flex; justify-content: flex-end; }
+.org-page-section > :not([hidden]) ~ :not([hidden]) { margin-top: 1.5rem; margin-bottom: 0; }
+.org-page-header > :not([hidden]) ~ :not([hidden]) { margin-top: 0.5rem; margin-bottom: 0; }
+.org-page-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+.org-page-caption {
+  border-radius: 6px;
+  border-width: 1px;
+  border-color: rgb(var(--c-line));
+  padding-left: 0.375rem;
+  padding-right: 0.375rem;
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgb(var(--c-fg-subtle));
+}
+.org-page-link { font-size: 0.75rem; line-height: 1rem; }
+.org-page-subheading {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgb(var(--c-fg-muted));
+}
+.org-page-detail {
+  padding: 1.5rem;
+  text-align: center;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.org-page-detail-compact {
+  margin-top: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.org-page-link-2 { color: rgb(var(--c-accent)); }
+.org-page-link-3 { display: block; padding: 0.75rem; }
+.org-page-detail-2 { font-weight: 500; color: rgb(var(--c-fg)); }
+.org-page-detail-small {
+  margin-top: 0.125rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.org-page-split {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.org-page-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  padding: 0.75rem;
+}
+.org-page-content { flex: 1 1 0%; }
+.org-page-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem;
+}
+.org-page-link-4 { color: rgb(var(--c-fg)); }
+.org-page-link-4:hover { color: rgb(var(--c-accent)); }
+.org-page-caption-muted {
+  margin-left: 0.5rem;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgb(var(--c-fg-subtle));
+}
+.group-merge-approval-panel-title-section > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem; margin-bottom: 0; }
+.group-merge-approval-panel-title-section { padding: 1rem; }
+.group-merge-approval-panel-subheading {
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+}
+.group-merge-approval-panel-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+.group-merge-approval-panel-field { max-width: 9rem; }
+.group-merge-approval-panel-list { font-size: 0.875rem; line-height: 1.25rem; }
+.group-merge-approval-panel-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+.group-merge-approval-panel-caption { margin-left: 0.5rem; color: rgb(var(--c-fg-muted)); }
+.group-secret-protection-panel-field-label { min-width: 10rem; }
+.group-secret-protection-panel-group-heading {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+}
+.group-secret-protection-panel-list {
+  display: flex;
+  flex-wrap: wrap;
+  -moz-column-gap: 1rem;
+  column-gap: 1rem;
+  row-gap: 0.25rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.ci-capacity-panel-ci-capacity-section > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem; margin-bottom: 0; }
+.ci-capacity-panel-ci-capacity-section { padding: 1rem; }
+.ci-capacity-panel-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.ci-capacity-panel-subheading {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: rgb(var(--c-fg));
+}
+.ci-capacity-panel-dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.ci-capacity-panel-field-label > :not([hidden]) ~ :not([hidden]) { margin-top: 0.25rem; margin-bottom: 0; }
+
+@media (min-width: 640px) {
+  .ci-capacity-panel-dl { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

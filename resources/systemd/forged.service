@@ -1,6 +1,6 @@
 [Unit]
 Description=forged - self-hosted code platform
-Documentation=file:///opt/forged/docs/DEPLOY.md
+Documentation=file:///opt/forged/docs/deploy-01.md
 After=network-online.target
 Wants=network-online.target
 StartLimitBurst=5

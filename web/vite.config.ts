@@ -35,20 +35,8 @@ export default defineConfig({
     chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
-        // Manual chunks: keep big libraries out of the main bundle so first
-        // paint stays small. Each entry below produces a separate JS file.
-        manualChunks: (id) => {
-          if (!id.includes('node_modules')) return undefined
-          if (id.includes('react-router')) return 'router'
-          if (id.includes('react-markdown') || id.includes('hast-') ||
-              id.includes('mdast-') || id.includes('micromark') ||
-              id.includes('remark') || id.includes('unified') ||
-              id.includes('rehype')) return 'markdown'
-          if (id.includes('highlight.js')) return 'highlight'
-          if (id.includes('react-dom')) return 'react-dom'
-          if (id.includes('/react/')) return 'react'
-          return 'vendor'
-        },
+        // Keep React and the component library in the same cacheable chunk.
+        manualChunks: (id) => id.includes('/node_modules/') ? 'vendor' : undefined,
       },
     },
   },

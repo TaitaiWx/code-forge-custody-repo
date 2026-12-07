@@ -1,7 +1,9 @@
+import { Button, Card, Input } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ApiError, Import, type ImportStatus } from '../api'
 import RelativeTime from '../components/RelativeTime'
+import viewStyles from './ImportRepo.module.css'
 
 export default function ImportRepoPage() {
   const navigate = useNavigate()
@@ -39,47 +41,47 @@ export default function ImportRepoPage() {
   }
 
   return (
-    <div className="space-y-6 max-w-2xl">
+    <div className={viewStyles['import-repo-page-section']}>
       <header>
-        <h1 className="text-xl font-semibold">Import a repository</h1>
-        <p className="text-sm text-fg-muted mt-1">Clone any public git URL or paste a GitHub PAT to import a private repo.</p>
+        <h1 className={viewStyles['import-repo-page-heading']}>Import a repository</h1>
+        <p className={viewStyles['import-repo-page-description']}>Clone any public git URL or paste a GitHub PAT to import a private repo.</p>
       </header>
-      <form onSubmit={start} className="panel p-5 space-y-4">
+      <form onSubmit={start} className={`panel ${viewStyles['import-repo-page-form']}`}>
         <div>
           <label className="label">Source URL</label>
-          <input value={url} onChange={(e) => setUrl(e.target.value)} className="input font-mono" placeholder="https://github.com/owner/repo.git" required />
+          <Input value={url} onChange={(e) => setUrl(e.target.value)} className={viewStyles['import-repo-page-field']} placeholder="https://github.com/owner/repo.git" required />
         </div>
         <div>
           <label className="label">Name on this instance (optional)</label>
-          <input value={name} onChange={(e) => setName(e.target.value)} className="input" placeholder="defaults to last path segment" />
+          <Input value={name} onChange={(e) => setName(e.target.value)}  placeholder="defaults to last path segment" />
         </div>
         <div>
           <label className="label">Auth token (optional, for private repos)</label>
-          <input value={token} onChange={(e) => setToken(e.target.value)} type="password" className="input font-mono" placeholder="GitHub PAT or other" />
+          <Input value={token} onChange={(e) => setToken(e.target.value)} type="password" className={viewStyles['import-repo-page-field']} placeholder="GitHub PAT or other" />
         </div>
-        {error && <div className="text-sm text-red-400">{error}</div>}
-        <div className="flex justify-end">
-          <button type="submit" className="btn-primary" disabled={submitting || !url.trim()}>
+        {error && <div className="validation-message">{error}</div>}
+        <div className={viewStyles['import-repo-page-content']}>
+          <Button variant="solid" size="small" type="submit"  disabled={submitting || !url.trim()}>
             {submitting ? 'Starting…' : 'Begin import'}
-          </button>
+          </Button>
         </div>
       </form>
 
-      <section className="space-y-3">
-        <h2 className="text-sm font-medium text-fg-muted uppercase tracking-wider">Recent imports</h2>
+      <section className={viewStyles['import-repo-page-section-2']}>
+        <h2 className={viewStyles['import-repo-page-subheading']}>Recent imports</h2>
         {history.length === 0 ? (
-          <div className="text-sm text-fg-subtle">No imports yet.</div>
+          <div className="quiet-copy">No imports yet.</div>
         ) : (
-          <div className="panel rows">
+          <Card padding="none" className="rows">
             {history.map((im) => (
-              <div key={im.id} className="p-3 text-sm flex items-center justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <div className="font-mono truncate">{im.url}</div>
-                  <div className="text-xs text-fg-subtle mt-1">
+              <div key={im.id} className={viewStyles['import-repo-page-toolbar']}>
+                <div className="flexible-content">
+                  <div className={viewStyles['import-repo-page-title']}>{im.url}</div>
+                  <div className={viewStyles['import-repo-page-detail']}>
                     <span className={
-                      im.status === 'success' ? 'text-emerald-400' :
-                      im.status === 'failure' ? 'text-red-400' :
-                      'text-amber-400'
+                      im.status === 'success' ? viewStyles['import-repo-page-success'] :
+                      im.status === 'failure' ? viewStyles['import-repo-page-error'] :
+                      viewStyles['import-repo-page-warning']
                     }>{im.status}</span>
                     {im.error && <> · {im.error}</>}
                     {' · '}<RelativeTime date={im.created_at} />
@@ -87,7 +89,7 @@ export default function ImportRepoPage() {
                 </div>
               </div>
             ))}
-          </div>
+          </Card>
         )}
       </section>
     </div>

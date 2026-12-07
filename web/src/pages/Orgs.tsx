@@ -1,3 +1,4 @@
+import { Button, Card, Input, Select, SelectItem } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError, Orgs, secretProtectionModes, type GroupMergeApprovals, type Org, type OrgCICapacity, type OrgMember, type Repo, type SecretProtectionMode, type SecretProtectionPolicy, type User } from '../api'
@@ -8,6 +9,7 @@ import { confirm } from '../components/Confirm'
 import { SecretProtectionStatus } from '../components/SecretProtectionSettings'
 import { useT } from '../i18n'
 import { OrgStoragePanel } from './OrgStorage'
+import viewStyles from './Orgs.module.css'
 
 export function NewOrgPage() {
   const [name, setName] = useState('')
@@ -28,20 +30,20 @@ export function NewOrgPage() {
     }
   }
   return (
-    <form onSubmit={submit} className="space-y-4 max-w-xl">
-      <h1 className="text-xl font-semibold">Create organization</h1>
+    <form onSubmit={submit} className={viewStyles['new-org-page-form']}>
+      <h1 className={viewStyles['new-org-page-heading']}>Create organization</h1>
       <div>
         <label className="label">Name</label>
-        <input value={name} onChange={(e) => setName(e.target.value)} className="input font-mono" placeholder="acme" required pattern="[A-Za-z][\w-]*" />
-        <div className="text-[11px] text-fg-subtle mt-1">Letters, digits, _ and -. Max 39 chars. Must not collide with existing user/org.</div>
+        <Input value={name} onChange={(e) => setName(e.target.value)} className={viewStyles['new-org-page-field']} placeholder="acme" required pattern="[A-Za-z][\w-]*" />
+        <div className={viewStyles['new-org-page-detail']}>Letters, digits, _ and -. Max 39 chars. Must not collide with existing user/org.</div>
       </div>
       <div>
         <label className="label">Description (optional)</label>
-        <input value={description} onChange={(e) => setDescription(e.target.value)} className="input" />
+        <Input value={description} onChange={(e) => setDescription(e.target.value)}  />
       </div>
-      {error && <div className="text-sm text-red-400">{error}</div>}
-      <div className="flex justify-end">
-        <button type="submit" className="btn-primary" disabled={submitting || !name.trim()}>{submitting ? 'Creating…' : 'Create'}</button>
+      {error && <div className="validation-message">{error}</div>}
+      <div className={viewStyles['new-org-page-content']}>
+        <Button variant="solid" size="small" type="submit"  disabled={submitting || !name.trim()}>{submitting ? 'Creating…' : 'Create'}</Button>
       </div>
     </form>
   )
@@ -67,21 +69,21 @@ export function OrgPage({ user }: { user: User }) {
     catch (e) { toast.error(e instanceof ApiError ? e.message : 'invite failed') }
   }
 
-  if (error) return <div className="text-sm text-red-400">{error}</div>
-  if (!data) return <div className="text-sm text-fg-subtle">Loading…</div>
+  if (error) return <div className="validation-message">{error}</div>
+  if (!data) return <div className="quiet-copy">Loading…</div>
   const role = data.members.find((m) => m.username === user.username)?.role
   const showCapacity = !data.org.parent_id && (user.is_admin || role === 'owner' || role === 'admin')
 
   return (
-    <div className="space-y-6">
-      <header className="space-y-2">
-        <div className="flex items-baseline gap-3">
-          <h1 className="text-xl font-semibold">{data.org.name}</h1>
-          <span className="text-[10px] uppercase tracking-wider text-fg-subtle border border-line rounded px-1.5 py-0.5">organization</span>
+    <div className={viewStyles['org-page-section']}>
+      <header className={viewStyles['org-page-header']}>
+        <div className={viewStyles['org-page-row']}>
+          <h1 className={viewStyles['new-org-page-heading']}>{data.org.name}</h1>
+          <span className={viewStyles['org-page-caption']}>organization</span>
         </div>
-        {data.org.description && <p className="text-sm text-fg-muted">{data.org.description}</p>}
-        <div className="text-xs text-fg-subtle">Created <RelativeTime date={data.org.created_at} /></div>
-        <Link className="btn-ghost text-xs" to={`/packages?owner=${encodeURIComponent(data.org.name)}`}>{t('packages.title')}</Link>
+        {data.org.description && <p className="supporting-copy">{data.org.description}</p>}
+        <div className="quiet-caption">Created <RelativeTime date={data.org.created_at} /></div>
+        <Link className={`btn-ghost ${viewStyles['org-page-link']}`} to={`/packages?owner=${encodeURIComponent(data.org.name)}`}>{t('packages.title')}</Link>
       </header>
 
       {showCapacity && <CICapacityPanel key={data.org.id} name={data.org.name} editable={user.is_admin} />}
@@ -89,56 +91,56 @@ export function OrgPage({ user }: { user: User }) {
       <GroupSecretProtectionPanel key={data.org.id} name={data.org.name} />
       <GroupMergeApprovalPanel key={`approvals-${data.org.id}`} name={data.org.name} />
 
-      <section className="space-y-2">
-        <h2 className="text-sm font-medium text-fg-muted uppercase tracking-wider">Repositories ({data.repos.length})</h2>
+      <section className={viewStyles['org-page-header']}>
+        <h2 className={viewStyles['org-page-subheading']}>Repositories ({data.repos.length})</h2>
         {data.repos.length === 0 ? (
-          <div className="panel p-6 text-center text-sm text-fg-muted">
+          <Card padding="none" className={viewStyles['org-page-detail']}>
             No repos in this org yet.
-            <div className="text-xs text-fg-subtle mt-2">
-              Create one from <Link to="/repos" className="text-accent">Repositories</Link> with owner = <code className="font-mono">{data.org.name}</code>.
+            <div className={viewStyles['org-page-detail-compact']}>
+              Create one from <Link to="/repos" className={viewStyles['org-page-link-2']}>Repositories</Link> with owner = <code className={viewStyles['new-org-page-field']}>{data.org.name}</code>.
             </div>
-          </div>
+          </Card>
         ) : (
-          <div className="panel rows">
+          <Card padding="none" className="rows">
             {data.repos.map((r) => (
-              <Link key={r.id} to={`/${encodeURIComponent(r.owner)}/${r.name}`} className="block p-3 row-hover">
-                <span className="font-medium text-fg">{r.owner}/<span className="text-accent">{r.name}</span></span>
-                {r.description && <div className="text-sm text-fg-muted mt-0.5">{r.description}</div>}
+              <Link key={r.id} to={`/${encodeURIComponent(r.owner)}/${r.name}`} className={`row-hover ${viewStyles['org-page-link-3']}`}>
+                <span className={viewStyles['org-page-detail-2']}>{r.owner}/<span className={viewStyles['org-page-link-2']}>{r.name}</span></span>
+                {r.description && <div className={viewStyles['org-page-detail-small']}>{r.description}</div>}
               </Link>
             ))}
-          </div>
+          </Card>
         )}
       </section>
 
-      <section className="space-y-2">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-medium text-fg-muted uppercase tracking-wider">Members ({data.members.length})</h2>
-          <button className="btn-ghost text-xs" onClick={() => setShowInvite((v) => !v)}>{showInvite ? 'Cancel' : '+ Add member'}</button>
+      <section className={viewStyles['org-page-header']}>
+        <div className={viewStyles['org-page-split']}>
+          <h2 className={viewStyles['org-page-subheading']}>Members ({data.members.length})</h2>
+          <Button variant="ghost" color="neutral" size="small" className={viewStyles['org-page-link']} onClick={() => setShowInvite((v) => !v)}>{showInvite ? 'Cancel' : '+ Add member'}</Button>
         </div>
         {showInvite && (
-          <form onSubmit={invite} className="panel p-3 flex items-end gap-2">
-            <div className="flex-1"><label className="label">Username</label><UserPicker value={inviteUsername} onChange={setInviteUsername} /></div>
+          <form onSubmit={invite} className={`panel ${viewStyles['org-page-form']}`}>
+            <div className={viewStyles['org-page-content']}><label className="label">Username</label><UserPicker value={inviteUsername} onChange={setInviteUsername} /></div>
             <div><label className="label">Role</label>
-              <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value as 'owner' | 'admin' | 'member')} className="input">
-                <option value="member">Member</option>
-                <option value="admin">Admin</option>
-                <option value="owner">Owner</option>
-              </select>
+              <Select size="small" value={inviteRole} onChange={(value) => setInviteRole(value as 'owner' | 'admin' | 'member')} >
+                <SelectItem value="member">Member</SelectItem>
+                <SelectItem value="admin">Admin</SelectItem>
+                <SelectItem value="owner">Owner</SelectItem>
+              </Select>
             </div>
-            <button type="submit" className="btn-primary">Add</button>
+            <Button variant="solid" size="small" type="submit" >Add</Button>
           </form>
         )}
-        <div className="panel rows">
+        <Card padding="none" className="rows">
           {data.members.map((m) => (
-            <div key={m.username} className="p-3 flex items-center justify-between">
+            <div key={m.username} className={viewStyles['org-page-toolbar']}>
               <div>
-                <Link to={`/users/${m.username}`} className="text-fg hover:text-accent">{m.username}</Link>
-                <span className="ml-2 text-[10px] uppercase tracking-wider text-fg-subtle">{m.role}</span>
+                <Link to={`/users/${m.username}`} className={viewStyles['org-page-link-4']}>{m.username}</Link>
+                <span className={viewStyles['org-page-caption-muted']}>{m.role}</span>
               </div>
-              <button onClick={async () => { if (await confirm(`Remove ${m.username}?`)) { try { await Orgs.removeMember(name, m.username); refresh() } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) } } }} className="btn-ghost text-red-400 text-xs">Remove</button>
+              <Button variant="ghost" color="neutral" size="small" onClick={async () => { if (await confirm(`Remove ${m.username}?`)) { try { await Orgs.removeMember(name, m.username); refresh() } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) } } }} className="validation-caption">Remove</Button>
             </div>
           ))}
-        </div>
+        </Card>
       </section>
     </div>
   )
@@ -178,50 +180,50 @@ function GroupMergeApprovalPanel({ name }: { name: string }) {
 
   if (!policy && !error) return null
   return (
-    <section className="panel space-y-4 p-4" aria-label={t('group_approvals.title')}>
-      <h2 className="text-lg font-semibold">{t('group_approvals.title')}</h2>
-      <p className="text-sm text-fg-muted">{t('group_approvals.description')}</p>
-      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+    <Card as="section" padding="none" className={viewStyles['group-merge-approval-panel-title-section']} aria-label={t('group_approvals.title')}>
+      <h2 className={viewStyles['group-merge-approval-panel-subheading']}>{t('group_approvals.title')}</h2>
+      <p className="supporting-copy">{t('group_approvals.description')}</p>
+      {error && <p className="validation-message" role="alert">{error}</p>}
       {policy?.editable && (
-        <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => {
+        <form className={viewStyles['group-merge-approval-panel-form']} onSubmit={(e) => {
           e.preventDefault()
           void update(branch.trim(), Number(minimum))
         }}>
           <label>
             <span className="label">{t('group_approvals.branch')}</span>
-            <input className="input font-mono" value={branch} onChange={(e) => setBranch(e.target.value)}
+            <Input className={viewStyles['new-org-page-field']} value={branch} onChange={(e) => setBranch(e.target.value)}
               placeholder={t('group_approvals.default_branch')} disabled={busy} />
           </label>
           <label>
             <span className="label">{t('group_approvals.minimum')}</span>
-            <input className="input max-w-36" type="number" min={1} max={100} required value={minimum}
+            <Input className={viewStyles['group-merge-approval-panel-field']} type="number" min={1} max={100} required value={minimum}
               onChange={(e) => setMinimum(e.target.value)} disabled={busy} />
           </label>
-          <button className="btn-primary" type="submit" disabled={busy}>{t('common.save')}</button>
+          <Button variant="solid" size="small"  type="submit" disabled={busy}>{t('common.save')}</Button>
         </form>
       )}
       {policy && (policy.rules.length ? (
-        <ul className="rows text-sm">
+        <ul className={`rows ${viewStyles['group-merge-approval-panel-list']}`}>
           {policy.rules.map((rule) => (
-            <li key={`${rule.group_id}/${rule.branch}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <li key={`${rule.group_id}/${rule.branch}`} className={viewStyles['group-merge-approval-panel-toolbar']}>
               <span>
-                <strong className={rule.branch ? 'font-mono' : ''}>{rule.branch || t('group_approvals.default_branch')}</strong>
-                <span className="ml-2 text-fg-muted">{t('group_approvals.floor', { count: rule.required_approvals })}</span>
+                <strong className={rule.branch ? viewStyles['new-org-page-field'] : ''}>{rule.branch || t('group_approvals.default_branch')}</strong>
+                <span className={viewStyles['group-merge-approval-panel-caption']}>{t('group_approvals.floor', { count: rule.required_approvals })}</span>
               </span>
               {rule.group_id !== policy.group_id ? (
                 <Link className="link" to={`/orgs/${encodeURIComponent(rule.group)}`}>
                   {t('group_approvals.inherited', { group: rule.group })}
                 </Link>
               ) : policy.editable && (
-                <button className="btn-ghost text-xs" type="button" disabled={busy} onClick={() => update(rule.branch, 0)}>
+                <Button variant="ghost" color="neutral" size="small" className={viewStyles['org-page-link']} type="button" disabled={busy} onClick={() => update(rule.branch, 0)}>
                   {t('group_approvals.remove')}
-                </button>
+                </Button>
               )}
             </li>
           ))}
         </ul>
-      ) : <p className="text-sm text-fg-muted">{t('group_approvals.empty')}</p>)}
-    </section>
+      ) : <p className="supporting-copy">{t('group_approvals.empty')}</p>)}
+    </Card>
   )
 }
 
@@ -267,37 +269,37 @@ function GroupSecretProtectionPanel({ name }: { name: string }) {
 
   if (!policy && !error) return null
   return (
-    <section className="panel space-y-4 p-4" aria-label={t('secret_protection.group_title')}>
-      <h2 className="text-lg font-semibold">{t('secret_protection.group_title')}</h2>
-      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+    <Card as="section" padding="none" className={viewStyles['group-merge-approval-panel-title-section']} aria-label={t('secret_protection.group_title')}>
+      <h2 className={viewStyles['group-merge-approval-panel-subheading']}>{t('secret_protection.group_title')}</h2>
+      {error && <p className="validation-message" role="alert">{error}</p>}
       {policy && (
         <>
-          <p className="text-sm text-fg-muted">{t('secret_protection.group_description')}</p>
+          <p className="supporting-copy">{t('secret_protection.group_description')}</p>
           <SecretProtectionStatus policy={policy} />
           {policy.editable && (
-            <form onSubmit={save} className="flex flex-wrap items-end gap-3">
-              <label className="min-w-40">
+            <form onSubmit={save} className={viewStyles['group-merge-approval-panel-form']}>
+              <label className={viewStyles['group-secret-protection-panel-field-label']}>
                 <span className="label">{t('secret_protection.group_mode')}</span>
-                <select className="input" value={mode} disabled={busy} onChange={(e) => setMode(e.target.value as SecretProtectionMode)}>
-                  {secretProtectionModes.map((value) => <option key={value} value={value}>{t(`secret_protection.mode.${value}`)}</option>)}
-                </select>
+                <Select size="small"  value={mode} disabled={busy} onChange={(value) => setMode(value as SecretProtectionMode)}>
+                  {secretProtectionModes.map((value) => <SelectItem key={value} value={value}>{t(`secret_protection.mode.${value}`)}</SelectItem>)}
+                </Select>
               </label>
-              <button type="submit" className="btn-primary" disabled={busy || policy.mode === mode}>{t('common.save')}</button>
+              <Button variant="solid" size="small" type="submit"  disabled={busy || policy.mode === mode}>{t('common.save')}</Button>
             </form>
           )}
           {subgroups.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-sm font-semibold">{t('secret_protection.subgroups')}</h3>
-              <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+            <div className={viewStyles['org-page-header']}>
+              <h3 className={viewStyles['group-secret-protection-panel-group-heading']}>{t('secret_protection.subgroups')}</h3>
+              <ul className={viewStyles['group-secret-protection-panel-list']}>
                 {subgroups.map((group) => (
-                  <li key={group.id}><Link className="text-accent hover:underline" to={`/orgs/${encodeURIComponent(group.name)}`}>{group.name}</Link></li>
+                  <li key={group.id}><Link className="accent-link" to={`/orgs/${encodeURIComponent(group.name)}`}>{group.name}</Link></li>
                 ))}
               </ul>
             </div>
           )}
         </>
       )}
-    </section>
+    </Card>
   )
 }
 
@@ -340,36 +342,36 @@ function CICapacityPanel({ name, editable }: { name: string; editable: boolean }
   }
 
   return (
-    <section aria-label={t('org.ci_capacity')} className="panel space-y-3 p-4">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-medium text-fg">{t('org.ci_capacity')}</h2>
-        <button type="button" className="btn-ghost text-xs" disabled={busy} onClick={() => setReload((value) => value + 1)}>{t('common.refresh')}</button>
+    <Card as="section" padding="none" aria-label={t('org.ci_capacity')} className={viewStyles['ci-capacity-panel-ci-capacity-section']}>
+      <div className={viewStyles['ci-capacity-panel-toolbar']}>
+        <h2 className={viewStyles['ci-capacity-panel-subheading']}>{t('org.ci_capacity')}</h2>
+        <Button variant="ghost" color="neutral" size="small" type="button" className={viewStyles['org-page-link']} disabled={busy} onClick={() => setReload((value) => value + 1)}>{t('common.refresh')}</Button>
       </div>
-      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-      {!capacity && busy && <p role="status" className="text-sm text-fg-subtle">{t('common.loading')}</p>}
+      {error && <p role="alert" className="validation-message">{error}</p>}
+      {!capacity && busy && <p role="status" className="quiet-copy">{t('common.loading')}</p>}
       {capacity && (
         <>
-          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-sm">
-            <div><dt className="text-fg-muted">{t('org.ci_reserved')}</dt><dd>{capacity.reserved_pipelines} / {capacity.pipeline_limit}</dd></div>
-            <div><dt className="text-fg-muted">{t('org.ci_queued')}</dt><dd>{capacity.queued_pipelines}</dd></div>
-            <div><dt className="text-fg-muted">{t('org.ci_runner_running')}</dt><dd>{capacity.running_runner_jobs} / {capacity.runner_job_limit}</dd></div>
-            <div><dt className="text-fg-muted">{t('org.ci_runner_queued')}</dt><dd>{capacity.queued_runner_jobs}</dd></div>
+          <dl className={viewStyles['ci-capacity-panel-dl']}>
+            <div><dt className="muted-copy">{t('org.ci_reserved')}</dt><dd>{capacity.reserved_pipelines} / {capacity.pipeline_limit}</dd></div>
+            <div><dt className="muted-copy">{t('org.ci_queued')}</dt><dd>{capacity.queued_pipelines}</dd></div>
+            <div><dt className="muted-copy">{t('org.ci_runner_running')}</dt><dd>{capacity.running_runner_jobs} / {capacity.runner_job_limit}</dd></div>
+            <div><dt className="muted-copy">{t('org.ci_runner_queued')}</dt><dd>{capacity.queued_runner_jobs}</dd></div>
           </dl>
           {editable && (
-            <form key={`${capacity.pipeline_limit}:${capacity.runner_job_limit}`} onSubmit={saveLimits} className="flex flex-wrap items-end gap-3">
-              <label className="space-y-1">
+            <form key={`${capacity.pipeline_limit}:${capacity.runner_job_limit}`} onSubmit={saveLimits} className={viewStyles['group-merge-approval-panel-form']}>
+              <label className={viewStyles['ci-capacity-panel-field-label']}>
                 <span className="label">{t('org.ci_pipeline_limit')}</span>
-                <input className="input" type="number" min={1} max={1024} name="pipeline_limit" defaultValue={capacity.pipeline_limit} required disabled={busy} />
+                <Input  type="number" min={1} max={1024} name="pipeline_limit" defaultValue={capacity.pipeline_limit} required disabled={busy} />
               </label>
-              <label className="space-y-1">
+              <label className={viewStyles['ci-capacity-panel-field-label']}>
                 <span className="label">{t('org.ci_runner_limit')}</span>
-                <input className="input" type="number" min={1} max={4096} name="runner_job_limit" defaultValue={capacity.runner_job_limit} required disabled={busy} />
+                <Input  type="number" min={1} max={4096} name="runner_job_limit" defaultValue={capacity.runner_job_limit} required disabled={busy} />
               </label>
-              <button className="btn-primary" type="submit" disabled={busy}>{t('common.save')}</button>
+              <Button variant="solid" size="small"  type="submit" disabled={busy}>{t('common.save')}</Button>
             </form>
           )}
         </>
       )}
-    </section>
+    </Card>
   )
 }

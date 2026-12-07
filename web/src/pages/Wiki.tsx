@@ -1,3 +1,4 @@
+import { Button, Card, Input, Textarea } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiError, Wiki, type WikiPage } from '../api'
@@ -6,6 +7,7 @@ import RelativeTime from '../components/RelativeTime'
 import { toast } from '../components/Toast'
 import { useT } from '../i18n'
 import { confirm } from '../components/Confirm'
+import viewStyles from './Wiki.module.css'
 
 export default function WikiList() {
   const t = useT()
@@ -26,38 +28,38 @@ export default function WikiList() {
   }, [owner, name])
 
   return (
-    <div className="space-y-4">
-      <header className="flex items-baseline justify-between flex-wrap gap-3">
-        <h2 className="text-lg font-semibold">{t('wiki.title')}</h2>
-        <button onClick={() => navigate(`/${owner}/${name}/wiki/edit/Home`)} className="btn-secondary">
+    <div className={viewStyles['wiki-list-section']}>
+      <header className={viewStyles['wiki-list-split']}>
+        <h2 className={viewStyles['wiki-list-subheading']}>{t('wiki.title')}</h2>
+        <Button variant="outline" color="neutral" size="small" onClick={() => navigate(`/${owner}/${name}/wiki/edit/Home`)} >
           {t('wiki.new')}
-        </button>
+        </Button>
       </header>
-      {error && <div className="text-sm text-red-400">{error}</div>}
+      {error && <div className="validation-message">{error}</div>}
       {pages === null ? (
-        <div className="text-sm text-fg-subtle">{t('common.loading')}</div>
+        <div className="quiet-copy">{t('common.loading')}</div>
       ) : pages.length === 0 ? (
-        <div className="panel p-8 text-center">
-          <div className="text-sm text-fg-muted">{t('wiki.empty')}</div>
-          <button
+        <Card padding="none" className={viewStyles['wiki-list-content']}>
+          <div className="supporting-copy">{t('wiki.empty')}</div>
+          <Button variant="solid" size="small"
             onClick={() => navigate(`/${owner}/${name}/wiki/edit/Home`)}
-            className="btn-primary mt-3"
+            className={viewStyles['wiki-list-action']}
           >
             {t('wiki.new')}
-          </button>
-        </div>
+          </Button>
+        </Card>
       ) : (
-        <div className="panel rows">
+        <Card padding="none" className="rows">
           {pages.map((p) => (
-            <Link key={p.name} to={`/${owner}/${name}/wiki/${encodeURIComponent(p.name)}`} className="block p-4 row-hover">
-              <div className="font-medium text-fg">{p.name}</div>
-              <div className="text-xs text-fg-subtle mt-1">
+            <Link key={p.name} to={`/${owner}/${name}/wiki/${encodeURIComponent(p.name)}`} className={`row-hover ${viewStyles['wiki-list-link']}`}>
+              <div className={viewStyles['wiki-list-content-2']}>{p.name}</div>
+              <div className={viewStyles['wiki-list-detail']}>
                 {p.updated_by && <>Edited by {p.updated_by} · </>}
                 {p.updated_at && <RelativeTime date={p.updated_at} />}
               </div>
             </Link>
           ))}
-        </div>
+        </Card>
       )}
     </div>
   )
@@ -78,23 +80,23 @@ export function WikiPageView() {
   }, [owner, name, decoded])
 
   return (
-    <div className="space-y-4">
-      <header className="flex items-baseline justify-between">
-        <div className="flex items-baseline gap-3">
-          <Link to={`/${owner}/${name}/wiki`} className="text-fg-muted text-sm hover:text-fg">← {t('wiki.title')}</Link>
-          <h2 className="text-lg font-semibold">{decoded}</h2>
+    <div className={viewStyles['wiki-list-section']}>
+      <header className={viewStyles['wiki-page-view-split']}>
+        <div className={viewStyles['wiki-page-view-row']}>
+          <Link to={`/${owner}/${name}/wiki`} className={viewStyles['wiki-page-view-link']}>← {t('wiki.title')}</Link>
+          <h2 className={viewStyles['wiki-list-subheading']}>{decoded}</h2>
         </div>
-        <button onClick={() => navigate(`/${owner}/${name}/wiki/edit/${encodeURIComponent(decoded)}`)} className="btn-secondary">
+        <Button variant="outline" color="neutral" size="small" onClick={() => navigate(`/${owner}/${name}/wiki/edit/${encodeURIComponent(decoded)}`)} >
           {t('wiki.edit')}
-        </button>
+        </Button>
       </header>
-      {error && <div className="text-sm text-red-400">{error}</div>}
+      {error && <div className="validation-message">{error}</div>}
       {content === null ? (
-        <div className="text-sm text-fg-subtle">{t('common.loading')}</div>
+        <div className="quiet-copy">{t('common.loading')}</div>
       ) : (
-        <div className="panel p-6">
+        <Card padding="none" className={viewStyles['wiki-page-view-content']}>
           <Markdown>{content || '*This page is empty.*'}</Markdown>
-        </div>
+        </Card>
       )}
     </div>
   )
@@ -140,30 +142,30 @@ export function WikiEdit() {
   }
 
   return (
-    <form onSubmit={handleSave} className="space-y-4">
-      <h2 className="text-lg font-semibold">{decoded ? t('wiki.edit') : t('wiki.new')}</h2>
+    <form onSubmit={handleSave} className={viewStyles['wiki-list-section']}>
+      <h2 className={viewStyles['wiki-list-subheading']}>{decoded ? t('wiki.edit') : t('wiki.new')}</h2>
       <div>
         <label className="label">{t('wiki.field.name')}</label>
-        <input value={pageName} onChange={(e) => setPageName(e.target.value)} className="input" required />
+        <Input value={pageName} onChange={(e) => setPageName(e.target.value)}  required />
       </div>
       <div>
         <label className="label">{t('wiki.field.content')}</label>
-        <textarea value={content} onChange={(e) => setContent(e.target.value)} className="input font-mono text-xs h-72" />
+        <Textarea value={content} onChange={(e) => setContent(e.target.value)} className={viewStyles['wiki-edit-editor']} />
       </div>
       <div>
         <label className="label">Commit message</label>
-        <input value={message} onChange={(e) => setMessage(e.target.value)} className="input" placeholder={`Update ${pageName}`} />
+        <Input value={message} onChange={(e) => setMessage(e.target.value)}  placeholder={`Update ${pageName}`} />
       </div>
-      {error && <div className="text-sm text-red-400">{error}</div>}
-      <div className="flex justify-between gap-2 flex-wrap">
+      {error && <div className="validation-message">{error}</div>}
+      <div className={viewStyles['wiki-edit-split']}>
         {decoded ? (
-          <button type="button" onClick={handleDelete} className="btn-ghost text-red-400">{t('wiki.delete')}</button>
+          <Button variant="ghost" color="neutral" size="small" type="button" onClick={handleDelete} className={viewStyles['wiki-edit-action']}>{t('wiki.delete')}</Button>
         ) : <span />}
-        <div className="flex gap-2">
-          <button type="button" className="btn-ghost" onClick={() => navigate(-1)}>{t('common.cancel')}</button>
-          <button type="submit" className="btn-primary" disabled={submitting || !pageName.trim()}>
+        <div className={viewStyles['wiki-edit-row']}>
+          <Button variant="ghost" color="neutral" size="small" type="button"  onClick={() => navigate(-1)}>{t('common.cancel')}</Button>
+          <Button variant="solid" size="small" type="submit"  disabled={submitting || !pageName.trim()}>
             {submitting ? t('common.loading') : t('wiki.save')}
-          </button>
+          </Button>
         </div>
       </div>
     </form>

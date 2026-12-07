@@ -1,0 +1,206 @@
+.deployments-view-section > :not([hidden]) ~ :not([hidden]) { margin-top: 1.5rem; margin-bottom: 0; }
+.deployments-view-split {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.deployments-view-subheading {
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+}
+.deployments-view-description {
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.deployments-view-action { font-size: 0.875rem; line-height: 1.25rem; }
+.deployments-view-detail {
+  padding: 2rem;
+  text-align: center;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.deployments-view-content {
+  margin-bottom: 0.25rem;
+  font-weight: 500;
+  color: rgb(var(--c-fg));
+}
+.deployments-view-grid { display: grid; gap: 1rem; }
+.deployments-view-content-2 { padding: 1rem; }
+.deployments-view-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.deployments-view-group-heading {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+}
+.deployments-view-status {
+  border-radius: 6px;
+  background-color: rgb(245 158 11 / 0.15);
+  padding-left: 0.375rem;
+  padding-right: 0.375rem;
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgb(252 211 77);
+}
+:global(:root.light) .deployments-view-status { background-color: rgb(212 167 44 / 0.15); color: #9a6700; }
+.deployments-view-detail-compact {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-muted));
+}
+.deployments-view-detail-flow {
+  margin-top: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.deployments-view-link {
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: rgb(var(--c-accent));
+}
+.deployments-view-link:hover { text-decoration-line: underline; }
+.deployments-view-detail-2 {
+  margin-top: 0.75rem;
+  border-radius: 8px;
+  background-color: rgb(var(--c-bg-subtle));
+  padding: 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.deployments-view-identifier {
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: rgb(var(--c-fg-subtle));
+}
+.deployments-view-detail-muted { margin-top: 0.25rem; color: rgb(var(--c-fg-subtle)); }
+.deployments-view-row-flow {
+  margin-top: 0.5rem;
+  display: flex;
+  gap: 0.5rem;
+}
+.deployments-view-action-compact { font-size: 0.75rem; line-height: 1rem; }
+.deployments-view-group-heading-small {
+  margin-bottom: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+}
+.deployments-view-grid-columns {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  align-items: center;
+  gap: 0.5rem;
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+.deployments-view-detail-3 {
+  grid-column: span 2 / span 2;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.deployments-view-detail-4 {
+  grid-column: span 2 / span 2;
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.deployments-view-detail-5 {
+  grid-column: span 2 / span 2;
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.deployments-view-detail-6 {
+  grid-column: span 3 / span 3;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-muted));
+}
+.deployments-view-detail-right-aligned {
+  grid-column: span 3 / span 3;
+  text-align: right;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.argo-delivery-section {
+  margin-top: 0.75rem;
+  border-color: rgb(var(--c-line-subtle));
+  padding-top: 0.75rem;
+}
+.argo-delivery-section > :not([hidden]) ~ :not([hidden]) { margin-top: 0.5rem; margin-bottom: 0; }
+.argo-delivery-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.argo-delivery-detail { font-weight: 500; }
+.argo-delivery-status { color: rgb(52 211 153); }
+:global(:root.light) .argo-delivery-status { color: #1a7f37; }
+.argo-delivery-dl > :not([hidden]) ~ :not([hidden]) { margin-top: 0.25rem; margin-bottom: 0; }
+.argo-delivery-dl { color: rgb(var(--c-fg-muted)); }
+.argo-delivery-row-spaced {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.argo-delivery-row-2 { display: flex; gap: 0.5rem; }
+.argo-delivery-status-error { color: rgb(248 113 113); }
+:global(:root.light) .argo-delivery-status-error { color: #cf222e; }
+.state-chip-detail {
+  border-radius: 6px;
+  padding-left: 0.375rem;
+  padding-right: 0.375rem;
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.new-env-form-form > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem; margin-bottom: 0; }
+.new-env-form-form { padding: 1rem; }
+.new-env-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.new-env-form-field {
+  width: 100%;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.new-env-form-field-label { display: block; }
+.new-env-form-field-label-spaced {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.state-chip-pending { background-color: rgb(245 158 11 / 0.15); color: rgb(252 211 77); }
+:global(:root.light) .state-chip-pending { background-color: rgb(212 167 44 / 0.15); color: #9a6700; }
+.state-chip-in-progress { background-color: rgb(59 130 246 / 0.15); color: rgb(147 197 253); }
+:global(:root.light) .state-chip-in-progress { background-color: rgb(9 105 218 / 0.08); color: #0969da; }
+.state-chip-success { background-color: rgb(16 185 129 / 0.15); color: rgb(110 231 183); }
+:global(:root.light) .state-chip-success { background-color: rgb(26 127 55 / 0.10); color: #1a7f37; }
+.state-chip-failed { background-color: rgb(239 68 68 / 0.15); color: rgb(252 165 165); }
+:global(:root.light) .state-chip-failed { background-color: rgb(207 34 46 / 0.08); color: #cf222e; }
+.state-chip-rejected { background-color: rgb(113 113 122 / 0.15); color: rgb(161 161 170); }
+:global(:root.light) .state-chip-rejected { background-color: rgb(var(--c-bg-hover)); color: rgb(var(--c-fg-muted)); }
+
+@media (min-width: 768px) {
+  .deployments-view-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

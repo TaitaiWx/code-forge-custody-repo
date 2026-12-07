@@ -1,8 +1,10 @@
+import { Button, Card, Input, Textarea } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ApiError, CrossForkPR, type ForkSource } from '../api'
 import { useT } from '../i18n'
 import { useToast } from '../components/Toast'
+import viewStyles from './CrossForkPR.module.css'
 
 // Cross-fork PR form. Lets a contributor pick:
 //   - source repo (fork they pushed to)
@@ -59,25 +61,25 @@ export default function CrossForkPRPage() {
   }
 
   return (
-    <div className="max-w-2xl space-y-5">
+    <div className={viewStyles['cross-fork-pr-page-section']}>
       <div>
-        <h1 className="text-lg font-semibold">{t('crossfork.title')}</h1>
-        <p className="text-sm text-fg-muted mt-1">{t('crossfork.help')}</p>
+        <h1 className={viewStyles['cross-fork-pr-page-heading']}>{t('crossfork.title')}</h1>
+        <p className={viewStyles['cross-fork-pr-page-description']}>{t('crossfork.help')}</p>
       </div>
 
-      {error && <div className="text-sm text-red-400">{error}</div>}
+      {error && <div className="validation-message">{error}</div>}
 
       {sources.length <= 1 && (
-        <div className="panel p-4 text-sm text-fg-muted">
+        <Card padding="none" className={viewStyles['cross-fork-pr-page-detail']}>
           {t('crossfork.noForks')}
-        </div>
+        </Card>
       )}
 
       {sources.length > 1 && (
-        <form onSubmit={submit} className="space-y-3">
+        <form onSubmit={submit} className={viewStyles['cross-fork-pr-page-form']}>
           <div>
-            <label className="text-xs text-fg-subtle">{t('crossfork.sourceRepo')}</label>
-            <select className="input w-full text-sm" required
+            <label className="quiet-caption">{t('crossfork.sourceRepo')}</label>
+            <select className={`input ${viewStyles['cross-fork-pr-page-choice']}`} required
               value={sourceID}
               onChange={(e) => setSourceID(e.target.value ? Number(e.target.value) : '')}>
               <option value="">{t('crossfork.pickFork')}</option>
@@ -87,34 +89,34 @@ export default function CrossForkPRPage() {
             </select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className={viewStyles['cross-fork-pr-page-grid']}>
             <div>
-              <label className="text-xs text-fg-subtle">{t('crossfork.sourceBranch')}</label>
-              <input className="input w-full text-sm font-mono" placeholder="feature-x"
+              <label className="quiet-caption">{t('crossfork.sourceBranch')}</label>
+              <Input className={viewStyles['cross-fork-pr-page-field']} placeholder="feature-x"
                 value={sourceBranch} onChange={(e) => setSourceBranch(e.target.value)} />
             </div>
             <div>
-              <label className="text-xs text-fg-subtle">{t('crossfork.targetBranch')}</label>
-              <input className="input w-full text-sm font-mono"
+              <label className="quiet-caption">{t('crossfork.targetBranch')}</label>
+              <Input className={viewStyles['cross-fork-pr-page-field']}
                 value={targetBranch} onChange={(e) => setTargetBranch(e.target.value)} />
             </div>
           </div>
 
           <div>
-            <label className="text-xs text-fg-subtle">{t('crossfork.titleField')}</label>
-            <input className="input w-full text-sm" required maxLength={120}
+            <label className="quiet-caption">{t('crossfork.titleField')}</label>
+            <Input className={viewStyles['cross-fork-pr-page-choice']} required maxLength={120}
               value={title} onChange={(e) => setTitle(e.target.value)} />
           </div>
 
           <div>
-            <label className="text-xs text-fg-subtle">{t('crossfork.descField')}</label>
-            <textarea className="input w-full text-sm" rows={5}
+            <label className="quiet-caption">{t('crossfork.descField')}</label>
+            <Textarea className={viewStyles['cross-fork-pr-page-choice']} rows={5}
               value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
 
-          <button disabled={busy} className="btn-primary text-sm">
+          <Button type="submit" variant="solid" size="small" disabled={busy} className={viewStyles['cross-fork-pr-page-action']}>
             {busy ? t('crossfork.creating') : t('crossfork.submit')}
-          </button>
+          </Button>
         </form>
       )}
     </div>

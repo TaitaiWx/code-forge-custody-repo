@@ -1,0 +1,64 @@
+.link { display: block; padding: 1rem; }
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.detail { font-weight: 500; color: rgb(var(--c-fg)); }
+.detail-2 { color: rgb(var(--c-accent)); }
+.caption {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.status { color: rgb(251 191 36); }
+:global(:root.light) .status { color: #9a6700; }
+.detail-small {
+  margin-top: 0.375rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.detail-compact {
+  margin-top: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.chip-detail {
+  border-radius: 6px;
+  padding-left: 0.375rem;
+  padding-right: 0.375rem;
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.chip-public {
+  border-width: 1px;
+  border-color: rgb(var(--c-line));
+  color: rgb(var(--c-fg-subtle));
+}
+.chip-archived {
+  border-width: 1px;
+  border-color: rgb(180 83 9 / 0.3);
+  background-color: rgb(245 158 11 / 0.15);
+  color: rgb(252 211 77);
+}
+:global(:root.light) .chip-archived {
+  border-color: rgb(154 103 0 / 0.35);
+  background-color: rgb(212 167 44 / 0.15);
+  color: #9a6700;
+}
+.chip-fork {
+  border-width: 1px;
+  border-color: rgb(var(--c-line));
+  background-color: rgb(var(--c-bg-subtle));
+  color: rgb(var(--c-fg-muted));
+}

@@ -108,22 +108,22 @@ mod tests {
     #[tokio::test]
     async fn runner_online_metric_expires_heartbeats_and_excludes_disabled_or_managed_runners()
     -> anyhow::Result<()> {
-        let fixture = tempfile::tempdir()?;
+        let dir = tempfile::tempdir()?;
         let store = Store::open(
-            &Database::Sqlite(fixture.path().join("metrics.sqlite")),
+            &Database::Sqlite(dir.path().join("metrics.sqlite")),
             Access::ReadWrite,
         )
         .await?;
         store.migrate().await?;
         let Pool::Sqlite(pool) = &store.pool else {
-            unreachable!("fixture uses SQLite");
+            unreachable!("expected a SQLite store");
         };
         sqlx::raw_sql(
             "INSERT INTO runners(name, token_hash, executor, last_seen, disabled_reason, created_at) VALUES
-                ('legacy external', 'fixture-01', 'external', '2025-01-01T00:00:00Z', NULL, '2025-01-01T00:00:00Z'),
-                ('disabled', 'fixture-02', 'external', '2025-01-01T00:00:01.123456789Z', 'revoked', '2025-01-01T00:00:00Z'),
-                ('managed', 'fixture-03', 'docker', '2025-01-01T00:00:01.123456789Z', NULL, '2025-01-01T00:00:00Z'),
-                ('unseen', 'fixture-04', 'external', NULL, NULL, '2025-01-01T00:00:00Z');",
+                ('legacy external', 'external-token-hash', 'external', '2025-01-01T00:00:00Z', NULL, '2025-01-01T00:00:00Z'),
+                ('disabled', 'revoked-token-hash', 'external', '2025-01-01T00:00:01.123456789Z', 'revoked', '2025-01-01T00:00:00Z'),
+                ('managed', 'managed-token-hash', 'docker', '2025-01-01T00:00:01.123456789Z', NULL, '2025-01-01T00:00:00Z'),
+                ('unseen', 'unseen-token-hash', 'external', NULL, NULL, '2025-01-01T00:00:00Z');",
         )
         .execute(pool)
         .await?;

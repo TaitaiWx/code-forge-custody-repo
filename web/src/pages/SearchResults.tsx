@@ -1,7 +1,9 @@
+import { Button, Card } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Search, SiteSearch, type EntityHit, type SearchHit } from '../api'
 import { repositoryFilePage } from '../repoPaths'
+import viewStyles from './SearchResults.module.css'
 
 // Semantic search hits (migration 0022). Shape kept inline because the only
 // consumer is this page.
@@ -78,69 +80,69 @@ export default function SearchResults() {
   }
 
   return (
-    <div className="space-y-5">
-      <header className="flex flex-wrap items-end gap-3">
-        <div className="flex-1">
-          <h1 className="text-lg font-semibold">Search</h1>
-          <p className="text-sm text-fg-muted mt-1">
-            Results for <code className="font-mono bg-bg-hover px-1.5 py-0.5 rounded text-fg">{q}</code>
-            {repoParam && <> in <Link to={`/${repoParam}`} className="text-accent">{repoParam}</Link></>}
+    <div className={viewStyles['section']}>
+      <header className={viewStyles['header']}>
+        <div className={viewStyles['content']}>
+          <h1 className={viewStyles['heading']}>Search</h1>
+          <p className={viewStyles['description']}>
+            Results for <code className={viewStyles['code']}>{q}</code>
+            {repoParam && <> in <Link to={`/${repoParam}`} className={viewStyles['link']}>{repoParam}</Link></>}
             {mode === 'keyword' && results && <> — {results.length} hit{results.length === 1 ? '' : 's'}</>}
             {mode === 'semantic' && semanticHits && <> — {semanticHits.length} hit{semanticHits.length === 1 ? '' : 's'}</>}
           </p>
         </div>
         {repoParam && (
-          <div className="flex items-center gap-2">
-            <button
+          <div className="inline-controls">
+            <Button variant="solid" size="small"
               onClick={toggleMode}
-              className={'text-xs ' + (mode === 'semantic' ? 'btn-primary' : 'btn-secondary')}
+              className={`${viewStyles['action']} ` + (mode === 'semantic' ? 'btn-primary' : 'btn-secondary')}
               title="Semantic search uses embeddings: finds files by meaning, not just keyword match"
             >
               {mode === 'semantic' ? '✨ Semantic' : 'Switch to Semantic'}
-            </button>
+            </Button>
             {mode === 'semantic' && (
-              <button
+              <Button variant="ghost" color="neutral" size="small"
                 onClick={reindex}
                 disabled={reindexing}
-                className="btn-ghost text-xs"
+                className={viewStyles['action']}
                 title="Re-embed files in this repo (background job)"
               >
                 {reindexing ? 'Indexing…' : 'Reindex'}
-              </button>
+              </Button>
             )}
           </div>
         )}
       </header>
-      {error && <div className="text-sm text-red-400">{error}</div>}
+      {error && <div className="validation-message">{error}</div>}
 
       {mode === 'semantic' && (
-        <section className="space-y-3">
+        <section className={viewStyles['section-2']}>
           {semanticInfo && (
-            <div className="text-xs text-fg-subtle">
+            <div className="quiet-caption">
               {semanticInfo.indexed_count > 0
-                ? <>Indexed: {semanticInfo.indexed_count} files{semanticInfo.model && <> · model: <span className="font-mono">{semanticInfo.model}</span></>}</>
+                ? <>Indexed: {semanticInfo.indexed_count} files{semanticInfo.model && <> · model: <span className={viewStyles['identifier']}>{semanticInfo.model}</span></>}</>
                 : <>{semanticInfo.hint || 'No files indexed yet. Click Reindex to build the embedding index.'}</>}
             </div>
           )}
           {semanticHits === null ? (
-            <div className="text-sm text-fg-subtle">Embedding query…</div>
+            <div className="quiet-copy">Embedding query…</div>
           ) : semanticHits.length === 0 ? (
-            <div className="text-sm text-fg-muted">No semantically similar files found.</div>
+            <div className="supporting-copy">No semantically similar files found.</div>
           ) : (
-            <div className="space-y-3">
+            <div className={viewStyles['section-2']}>
               {semanticHits.map((h, i) => (
                 <Link
                   key={i}
                   to={`/${repoParam}/blob/HEAD/${h.file}`}
-                  className="block panel p-4 row-hover"
+                  className={`panel row-hover ${viewStyles['link-2']}`}
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-sm text-accent truncate">{h.file}</span>
-                    <span className="text-[10px] text-fg-subtle uppercase tracking-wider">
+                  <div className="split-header">
+                    <span className={viewStyles['title']}>{h.file}</span>
+                    <span className={viewStyles['caption']}>
                       score: {h.score.toFixed(3)}
                     </span>
                   </div>
-                  <pre className="mt-2 text-xs text-fg-muted whitespace-pre-wrap font-mono line-clamp-6">
+                  <pre className={viewStyles['code-flow']}>
                     {h.snippet}
                   </pre>
                 </Link>
@@ -151,48 +153,48 @@ export default function SearchResults() {
       )}
 
       {mode === 'keyword' && entities.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="text-sm font-medium text-fg-muted uppercase tracking-wider">Repositories & users</h2>
-          <div className="panel rows">
+        <section className={viewStyles['section-3']}>
+          <h2 className={viewStyles['subheading']}>Repositories & users</h2>
+          <Card padding="none" className="rows">
             {entities.map((h) => (
               <Link
                 key={`${h.kind}-${h.id}`}
                 to={h.kind === 'user' ? `/users/${h.name}` : `/${h.name}`}
-                className="block p-3 row-hover"
+                className={`row-hover ${viewStyles['link-3']}`}
               >
-                <div className="flex items-baseline gap-2">
-                  <span className="text-[10px] uppercase tracking-wider text-fg-subtle border border-line rounded px-1.5 py-0.5">{h.kind}</span>
-                  <span className="font-medium text-fg">{h.name}</span>
+                <div className={viewStyles['row']}>
+                  <span className={viewStyles['caption-muted']}>{h.kind}</span>
+                  <span className={viewStyles['detail']}>{h.name}</span>
                 </div>
-                {h.description && <div className="text-xs text-fg-muted mt-1">{h.description}</div>}
+                {h.description && <div className={viewStyles['detail-compact']}>{h.description}</div>}
               </Link>
             ))}
-          </div>
+          </Card>
         </section>
       )}
 
       {mode === 'keyword' && (
         <>
-        <h2 className="text-sm font-medium text-fg-muted uppercase tracking-wider">Code</h2>
+        <h2 className={viewStyles['subheading']}>Code</h2>
         {results === null ? (
-        <div className="text-sm text-fg-subtle">Searching…</div>
+        <div className="quiet-copy">Searching…</div>
       ) : results.length === 0 ? (
-        <div className="text-sm text-fg-muted">No matches.</div>
+        <div className="supporting-copy">No matches.</div>
       ) : (
-        <div className="space-y-3">
+        <div className={viewStyles['section-2']}>
           {results.map((h, i) => (
             <Link
               key={i}
               to={repositoryFilePage(h.owner, h.repo, 'blob', h.ref, h.path)}
-              className="block panel p-4 row-hover"
+              className={`panel row-hover ${viewStyles['link-2']}`}
             >
-              <div className="flex items-center gap-2">
-                <span className="text-fg font-medium">{h.owner}/{h.repo}</span>
-                <span className="text-fg-subtle">·</span>
-                <span className="font-mono text-sm text-accent truncate">{h.path}</span>
+              <div className="inline-controls">
+                <span className={viewStyles['detail']}>{h.owner}/{h.repo}</span>
+                <span className="secondary-copy">·</span>
+                <span className={viewStyles['title']}>{h.path}</span>
               </div>
               <pre
-                className="mt-2 text-xs text-fg-muted whitespace-pre-wrap font-mono"
+                className={viewStyles['code-compact']}
                 dangerouslySetInnerHTML={{ __html: highlightSnippet(h.snippet) }}
               />
             </Link>

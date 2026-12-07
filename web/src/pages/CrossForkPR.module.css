@@ -1,0 +1,37 @@
+.cross-fork-pr-page-section { max-width: 42rem; }
+.cross-fork-pr-page-section > :not([hidden]) ~ :not([hidden]) { margin-top: 1.25rem; margin-bottom: 0; }
+.cross-fork-pr-page-heading {
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+}
+.cross-fork-pr-page-description {
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.cross-fork-pr-page-detail {
+  padding: 1rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.cross-fork-pr-page-form > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem; margin-bottom: 0; }
+.cross-fork-pr-page-choice {
+  width: 100%;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.cross-fork-pr-page-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.cross-fork-pr-page-field {
+  width: 100%;
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.cross-fork-pr-page-action { font-size: 0.875rem; line-height: 1.25rem; }

@@ -1,5 +1,7 @@
+import { Button, Card } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { SavedReplies, type SavedReply } from '../api'
+import viewStyles from './SavedReplyMenu.module.css'
 
 export default function SavedReplyMenu({ onInsert }: { onInsert: (text: string) => void }) {
   const [list, setList] = useState<SavedReply[]>([])
@@ -9,29 +11,29 @@ export default function SavedReplyMenu({ onInsert }: { onInsert: (text: string) 
   }, [])
   if (list.length === 0) return null
   return (
-    <div className="relative inline-block">
-      <button
+    <div className={viewStyles['content']}>
+      <Button variant="ghost" color="neutral" size="small"
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="btn-ghost text-xs px-2 py-0.5"
+        className={viewStyles['action']}
         title="Insert a saved reply"
       >
         ↳ Saved replies
-      </button>
+      </Button>
       {open && (
-        <div className="absolute z-50 mt-1 panel p-1 max-h-64 overflow-auto w-64">
+        <Card padding="none" className={viewStyles['viewport']}>
           {list.map((r) => (
-            <button
+            <Button variant="ghost" color="neutral" size="small"
               key={r.id}
               type="button"
               onClick={() => { onInsert(r.body); setOpen(false) }}
-              className="block w-full text-left px-2 py-1 rounded hover:bg-bg-hover"
+              className={viewStyles['action-wide']}
             >
-              <div className="text-xs font-mono text-fg">{r.title}</div>
-              <div className="text-[10px] text-fg-subtle truncate">{r.body}</div>
-            </button>
+              <div className={viewStyles['detail']}>{r.title}</div>
+              <div className={viewStyles['title']}>{r.body}</div>
+            </Button>
           ))}
-        </div>
+        </Card>
       )}
     </div>
   )

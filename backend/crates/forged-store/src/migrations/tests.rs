@@ -31,13 +31,41 @@ async fn check_schema(store: &Store, expected: &[i64]) -> Result<()> {
 }
 
 #[test]
-fn postgres_and_sqlite_ship_the_same_migration_versions() -> Result<()> {
-    let sqlite = versions(false)?;
-    assert_eq!(versions(true)?, sqlite);
-    let historical: Vec<_> = (1..=77).collect();
+fn postgres_and_sqlite_ship_matching_named_migrations() -> Result<()> {
+    let sqlite = files(false)?;
+    let postgres = files(true)?;
     assert!(
-        sqlite.starts_with(&historical),
-        "embedded migration history changed"
+        sqlite
+            .iter()
+            .map(|migration| &migration.name)
+            .eq(postgres.iter().map(|migration| &migration.name)),
+        "SQLite and PostgreSQL migration filenames differ"
     );
+    assert_eq!(
+        sqlite.first().map(|migration| migration.name.as_str()),
+        Some("0081_initial_schema.sql"),
+        "first release migration changed"
+    );
+    for migration in sqlite {
+        let (_, description) = migration
+            .name
+            .split_once('_')
+            .context("migration name must include a description")?;
+        let round_name = description
+            .trim_end_matches(".sql")
+            .to_ascii_lowercase()
+            .strip_prefix("round")
+            .is_some_and(|suffix| {
+                suffix
+                    .trim_start_matches(['_', '-'])
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit())
+            });
+        ensure!(
+            !round_name,
+            "{} must describe its database changes rather than a development round",
+            migration.name
+        );
+    }
     Ok(())
 }

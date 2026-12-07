@@ -1,9 +1,11 @@
+import { Button, Card, Select, SelectItem } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, PRs as PRApi, Repos as RepoApi, type Branch, type CompareDetail } from '../api'
 import Diff from '../components/Diff'
 import RelativeTime from '../components/RelativeTime'
 import { toast } from '../components/Toast'
+import viewStyles from './Compare.module.css'
 
 // Compare arbitrary refs and optionally open a PR.
 // Route: /<owner>/<name>/compare?base=main&head=feature
@@ -55,55 +57,55 @@ export default function ComparePage() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className={viewStyles['compare-page-section']}>
       <header>
-        <h2 className="text-lg font-semibold">Compare branches</h2>
-        <p className="text-sm text-fg-muted mt-1">View commits and file changes between any two refs.</p>
+        <h2 className={viewStyles['compare-page-subheading']}>Compare branches</h2>
+        <p className={viewStyles['compare-page-description']}>View commits and file changes between any two refs.</p>
       </header>
 
-      <div className="panel p-4 grid grid-cols-[1fr_auto_1fr_auto] gap-3 items-end">
+      <Card padding="none" className={viewStyles['compare-page-grid']}>
         <div>
           <label className="label">Base (target)</label>
-          <select value={base} onChange={(e) => setSearch({ base: e.target.value, head })} className="input">
-            {branches.map((b) => <option key={b.name} value={b.name}>{b.name}{b.name === defaultBranch ? ' (default)' : ''}</option>)}
-          </select>
+          <Select size="small" value={base} onChange={(value) => setSearch({ base: value, head })} >
+            {branches.map((b) => <SelectItem key={b.name} value={b.name}>{b.name}{b.name === defaultBranch ? ' (default)' : ''}</SelectItem>)}
+          </Select>
         </div>
-        <div className="text-fg-subtle pb-2">…</div>
+        <div className={viewStyles['compare-page-detail']}>…</div>
         <div>
           <label className="label">Head (source)</label>
-          <select value={head} onChange={(e) => setSearch({ base, head: e.target.value })} className="input">
-            {branches.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
-          </select>
+          <Select size="small" value={head} onChange={(value) => setSearch({ base, head: value })} >
+            {branches.map((b) => <SelectItem key={b.name} value={b.name}>{b.name}</SelectItem>)}
+          </Select>
         </div>
         {head && base && head !== base && (
-          <button onClick={openPR} disabled={opening} className="btn-primary">
+          <Button variant="solid" size="small" onClick={openPR} disabled={opening} >
             {opening ? 'Opening…' : 'Open PR'}
-          </button>
+          </Button>
         )}
-      </div>
+      </Card>
 
-      {error && <div className="text-sm text-red-400">{error}</div>}
+      {error && <div className="validation-message">{error}</div>}
 
       {diff && (
         <>
-          <div className="text-sm text-fg-muted">
-            <strong className="text-fg">{diff.commits.length}</strong> commit{diff.commits.length === 1 ? '' : 's'} ahead,{' '}
-            <strong className="text-fg">{diff.behind}</strong> behind ·{' '}
-            <strong className="text-fg">{diff.files.length}</strong> file{diff.files.length === 1 ? '' : 's'} changed
+          <div className="supporting-copy">
+            <strong className={viewStyles['compare-page-emphasis']}>{diff.commits.length}</strong> commit{diff.commits.length === 1 ? '' : 's'} ahead,{' '}
+            <strong className={viewStyles['compare-page-emphasis']}>{diff.behind}</strong> behind ·{' '}
+            <strong className={viewStyles['compare-page-emphasis']}>{diff.files.length}</strong> file{diff.files.length === 1 ? '' : 's'} changed
           </div>
           {diff.commits.length > 0 && (
-            <div className="panel rows">
+            <Card padding="none" className="rows">
               {diff.commits.map((c) => (
-                <Link key={c.Hash} to={`/${owner}/${name}/commits/${c.Hash}`} className="block px-4 py-3 row-hover">
-                  <div className="text-sm text-fg">{c.Subject}</div>
-                  <div className="text-xs text-fg-subtle mt-1 font-mono flex gap-3">
+                <Link key={c.Hash} to={`/${owner}/${name}/commits/${c.Hash}`} className={`row-hover ${viewStyles['compare-page-link']}`}>
+                  <div className={viewStyles['compare-page-detail-small']}>{c.Subject}</div>
+                  <div className={viewStyles['compare-page-row']}>
                     <span>{c.Hash.slice(0, 7)}</span>
                     <span>{c.Author}</span>
                     <RelativeTime date={c.Timestamp} />
                   </div>
                 </Link>
               ))}
-            </div>
+            </Card>
           )}
           <Diff files={diff.files} />
         </>

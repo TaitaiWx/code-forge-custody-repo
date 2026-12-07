@@ -1,0 +1,211 @@
+# 部署 Forge
+
+Forge 以 Rust 单二进制发布，内嵌 Web 界面。单机默认使用 SQLite，可接入 PostgreSQL，多副本部署使用 PostgreSQL。二进制支持 Linux 和 macOS 的 amd64、arm64。
+
+## 安装
+
+原生安装需要 Git 2.29+ 和 curl，合并队列需要 Git 2.38+。Linux 发行包使用 Debian 12 构建，需要兼容的 glibc 和 OpenSSL 3。
+
+### 二进制与 systemd
+
+运行 `bash deploy/install.sh --help` 查看安装选项。安装脚本验证发行包的 SHA-256，默认安装服务端 `forged`。用 `FORGED_BASE_URL` 指定内部发行镜像，用 `FORGED_VERSION` 固定版本。
+
+```bash
+export FORGED_BASE_URL=https://releases.example.com/forged
+sudo env FORGED_BASE_URL="$FORGED_BASE_URL" bash ./deploy/install.sh
+sudo systemctl start forged
+curl -fsS http://127.0.0.1:8080/readyz
+```
+
+Linux 上以 root 运行安装脚本会安装并启用 systemd 服务。
+服务默认使用 `/var/lib/forged`，HTTP 监听 `127.0.0.1:8080`，Git SSH 监听 `:2222`。打开 `http://127.0.0.1:8080` 完成管理员设置，远程首装可用 SSH 端口转发。
+
+从私有 GitHub Release 安装时，先用已登录的 `gh` 下载平台对应的二进制和 `SHA256SUMS-rust`，再用 `FORGED_RELEASE_DIR` 指定下载目录。离线安装时可从联网机器复制该目录。以下以 Linux amd64 为例，将 `tag` 改为已发布的版本。
+
+```bash
+tag=vX.Y.Z
+gh release download "$tag" --repo TaitaiWx/code-forge-custody-repo \
+  --pattern SHA256SUMS-rust --pattern "forged-rust-$tag-linux-amd64" --dir ./release
+sudo env FORGED_RELEASE_DIR="$PWD/release" FORGED_VERSION="$tag" bash ./deploy/install.sh
+sudo systemctl start forged
+```
+
+手工安装 [systemd 样板](../deploy/forged.service) 时，先安装二进制并为服务账号创建有写权限的数据目录。首次启动前以该账号执行
+`forged --data-dir /var/lib/forged init --admin admin --email admin@example.com`，再运行 `sudo systemctl daemon-reload` 和 `sudo systemctl enable --now forged`。
+服务配置放在 `/etc/default/forged`。手工执行管理命令时，以服务账号运行，并加载该命令需要的同一套数据库与存储配置。
+
+macOS 或无 root 环境按脚本打印的 `forged serve --migrate` 命令启动。设置 `FORGED_INSTALL_BIN_DIR` 可指定二进制目录，Linux root 也可用此选项仅安装二进制。
+
+开发者可设置 `FORGED_COMPONENT=forge` 安装终端客户端，然后执行 `forge auth login --host https://forge.example.com`，按提示输入用户名和个人访问令牌。设置 `FORGED_COMPONENT=forged-runner` 安装 CI 执行器，注册和启动见 [独立 Runner](user-guide-03.md#启动独立-runner)。
+
+源码构建需 Rust 1.94.1+、OpenSSL 开发库、libclang、Node 24 和 pnpm 11。执行 `make build` 构建 `./forged`，执行 `make run` 在 `./_data` 启动。
+执行 `make forge`、`make runner` 可构建 CLI 和 Runner，`make release` 生成当前平台的发行包及校验清单。
+
+### Docker Compose
+
+```bash
+docker compose up -d --build --wait
+```
+
+基础配置使用 SQLite 和 `forged-data` 卷，默认将 HTTP 和 SSH 端口发布到宿主机回环地址。要修改发布地址或端口，设置 `FORGED_HTTP_PUBLISH` 和 `FORGED_SSH_PUBLISH`。并行部署时，用 `-p` 区分项目与数据卷。
+
+全新部署可启用配套的 PostgreSQL 16。首次生成两组密码，后续启动和升级复用同一份环境文件。
+
+```bash
+(set -C; umask 077; printf 'FORGED_POSTGRES_PASSWORD=%s\nFORGED_POSTGRES_ADMIN_PASSWORD=%s\n' \
+  "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env.postgres.local)
+docker compose --env-file .env.postgres.local \
+  -f docker-compose.yml -f docker-compose.postgres.yml up -d --build --wait
+```
+
+初始化脚本在空 `postgres-data` 卷中创建应用角色并启用 `citext`。Forge 通过 Compose 内部网络访问 `postgres:5432`，数据库端口默认无宿主机映射。Forge 使用普通数据库角色，超级用户密码仅交给 PostgreSQL。更换密码时同步修改数据库角色及环境文件。
+连接已有 PostgreSQL 时只使用基础 Compose 文件，在环境文件设置 `FORGED_DB_DRIVER=postgres` 和 `FORGED_DATABASE_URL`。连接地址必须从 Forge 容器可达。
+
+启动后打开 `http://127.0.0.1:8080` 创建管理员，也可先用对应项目参数执行 `docker compose run --rm forged init --admin admin --email admin@example.com`。升级保留项目名、数据卷、数据库连接和已有容器 UID/GID。查看日志用 `docker compose logs -f forged`。
+
+## 对外访问与 CI
+
+生产环境由反向代理终结 HTTPS。[Nginx 样板](../deploy/nginx.conf.example) 提供 Git 推送大小、流式日志和内网指标配置，也可用 [Caddy 样板](../deploy/Caddyfile.example)。代理需原样传递子组路径中的 `%2F`。
+
+```dotenv
+FORGED_PUBLIC_URL=https://forge.example.com
+FORGED_SSH_PUBLIC_HOST=forge.example.com:2222
+FORGED_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
+```
+
+`FORGED_PUBLIC_URL` 用于外部链接、CI、LFS 和登录回调。所有副本使用同一公开地址。通行密钥绑定该地址的主机名，更换主机名后需要重新注册。
+`FORGED_TRUSTED_PROXY_CIDRS` 填 Forge 实际看到的受信任代理地址。上例适用于直接通过回环地址连接的代理，Compose 网桥环境使用实际地址。
+
+systemd 和 Compose 默认由独立 Runner 执行作业。注册作用域和标签匹配的 Runner，并确保 Runner 和 Docker 作业容器能访问 Forge。沿用发行镜像环境变量，执行 `FORGED_COMPONENT=forged-runner bash ./deploy/install.sh` 安装。 [启动独立 Runner](user-guide-03.md#启动独立-runner)
+
+仅可信自托管环境可用 `FORGED_CI_REQUIRE_EXTERNAL_RUNNER=false` 和 `FORGED_CI_LOCAL_RUNNER_DIR` 启用本机执行。目录由服务账号持有且每节点独立。
+`FORGED_CI_DOCKER=false` 以服务账号在宿主环境执行 shell 作业，基础 Compose 使用该模式。使用 Docker 时，守护进程须能以同一路径访问工作目录。作业可达地址可通过 `FORGED_CI_LOCAL_JOB_API_URL` 指定。
+
+### 常用配置
+
+| 变量 | 用途 |
+| --- | --- |
+| `FORGED_DATA_DIR`、`FORGED_HTTP_ADDR`、`FORGED_SSH_ADDR` | 数据目录和监听地址。命令的 `--data-dir` 优先于环境变量。 |
+| `FORGED_CI_PROTECT_SECRETS`、`FORGED_CI_WORKERS` | 仓库 CI 密钥保护与本机并发。启用保护前应设置发布分支的审批、禁止强推及删除。 |
+| `FORGED_LOG_RETAIN_DAYS`、`FORGED_ARTIFACT_RETAIN_DAYS`、`FORGED_CACHE_RETAIN_DAYS` | CI 日志、制品与扫描报告、缓存的保留期，默认分别为 30、30、7 天。 |
+| `FORGED_SMTP_HOST`、`FORGED_SMTP_PORT`、`FORGED_SMTP_USERNAME`、`FORGED_SMTP_PASSWORD`、`FORGED_SMTP_FROM` | 密码重置、邮箱验证及通知。端口默认 587，使用 STARTTLS。设置 `FORGED_SMTP_TLS=true` 使用隐式 TLS。 |
+| `FORGED_AI_API_KEY`、`FORGED_AI_BASE_URL`、`FORGED_AI_MODEL` | OpenAI 兼容 AI 服务。配置密钥后启用。 |
+| `FORGED_OTEL_EXPORTER`、`FORGED_OTEL_ENDPOINT`、`FORGED_OTEL_HEADERS`、`FORGED_OTEL_SAMPLE` | 可选追踪。OTLP 使用 HTTP/protobuf，采样比例为 0 到 1。 |
+| `FORGED_PUSH_MIRROR_ORIGINS`、`FORGED_WEBHOOK_PUBLIC_ONLY` | 推送镜像允许来源列表，以及 Webhook 公网限制。多个副本使用同一配置。 |
+
+OIDC 使用 `FORGED_OIDC_PROVIDERS` 和对应的 `FORGED_OIDC_<NAME>_ISSUER`、`_CLIENT_ID`、`_CLIENT_SECRET`，回调路径是 `/api/auth/oidc/<name>/callback`。
+SAML 使用 `FORGED_SAML_PROVIDERS` 及每个提供方的 `_METADATA_URL` 或 `_METADATA_XML`、`_CERT_PATH`、`_KEY_PATH`，可用 `forged saml-keygen --out=/etc/forged` 生成 SP 证书。元数据及 ACS 路径分别为 `/api/auth/saml/<name>/metadata` 和 `/api/auth/saml/<name>/acs`。
+环境变量中的提供方名称大写，连字符换为下划线。已有同邮箱账号在「账户 → 外部身份」主动绑定。
+LDAP 使用 `FORGED_LDAP_URL`、`FORGED_LDAP_BIND_DN`、`FORGED_LDAP_BIND_PASSWORD`、`FORGED_LDAP_USER_SEARCH_BASE`，用 LDAPS 或设置 `FORGED_LDAP_STARTTLS=true`。私有 CA 通过 `FORGED_LDAP_CA_FILE` 指定。
+
+## PostgreSQL
+
+PostgreSQL 要求 13+，Compose 和发布验收使用 16。由 DBA 在目标数据库创建普通应用角色、指定数据库所有者并启用 `citext`。以下示例在数据库主机执行，也可用托管服务的等效操作。
+
+```bash
+sudo -u postgres createuser --pwprompt --no-superuser --no-createdb --no-createrole forged
+sudo -u postgres createdb --owner=forged forged
+sudo -u postgres psql -v ON_ERROR_STOP=1 --dbname=forged -c 'CREATE EXTENSION IF NOT EXISTS citext'
+```
+
+让数据库监听 Forge 实际可达的地址。在防火墙和 `pg_hba.conf` 允许 Forge 节点的来源地址，并验证 TLS 证书与连接主机名。原生服务在 `/etc/default/forged` 设置以下变量，初装按上文启动。采用手工 unit 时，启动前可用同一配置运行 `forged schema migrate`。
+
+```dotenv
+FORGED_DB_DRIVER=postgres
+FORGED_DATABASE_URL=postgres://forged:REPLACE_WITH_URL_ENCODED_PASSWORD@db.example.com:5432/forged?sslmode=verify-full
+```
+
+备份和恢复需要对应版本的 `pg_dump` 与 `pg_restore`，官方镜像内置 PostgreSQL 16 客户端。 [备份与恢复](operate-02.md#备份与恢复)
+
+### PostgreSQL 主备切换
+
+将连接指向可写主库入口，或列出同一集群的多个主机。
+
+```bash
+export FORGED_DATABASE_URL='postgres://forged@pg-a.example.com:5432,pg-b.example.com:5432/forged?sslmode=verify-full&connect_timeout=2'
+```
+
+按实际环境提供密码与受信任的 CA。Forge、转储和恢复默认选择可写连接，连接串中的 `target_session_attrs` 优先于 `PGTARGETSESSIONATTRS`。数据库集群负责隔离旧主、提升备库并控制复制延迟。Forge 验证新主库可写且数据库版本匹配后切换连接池。负载均衡使用 `/readyz` 摘除未就绪节点。重试失败的写请求前先确认上一次是否已提交。
+
+### SQLite 迁移到 PostgreSQL
+
+1. 在 SQLite 模式下用目标 Forge 版本完成数据库升级。停止 Forge、Runner 和其他写入者，备份完整数据目录。
+2. 按上文准备空 PostgreSQL 库、应用角色和 `citext`。迁移前保持目标库空置并暂停应用启动。
+3. 以服务账号加载目标连接地址并执行以下命令。迁移只读 SQLite，在 PostgreSQL 事务中导入并调整 ID 序列。
+
+```bash
+FORGED_DATABASE_URL="$TARGET_DATABASE_URL" forged --data-dir /var/lib/forged migrate-db
+```
+
+4. 更改服务的数据库配置，使用原数据目录启动。在开放写入前验证登录、私有 Git、PR 和历史制品读取。
+5. 开放写入前可停机切回原 SQLite 配置和数据目录。开放写入后，先核对并处理 PostgreSQL 的新增写入和相关文件。
+
+## 多副本与共享存储
+
+- 所有 Forge 节点共享 PostgreSQL、公开 URL、SSH 地址、`.internal_token` 和 `ssh_host_ed25519`。现有安装沿用原密钥，以保留 CI 密钥解密能力和 SSH 指纹。
+- 将同一可写 POSIX 卷挂载到各节点的 `<data-dir>/repos`，将共享包仓库卷挂载到 `<data-dir>/registry`。挂载在服务启动前就绪，服务账号的 UID/GID 一致，卷支持跨节点文件锁和原子重命名。迁移时停写并复制整个目录，保留 `repos/.forged-push-outbox` 及仓库布局记录。
+- 为 LFS、CI 制品、CI 缓存和发布附件配置共同的 `FORGED_S3_BUCKET`、`FORGED_S3_PREFIX`，启用 `FORGED_CI_REQUIRE_EXTERNAL_RUNNER=true`。S3 兼容服务设置 `FORGED_S3_ENDPOINT`，使用 AWS S3 时设置 `AWS_REGION`。通过 AWS 凭证链提供对应前缀的读写、删除和中止分片上传权限。Git 和包仓库继续使用 POSIX 卷。
+- 所有节点就绪后，通过负载均衡逐节点验收私有仓库、受保护分支、包上传续传与对象读写。 [生产拓扑验收](operate-02.md#生产拓扑验收)
+
+迁移已有 LFS、CI 制品和发布附件时，停止全部 Forge、Runner 和其他写入者，备份数据库、目录和对象桶。以服务账号加载数据库及 S3 配置。
+
+```bash
+forged --data-dir /var/lib/forged migrate-objects --to=s3
+```
+
+命令校验对象后更新元数据，保留源副本，可重跑。验收历史对象和新上传。回切时再次停写，保留 S3 配置执行 `--to=local`，验证后移除 S3 配置。CI 缓存可按原位置读取至过期。
+
+## 升级与回退
+
+首发安装使用独立数据目录。选择 PostgreSQL 时还需准备空数据库的默认 schema 或独立空 schema。首发版本会拒绝直接打开记录了开发期迁移的数据库，原数据可留在开发环境中。
+
+1. 记录原版本、镜像摘要、服务配置、卷路径和容器 UID/GID。排空或取消在途 CI，在维护窗口停止所有 Forge 副本、Runner、镜像同步及外部写入。
+2. 保留原二进制或镜像，备份数据库、完整数据目录和对象桶。PostgreSQL 使用目标一致的数据库转储或 PITR 恢复点。将快照保存到独立存储。 [备份与恢复](operate-02.md#备份与恢复)
+3. 替换二进制或镜像，用目标版本和现有数据库配置执行 `forged --data-dir /var/lib/forged schema migrate`。自动安装的 systemd 服务和 Compose 可在启动时应用迁移。升级所有写入节点和 Runner 后再恢复业务。
+4. 检查 `/readyz`、登录、私有 Git、PR、CI 和升级前的对象读取。
+
+Compose 保留原 `-p`、`-f`、`--env-file` 参数，先 `stop forged`，用原镜像执行备份，再用目标镜像 `run --rm forged schema migrate`。启用 PostgreSQL 的项目保留数据库进程供转储及迁移连接。旧容器的 UID/GID 可由 `docker compose exec -T forged id` 获得，在新环境以 `FORGED_CONTAINER_USER=UID:GID` 沿用原非 root 身份。
+
+**回退会丢失升级快照之后的写入。** 先停写并隔离升级后的数据库、文件和对象数据，再恢复同一快照的数据库、Git 卷、对象和密钥，用原配置与原版本启动。旧版本的附件路径可能要求恢复到原目录。
+
+有上一稳定发行版后，用其二进制和候选版本做隔离升级演练。
+
+```bash
+FORGED_TEST_PREVIOUS_BINARY=/path/to/previous/forged \
+  BINARY=./forged ./backend/tests/acceptance/test-install-and-upgrade.sh
+```
+
+PostgreSQL 演练设置 `FORGED_DB_DRIVER=postgres`，为 `FORGED_DATABASE_URL` 和 `FORGED_TEST_RESTORE_DATABASE_URL` 准备两个独立空库。
+
+## SQLite 持续复制
+
+单机 SQLite 可用 Litestream 0.5+ 持续复制数据库。仍需为 `repos/`、`registry/`、对象与密钥保留同恢复点的备份。
+
+```bash
+forged replicate --data-dir=/var/lib/forged --config-only \
+  's3://forge-backup/sqlite?region=us-east-1' | sudo tee /etc/litestream.yml
+sudo systemctl enable --now litestream
+litestream status -config /etc/litestream.yml
+backend/tests/acceptance/test-litestream-recovery.sh s3
+```
+
+S3 兼容服务在副本 URL 加 `endpoint` 和 `forcePathStyle=true`。SFTP 用 `--sftp-key` 和 `--sftp-host-key-file` 指定私钥和已核对的主机公钥。独立运行可用 `forged replicate --metrics-addr=:9090` 加副本 URL 启用指标。
+
+恢复演练的 `s3` 和 `sftp` 模式通过 Docker 启动真实的存储服务。仅验证本地文件恢复时，运行 `backend/tests/acceptance/test-litestream-recovery.sh file`。
+
+恢复端没有 Litestream 配置时，可提供存储凭据和副本 URL，输出到尚未存在的文件。 [恢复步骤](operate-02.md#litestream-恢复)
+
+```bash
+litestream restore -o /var/lib/forged/forged.db.restored \
+  's3://forge-backup/sqlite?endpoint=https://minio.example.com&forcePathStyle=true'
+```
+
+## 从 GitHub 导入仓库
+
+用网页 `/import` 导入单仓库。批量导入先预览，再去掉 `--dry-run` 执行。目标组织需已创建，且当前账号有创建仓库权限。
+
+```bash
+forge import-org acme --token "$GH_TOKEN" --target-namespace acme --include-private --dry-run
+```
+
+在网页导入记录或 `GET /api/import/<id>` 查看进度，检查分支、标签和源码归档。迁移工作流和依赖 URL，重录 CI 密钥，验证 Runner 后用 `git remote set-url origin https://forge.example.com/acme/app.git` 切换。 [API 认证](api-04.md#认证)

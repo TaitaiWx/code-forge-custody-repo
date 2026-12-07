@@ -1,3 +1,4 @@
+import { Button, Card, Checkbox, Input, Select, SelectItem } from 'minerva-design'
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -24,6 +25,7 @@ import { useT } from '../i18n'
 import { useToast } from '../components/Toast'
 import { useDocumentTitle } from '../hooks'
 import { confirm } from '../components/Confirm'
+import viewStyles from './Admin.module.css'
 
 type Tab = 'overview' | 'users' | 'repos' | 'activity' | 'system'
 
@@ -33,19 +35,19 @@ export default function AdminPanel() {
   const [tab, setTab] = useState<Tab>('overview')
   const tabLabel = (k: Tab) => t(`admin.tab.${k}`)
   return (
-    <div className="space-y-5">
-      <header className="flex items-baseline justify-between">
-        <h1 className="text-xl font-semibold">{t('admin.title')}</h1>
-        <div className="flex gap-3 text-xs">
-          <Link to="/admin/storage" className="text-fg-muted hover:text-fg">{t('storage.title')}</Link>
-          <Link to="/admin/audit" className="text-fg-muted hover:text-fg">{t('audit.title')}</Link>
-          <Link to="/admin/sso" className="text-fg-muted hover:text-fg">SSO</Link>
-          <Link to="/admin/alerts" className="text-fg-muted hover:text-fg">Alerts</Link>
+    <div className={viewStyles['admin-panel-section']}>
+      <header className={viewStyles['admin-panel-split']}>
+        <h1 className={viewStyles['admin-panel-heading']}>{t('admin.title')}</h1>
+        <div className={viewStyles['admin-panel-row']}>
+          <Link to="/admin/storage" className={viewStyles['admin-panel-link']}>{t('storage.title')}</Link>
+          <Link to="/admin/audit" className={viewStyles['admin-panel-link']}>{t('audit.title')}</Link>
+          <Link to="/admin/sso" className={viewStyles['admin-panel-link']}>SSO</Link>
+          <Link to="/admin/alerts" className={viewStyles['admin-panel-link']}>Alerts</Link>
         </div>
       </header>
-      <nav className="tabs overflow-x-auto">
+      <nav className={`tabs ${viewStyles['admin-panel-nav']}`}>
         {(['overview', 'system', 'users', 'repos', 'activity'] as const).map((k) => (
-          <button
+          <Button variant="ghost" color="neutral" size="small"
             key={k}
             onClick={() => setTab(k)}
             className={
@@ -53,7 +55,7 @@ export default function AdminPanel() {
             }
           >
             {tabLabel(k)}
-          </button>
+          </Button>
         ))}
       </nav>
       {tab === 'overview' && <Overview />}
@@ -75,15 +77,13 @@ function Overview() {
     Admin.repos(1, 0).then((p) => setRepoCount(p.total)).catch(() => {})
   }, [])
   return (
-    <div className="grid grid-cols-2 gap-4">
+    <div className={viewStyles['overview-grid']}>
       <Stat label="Users" value={userCount} />
       <Stat label="Repositories" value={repoCount} />
       {health && (
         <>
-          {health.runtime === 'rust'
-            ? <Stat label="Runtime" value="Rust" sub={health.version} />
-            : <Stat label="Goroutines" value={health.goroutines} />}
-          <Stat label="Status" value={health.status} sub={`${health.runtime === 'rust' ? 'Rust' : `Go ${health.go_version}`} on ${health.num_cpu} CPU`} />
+          <Stat label="Runtime" value="Rust" sub={health.version} />
+          <Stat label="Status" value={health.status} sub={`Rust on ${health.num_cpu} CPU`} />
         </>
       )}
     </div>
@@ -92,11 +92,11 @@ function Overview() {
 
 function Stat({ label, value, sub }: { label: string; value: string | number; sub?: string }) {
   return (
-    <div className="panel p-5">
-      <div className="text-xs text-fg-subtle uppercase tracking-wider">{label}</div>
-      <div className="text-2xl font-semibold mt-1 text-fg">{value}</div>
-      {sub && <div className="text-xs text-fg-muted mt-1">{sub}</div>}
-    </div>
+    <Card padding="none" className={viewStyles['stat-content']}>
+      <div className={viewStyles['stat-detail']}>{label}</div>
+      <div className={viewStyles['stat-content-flow']}>{value}</div>
+      {sub && <div className={viewStyles['stat-detail-compact']}>{sub}</div>}
+    </Card>
   )
 }
 
@@ -117,13 +117,13 @@ function UsersList() {
     catch (e) { toast.error(e instanceof ApiError ? e.message : 'Failed') }
   }
   return (
-    <div className="space-y-3">
+    <div className={viewStyles['users-list-section']}>
       <SiteSettingsPanel />
-      <div className="flex items-center justify-between">
-        <span className="text-xs text-fg-subtle">{page.total} users</span>
-        <button onClick={() => setShowForm((v) => !v)} className="btn-secondary text-sm">
+      <div className="split-header">
+        <span className="quiet-caption">{page.total} users</span>
+        <Button variant="outline" color="neutral" size="small" onClick={() => setShowForm((v) => !v)} className={viewStyles['users-list-action']}>
           {showForm ? t('common.cancel') : `+ ${t('adminuser.create')}`}
-        </button>
+        </Button>
       </div>
       {showForm && (
         <CreateUserForm
@@ -133,24 +133,24 @@ function UsersList() {
       {created?.generated_password && (
         <GeneratedPasswordCard resp={created} onClose={() => setCreated(null)} />
       )}
-      <div className="panel rows">
+      <Card padding="none" className="rows">
         {page.items.map((u) => (
-          <div key={u.id} className="p-3 flex items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-baseline gap-3 flex-wrap">
-                <Link to={`/users/${u.username}`} className="font-medium text-fg hover:text-accent">{u.username}</Link>
-                <span className="text-xs text-fg-muted truncate">{u.email}</span>
-                {u.is_admin && <span className="text-[10px] uppercase tracking-wider text-amber-400">admin</span>}
+          <div key={u.id} className={viewStyles['users-list-toolbar']}>
+            <div className="flexible-content">
+              <div className={viewStyles['users-list-row']}>
+                <Link to={`/users/${u.username}`} className={viewStyles['users-list-link']}>{u.username}</Link>
+                <span className={viewStyles['users-list-title']}>{u.email}</span>
+                {u.is_admin && <span className={viewStyles['users-list-status']}>admin</span>}
               </div>
-              <div className="text-[11px] text-fg-subtle mt-0.5">
+              <div className={viewStyles['users-list-detail']}>
                 {t('adminuser.last_login')}:{' '}
-                {u.last_login_at ? new Date(u.last_login_at).toLocaleString() : <span className="italic">{t('adminuser.never')}</span>}
+                {u.last_login_at ? new Date(u.last_login_at).toLocaleString() : <span className={viewStyles['users-list-detail-2']}>{t('adminuser.never')}</span>}
               </div>
             </div>
             <UserActionsMenu user={u} onChange={() => refresh()} onResetPW={(pw) => setCreated({ id: u.id, username: u.username, email: u.email, is_admin: u.is_admin, generated_password: pw })} />
           </div>
         ))}
-      </div>
+      </Card>
       <Pager total={page.total} limit={page.limit} offset={page.offset} onChange={refresh} />
     </div>
   )
@@ -176,29 +176,26 @@ function CreateUserForm({ onCreated }: { onCreated: (r: AdminCreateUserResp) => 
     } finally { setBusy(false) }
   }
   return (
-    <form onSubmit={submit} className="panel p-4 space-y-3">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <form onSubmit={submit} className={`panel ${viewStyles['create-user-form-form']}`}>
+      <div className={viewStyles['create-user-form-grid']}>
         <div>
           <label className="label">{t('adminuser.username')}</label>
-          <input value={username} onChange={(e) => setUsername(e.target.value)} className="input font-mono" required pattern="[A-Za-z][\w-]*" />
+          <Input value={username} onChange={(e) => setUsername(e.target.value)} className={viewStyles['create-user-form-field']} required pattern="[A-Za-z][\w-]*" />
         </div>
         <div>
           <label className="label">{t('adminuser.email')}</label>
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="input" required />
+          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)}  required />
         </div>
       </div>
       <div>
         <label className="label">{t('adminuser.password')}</label>
-        <input type="text" value={password} onChange={(e) => setPassword(e.target.value)} className="input font-mono" placeholder="(leave empty to auto-generate)" />
+        <Input type="text" value={password} onChange={(e) => setPassword(e.target.value)} className={viewStyles['create-user-form-field']} placeholder="(leave empty to auto-generate)" />
       </div>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={admin} onChange={(e) => setAdmin(e.target.checked)} />
-        {t('adminuser.is_admin')}
-      </label>
-      <div className="flex justify-end">
-        <button type="submit" disabled={busy} className="btn-primary">
+      <div className={viewStyles['create-user-form-field-label']}><Checkbox checked={admin} onChange={(checked) => setAdmin(checked)}>{t('adminuser.is_admin')}</Checkbox></div>
+      <div className={viewStyles['create-user-form-content']}>
+        <Button variant="solid" size="small" type="submit" disabled={busy} >
           {busy ? t('adminuser.creating') : t('common.create')}
-        </button>
+        </Button>
       </div>
     </form>
   )
@@ -250,31 +247,31 @@ function UserActionsMenu({ user, onChange, onResetPW }: { user: AdminUser; onCha
   }
 
   return (
-    <div className="relative">
-      <button onClick={() => setOpen((v) => !v)} className="btn-ghost text-xs whitespace-nowrap">
+    <div className={viewStyles['user-actions-menu-content']}>
+      <Button variant="ghost" color="neutral" size="small" onClick={() => setOpen((v) => !v)} className={viewStyles['user-actions-menu-action']}>
         {t('adminuser.menu')} ▾
-      </button>
+      </Button>
       {open && (
         <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 mt-1 panel py-1 z-50 min-w-[180px] text-sm">
-            <button onClick={resetPW} className="block w-full text-left px-3 py-1.5 hover:bg-bg-hover">
+          <div className={viewStyles['user-actions-menu-content-2']} onClick={() => setOpen(false)} />
+          <Card padding="none" className={viewStyles['user-actions-menu-detail']}>
+            <Button variant="ghost" color="neutral" size="small" onClick={resetPW} className={viewStyles['user-actions-menu-action-wide']}>
               {t('adminuser.reset_pw')}
-            </button>
-            <button onClick={toggleAdmin} className="block w-full text-left px-3 py-1.5 hover:bg-bg-hover">
+            </Button>
+            <Button variant="ghost" color="neutral" size="small" onClick={toggleAdmin} className={viewStyles['user-actions-menu-action-wide']}>
               {user.is_admin ? t('adminuser.demote') : t('adminuser.promote')}
-            </button>
-            <button onClick={disableTOTP} className="block w-full text-left px-3 py-1.5 hover:bg-bg-hover">
+            </Button>
+            <Button variant="ghost" color="neutral" size="small" onClick={disableTOTP} className={viewStyles['user-actions-menu-action-wide']}>
               {t('adminuser.disable_totp')}
-            </button>
-            <button onClick={revokePasskeys} className="block w-full text-left px-3 py-1.5 hover:bg-bg-hover">
+            </Button>
+            <Button variant="ghost" color="neutral" size="small" onClick={revokePasskeys} className={viewStyles['user-actions-menu-action-wide']}>
               {t('adminuser.revoke_passkeys')}
-            </button>
-            <div className="h-2" aria-hidden="true" />
-            <button onClick={del} className="block w-full text-left px-3 py-1.5 text-red-400 hover:bg-bg-hover">
+            </Button>
+            <div className={viewStyles['user-actions-menu-content-3']} aria-hidden="true" />
+            <Button variant="ghost" color="neutral" size="small" onClick={del} className={viewStyles['user-actions-menu-action-error']}>
               {t('common.delete')}
-            </button>
-          </div>
+            </Button>
+          </Card>
         </>
       )}
     </div>
@@ -289,19 +286,19 @@ function GeneratedPasswordCard({ resp, onClose }: { resp: AdminCreateUserResp; o
     toast.success(t('common.copied'))
   }
   return (
-    <div className="panel p-4 border-amber-900/50 bg-amber-950/20 space-y-3">
-      <div className="text-sm">{t('adminuser.created')}</div>
-      <div className="flex items-center gap-2">
-        <code className="font-mono text-base bg-bg-subtle border border-line rounded px-3 py-1.5 flex-1 break-all">
+    <Card padding="none" className={viewStyles['generated-password-card-section']}>
+      <div className={viewStyles['users-list-action']}>{t('adminuser.created')}</div>
+      <div className="inline-controls">
+        <code className={viewStyles['generated-password-card-code']}>
           {resp.generated_password}
         </code>
-        <button onClick={copy} className="btn-secondary text-xs whitespace-nowrap">{t('adminuser.copy_pw')}</button>
-        <button onClick={onClose} className="btn-ghost text-xs">{t('common.close')}</button>
+        <Button variant="outline" color="neutral" size="small" onClick={copy} className={viewStyles['user-actions-menu-action']}>{t('adminuser.copy_pw')}</Button>
+        <Button variant="ghost" color="neutral" size="small" onClick={onClose} className={viewStyles['generated-password-card-action']}>{t('common.close')}</Button>
       </div>
-      <div className="text-xs text-fg-subtle">
+      <div className="quiet-caption">
         {resp.username} · {resp.email}{resp.is_admin && ' · admin'}
       </div>
-    </div>
+    </Card>
   )
 }
 
@@ -322,31 +319,31 @@ function SiteSettingsPanel() {
   }
   if (!s) return null
   return (
-    <details className="panel p-4 space-y-3">
-      <summary className="cursor-pointer text-sm font-medium text-fg-muted">{t('sitesettings.title')}</summary>
-      <div className="pt-3 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <details className={`panel ${viewStyles['create-user-form-form']}`}>
+      <summary className={viewStyles['site-settings-panel-expander']}>{t('sitesettings.title')}</summary>
+      <div className={viewStyles['site-settings-panel-section']}>
+        <div className={viewStyles['create-user-form-grid']}>
           <div>
             <label className="label">{t('sitesettings.site_name')}</label>
-            <input
+            <Input
               defaultValue={s.site_name}
               onBlur={(e) => { if (e.target.value !== s.site_name) save({ site_name: e.target.value }) }}
-              className="input"
+
               placeholder="forged"
             />
           </div>
           <div>
             <label className="label">{t('sitesettings.allow_register')}</label>
-            <select
+            <Select size="small"
               value={String(s.allow_registration)}
-              onChange={(e) => save({ allow_registration: e.target.value === 'true' })}
+              onChange={(value) => save({ allow_registration: value === 'true' })}
               disabled={busy}
-              className="input"
+
             >
-              <option value="false">关闭 / off</option>
-              <option value="true">开启 / on</option>
-            </select>
-            <div className="text-[11px] text-fg-subtle mt-1">{t('sitesettings.allow_register.help')}</div>
+              <SelectItem value="false">关闭 / off</SelectItem>
+              <SelectItem value="true">开启 / on</SelectItem>
+            </Select>
+            <div className={viewStyles['site-settings-panel-detail']}>{t('sitesettings.allow_register.help')}</div>
           </div>
         </div>
       </div>
@@ -361,19 +358,19 @@ function ReposList() {
   }
   useEffect(() => { refresh(0) }, [])
   return (
-    <div className="space-y-3">
-      <div className="panel rows">
+    <div className={viewStyles['users-list-section']}>
+      <Card padding="none" className="rows">
         {page.items.map((r) => (
-          <Link key={r.id} to={`/${r.owner}/${r.name}`} className="block p-3 row-hover">
-            <div className="flex items-center gap-2">
-              <span className="font-medium text-fg">{r.owner}/<span className="text-accent">{r.name}</span></span>
-              {r.is_private && <span className="text-[10px] uppercase tracking-wider text-fg-subtle">private</span>}
-              {r.is_archived && <span className="text-[10px] uppercase tracking-wider text-amber-400">archived</span>}
+          <Link key={r.id} to={`/${r.owner}/${r.name}`} className={`row-hover ${viewStyles['repos-list-link']}`}>
+            <div className="inline-controls">
+              <span className={viewStyles['repos-list-detail']}>{r.owner}/<span className={viewStyles['repos-list-detail-2']}>{r.name}</span></span>
+              {r.is_private && <span className={viewStyles['repos-list-caption']}>private</span>}
+              {r.is_archived && <span className={viewStyles['users-list-status']}>archived</span>}
             </div>
-            {r.description && <div className="text-sm text-fg-muted mt-0.5">{r.description}</div>}
+            {r.description && <div className={viewStyles['repos-list-detail-small']}>{r.description}</div>}
           </Link>
         ))}
-      </div>
+      </Card>
       <Pager total={page.total} limit={page.limit} offset={page.offset} onChange={refresh} />
     </div>
   )
@@ -386,31 +383,31 @@ function ActivityFeed() {
   }
   useEffect(() => { refresh(0) }, [])
   return (
-    <div className="space-y-3">
-      <div className="panel rows">
+    <div className={viewStyles['users-list-section']}>
+      <Card padding="none" className="rows">
         {page.items.map((a) => (
-          <div key={a.id} className="p-3 text-sm flex items-baseline justify-between gap-3">
-            <span><strong className="text-fg">{a.actor || 'system'}</strong> <span className="text-fg-muted">{a.kind}</span></span>
-            <span className="text-xs text-fg-subtle"><RelativeTime date={a.created_at} /></span>
+          <div key={a.id} className={viewStyles['activity-feed-split']}>
+            <span><strong className={viewStyles['activity-feed-emphasis']}>{a.actor || 'system'}</strong> <span className="muted-copy">{a.kind}</span></span>
+            <span className="quiet-caption"><RelativeTime date={a.created_at} /></span>
           </div>
         ))}
-      </div>
+      </Card>
       <Pager total={page.total} limit={page.limit} offset={page.offset} onChange={refresh} />
     </div>
   )
 }
 
 function Pager({ total, limit, offset, onChange }: { total: number; limit: number; offset: number; onChange: (offset: number) => void }) {
-  if (total <= limit) return <div className="text-xs text-fg-subtle">{total} total</div>
+  if (total <= limit) return <div className="quiet-caption">{total} total</div>
   const last = Math.max(0, Math.floor((total - 1) / limit) * limit)
   return (
-    <div className="flex items-center justify-between text-xs">
-      <span className="text-fg-subtle">{offset + 1}–{Math.min(offset + limit, total)} of {total}</span>
-      <div className="flex gap-1">
-        <button className="btn-ghost" disabled={offset <= 0} onClick={() => onChange(0)}>« First</button>
-        <button className="btn-ghost" disabled={offset <= 0} onClick={() => onChange(Math.max(0, offset - limit))}>‹ Prev</button>
-        <button className="btn-ghost" disabled={offset + limit >= total} onClick={() => onChange(offset + limit)}>Next ›</button>
-        <button className="btn-ghost" disabled={offset + limit >= total} onClick={() => onChange(last)}>Last »</button>
+    <div className={viewStyles['pager-toolbar']}>
+      <span className="secondary-copy">{offset + 1}–{Math.min(offset + limit, total)} of {total}</span>
+      <div className={viewStyles['pager-row']}>
+        <Button variant="ghost" color="neutral" size="small"  disabled={offset <= 0} onClick={() => onChange(0)}>« First</Button>
+        <Button variant="ghost" color="neutral" size="small"  disabled={offset <= 0} onClick={() => onChange(Math.max(0, offset - limit))}>‹ Prev</Button>
+        <Button variant="ghost" color="neutral" size="small"  disabled={offset + limit >= total} onClick={() => onChange(offset + limit)}>Next ›</Button>
+        <Button variant="ghost" color="neutral" size="small"  disabled={offset + limit >= total} onClick={() => onChange(last)}>Last »</Button>
       </div>
     </div>
   )
@@ -420,9 +417,9 @@ function Pager({ total, limit, offset, onChange }: { total: number; limit: numbe
 
 function SystemConsole() {
   return (
-    <div className="space-y-6">
+    <div className={viewStyles['system-console-section']}>
       <SystemStatsPanel />
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className={viewStyles['system-console-grid']}>
         <ServicesPanel />
         <QueuesPanel />
       </div>
@@ -454,35 +451,21 @@ function SystemStatsPanel() {
     const id = setInterval(tick, 5000)
     return () => { alive = false; clearInterval(id) }
   }, [])
-  if (err) return <div className="text-sm text-red-400">{err}</div>
-  if (!s) return <div className="text-sm text-fg-subtle">Loading…</div>
+  if (err) return <div className="validation-message">{err}</div>
+  if (!s) return <div className="quiet-copy">Loading…</div>
   const uptime = formatDuration(s.uptime_sec)
-  const load = s.runtime === 'rust' ? s.load_avg : [s.load_avg_1, s.load_avg_5, s.load_avg_15]
-  const disk = s.runtime === 'rust' ? s.disk : {
-    used_bytes: s.disk_used_bytes,
-    total_bytes: s.disk_total_bytes,
-  }
+  const { disk, load_avg: load } = s
   const diskPercent = disk && disk.total_bytes > 0
     ? `${(100 * disk.used_bytes / disk.total_bytes).toFixed(1)} %`
     : '—'
   return (
-    <section className="space-y-3">
-      <h2 className="text-sm font-medium uppercase tracking-wider text-fg-muted">Live runtime</h2>
-      <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+    <section className={viewStyles['users-list-section']}>
+      <h2 className={viewStyles['system-stats-panel-subheading']}>Live runtime</h2>
+      <div className={viewStyles['system-stats-panel-grid']}>
         <Stat label="Uptime" value={uptime} sub={`since ${new Date(s.started_at).toLocaleString()}`} />
-        {s.runtime === 'rust' ? (
-          <>
-            <Stat label="Threads" value={s.threads ?? '—'} sub={`Rust · ${s.num_cpu} CPU`} />
-            <Stat label="Resident memory" value={s.resident_bytes === null ? '—' : fmtBytes(s.resident_bytes)} />
-            <Stat label="Peak resident memory" value={s.peak_resident_bytes === null ? '—' : fmtBytes(s.peak_resident_bytes)} />
-          </>
-        ) : (
-          <>
-            <Stat label="Goroutines" value={s.goroutines} sub={`Go ${s.go_version} · ${s.num_cpu} CPU`} />
-            <Stat label="Heap in use" value={fmtBytes(s.heap_inuse_bytes)} sub={`alloc ${fmtBytes(s.heap_alloc_bytes)} · stack ${fmtBytes(s.stack_inuse_bytes)}`} />
-            <Stat label="GC" value={s.num_gc.toLocaleString()} sub={`recent pause ${s.gc_pause_ms_recent.toFixed(2)} ms`} />
-          </>
-        )}
+        <Stat label="Threads" value={s.threads ?? '—'} sub={`Rust · ${s.num_cpu} CPU`} />
+        <Stat label="Resident memory" value={s.resident_bytes === null ? '—' : fmtBytes(s.resident_bytes)} />
+        <Stat label="Peak resident memory" value={s.peak_resident_bytes === null ? '—' : fmtBytes(s.peak_resident_bytes)} />
         <Stat label="Load avg" value={load?.map((value) => value.toFixed(2)).join(' / ') ?? '—'} sub="1m / 5m / 15m" />
         <Stat label="Disk" value={diskPercent} sub={disk ? `${fmtBytes(disk.used_bytes)} of ${fmtBytes(disk.total_bytes)}` : undefined} />
         <Stat label="DB size" value={s.db_size_bytes === null ? '—' : fmtBytes(s.db_size_bytes)} sub={s.hostname ?? undefined} />
@@ -516,9 +499,9 @@ function ServicesPanel() {
     finally { setAiBusy(false) }
   }
   return (
-    <section className="space-y-2">
-      <h2 className="text-sm font-medium uppercase tracking-wider text-fg-muted">Services</h2>
-      <div className="panel p-4 text-sm space-y-1.5">
+    <section className={viewStyles['services-panel-section']}>
+      <h2 className={viewStyles['system-stats-panel-subheading']}>Services</h2>
+      <Card padding="none" className={viewStyles['services-panel-section-small']}>
         {svc ? (
           <>
             <Row label="HTTP" value={String(svc.http_addr)} ok />
@@ -526,35 +509,35 @@ function ServicesPanel() {
             <Row label="Git binary" value={svc.git ? 'present' : 'missing'} ok={!!svc.git} />
             <Row label="Docker" value={svc.docker ? 'present' : 'fallback to exec'} ok={!!svc.docker} muted={!svc.docker} />
             <Row label="Database" value={svc.db_open ? 'open' : 'closed'} ok={!!svc.db_open} />
-            <div className="flex items-center justify-between">
-              <span className="text-fg-muted">AI provider</span>
-              <span className="flex items-center gap-2">
-                <span className={svc.ai_enabled ? 'text-emerald-400' : 'text-fg-subtle'}>
+            <div className="split-header">
+              <span className="muted-copy">AI provider</span>
+              <span className="inline-controls">
+                <span className={svc.ai_enabled ? viewStyles['services-panel-success'] : "secondary-copy"}>
                   {svc.ai_enabled ? `enabled · ${svc.ai_model}` : t('system.test.disabled')}
                 </span>
                 {svc.ai_enabled && (
-                  <button onClick={testAI} disabled={aiBusy} className="btn-ghost text-xs">
+                  <Button variant="ghost" color="neutral" size="small" onClick={testAI} disabled={aiBusy} className={viewStyles['generated-password-card-action']}>
                     {aiBusy ? t('system.test.ai.calling') : t('system.test.ai')}
-                  </button>
+                  </Button>
                 )}
               </span>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-fg-muted">SMTP</span>
-              <span className="flex items-center gap-2">
-                <span className={svc.smtp_enabled ? 'text-emerald-400' : 'text-fg-subtle'}>
+            <div className="split-header">
+              <span className="muted-copy">SMTP</span>
+              <span className="inline-controls">
+                <span className={svc.smtp_enabled ? viewStyles['services-panel-success'] : "secondary-copy"}>
                   {svc.smtp_enabled ? 'configured' : t('system.test.disabled')}
                 </span>
                 {svc.smtp_enabled && (
-                  <button onClick={testSMTP} disabled={smtpBusy} className="btn-ghost text-xs">
+                  <Button variant="ghost" color="neutral" size="small" onClick={testSMTP} disabled={smtpBusy} className={viewStyles['generated-password-card-action']}>
                     {smtpBusy ? t('system.test.smtp.sending') : t('system.test.smtp')}
-                  </button>
+                  </Button>
                 )}
               </span>
             </div>
           </>
-        ) : <span className="text-fg-subtle">…</span>}
-      </div>
+        ) : <span className="secondary-copy">…</span>}
+      </Card>
     </section>
   )
 }
@@ -569,23 +552,16 @@ function QueuesPanel() {
     return () => { alive = false; clearInterval(id) }
   }, [])
   return (
-    <section className="space-y-2">
-      <h2 className="text-sm font-medium uppercase tracking-wider text-fg-muted">Background workers</h2>
-      <div className="panel p-4 text-sm space-y-1.5">
+    <section className={viewStyles['services-panel-section']}>
+      <h2 className={viewStyles['system-stats-panel-subheading']}>Background workers</h2>
+      <Card padding="none" className={viewStyles['services-panel-section-small']}>
         {q ? (
           <>
-            {q.ci?.runtime === 'rust' ? (
+            {q.ci && (
               <>
                 <Row label="Online CI runners" value={String(q.ci.online_runners)} ok={q.ci.online_runners > 0} />
                 <Row label="CI queue depth" value={String(q.ci.queue_depth)} ok />
                 <Row label="CI active jobs" value={String(q.ci.running_jobs)} ok />
-              </>
-            ) : q.ci && (
-              <>
-                <Row label="CI workers" value={`${q.ci.workers} (${q.ci.use_docker ? 'docker' : 'exec'})`} ok />
-                <Row label="CI queue depth" value={q.ci.queue_cap > 0 ? `${q.ci.queue_depth} / ${q.ci.queue_cap}` : String(q.ci.queue_depth)} ok={q.ci.queue_cap === 0 || q.ci.queue_depth < q.ci.queue_cap * 0.8} />
-                <Row label="CI active jobs" value={String(q.ci.issued_tokens)} ok />
-                <Row label="CI active cancels" value={String(q.ci.active_cancels)} ok />
               </>
             )}
             {q.webhooks && (
@@ -595,8 +571,8 @@ function QueuesPanel() {
               <Row label="Active imports" value={String(q.imports.active)} ok={q.imports.active === 0} />
             )}
           </>
-        ) : <span className="text-fg-subtle">…</span>}
-      </div>
+        ) : <span className="secondary-copy">…</span>}
+      </Card>
     </section>
   )
 }
@@ -605,26 +581,26 @@ function StoragePanel() {
   const [data, setData] = useState<{ top_repos: RepoSize[]; refreshed_at: string } | null>(null)
   useEffect(() => { SystemAPI.storage().then(setData).catch(() => {}) }, [])
   return (
-    <section className="space-y-2">
-      <div className="flex items-baseline justify-between">
-        <h2 className="text-sm font-medium uppercase tracking-wider text-fg-muted">Top repositories by disk size</h2>
-        <button className="btn-ghost text-xs" onClick={() => SystemAPI.storage().then(setData)}>Refresh</button>
+    <section className={viewStyles['services-panel-section']}>
+      <div className={viewStyles['admin-panel-split']}>
+        <h2 className={viewStyles['system-stats-panel-subheading']}>Top repositories by disk size</h2>
+        <Button variant="ghost" color="neutral" size="small" className={viewStyles['generated-password-card-action']} onClick={() => SystemAPI.storage().then(setData)}>Refresh</Button>
       </div>
-      <div className="panel rows">
+      <Card padding="none" className="rows">
         {!data ? (
-          <div className="p-4 text-sm text-fg-subtle">Loading…</div>
+          <div className={viewStyles['storage-panel-detail']}>Loading…</div>
         ) : data.top_repos.length === 0 ? (
-          <div className="p-4 text-sm text-fg-subtle">No repos on disk yet.</div>
+          <div className={viewStyles['storage-panel-detail']}>No repos on disk yet.</div>
         ) : (
           data.top_repos.map((r) => (
-            <Link to={`/${r.owner}/${r.name}`} key={`${r.owner}/${r.name}`} className="flex items-center justify-between p-3 row-hover">
-              <span className="font-mono text-sm">{r.owner}/<span className="text-accent">{r.name}</span></span>
-              <span className="text-fg-muted text-sm font-mono">{fmtBytes(r.bytes)}</span>
+            <Link to={`/${r.owner}/${r.name}`} key={`${r.owner}/${r.name}`} className={`row-hover ${viewStyles['storage-panel-toolbar']}`}>
+              <span className="code-copy">{r.owner}/<span className={viewStyles['repos-list-detail-2']}>{r.name}</span></span>
+              <span className={viewStyles['storage-panel-identifier']}>{fmtBytes(r.bytes)}</span>
             </Link>
           ))
         )}
-      </div>
-      {data && <div className="text-[11px] text-fg-subtle">Refreshed {new Date(data.refreshed_at).toLocaleTimeString()} · 30s cache</div>}
+      </Card>
+      {data && <div className={viewStyles['storage-panel-detail-muted']}>Refreshed {new Date(data.refreshed_at).toLocaleTimeString()} · 30s cache</div>}
     </section>
   )
 }
@@ -666,53 +642,50 @@ function BackupsPanel() {
     } catch (e) { toast.error(e instanceof ApiError ? e.message : 'Failed') }
   }
   return (
-    <section className="space-y-2">
-      <div className="flex items-baseline justify-between">
-        <h2 className="text-sm font-medium uppercase tracking-wider text-fg-muted">Backups</h2>
-        <div className="flex items-center gap-2">
-          <label className="text-xs text-fg-subtle inline-flex items-center gap-1">
-            <input type="checkbox" checked={verify} onChange={(e) => setVerify(e.target.checked)} />
-            Verify integrity
-          </label>
-          <span className="text-xs text-fg-subtle">Keep:</span>
-          <input
+    <section className={viewStyles['services-panel-section']}>
+      <div className={viewStyles['admin-panel-split']}>
+        <h2 className={viewStyles['system-stats-panel-subheading']}>Backups</h2>
+        <div className="inline-controls">
+          <div className={viewStyles['backups-panel-field-label']}><Checkbox checked={verify} onChange={(checked) => setVerify(checked)}>Verify integrity</Checkbox></div>
+          <span className="quiet-caption">Keep:</span>
+          <Input
             type="number" min={1} max={365}
             value={keep} onChange={(e) => setKeep(parseInt(e.target.value, 10) || 1)}
-            className="input py-1 text-xs w-16"
+            className={viewStyles['backups-panel-field']}
           />
-          <button className="btn-ghost text-xs" onClick={prune}>Prune older</button>
-          <button className="btn-secondary text-xs" disabled={busy} onClick={create}>
+          <Button variant="ghost" color="neutral" size="small" className={viewStyles['generated-password-card-action']} onClick={prune}>Prune older</Button>
+          <Button variant="outline" color="neutral" size="small" className={viewStyles['generated-password-card-action']} disabled={busy} onClick={create}>
             {busy ? 'Creating…' : 'Create backup now'}
-          </button>
+          </Button>
         </div>
       </div>
-      {err && <div className="text-sm text-red-400">{err}</div>}
-      <div className="panel rows">
+      {err && <div className="validation-message">{err}</div>}
+      <Card padding="none" className="rows">
         {list === null ? (
-          <div className="p-4 text-sm text-fg-subtle">Loading…</div>
+          <div className={viewStyles['storage-panel-detail']}>Loading…</div>
         ) : list.length === 0 ? (
-          <div className="p-4 text-sm text-fg-subtle">
-            No backups yet. Click <span className="text-fg">Create backup now</span> to snapshot the data dir.
-            Or set <code className="font-mono">FORGED_BACKUP_SCHEDULE_HOURS</code> to enable auto-backups.
+          <div className={viewStyles['storage-panel-detail']}>
+            No backups yet. Click <span className={viewStyles['activity-feed-emphasis']}>Create backup now</span> to snapshot the data dir.
+            Or set <code className={viewStyles['create-user-form-field']}>FORGED_BACKUP_SCHEDULE_HOURS</code> to enable auto-backups.
           </div>
         ) : (
           list.map((b) => (
-            <div key={b.name} className="p-3 flex items-center justify-between text-sm gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="font-mono">{b.name}</div>
-                <div className="text-xs text-fg-subtle">
+            <div key={b.name} className={viewStyles['backups-panel-toolbar']}>
+              <div className="flexible-content">
+                <div className={viewStyles['create-user-form-field']}>{b.name}</div>
+                <div className="quiet-caption">
                   {fmtBytes(b.bytes)} · <RelativeTime date={b.created_at} />
                   {verify && b.entries !== undefined && <> · {b.entries} entries</>}
-                  {verify && b.healthy === false && <span className="text-red-400 ml-1">· corrupt: {b.error}</span>}
-                  {verify && b.healthy && <span className="text-emerald-400 ml-1">· healthy</span>}
+                  {verify && b.healthy === false && <span className={viewStyles['backups-panel-status']}>· corrupt: {b.error}</span>}
+                  {verify && b.healthy && <span className={viewStyles['backups-panel-status-2']}>· healthy</span>}
                 </div>
               </div>
-              <a className="btn-ghost text-xs" href={SystemAPI.backupDownloadURL(b.name)} download>Download</a>
-              <button className="btn-ghost text-red-400 text-xs" onClick={() => del(b.name)}>Delete</button>
+              <a className={`btn-ghost ${viewStyles['generated-password-card-action']}`} href={SystemAPI.backupDownloadURL(b.name)} download>Download</a>
+              <Button variant="ghost" color="neutral" size="small" className="validation-caption" onClick={() => del(b.name)}>Delete</Button>
             </div>
           ))
         )}
-      </div>
+      </Card>
     </section>
   )
 }
@@ -754,32 +727,32 @@ function LogsPanel() {
   }, [lines, paused])
 
   return (
-    <section className="space-y-2">
-      <div className="flex items-baseline justify-between">
-        <h2 className="text-sm font-medium uppercase tracking-wider text-fg-muted">Recent logs (live tail)</h2>
-        <div className="flex items-center gap-2 text-xs">
-          <button className="btn-ghost" onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</button>
-          <button className="btn-ghost" onClick={() => setLines([])}>Clear</button>
+    <section className={viewStyles['services-panel-section']}>
+      <div className={viewStyles['admin-panel-split']}>
+        <h2 className={viewStyles['system-stats-panel-subheading']}>Recent logs (live tail)</h2>
+        <div className={viewStyles['logs-panel-row']}>
+          <Button variant="ghost" color="neutral" size="small"  onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</Button>
+          <Button variant="ghost" color="neutral" size="small"  onClick={() => setLines([])}>Clear</Button>
         </div>
       </div>
-      <div ref={boxRef} className="panel p-3 font-mono text-[11px] leading-snug max-h-80 overflow-auto bg-bg-subtle">
+      <Card padding="none" ref={boxRef} className={viewStyles['logs-panel-viewport']}>
         {lines.length === 0 ? (
-          <div className="text-fg-subtle">No log lines yet.</div>
+          <div className="secondary-copy">No log lines yet.</div>
         ) : (
           lines.map((l) => (
-            <div key={l.seq} className="whitespace-pre-wrap">
-              <span className="text-fg-subtle">{new Date(l.time).toISOString().slice(11, 23)}</span>{' '}
+            <div key={l.seq} className={viewStyles['logs-panel-content']}>
+              <span className="secondary-copy">{new Date(l.time).toISOString().slice(11, 23)}</span>{' '}
               <span className={
-                l.level === 'ERROR' ? 'text-red-400' :
-                l.level === 'WARN' ? 'text-amber-400' :
-                l.level === 'DEBUG' ? 'text-fg-subtle' : 'text-emerald-400'
+                l.level === 'ERROR' ? viewStyles['logs-panel-error'] :
+                l.level === 'WARN' ? viewStyles['logs-panel-warning'] :
+                l.level === 'DEBUG' ? "secondary-copy" : viewStyles['services-panel-success']
               }>{l.level}</span>{' '}
-              <span className="text-fg">{l.msg}</span>
-              {l.attrs && <span className="text-fg-muted">  {l.attrs}</span>}
+              <span className={viewStyles['activity-feed-emphasis']}>{l.msg}</span>
+              {l.attrs && <span className="muted-copy">  {l.attrs}</span>}
             </div>
           ))
         )}
-      </div>
+      </Card>
     </section>
   )
 }
@@ -788,33 +761,33 @@ function ConfigPanel() {
   const [cfg, setCfg] = useState<SystemConfig | null>(null)
   useEffect(() => { SystemAPI.config().then(setCfg).catch(() => {}) }, [])
   return (
-    <section className="space-y-2">
-      <h2 className="text-sm font-medium uppercase tracking-wider text-fg-muted">Configuration (read-only)</h2>
-      <div className="panel p-4 text-xs font-mono">
-        {!cfg ? <span className="text-fg-subtle">…</span> : (
-          <table className="w-full">
+    <section className={viewStyles['services-panel-section']}>
+      <h2 className={viewStyles['system-stats-panel-subheading']}>Configuration (read-only)</h2>
+      <Card padding="none" className={viewStyles['config-panel-detail']}>
+        {!cfg ? <span className="secondary-copy">…</span> : (
+          <table className={viewStyles['config-panel-table']}>
             <tbody className="rows-table">
               {Object.keys(cfg).sort().map((k) => (
                 <tr key={k}>
-                  <td className="py-1 pl-2 pr-4 text-fg-muted">{k}</td>
-                  <td className="py-1 text-fg break-all">{String(cfg[k])}</td>
+                  <td className={viewStyles['config-panel-cell']}>{k}</td>
+                  <td className={viewStyles['config-panel-cell-2']}>{String(cfg[k])}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
-      </div>
+      </Card>
     </section>
   )
 }
 
 function Row({ label, value, ok, muted }: { label: string; value: string; ok?: boolean; muted?: boolean }) {
   return (
-    <div className="flex items-center justify-between">
-      <span className="text-fg-muted">{label}</span>
+    <div className="split-header">
+      <span className="muted-copy">{label}</span>
       <span className={
-        muted ? 'text-fg-subtle' :
-        ok ? 'text-emerald-400' : 'text-red-400'
+        muted ? "secondary-copy" :
+        ok ? viewStyles['services-panel-success'] : viewStyles['logs-panel-error']
       }>{value}</span>
     </div>
   )

@@ -3,13 +3,13 @@
 web/dist
 web/tsconfig.tsbuildinfo
 backend/target
+backend/tests/
 forge
 forged
 forged-runner
 dist
 test-results
-e2e/test-results
-e2e/playwright-report
+web/e2e/
 .claude
 .spec-workflow
 _data

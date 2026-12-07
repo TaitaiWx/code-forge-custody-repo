@@ -1,9 +1,11 @@
+import { Button, Card, Input } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, Repos as RepoApi, type Branch, type Repo, type Tag, Tags } from '../api'
 import { confirm } from '../components/Confirm'
 import { useT } from '../i18n'
 import { repositoryFilePage } from '../repoPaths'
+import viewStyles from './Branches.module.css'
 
 export default function Branches() {
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
@@ -56,65 +58,65 @@ export default function Branches() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className={viewStyles['section']}>
       <header>
-        <h2 className="text-lg font-semibold">Branches & tags</h2>
+        <h2 className={viewStyles['subheading']}>Branches & tags</h2>
       </header>
       <nav className="tabs">
-        <button onClick={() => setParams({})} className={'tab' + (tab === 'branches' ? ' tab-active' : '')}>Branches ({branches.length})</button>
-        <button onClick={() => setParams({ tab: 'tags' })} className={'tab' + (tab === 'tags' ? ' tab-active' : '')}>Tags ({tags.length})</button>
+        <Button variant="ghost" color="neutral" size="small" onClick={() => setParams({})} className={'tab' + (tab === 'branches' ? ' tab-active' : '')}>Branches ({branches.length})</Button>
+        <Button variant="ghost" color="neutral" size="small" onClick={() => setParams({ tab: 'tags' })} className={'tab' + (tab === 'tags' ? ' tab-active' : '')}>Tags ({tags.length})</Button>
       </nav>
-      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+      {error && <p role="alert" className="validation-message">{error}</p>}
 
       {tab === 'branches' && (
-        <div className="panel rows">
+        <Card padding="none" className="rows">
           {branches.length === 0 ? (
-            <div className="p-6 text-center text-sm text-fg-muted">No branches.</div>
+            <div className={viewStyles['detail']}>No branches.</div>
           ) : branches.map((b) => (
-            <Link key={b.name} to={repositoryFilePage(owner, name, 'tree', b.name)} className="block p-3 row-hover flex items-center justify-between">
-              <span className="font-mono text-sm text-accent">{b.name}</span>
-              <span className="font-mono text-xs text-fg-subtle">{b.commit.slice(0, 7)}</span>
+            <Link key={b.name} to={repositoryFilePage(owner, name, 'tree', b.name)} className={`row-hover ${viewStyles['toolbar']}`}>
+              <span className={viewStyles['identifier']}>{b.name}</span>
+              <span className={viewStyles['identifier-compact']}>{b.commit.slice(0, 7)}</span>
             </Link>
           ))}
-        </div>
+        </Card>
       )}
 
       {tab === 'tags' && (
         <>
           {repo.can_write && (
-            <form onSubmit={createTag} className="panel flex flex-wrap items-end gap-3 p-4">
-              <label className="space-y-1">
+            <form onSubmit={createTag} className={`panel ${viewStyles['form']}`}>
+              <label className={viewStyles['field-label']}>
                 <span className="label">{t('tags.name')}</span>
-                <input className="input font-mono" value={tagName} onChange={(e) => setTagName(e.target.value)} required disabled={busy} />
+                <Input className={viewStyles['field']} value={tagName} onChange={(e) => setTagName(e.target.value)} required disabled={busy} />
               </label>
-              <label className="space-y-1">
+              <label className={viewStyles['field-label']}>
                 <span className="label">{t('tags.target')}</span>
-                <input className="input font-mono" value={target} onChange={(e) => setTarget(e.target.value)}
+                <Input className={viewStyles['field']} value={target} onChange={(e) => setTarget(e.target.value)}
                   placeholder={repo.default_branch} disabled={busy} />
               </label>
-              <button className="btn-primary" disabled={busy || !tagName.trim()}>{t('tags.create')}</button>
+              <Button type="submit" variant="solid" size="small"  disabled={busy || !tagName.trim()}>{t('tags.create')}</Button>
             </form>
           )}
-          <div className="panel rows">
+          <Card padding="none" className="rows">
           {tags.length === 0 ? (
-            <div className="p-6 text-center text-sm text-fg-muted">
+            <div className={viewStyles['detail']}>
               {t('tags.empty')}
             </div>
           ) : tags.map((entry) => (
-            <div key={entry.name} className="p-3 flex items-center justify-between">
+            <div key={entry.name} className={viewStyles['toolbar-2']}>
               <div>
-                <span className="font-mono text-sm text-accent">{entry.name}</span>
-                {entry.protected && <span className="ml-2 text-xs text-fg-muted">{t('tags.protected')}</span>}
-                {entry.message && <div className="text-xs text-fg-muted mt-1">{entry.message.slice(0, 100)}</div>}
+                <span className={viewStyles['identifier']}>{entry.name}</span>
+                {entry.protected && <span className={viewStyles['caption']}>{t('tags.protected')}</span>}
+                {entry.message && <div className={viewStyles['detail-compact']}>{entry.message.slice(0, 100)}</div>}
               </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="font-mono text-xs text-fg-subtle">{(entry.commit || entry.object_id).slice(0, 7)}</span>
-                {entry.can_delete && <button className="btn-ghost text-xs text-red-400" disabled={busy}
-                  onClick={() => void deleteTag(entry)}>{t('common.delete')}</button>}
+              <div className={viewStyles['row']}>
+                <span className={viewStyles['identifier-compact']}>{(entry.commit || entry.object_id).slice(0, 7)}</span>
+                {entry.can_delete && <Button variant="ghost" color="neutral" size="small" className="validation-caption" disabled={busy}
+                  onClick={() => void deleteTag(entry)}>{t('common.delete')}</Button>}
               </div>
             </div>
           ))}
-          </div>
+          </Card>
         </>
       )}
     </div>

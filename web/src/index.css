@@ -1,9 +1,17 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@layer forge-reset, minerva;
+@import 'minerva-design/tokens.css';
+@import 'minerva-design/styles/badge.css';
+@import 'minerva-design/styles/button.css';
+@import 'minerva-design/styles/card.css';
+@import 'minerva-design/styles/checkbox.css';
+@import 'minerva-design/styles/confirm.css';
+@import 'minerva-design/styles/input.css';
+@import 'minerva-design/styles/modal.css';
+@import 'minerva-design/styles/select.css';
+@import 'minerva-design/styles/textarea.css';
+@import 'minerva-design/styles/toast.css';
+@import './layout.css';
 
-/* Theme tokens — RGB triplets so Tailwind's <alpha-value> interpolation works.
-   Dark default; .light on <html> swaps to light. */
 :root {
   --c-bg:           11 12 15;
   --c-bg-subtle:    16 18 24;
@@ -33,117 +41,158 @@
   color-scheme: light;
 }
 
-@layer base {
-  html, body, #root {
-    height: 100%;
+@layer forge-reset {
+  *, *::before, *::after {
+    box-sizing: border-box;
+    border: 0 solid rgb(var(--c-line));
   }
+
+  html, body, #root { height: 100%; }
+
+  html {
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  }
+
   body {
+    margin: 0;
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11', 'ss01';
     -webkit-font-smoothing: antialiased;
     background-color: rgb(var(--c-bg));
     color: rgb(var(--c-fg));
   }
+
+  h1, h2, h3, h4, h5, h6, p, blockquote, figure, pre, dl, dd { margin: 0; }
+  h1, h2, h3, h4, h5, h6 { font-size: inherit; font-weight: inherit; }
+  a { color: inherit; text-decoration: inherit; }
+  ul, ol, menu { margin: 0; padding: 0; list-style: none; }
+  button, input, select, textarea { color: inherit; font: inherit; letter-spacing: inherit; }
+  button { background: transparent; border: 0 solid transparent; padding: 0; }
+  button:not(:disabled), [role="button"]:not([aria-disabled="true"]) { cursor: pointer; }
+  fieldset { margin: 0; padding: 0; min-inline-size: 0; border: 0; }
+  legend { padding: 0; }
+  table { border-collapse: collapse; border-color: inherit; }
+  hr { height: 0; color: inherit; border: 1px solid currentColor; }
+  img, svg, canvas, video { display: block; vertical-align: middle; }
+  img, video { max-width: 100%; height: auto; }
+  code, pre, kbd, samp { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 }
 
-@layer components {
-  .btn {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-md
-           px-3 py-1.5 text-sm font-medium transition-colors
-           focus:outline-none focus-visible:ring-1 focus-visible:ring-accent
-           disabled:opacity-50 disabled:cursor-not-allowed;
-  }
-  .btn-primary {
-    @apply btn bg-accent text-bg hover:brightness-110;
-  }
-  .btn-secondary {
-    @apply btn bg-bg-panel text-fg border border-line hover:bg-bg-hover;
-  }
-  .btn-ghost {
-    @apply btn text-fg-muted hover:bg-bg-hover hover:text-fg;
-  }
-  .input {
-    @apply w-full rounded-md border border-line bg-bg-panel px-3 py-2
-           text-sm text-fg placeholder:text-fg-subtle
-           focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent
-           transition-colors;
-  }
-  .label {
-    @apply block text-xs font-medium text-fg-muted mb-1.5;
-  }
-  .panel {
-    @apply rounded-lg border border-line bg-bg-panel;
-  }
-  /* Stacked list rows. Rows are separated by a small gap + zebra tint instead
-     of hairline dividers (no single-side borders). Declared before
-     .row-hover so hover wins on tinted rows. */
-  .rows {
-    @apply flex flex-col gap-0.5 p-1;
-  }
-  .rows > *, .rows-inset > * {
-    @apply rounded-md;
-  }
-  /* Variant for lists already inside a padded panel: rows bleed slightly so
-     their text stays aligned with the panel heading. */
-  .rows-inset {
-    @apply -mx-2 flex flex-col gap-0.5;
-  }
-  .rows-inset > * {
-    @apply px-2;
-  }
-  .rows > :nth-child(even), .rows-inset > :nth-child(even) {
-    background-color: rgb(var(--c-bg-subtle) / 0.6);
-  }
-  /* Same zebra treatment for <tbody>. */
-  .rows-table > tr:nth-child(even) {
-    background-color: rgb(var(--c-bg-subtle) / 0.6);
-  }
-  .row-hover {
-    @apply hover:bg-bg-hover transition-colors;
-  }
-  /* Segmented tab bar (replaces underline tabs). */
-  .tabs {
-    @apply inline-flex max-w-full items-center gap-1 rounded-lg bg-bg-subtle p-1 ring-1 ring-line
-           overflow-x-auto;
-    scrollbar-width: none;
-  }
-  .tabs::-webkit-scrollbar {
-    display: none;
-  }
-  .tabs > * {
-    @apply shrink-0;
-  }
-  .tab {
-    @apply rounded-md px-3 py-1.5 text-sm text-fg-muted transition-colors whitespace-nowrap
-           hover:bg-bg-hover hover:text-fg;
-  }
-  .tab-active {
-    @apply bg-bg-panel text-fg shadow-sm ring-1 ring-line hover:bg-bg-panel;
-  }
+[hidden]:not([hidden="until-found"]) { display: none; }
+
+@keyframes forge-pulse {
+  50% { opacity: 0.5; }
 }
 
-/* Light-theme remap for status colors. Components use dark-tuned Tailwind
-   shades (text-*-200..400 on bg-*-950/xx tints); on a light surface those read
-   as pale text on muddy grey. Swap them for dark text on light tints. Only the
-   light shades of text / dark shades of bg+border are used in the codebase,
-   so substring matching on the family is safe. */
-:root.light [class*="text-emerald-"], :root.light [class*="text-green-"] { color: #1a7f37; }
-:root.light [class*="text-red-"], :root.light [class*="text-rose-"] { color: #cf222e; }
-:root.light [class*="text-amber-"], :root.light [class*="text-yellow-"] { color: #9a6700; }
-:root.light [class*="text-blue-"], :root.light [class*="text-sky-"] { color: #0969da; }
-:root.light [class*="text-violet-"], :root.light [class*="text-purple-"] { color: #8250df; }
-:root.light [class*="text-zinc-"] { color: rgb(var(--c-fg-muted)); }
-:root.light [class*="bg-emerald-950"], :root.light [class*="bg-emerald-900"] { background-color: rgb(26 127 55 / 0.10); }
-:root.light [class*="bg-red-950"], :root.light [class*="bg-red-900"] { background-color: rgb(207 34 46 / 0.08); }
-:root.light [class*="bg-amber-950"], :root.light [class*="bg-amber-900"], :root.light [class*="bg-amber-700"] { background-color: rgb(212 167 44 / 0.15); }
-:root.light [class*="bg-blue-950"] { background-color: rgb(9 105 218 / 0.08); }
-:root.light [class*="bg-violet-950"] { background-color: rgb(130 80 223 / 0.08); }
-:root.light [class*="bg-zinc-800"] { background-color: rgb(var(--c-bg-hover)); }
-:root.light [class*="border-emerald-"] { border-color: rgb(26 127 55 / 0.35); }
-:root.light [class*="border-red-"] { border-color: rgb(207 34 46 / 0.35); }
-:root.light [class*="border-amber-"] { border-color: rgb(154 103 0 / 0.35); }
-:root.light [class*="border-blue-"] { border-color: rgb(9 105 218 / 0.35); }
-:root.light [class*="border-violet-"] { border-color: rgb(130 80 223 / 0.35); }
-:root.light [class*="border-zinc-"] { border-color: rgb(var(--c-line)); }
+:where(.link) { color: rgb(var(--c-accent)); }
+:where(.link:hover) { text-decoration: underline; }
+
+:where(.btn, .btn-primary, .btn-secondary, .btn-ghost) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 0.375rem 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  transition: background-color 150ms, color 150ms, border-color 150ms;
+}
+
+:where(.btn, .btn-primary, .btn-secondary, .btn-ghost):focus-visible {
+  outline: 2px solid rgb(var(--c-accent));
+  outline-offset: 2px;
+}
+
+:where(.btn, .btn-primary, .btn-secondary, .btn-ghost):disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+:where(.btn-primary) { color: rgb(var(--c-bg)); background-color: rgb(var(--c-accent)); }
+:where(.btn-primary:hover) { filter: brightness(1.1); }
+:where(.btn-secondary) { color: rgb(var(--c-fg)); background-color: rgb(var(--c-bg-panel)); border-color: rgb(var(--c-line)); }
+:where(.btn-ghost) { color: rgb(var(--c-fg-muted)); }
+:where(.btn-secondary:hover, .btn-ghost:hover) { color: rgb(var(--c-fg)); background-color: rgb(var(--c-bg-hover)); }
+
+:where(.input) {
+  width: 100%;
+  border: 1px solid rgb(var(--c-line));
+  border-radius: 8px;
+  background-color: rgb(var(--c-bg-panel));
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  transition: border-color 150ms, box-shadow 150ms;
+}
+:where(.input)::placeholder { color: rgb(var(--c-fg-subtle)); }
+:where(.input):focus {
+  outline: 1px solid rgb(var(--c-accent));
+  border-color: rgb(var(--c-accent));
+}
+:where(.label) {
+  display: block;
+  margin-block-end: 0.375rem;
+  color: rgb(var(--c-fg-muted));
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+}
+
+:where(.panel) {
+  border: 1px solid rgb(var(--c-line));
+  border-radius: 10px;
+  background-color: rgb(var(--c-bg-panel));
+}
+
+:where(.rows, .rows-inset) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+:where(.rows) { padding: 0.25rem; }
+:where(.rows-inset) { margin-inline: -0.5rem; }
+:where(.rows > *, .rows-inset > *) { border-radius: 8px; }
+:where(.rows-inset > *) { padding-inline: 0.5rem; }
+:where(.rows > :nth-child(even), .rows-inset > :nth-child(even), .rows-table > tr:nth-child(even)) {
+  background-color: rgb(var(--c-bg-subtle) / 0.6);
+}
+:where(.row-hover) { transition: background-color 150ms; }
+:where(.row-hover:hover) { background-color: rgb(var(--c-bg-hover)); }
+
+:where(.tabs) {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 0.25rem;
+  overflow-x: auto;
+  padding: 0.25rem;
+  border: 1px solid rgb(var(--c-line));
+  border-radius: 10px;
+  background-color: rgb(var(--c-bg-subtle));
+  scrollbar-width: none;
+}
+:where(.tabs)::-webkit-scrollbar { display: none; }
+:where(.tabs > *) { flex-shrink: 0; }
+:where(.tab) {
+  border-radius: 8px;
+  padding: 0.375rem 0.75rem;
+  color: rgb(var(--c-fg-muted));
+  white-space: nowrap;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  transition: color 150ms, background-color 150ms;
+}
+:where(.tab:hover) { color: rgb(var(--c-fg)); background-color: rgb(var(--c-bg-hover)); }
+:where(.tab-active, .tab-active:hover) {
+  color: rgb(var(--c-fg));
+  background-color: rgb(var(--c-bg-panel));
+  outline: 1px solid rgb(var(--c-line));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+}
 
 /* highlight.js: github-dark.css is imported globally for token colors. The
    surrounding <pre> owns the surface, so drop hljs's own box, and swap token

@@ -1,9 +1,11 @@
+import { Card } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ApiError, Profile, type ActivityEntry, type Repo, type User } from '../api'
 import RelativeTime from '../components/RelativeTime'
 import RepoCard from '../components/RepoCard'
 import { useT } from '../i18n'
+import viewStyles from './Profile.module.css'
 
 export default function ProfilePage() {
   const t = useT()
@@ -14,57 +16,57 @@ export default function ProfilePage() {
     Profile.get(username).then(setData).catch((e) => setError(e instanceof ApiError ? e.message : 'Failed'))
   }, [username])
 
-  if (error) return <div className="text-sm text-red-400">{error}</div>
-  if (!data) return <div className="text-sm text-fg-subtle">{t('common.loading')}</div>
+  if (error) return <div className="validation-message">{error}</div>
+  if (!data) return <div className="quiet-copy">{t('common.loading')}</div>
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-[260px_1fr] gap-6 sm:gap-8">
-      <aside className="space-y-3">
-        <div className="w-20 h-20 rounded-full bg-bg-panel border border-line flex items-center justify-center text-3xl text-fg-muted font-semibold">
+    <div className={viewStyles['profile-page-grid']}>
+      <aside className={viewStyles['profile-page-aside']}>
+        <div className={viewStyles['profile-page-detail']}>
           {data.user.username[0]?.toUpperCase()}
         </div>
         <div>
-          <h1 className="text-xl font-semibold">{data.user.username}</h1>
-          <div className="text-sm text-fg-muted break-all">{data.user.email}</div>
+          <h1 className={viewStyles['profile-page-heading']}>{data.user.username}</h1>
+          <div className={viewStyles['profile-page-detail-small']}>{data.user.email}</div>
           {data.user.is_admin && (
-            <div className="text-[10px] uppercase tracking-wider text-amber-400 mt-1">{t('nav.admin')}</div>
+            <div className={viewStyles['profile-page-status']}>{t('nav.admin')}</div>
           )}
         </div>
       </aside>
 
-      <main className="space-y-8 min-w-0">
+      <main className={viewStyles['profile-page-main']}>
         <Section title={`${t('nav.repos')} (${data.repos.length})`}>
           {data.repos.length === 0 ? (
-            <div className="p-4 text-sm text-fg-subtle">—</div>
+            <div className={viewStyles['profile-page-detail-muted']}>—</div>
           ) : (
-            <div className="panel rows">
+            <Card padding="none" className="rows">
               {data.repos.map((r) => <RepoCard key={r.id} repo={r} />)}
-            </div>
+            </Card>
           )}
         </Section>
 
         <Section title={`★ (${data.starred.length})`}>
           {data.starred.length === 0 ? (
-            <div className="p-4 text-sm text-fg-subtle">—</div>
+            <div className={viewStyles['profile-page-detail-muted']}>—</div>
           ) : (
-            <div className="panel rows">
+            <Card padding="none" className="rows">
               {data.starred.map((r) => <RepoCard key={r.id} repo={r} />)}
-            </div>
+            </Card>
           )}
         </Section>
 
         <Section title={`${t('admin.tab.activity')} (${data.activity.length})`}>
           {data.activity.length === 0 ? (
-            <div className="p-4 text-sm text-fg-subtle">—</div>
+            <div className={viewStyles['profile-page-detail-muted']}>—</div>
           ) : (
-            <div className="panel rows">
+            <Card padding="none" className="rows">
               {data.activity.map((a) => (
-                <div key={a.id} className="p-3 text-sm">
-                  <span className="text-fg">{describeActivity(a)}</span>
-                  <span className="text-xs text-fg-subtle ml-2"><RelativeTime date={a.created_at} /></span>
+                <div key={a.id} className={viewStyles['profile-page-detail-2']}>
+                  <span className={viewStyles['profile-page-detail-3']}>{describeActivity(a)}</span>
+                  <span className={viewStyles['profile-page-caption']}><RelativeTime date={a.created_at} /></span>
                 </div>
               ))}
-            </div>
+            </Card>
           )}
         </Section>
       </main>
@@ -74,8 +76,8 @@ export default function ProfilePage() {
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section className="space-y-2">
-      <h2 className="text-sm font-medium text-fg-muted uppercase tracking-wider">{title}</h2>
+    <section className={viewStyles['section-section']}>
+      <h2 className={viewStyles['section-subheading']}>{title}</h2>
       {children}
     </section>
   )

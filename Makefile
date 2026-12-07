@@ -34,17 +34,17 @@ self-test: build
 #   make benchmark BASE_URL=http://localhost:8080 FORGED_PAT=fpat_xxx
 benchmark:
 	@which k6 >/dev/null || (echo "install k6: brew install k6 / apt install k6"; exit 1)
-	k6 run --vus 25 --duration 30s $(ROOT)/scripts/loadtest/api.js
+	k6 run --vus 25 --duration 30s "$(ROOT)/backend/tests/performance/api.js"
 
 # Concurrent git-push stress test. Set REPO_URL.
 #   make stress-git REPO_URL='http://admin:fpat_xxx@localhost:8080/admin/loadtest.git'
 stress-git:
-	$(ROOT)/scripts/loadtest/git_push.sh "$(REPO_URL)" 10 5
+	"$(ROOT)/backend/tests/performance/git_push.sh" "$(REPO_URL)" 10 5
 
 # Build the Rust release binaries for the current host.
 # Output: dist/<component>-rust-<VERSION>-<os>-<arch> + SHA256SUMS-rust.
 release:
-	$(ROOT)/scripts/release.sh
+	"$(ROOT)/.github/release/build-assets.sh"
 
 # Start a local instance under ./_data. First run opens the setup wizard.
 run: build
@@ -71,17 +71,17 @@ clean:
 
 # Run the end-to-end integration test: starts a fresh binary on random ports,
 # walks auth → repo create → git push → PR create → PR comment → clean shutdown.
-# See scripts/integration-test.sh for the assertions.
+# See backend/tests/acceptance/test-install-and-upgrade.sh for the assertions.
 integration-test: build
-	FORGED_TEST_RUNTIME=rust BINARY="$(ROOT)/forged" $(ROOT)/scripts/integration-test.sh
+	BINARY="$(ROOT)/forged" "$(ROOT)/backend/tests/acceptance/test-install-and-upgrade.sh"
 
 # Exercise repository and CI journeys against the Rust application.
 scenarios: build
-	FORGED_TEST_RUNTIME=rust BINARY="$(ROOT)/forged" "$(ROOT)/scripts/scenarios.sh"
+	BINARY="$(ROOT)/forged" "$(ROOT)/backend/tests/acceptance/test-repository-workflows.sh"
 
 # Exercise the Rust operator CLI against a disposable SQLite installation.
-cli-smoke: build
-	FORGED_TEST_RUNTIME=rust BINARY="$(ROOT)/forged" "$(ROOT)/scripts/cli-smoke.sh"
+cli-smoke:
+	cd backend && cargo test --locked --package forged --test operator_cli
 
 migration-test:
 	cd backend && cargo test --locked --package forged-store migrations::tests
@@ -91,12 +91,12 @@ migration-postgres-test:
 
 lint:
 	cd backend && cargo fmt --all --check
-	cd backend && cargo check --locked --workspace --all-targets --features forged-litestream-fixtures/fixtures
+	cd backend && cargo check --locked --workspace --all-targets
 
 vuln:
 	cd backend && cargo audit
 
-ci-local: lint vuln test integration-test scenarios cli-smoke
+ci-local: lint vuln test integration-test scenarios
 	@echo "✓ all local Rust CI checks passed"
 
 # Build the user-facing forge CLI (separate binary from forged server).

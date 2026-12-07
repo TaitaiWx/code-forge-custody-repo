@@ -1,0 +1,57 @@
+.row {
+  margin-top: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+.action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: 6px;
+  border-width: 1px;
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.identifier { font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.content { position: relative; }
+.action-compact {
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.row-flow {
+  position: absolute;
+  z-index: 50;
+  margin-top: 0.25rem;
+  display: flex;
+  gap: 0.125rem;
+  padding: 0.25rem;
+}
+.action-2 {
+  border-radius: 6px;
+  padding-left: 0.25rem;
+  padding-right: 0.25rem;
+  font-size: 1rem;
+  line-height: 1.5rem;
+}
+.action-2:hover { background-color: rgb(var(--c-bg-hover)); }
+.selected {
+  border-color: rgb(var(--c-accent) / 0.4);
+  background-color: rgb(var(--c-accent) / 0.15);
+  color: rgb(var(--c-fg));
+}
+.muted {
+  border-color: rgb(var(--c-line));
+  background-color: rgb(var(--c-bg-panel));
+  color: rgb(var(--c-fg-muted));
+}
+.muted:hover { border-color: rgb(var(--c-accent) / 0.4); }

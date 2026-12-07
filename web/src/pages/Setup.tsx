@@ -1,8 +1,10 @@
+import { Button, Input } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ApiError, Setup, type User } from '../api'
 import { useT } from '../i18n'
 import PasswordStrength from '../components/PasswordStrength'
+import viewStyles from './Setup.module.css'
 
 // First-run wizard. Mounted only when /api/setup/status returns needs_setup=true.
 // Renders BEFORE auth so it doesn't redirect to /login.
@@ -31,34 +33,34 @@ export default function SetupPage({ onLogin }: { onLogin: (u: User) => void }) {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 bg-bg-subtle">
-      <form onSubmit={submit} className="w-full max-w-md space-y-5 panel p-6 sm:p-8">
+    <div className={viewStyles['setup-page-content']}>
+      <form onSubmit={submit} className={`panel ${viewStyles['setup-page-form']}`}>
         <div>
-          <div className="text-3xl font-semibold tracking-tight">forged</div>
-          <div className="text-sm text-fg-muted mt-2">{t('setup.title')}</div>
-          <div className="text-xs text-fg-subtle mt-3">{t('setup.help')}</div>
+          <div className={viewStyles['setup-page-content-2']}>forged</div>
+          <div className={viewStyles['setup-page-detail']}>{t('setup.title')}</div>
+          <div className={viewStyles['setup-page-detail-compact']}>{t('setup.help')}</div>
         </div>
         <div>
           <label className="label">{t('setup.username')}</label>
-          <input value={username} onChange={(e) => setUsername(e.target.value)} className="input font-mono" required pattern="[A-Za-z][\w-]*" autoFocus />
+          <Input value={username} onChange={(e) => setUsername(e.target.value)} className={viewStyles['setup-page-field']} required pattern="[A-Za-z][\w-]*" autoFocus />
         </div>
         <div>
           <label className="label">{t('setup.email')}</label>
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="input" required />
+          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)}  required />
         </div>
         <div>
           <label className="label">{t('setup.password')}</label>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="input" minLength={8} required />
+          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)}  minLength={8} required />
           <PasswordStrength password={password} />
         </div>
         <div>
           <label className="label">{t('reset.confirm')}</label>
-          <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className="input" minLength={8} required />
+          <Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)}  minLength={8} required />
         </div>
-        {err && <div className="text-sm text-red-400">{err}</div>}
-        <button type="submit" disabled={busy} className="btn-primary w-full">
+        {err && <div className="validation-message">{err}</div>}
+        <Button variant="solid" size="small" type="submit" disabled={busy} className={viewStyles['setup-page-action']}>
           {busy ? t('setup.creating') : t('setup.submit')}
-        </button>
+        </Button>
       </form>
     </div>
   )

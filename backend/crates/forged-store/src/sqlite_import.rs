@@ -64,7 +64,9 @@ pub async fn import_sqlite(path: &Path, dsn: &str) -> Result<ImportCounts> {
     verify_source(&mut source, &migrations).await?;
 
     let target = postgres::connect(dsn, Access::ReadWrite).await?;
-    let mut target = target.begin().await?;
+    let mut target = target
+        .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED, READ WRITE")
+        .await?;
     prepare_target(&mut target, &migrations).await?;
     let tables = shared_tables(&mut source, &mut target).await?;
     let names = tables
@@ -143,11 +145,10 @@ async fn verify_source(source: &mut SqliteConnection, migrations: &[Migration]) 
             .fetch_all(source)
             .await
             .context("read source schema versions")?;
+    migrations::verify_history(&versions, migrations)
+        .context("check SQLite source schema history")?;
     ensure!(
-        migrations
-            .iter()
-            .map(|migration| migration.version)
-            .eq(versions),
+        versions.len() == migrations.len(),
         "SQLite source schema differs from this Forge version"
     );
     Ok(())

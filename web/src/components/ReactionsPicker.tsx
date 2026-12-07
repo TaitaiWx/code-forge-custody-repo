@@ -1,5 +1,7 @@
+import { Button, Card } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { BodyReactions, Reactions, type Reaction } from '../api'
+import viewStyles from './ReactionsPicker.module.css'
 
 const EMOJIS: { code: string; char: string }[] = [
   { code: '+1', char: '👍' },
@@ -56,41 +58,41 @@ export default function ReactionsPicker(props: Props) {
   }
 
   return (
-    <div className="flex items-center gap-1 mt-2 flex-wrap">
+    <div className={viewStyles['row']}>
       {list.map((r) => (
-        <button
+        <Button variant="ghost" color="neutral" size="small"
           key={r.emoji}
           onClick={() => toggle(r.emoji, r.mine)}
           className={
-            'inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border ' +
+            `${viewStyles['action']} ` +
             (r.mine
-              ? 'bg-accent/15 border-accent/40 text-fg'
-              : 'bg-bg-panel border-line text-fg-muted hover:border-accent/40')
+              ? viewStyles['selected']
+              : viewStyles['muted'])
           }
           title={r.emoji}
         >
           <span>{codeToChar[r.emoji] || r.emoji}</span>
-          <span className="font-mono">{r.count}</span>
-        </button>
+          <span className={viewStyles['identifier']}>{r.count}</span>
+        </Button>
       ))}
-      <div className="relative">
-        <button onClick={() => setOpen((v) => !v)} className="btn-ghost text-xs px-2 py-0.5">+ react</button>
+      <div className={viewStyles['content']}>
+        <Button variant="ghost" color="neutral" size="small" onClick={() => setOpen((v) => !v)} className={viewStyles['action-compact']}>+ react</Button>
         {open && (
-          <div className="absolute z-50 mt-1 panel p-1 flex gap-0.5">
+          <Card padding="none" className={viewStyles['row-flow']}>
             {EMOJIS.map((e) => {
               const mine = list.find((x) => x.emoji === e.code)?.mine || false
               return (
-                <button
+                <Button variant="ghost" color="neutral" size="small"
                   key={e.code}
                   onClick={() => { toggle(e.code, mine); setOpen(false) }}
-                  className="text-base px-1 hover:bg-bg-hover rounded"
+                  className={viewStyles['action-2']}
                   title={e.code}
                 >
                   {e.char}
-                </button>
+                </Button>
               )
             })}
-          </div>
+          </Card>
         )}
       </div>
     </div>

@@ -1,4 +1,6 @@
+import { Button, Card, Select, SelectItem } from 'minerva-design'
 import { useEffect, useMemo, useState } from 'react'
+import viewStyles from './Repo.module.css'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   ApiError,
@@ -45,48 +47,48 @@ export default function RepoLayout({ showCatalog = false }: { showCatalog?: bool
     IssueApi.list(owner, name, 'open').then((i) => setOpenIssues(i?.length || 0)).catch(() => {})
   }, [owner, name])
 
-  if (error) return <div className="text-sm text-red-400">{error}</div>
-  if (!repo) return <div className="text-sm text-fg-subtle">Loading…</div>
+  if (error) return <div className="validation-message">{error}</div>
+  if (!repo) return <div className="quiet-copy">Loading…</div>
 
   const cloneURL = `${window.location.origin}/${owner}/${name}.git`
 
   return (
-    <div className="space-y-5">
-      <header className="space-y-3">
-        <div className="flex items-baseline justify-between gap-3">
-          <div className="flex items-baseline gap-2">
-            <h1 className="text-xl font-semibold tracking-tight">
-              <Link to={`/${owner}/${name}`} className="text-fg-muted hover:text-fg">{owner}</Link>
-              <span className="text-fg-subtle">/</span>
-              <span className="text-fg">{name}</span>
+    <div className={viewStyles['repo-layout-section']}>
+      <header className={viewStyles['repo-layout-header']}>
+        <div className={viewStyles['repo-layout-split']}>
+          <div className={viewStyles['repo-layout-row']}>
+            <h1 className={viewStyles['repo-layout-heading']}>
+              <Link to={`/${owner}/${name}`} className={viewStyles['repo-layout-link']}>{owner}</Link>
+              <span className="secondary-copy">/</span>
+              <span className={viewStyles['repo-layout-detail']}>{name}</span>
             </h1>
             {repo.is_private && (
-              <span className="text-[10px] uppercase tracking-wider text-fg-subtle border border-line rounded px-1.5 py-0.5">
+              <span className={viewStyles['repo-layout-caption']}>
                 private
               </span>
             )}
             {repo.is_archived && (
-              <span className="text-[10px] uppercase tracking-wider text-amber-400 border border-amber-900/50 rounded px-1.5 py-0.5">
+              <span className={viewStyles['repo-layout-status']}>
                 archived
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="inline-controls">
             <ForkButton owner={owner} name={name} />
             <StarButton owner={owner} name={name} />
           </div>
         </div>
         {repo.parent_id && <ParentLink parentID={repo.parent_id} />}
-        {repo.description && <p className="text-sm text-fg-muted">{repo.description}</p>}
+        {repo.description && <p className="supporting-copy">{repo.description}</p>}
         <RepoMetaChips owner={owner} name={name} />
-        <div className="flex items-center gap-2 text-xs">
-          <code className="font-mono bg-bg-panel border border-line rounded px-2 py-1 text-fg-muted overflow-x-auto whitespace-nowrap max-w-full">
+        <div className={viewStyles['repo-layout-row-spaced']}>
+          <code className={viewStyles['repo-layout-code']}>
             git clone {cloneURL}
           </code>
         </div>
       </header>
 
-      <nav className="tabs overflow-x-auto">
+      <nav className={`tabs ${viewStyles['repo-layout-nav']}`}>
         <RepoTab to={repositoryFilePage(owner, name, 'tree', repo.default_branch)}>Code</RepoTab>
         <RepoTab to={`/${owner}/${name}/commits/branch/${repo.default_branch}`}>Commits</RepoTab>
         <RepoTab to={`/${owner}/${name}/prs`} count={openPRs}>Pull requests</RepoTab>
@@ -122,9 +124,9 @@ function ForkButton({ owner, name }: { owner: string; name: string }) {
     }
   }
   return (
-    <button onClick={fork} disabled={busy} className="btn-secondary text-xs">
+    <Button variant="outline" color="neutral" size="small" onClick={fork} disabled={busy} className={viewStyles['fork-button-action']}>
       {busy ? t('repo.forking') : t('repo.fork')}
-    </button>
+    </Button>
   )
 }
 
@@ -143,12 +145,12 @@ function ParentLink({ parentID }: { parentID: number }) {
       .catch(() => {})
   }, [parentID])
   return (
-    <div className="text-xs text-fg-muted">
+    <div className="supporting-caption">
       forked from{' '}
       {parent ? (
-        <Link to={`/${parent.owner}/${parent.name}`} className="text-accent hover:underline">{parent.owner}/{parent.name}</Link>
+        <Link to={`/${parent.owner}/${parent.name}`} className="accent-link">{parent.owner}/{parent.name}</Link>
       ) : (
-        <span className="text-fg-subtle">parent repo</span>
+        <span className="secondary-copy">parent repo</span>
       )}
     </div>
   )
@@ -175,7 +177,7 @@ function RepoTab({ to, count, children }: { to: string; count?: number; children
     >
       {children}
       {count !== undefined && count > 0 && (
-        <span className="ml-1.5 text-[10px] bg-bg-hover rounded-full px-1.5 py-0.5 text-fg-subtle">
+        <span className={viewStyles['repo-tab-caption']}>
           {count}
         </span>
       )}
@@ -260,71 +262,71 @@ export function TreeView() {
     }))
   }, [owner, name, ref, subpath])
 
-  if (error) return <div className="text-sm text-red-400">{error}</div>
+  if (error) return <div className="validation-message">{error}</div>
   if (isEmpty) {
     return <EmptyRepoOnboarding owner={owner} name={name} onCreated={reloadAfterInit} />
   }
   if (!ref) return null
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div className="text-sm text-fg-muted font-mono">
-          <Link to={repositoryFilePage(owner, name, 'tree', ref)} className="hover:text-fg">{name}</Link>
+    <div className={viewStyles['tree-view-section']}>
+      <div className="split-header">
+        <div className={viewStyles['tree-view-detail']}>
+          <Link to={repositoryFilePage(owner, name, 'tree', ref)} className={viewStyles['tree-view-link']}>{name}</Link>
           {breadcrumbs.map((b, i) => (
             <span key={i}>
-              <span className="text-fg-subtle"> / </span>
-              <Link to={b.to} className="hover:text-fg">{b.label}</Link>
+              <span className="secondary-copy"> / </span>
+              <Link to={b.to} className={viewStyles['tree-view-link']}>{b.label}</Link>
             </span>
           ))}
         </div>
-        <div className="flex items-center gap-2">
-          <select
+        <div className="inline-controls">
+          <Select size="small"
             value={ref}
-            onChange={(e) => navigate(repositoryFilePage(owner, name, 'tree', e.target.value, subpath))}
-            className="input py-1 text-xs w-auto"
+            onChange={(value) => navigate(repositoryFilePage(owner, name, 'tree', value, subpath))}
+            className={viewStyles['tree-view-choice']}
           >
             {branches.map((b) => (
-              <option key={b.name} value={b.name}>{b.name}{b.name === defaultBranch ? ' (default)' : ''}</option>
+              <SelectItem key={b.name} value={b.name}>{b.name}{b.name === defaultBranch ? ' (default)' : ''}</SelectItem>
             ))}
-          </select>
+          </Select>
           <CloneURLBox owner={owner} name={name} />
         </div>
       </div>
 
-      <div className="panel rows">
+      <Card padding="none" className="rows">
         {entries === null ? (
-          <div className="p-4 text-sm text-fg-subtle">Loading…</div>
+          <div className={viewStyles['tree-view-detail-small']}>Loading…</div>
         ) : entries.length === 0 ? (
-          <div className="p-8 text-center text-sm text-fg-muted">
+          <div className={viewStyles['tree-view-detail-centered']}>
             <div>This branch is empty.</div>
-            <div className="text-xs text-fg-subtle mt-2 font-mono">git push origin {ref}</div>
+            <div className={viewStyles['tree-view-detail-compact']}>git push origin {ref}</div>
           </div>
         ) : (
           entries.map((e) => {
             const child = subpath ? `${subpath}/${e.Name}` : e.Name
             const to = repositoryFilePage(owner, name, e.Type === 'tree' ? 'tree' : 'blob', ref, child)
             return (
-              <Link key={e.Name} to={to} className="flex items-center gap-3 px-4 py-2 row-hover">
-                <span className="text-fg-subtle text-xs w-4 text-center">{e.Type === 'tree' ? '▸' : '·'}</span>
-                <span className={'text-sm ' + (e.Type === 'tree' ? 'text-fg' : 'text-fg-muted')}>{e.Name}</span>
+              <Link key={e.Name} to={to} className={`row-hover ${viewStyles['tree-view-link-2']}`}>
+                <span className={viewStyles['tree-view-caption']}>{e.Type === 'tree' ? '▸' : '·'}</span>
+                <span className={`${viewStyles['tree-view-caption-small']} ` + (e.Type === 'tree' ? viewStyles['repo-layout-detail'] : "muted-copy")}>{e.Name}</span>
                 {e.Type === 'blob' && (
-                  <span className="ml-auto text-xs text-fg-subtle font-mono">{formatSize(e.Size)}</span>
+                  <span className={viewStyles['tree-view-identifier']}>{formatSize(e.Size)}</span>
                 )}
               </Link>
             )
           })
         )}
-      </div>
+      </Card>
 
       {!subpath && <LangBar owner={owner} name={name} />}
       {!subpath && <AskRepoAI owner={owner} name={name} />}
 
       {readme && (
-        <div className="panel p-6 mt-6">
-          <div className="text-xs text-fg-subtle mb-3 font-mono">{readme.name}</div>
+        <Card padding="none" className={viewStyles['tree-view-content']}>
+          <div className={viewStyles['tree-view-detail-muted']}>{readme.name}</div>
           <Markdown>{readme.text}</Markdown>
-        </div>
+        </Card>
       )}
     </div>
   )
@@ -344,8 +346,8 @@ function LangBar({ owner, name }: { owner: string; name: string }) {
   }, [owner, name])
   if (!data || !data.total) return null
   return (
-    <div className="space-y-2">
-      <div className="text-xs text-fg-subtle">Languages ({humanBytes(data.total)} indexed)</div>
+    <div className={viewStyles['lang-bar-section']}>
+      <div className="quiet-caption">Languages ({humanBytes(data.total)} indexed)</div>
       <LanguageBar languages={data.languages} total={data.total} />
     </div>
   )
@@ -373,17 +375,17 @@ export function BlobView() {
   }, [owner, name, ref, path, isImage])
 
   const parent = path.split('/').slice(0, -1).join('/')
-  if (error) return <div className="text-sm text-red-400">{error}</div>
+  if (error) return <div className="validation-message">{error}</div>
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <div className="text-sm font-mono">
-          <Link to={repositoryFilePage(owner, name, 'tree', ref, parent)} className="text-fg-muted hover:text-fg">← back</Link>
-          <span className="text-fg-subtle"> · </span>
-          <span className="text-fg">{path}</span>
+    <div className={viewStyles['repo-layout-header']}>
+      <div className="split-header">
+        <div className="code-copy">
+          <Link to={repositoryFilePage(owner, name, 'tree', ref, parent)} className={viewStyles['repo-layout-link']}>← back</Link>
+          <span className="secondary-copy"> · </span>
+          <span className={viewStyles['repo-layout-detail']}>{path}</span>
         </div>
-        <div className="flex gap-1 text-xs">
+        <div className={viewStyles['blob-view-row']}>
           <Link to={repositoryFilePage(owner, name, 'history', ref, path)} className="btn-ghost">History</Link>
           {!isImage && <Link to={repositoryFilePage(owner, name, 'blame', ref, path)} className="btn-ghost">Blame</Link>}
           {!isImage && <Link to={repositoryFilePage(owner, name, 'edit', ref, path)} className="btn-ghost">Edit</Link>}
@@ -391,15 +393,15 @@ export function BlobView() {
         </div>
       </div>
       {isImage ? (
-        <div className="panel p-6 flex justify-center bg-bg-subtle">
-          <img src={RepoApi.blobURL(owner, name, ref, path)} alt={path} className="max-w-full max-h-[70vh] object-contain" />
-        </div>
+        <Card padding="none" className={viewStyles['blob-view-content']}>
+          <img src={RepoApi.blobURL(owner, name, ref, path)} alt={path} className={viewStyles['blob-view-image']} />
+        </Card>
       ) : content === null ? (
-        <div className="text-sm text-fg-subtle">Loading…</div>
+        <div className="quiet-copy">Loading…</div>
       ) : isMD ? (
-        <div className="panel p-6">
+        <Card padding="none" className={viewStyles['blob-view-content-2']}>
           <Markdown>{content}</Markdown>
-        </div>
+        </Card>
       ) : (
         <Code source={content} path={path} />
       )}
@@ -421,23 +423,23 @@ export function CommitsView() {
   }, [owner, name, ref])
 
   if (!ref) {
-    return <div className="text-sm text-fg-subtle">Pick a branch from the Code tab.</div>
+    return <div className="quiet-copy">Pick a branch from the Code tab.</div>
   }
   return (
-    <div className="panel rows">
+    <Card padding="none" className="rows">
       {commits === null ? (
-        <div className="p-4 text-sm text-fg-subtle">Loading…</div>
+        <div className={viewStyles['tree-view-detail-small']}>Loading…</div>
       ) : commits.length === 0 ? (
-        <div className="p-6 text-sm text-fg-muted">No commits.</div>
+        <div className={viewStyles['commits-view-detail']}>No commits.</div>
       ) : (
         commits.map((c) => (
           <Link
             key={c.Hash}
             to={`/${owner}/${name}/commits/${c.Hash}`}
-            className="block px-4 py-3 row-hover"
+            className={`row-hover ${viewStyles['commits-view-link']}`}
           >
-            <div className="text-sm text-fg">{c.Subject}</div>
-            <div className="text-xs text-fg-subtle mt-1 font-mono flex gap-3">
+            <div className={viewStyles['commits-view-detail-small']}>{c.Subject}</div>
+            <div className={viewStyles['commits-view-row']}>
               <span>{c.Hash.slice(0, 7)}</span>
               <span>{c.Author}</span>
               <span>{new Date(c.Timestamp).toLocaleString()}</span>
@@ -445,7 +447,7 @@ export function CommitsView() {
           </Link>
         ))
       )}
-    </div>
+    </Card>
   )
 }
 

@@ -1,5 +1,7 @@
+import { Card } from 'minerva-design'
 import { Link } from 'react-router-dom'
 import { useT } from '../i18n'
+import viewStyles from './Landing.module.css'
 
 // Public landing page shown to anonymous visitors at "/" when registration
 // is allowed. Otherwise the router still bounces to /login as before.
@@ -9,38 +11,38 @@ import { useT } from '../i18n'
 export default function Landing() {
   const t = useT()
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className={viewStyles['stack']}>
       {/* Top bar */}
-      <header className="bg-bg-subtle">
-        <div className="max-w-5xl mx-auto px-6 h-12 flex items-center justify-between">
-          <div className="font-mono text-sm font-semibold">forged</div>
-          <div className="flex items-center gap-3 text-sm">
-            <Link to="/login" className="text-fg-muted hover:text-fg">{t('landing.signin')}</Link>
-            <Link to="/register" className="btn-primary text-xs">{t('landing.register')}</Link>
+      <header className={viewStyles['header']}>
+        <div className={viewStyles['toolbar']}>
+          <div className={viewStyles['detail']}>forged</div>
+          <div className={viewStyles['row']}>
+            <Link to="/login" className={viewStyles['link']}>{t('landing.signin')}</Link>
+            <Link to="/register" className={`btn-primary ${viewStyles['link-compact']}`}>{t('landing.register')}</Link>
           </div>
         </div>
       </header>
 
       {/* Hero */}
-      <section className="max-w-5xl mx-auto px-6 py-20">
-        <h1 className="text-4xl md:text-5xl font-semibold tracking-tight">
+      <section className={viewStyles['section']}>
+        <h1 className={viewStyles['heading']}>
           {t('landing.h1.line1')}<br />
-          <span className="text-accent">{t('landing.h1.line2')}</span>
+          <span className={viewStyles['detail-2']}>{t('landing.h1.line2')}</span>
         </h1>
-        <p className="mt-5 text-lg text-fg-muted max-w-2xl">
+        <p className={viewStyles['description']}>
           {t('landing.subtitle')}
         </p>
-        <div className="mt-7 flex gap-3">
-          <Link to="/register" className="btn-primary text-sm">{t('landing.cta.try')}</Link>
-          <Link to="/discover" className="btn-secondary text-sm">{t('landing.cta.explore')}</Link>
+        <div className={viewStyles['row-flow']}>
+          <Link to="/register" className={`btn-primary ${viewStyles['link-small']}`}>{t('landing.cta.try')}</Link>
+          <Link to="/discover" className={`btn-secondary ${viewStyles['link-small']}`}>{t('landing.cta.explore')}</Link>
         </div>
-        <div className="mt-4 text-xs text-fg-subtle font-mono break-all">
+        <div className={viewStyles['detail-flow']}>
           curl -fsSL https://github.com/fengwenxuan/forged/releases/latest/download/install.sh | sudo bash
         </div>
       </section>
 
       {/* Feature grid */}
-      <section className="max-w-5xl mx-auto px-6 pb-20 grid md:grid-cols-2 gap-6 text-sm">
+      <section className={viewStyles['section-small']}>
         <Feature title={t('landing.f1.title')} body={t('landing.f1.body')} />
         <Feature title={t('landing.f2.title')} body={t('landing.f2.body')} />
         <Feature title={t('landing.f3.title')} body={t('landing.f3.body')} />
@@ -50,9 +52,9 @@ export default function Landing() {
       </section>
 
       {/* Specs */}
-      <section className="max-w-5xl mx-auto px-6 pb-20">
-        <h2 className="text-lg font-semibold mb-4">{t('landing.specs.title')}</h2>
-        <div className="grid md:grid-cols-4 gap-4 text-sm">
+      <section className={viewStyles['section-2']}>
+        <h2 className={viewStyles['subheading']}>{t('landing.specs.title')}</h2>
+        <div className={viewStyles['grid']}>
           <Spec label={t('landing.specs.binary')} value="16 MB" />
           <Spec label={t('landing.specs.memory')} value="20 MB idle" />
           <Spec label={t('landing.specs.deps')} value="git CLI" />
@@ -60,8 +62,8 @@ export default function Landing() {
         </div>
       </section>
 
-      <footer className="mt-auto bg-bg-subtle">
-        <div className="max-w-5xl mx-auto px-6 py-6 text-xs text-fg-subtle font-mono">
+      <footer className={viewStyles['footer']}>
+        <div className={viewStyles['detail-compact']}>
           forged · {t('landing.footerTagline')}
         </div>
       </footer>
@@ -71,18 +73,18 @@ export default function Landing() {
 
 function Feature({ title, body }: { title: string; body: string }) {
   return (
-    <div className="panel p-5">
-      <div className="text-base font-semibold">{title}</div>
-      <p className="mt-2 text-fg-muted leading-relaxed">{body}</p>
-    </div>
+    <Card padding="none" className={viewStyles['feature-content']}>
+      <div className={viewStyles['feature-content-2']}>{title}</div>
+      <p className={viewStyles['feature-description']}>{body}</p>
+    </Card>
   )
 }
 
 function Spec({ label, value }: { label: string; value: string }) {
   return (
-    <div className="panel p-3">
-      <div className="text-[11px] text-fg-subtle uppercase tracking-wide">{label}</div>
-      <div className="mt-1 font-mono">{value}</div>
-    </div>
+    <Card padding="none" className={viewStyles['spec-content']}>
+      <div className={viewStyles['spec-detail']}>{label}</div>
+      <div className={viewStyles['spec-content-flow']}>{value}</div>
+    </Card>
   )
 }

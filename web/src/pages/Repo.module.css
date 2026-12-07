@@ -1,0 +1,198 @@
+.repo-layout-section > :not([hidden]) ~ :not([hidden]) { margin-top: 1.25rem; margin-bottom: 0; }
+.repo-layout-header > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem; margin-bottom: 0; }
+.repo-layout-split {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.repo-layout-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.repo-layout-heading {
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.repo-layout-link { color: rgb(var(--c-fg-muted)); }
+.repo-layout-link:hover { color: rgb(var(--c-fg)); }
+.repo-layout-detail { color: rgb(var(--c-fg)); }
+.repo-layout-caption {
+  border-radius: 6px;
+  border-width: 1px;
+  border-color: rgb(var(--c-line));
+  padding-left: 0.375rem;
+  padding-right: 0.375rem;
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgb(var(--c-fg-subtle));
+}
+.repo-layout-status {
+  border-radius: 6px;
+  border-width: 1px;
+  border-color: rgb(120 53 15 / 0.5);
+  padding-left: 0.375rem;
+  padding-right: 0.375rem;
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgb(251 191 36);
+}
+:global(:root.light) .repo-layout-status { border-color: rgb(154 103 0 / 0.35); color: #9a6700; }
+.repo-layout-row-spaced {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.repo-layout-code {
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
+  border-radius: 6px;
+  border-width: 1px;
+  border-color: rgb(var(--c-line));
+  background-color: rgb(var(--c-bg-panel));
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: rgb(var(--c-fg-muted));
+}
+.repo-layout-nav { overflow-x: auto; }
+.fork-button-action { font-size: 0.75rem; line-height: 1rem; }
+.repo-tab-caption {
+  margin-left: 0.375rem;
+  border-radius: 9999px;
+  background-color: rgb(var(--c-bg-hover));
+  padding-left: 0.375rem;
+  padding-right: 0.375rem;
+  padding-top: 0.125rem;
+  padding-bottom: 0.125rem;
+  font-size: 10px;
+  color: rgb(var(--c-fg-subtle));
+}
+.tree-view-section > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem; margin-bottom: 0; }
+.tree-view-detail {
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.tree-view-link:hover { color: rgb(var(--c-fg)); }
+.tree-view-choice {
+  width: auto;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.tree-view-detail-small {
+  padding: 1rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.tree-view-detail-centered {
+  padding: 2rem;
+  text-align: center;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.tree-view-detail-compact {
+  margin-top: 0.5rem;
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.tree-view-link-2 {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding-left: 1rem;
+  padding-right: 1rem;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+.tree-view-caption {
+  width: 1rem;
+  text-align: center;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.tree-view-caption-small { font-size: 0.875rem; line-height: 1.25rem; }
+.tree-view-identifier {
+  margin-left: auto;
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.tree-view-content { margin-top: 1.5rem; padding: 1.5rem; }
+.tree-view-detail-muted {
+  margin-bottom: 0.75rem;
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.lang-bar-section > :not([hidden]) ~ :not([hidden]) { margin-top: 0.5rem; margin-bottom: 0; }
+.blob-view-row {
+  display: flex;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.blob-view-content {
+  display: flex;
+  justify-content: center;
+  background-color: rgb(var(--c-bg-subtle));
+  padding: 1.5rem;
+}
+.blob-view-image {
+  max-height: 70vh;
+  max-width: 100%;
+  -o-object-fit: contain;
+  object-fit: contain;
+}
+.blob-view-content-2 { padding: 1.5rem; }
+.commits-view-detail {
+  padding: 1.5rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.commits-view-link {
+  display: block;
+  padding-left: 1rem;
+  padding-right: 1rem;
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+.commits-view-detail-small {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg));
+}
+.commits-view-row {
+  margin-top: 0.25rem;
+  display: flex;
+  gap: 0.75rem;
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}

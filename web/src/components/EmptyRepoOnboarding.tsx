@@ -1,7 +1,9 @@
+import { Button, Card } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { ApiError, RepoOnboard, Setup, type EmptyRepoState } from '../api'
 import { useT } from '../i18n'
 import { useToast } from './Toast'
+import viewStyles from './EmptyRepoOnboarding.module.css'
 
 // Big GitHub-style "your empty repo" panel.
 // Shown by Repo tree view when /repos/{o}/{n}/empty-state returns empty=true.
@@ -37,7 +39,7 @@ export default function EmptyRepoOnboarding({
     toast.success(t('common.copied'))
   }
 
-  if (!state) return <div className="text-sm text-fg-subtle">{t('common.loading')}</div>
+  if (!state) return <div className="quiet-copy">{t('common.loading')}</div>
 
   const httpClone = `git clone ${state.http_url}`
   const sshClone  = `git clone ${state.ssh_url}`
@@ -46,52 +48,52 @@ git branch -M ${state.default_branch}
 git push -u origin ${state.default_branch}`
 
   return (
-    <div className="space-y-5">
+    <div className={viewStyles['section']}>
       <div>
-        <h2 className="text-lg font-semibold">{t('emptyrepo.title')}</h2>
-        <p className="text-sm text-fg-muted mt-1">{t('emptyrepo.help')}</p>
+        <h2 className={viewStyles['subheading']}>{t('emptyrepo.title')}</h2>
+        <p className={viewStyles['description']}>{t('emptyrepo.help')}</p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="panel p-5 space-y-3 border-accent/30 bg-accent/5">
-          <div className="text-sm font-semibold">{t('emptyrepo.quick.title')}</div>
-          <p className="text-xs text-fg-muted">{t('emptyrepo.quick.desc')}</p>
-          <button onClick={quickInit} disabled={busy} className="btn-primary text-sm w-full">
+      <div className={viewStyles['grid']}>
+        <Card padding="none" className={viewStyles['section-2']}>
+          <div className={viewStyles['detail']}>{t('emptyrepo.quick.title')}</div>
+          <p className="supporting-caption">{t('emptyrepo.quick.desc')}</p>
+          <Button variant="solid" size="small" onClick={quickInit} disabled={busy} className={viewStyles['action']}>
             {busy ? t('emptyrepo.quick.creating') : t('emptyrepo.quick.btn')}
-          </button>
-        </div>
+          </Button>
+        </Card>
 
-        <div className="panel p-5 space-y-3">
-          <div className="text-sm font-semibold">{t('emptyrepo.push.title')}</div>
-          <p className="text-xs text-fg-muted">{t('emptyrepo.push.desc')}</p>
-          <div className="relative">
-            <pre className="bg-bg-subtle border border-line rounded p-2 text-xs font-mono whitespace-pre-wrap break-all">{pushExisting}</pre>
-            <button onClick={() => copy(pushExisting)} className="absolute top-1.5 right-1.5 btn-ghost text-[10px] px-1.5">copy</button>
+        <Card padding="none" className={viewStyles['section-3']}>
+          <div className={viewStyles['detail']}>{t('emptyrepo.push.title')}</div>
+          <p className="supporting-caption">{t('emptyrepo.push.desc')}</p>
+          <div className={viewStyles['content']}>
+            <pre className={viewStyles['code']}>{pushExisting}</pre>
+            <Button variant="ghost" color="neutral" size="small" onClick={() => copy(pushExisting)} className={viewStyles['action-2']}>copy</Button>
           </div>
-        </div>
+        </Card>
       </div>
 
-      <div className="panel p-5 space-y-3">
-        <div className="text-sm font-semibold">{t('emptyrepo.clone.title')}</div>
+      <Card padding="none" className={viewStyles['section-3']}>
+        <div className={viewStyles['detail']}>{t('emptyrepo.clone.title')}</div>
         <CloneRow label={t('emptyrepo.clone.http')} value={httpClone} onCopy={copy} />
         <CloneRow label={t('emptyrepo.clone.ssh')}  value={sshClone}  onCopy={copy} />
-      </div>
+      </Card>
 
       {fp && fp.fingerprint && (
-        <div className="panel p-5 space-y-2 border-amber-900/30 bg-amber-950/10">
-          <div className="text-sm font-semibold">{t('emptyrepo.fingerprint.title')}</div>
-          <p className="text-xs text-fg-muted">{t('emptyrepo.fingerprint.help')}</p>
-          <div className="flex items-center gap-2">
-            <code className="font-mono text-xs flex-1 break-all bg-bg-subtle border border-line rounded px-2 py-1">{fp.fingerprint}</code>
-            <button onClick={() => copy(fp.fingerprint)} className="btn-ghost text-xs">{t('emptyrepo.fingerprint.copy')}</button>
+        <Card padding="none" className={viewStyles['section-4']}>
+          <div className={viewStyles['detail']}>{t('emptyrepo.fingerprint.title')}</div>
+          <p className="supporting-caption">{t('emptyrepo.fingerprint.help')}</p>
+          <div className="inline-controls">
+            <code className={viewStyles['code-compact']}>{fp.fingerprint}</code>
+            <Button variant="ghost" color="neutral" size="small" onClick={() => copy(fp.fingerprint)} className={viewStyles['action-compact']}>{t('emptyrepo.fingerprint.copy')}</Button>
           </div>
           {fp.public_key && (
             <details>
-              <summary className="text-xs text-fg-subtle cursor-pointer">authorized_keys</summary>
-              <code className="block font-mono text-[10px] mt-1.5 break-all bg-bg-subtle border border-line rounded px-2 py-1">{fp.public_key}</code>
+              <summary className={viewStyles['expander']}>authorized_keys</summary>
+              <code className={viewStyles['code-flow']}>{fp.public_key}</code>
             </details>
           )}
-        </div>
+        </Card>
       )}
     </div>
   )
@@ -100,10 +102,10 @@ git push -u origin ${state.default_branch}`
 function CloneRow({ label, value, onCopy }: { label: string; value: string; onCopy: (s: string) => void }) {
   return (
     <div>
-      <div className="text-[11px] text-fg-subtle mb-1">{label}</div>
-      <div className="flex items-center gap-2">
-        <code className="font-mono text-xs flex-1 break-all bg-bg-subtle border border-line rounded px-2 py-1">{value}</code>
-        <button onClick={() => onCopy(value)} className="btn-ghost text-xs">copy</button>
+      <div className={viewStyles['clone-row-detail']}>{label}</div>
+      <div className="inline-controls">
+        <code className={viewStyles['code-compact']}>{value}</code>
+        <Button variant="ghost" color="neutral" size="small" onClick={() => onCopy(value)} className={viewStyles['action-compact']}>copy</Button>
       </div>
     </div>
   )

@@ -1,9 +1,11 @@
+import { Button, Input } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AI, ApiError, RepoAsk } from '../api'
 import { useT } from '../i18n'
 import { useToast } from './Toast'
 import Markdown from './Markdown'
+import viewStyles from './AskRepoAI.module.css'
 
 type AskAnswer = {
   answer: string
@@ -62,50 +64,50 @@ export default function AskRepoAI({ owner, name }: { owner: string; name: string
   }
 
   return (
-    <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)} className="panel p-4 border-accent/30 bg-accent/5">
-      <summary className="cursor-pointer text-sm font-semibold flex items-center gap-2">
+    <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)} className={`panel ${viewStyles['details']}`}>
+      <summary className={viewStyles['expander']}>
         <span>✦ {t('ai.ask.title')}</span>
-        <span className="text-xs text-fg-subtle font-normal">{t('ai.ask.help')}</span>
+        <span className={viewStyles['caption']}>{t('ai.ask.help')}</span>
       </summary>
-      <form onSubmit={ask} className="mt-3 space-y-2">
-        <input
+      <form onSubmit={ask} className={viewStyles['form']}>
+        <Input
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           placeholder={t('ai.ask.placeholder')}
-          className="input"
+
           maxLength={1000}
           autoFocus
         />
-        <div className="flex justify-end">
-          <button type="submit" disabled={busy || !question.trim()} className="btn-primary text-sm">
+        <div className={viewStyles['content']}>
+          <Button variant="solid" size="small" type="submit" disabled={busy || !question.trim()} className={viewStyles['action']}>
             {busy ? t('ai.ask.thinking') : t('ai.ask.submit')}
-          </button>
+          </Button>
         </div>
       </form>
       {resp && (
-        <div className="mt-3 space-y-3">
-          <div className="bg-bg-subtle border border-line rounded-md p-3 min-h-[3rem]">
+        <div className={viewStyles['section']}>
+          <div className={viewStyles['content-2']}>
             {resp.answer ? <Markdown>{resp.answer}</Markdown> : (
-              <span className="text-fg-subtle text-sm italic">{t('ai.ask.streaming')}</span>
+              <span className={viewStyles['caption-muted']}>{t('ai.ask.streaming')}</span>
             )}
             {resp.streaming && resp.answer && (
-              <span className="inline-block w-1.5 h-4 bg-accent ml-0.5 animate-pulse align-middle" />
+              <span className={viewStyles['detail']} />
             )}
           </div>
           {resp.sources.length > 0 && (
-            <div className="text-xs">
-              <div className="text-fg-muted mb-1">{t('ai.ask.sources')}</div>
-              <ul className="space-y-1">
+            <div className={viewStyles['detail-compact']}>
+              <div className={viewStyles['detail-muted']}>{t('ai.ask.sources')}</div>
+              <ul className={viewStyles['list']}>
                 {resp.sources.map((s, i) => (
-                  <li key={i} className="font-mono text-[11px]">
-                    <Link to={`/${owner}/${name}/blob/HEAD/${s.path}`} className="text-accent hover:underline">{s.path}</Link>
-                    <span className="text-fg-subtle ml-2 break-all">{s.snippet}</span>
+                  <li key={i} className={viewStyles['item']}>
+                    <Link to={`/${owner}/${name}/blob/HEAD/${s.path}`} className="accent-link">{s.path}</Link>
+                    <span className={viewStyles['caption-2']}>{s.snippet}</span>
                   </li>
                 ))}
               </ul>
             </div>
           )}
-          {resp.model && <div className="text-[10px] text-fg-subtle">model: {resp.model}</div>}
+          {resp.model && <div className={viewStyles['detail-2']}>model: {resp.model}</div>}
         </div>
       )}
     </details>

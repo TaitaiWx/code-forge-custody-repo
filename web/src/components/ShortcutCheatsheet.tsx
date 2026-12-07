@@ -1,7 +1,9 @@
+import { Button, Card } from 'minerva-design'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useGlobalShortcuts } from '../hooks/keyboard'
 import { useT } from '../i18n'
+import viewStyles from './ShortcutCheatsheet.module.css'
 
 // Site-wide keyboard shortcuts:
 //   ?  open the cheatsheet
@@ -24,7 +26,7 @@ export default function ShortcutCheatsheet() {
   // current value at call-time, not the value captured when the listener
   // was bound. Without this, a fast `g` → `r` sequence loses the race:
   // the `r` handler runs with a stale pending=null closure because React
-  // hasn't yet re-rendered after setPending('g'). Playwright was reliably
+  // hasn't yet re-rendered after setPending('g'). The browser test was reliably
   // hitting that race and reporting "g r didn't navigate".
   const pendingRef = useRef<string | null>(null)
   useEffect(() => { pendingRef.current = pending }, [pending])
@@ -68,29 +70,29 @@ export default function ShortcutCheatsheet() {
   ]
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+    <div className={viewStyles['content']}
       onClick={() => setOpen(false)}>
-      <div className="panel p-5 max-w-md w-full mx-4 space-y-3"
+      <Card padding="none" className={viewStyles['section']}
         onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-base font-semibold">{t('keys.title')}</h2>
-          <button onClick={() => setOpen(false)} className="btn-ghost text-xs">{t('common.close')}</button>
+        <div className={viewStyles['split']}>
+          <h2 className={viewStyles['subheading']}>{t('keys.title')}</h2>
+          <Button variant="ghost" color="neutral" size="small" onClick={() => setOpen(false)} className={viewStyles['action']}>{t('common.close')}</Button>
         </div>
-        <table className="w-full text-sm">
+        <table className={viewStyles['table']}>
           <tbody className="rows-table">
             {rows.map(([k, label]) => (
               <tr key={k}>
-                <td className="py-1.5 pl-2 pr-4 font-mono text-xs">
+                <td className={viewStyles['cell']}>
                   {k.split(' ').map((part, i) => (
-                    <kbd key={i} className="bg-bg-subtle border border-line rounded px-1.5 py-0.5 mx-0.5">{part}</kbd>
+                    <kbd key={i} className={viewStyles['kbd']}>{part}</kbd>
                   ))}
                 </td>
-                <td className="py-1.5 text-fg-muted">{label}</td>
+                <td className={viewStyles['cell-muted']}>{label}</td>
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
+      </Card>
     </div>
   )
 }

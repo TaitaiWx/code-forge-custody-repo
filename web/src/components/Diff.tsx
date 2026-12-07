@@ -1,20 +1,22 @@
+import { Button } from 'minerva-design'
 import { useMemo, useState } from 'react'
 import type { FileDiff } from '../api'
+import viewStyles from './Diff.module.css'
 
 export default function Diff({ files }: { files: FileDiff[] }) {
   const [split, setSplit] = useState(false)
   if (!files || files.length === 0) {
-    return <div className="text-sm text-fg-subtle">No file changes.</div>
+    return <div className="quiet-copy">No file changes.</div>
   }
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <div className="text-xs text-fg-muted">
+    <div className={viewStyles['section']}>
+      <div className="split-header">
+        <div className="supporting-caption">
           {files.length} file{files.length === 1 ? '' : 's'} changed
         </div>
-        <div className="flex items-center gap-1 text-xs">
-          <button onClick={() => setSplit(false)} className={'px-2 py-0.5 rounded ' + (!split ? 'bg-bg-hover text-fg' : 'text-fg-muted hover:text-fg')}>Unified</button>
-          <button onClick={() => setSplit(true)} className={'px-2 py-0.5 rounded ' + (split ? 'bg-bg-hover text-fg' : 'text-fg-muted hover:text-fg')}>Split</button>
+        <div className={viewStyles['row']}>
+          <Button variant="ghost" color="neutral" size="small" onClick={() => setSplit(false)} className={`${viewStyles['action']} ` + (!split ? viewStyles['selected'] : viewStyles['muted'])}>Unified</Button>
+          <Button variant="ghost" color="neutral" size="small" onClick={() => setSplit(true)} className={`${viewStyles['action']} ` + (split ? viewStyles['selected'] : viewStyles['muted'])}>Split</Button>
         </div>
       </div>
       {files.map((f, i) => (
@@ -29,20 +31,20 @@ function FileBlock({ file, split }: { file: FileDiff; split: boolean }) {
   const path = file.to || file.from
   const badge = actionBadge(file.action)
   return (
-    <div className="rounded-md border border-line overflow-hidden bg-bg-subtle">
-      <button
+    <div className={viewStyles['file-block-viewport']}>
+      <Button variant="ghost" color="neutral" size="small"
         onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center gap-2 px-3 py-2 text-left text-sm row-hover bg-bg-panel"
+        className={`row-hover ${viewStyles['file-block-action']}`}
       >
-        <span className="text-fg-subtle text-xs">{open ? '▾' : '▸'}</span>
-        <span className={'text-[10px] uppercase tracking-wider rounded px-1.5 py-0.5 ' + badge.className}>
+        <span className="quiet-caption">{open ? '▾' : '▸'}</span>
+        <span className={`${viewStyles['file-block-detail']} ` + badge.className}>
           {badge.label}
         </span>
-        <span className="font-mono text-sm text-fg">{path}</span>
+        <span className={viewStyles['file-block-identifier']}>{path}</span>
         {file.action === 'renamed' && file.from !== file.to && (
-          <span className="ml-2 font-mono text-xs text-fg-subtle">← {file.from}</span>
+          <span className={viewStyles['file-block-identifier-compact']}>← {file.from}</span>
         )}
-      </button>
+      </Button>
       {open && (split ? <SplitDiff patch={file.patch} /> : <UnifiedDiff patch={file.patch} />)}
     </div>
   )
@@ -50,7 +52,7 @@ function FileBlock({ file, split }: { file: FileDiff; split: boolean }) {
 
 function SplitDiff({ patch }: { patch: string }) {
   const lines = useMemo(() => parsePatch(patch), [patch])
-  if (!lines.length) return <div className="px-3 py-2 text-xs text-fg-subtle">No textual diff.</div>
+  if (!lines.length) return <div className={viewStyles['split-diff-detail']}>No textual diff.</div>
   // Pair up del/add lines into rows; bare ctx lines occupy both columns.
   type Cell = { text: string; kind: DLine['kind']; num?: number }
   const rows: { left?: Cell; right?: Cell }[] = []
@@ -88,23 +90,23 @@ function SplitDiff({ patch }: { patch: string }) {
     }
   }
   return (
-    <div className="overflow-x-auto text-xs font-mono leading-relaxed">
-      <table className="w-full table-fixed border-collapse">
+    <div className={viewStyles['split-diff-detail-horizontal']}>
+      <table className={viewStyles['split-diff-table']}>
         <colgroup>
-          <col className="w-10" />
+          <col className={viewStyles['split-diff-col']} />
           <col />
-          <col className="w-10" />
+          <col className={viewStyles['split-diff-col']} />
           <col />
         </colgroup>
         <tbody>
           {rows.map((r, idx) => (
             <tr key={idx}>
-              <td className={'select-none text-right px-1 align-top text-fg-subtle/70 ' + bgFor(r.left?.kind)}>{r.left?.num ?? ''}</td>
-              <td className={'px-2 align-top whitespace-pre-wrap break-all ' + bgFor(r.left?.kind)}>
+              <td className={`${viewStyles['split-diff-cell']} ` + bgFor(r.left?.kind)}>{r.left?.num ?? ''}</td>
+              <td className={`${viewStyles['split-diff-cell-2']} ` + bgFor(r.left?.kind)}>
                 {r.left?.text || ''}
               </td>
-              <td className={'select-none text-right px-1 align-top text-fg-subtle/70 ' + bgFor(r.right?.kind)}>{r.right?.num ?? ''}</td>
-              <td className={'px-2 align-top whitespace-pre-wrap break-all ' + bgFor(r.right?.kind)}>
+              <td className={`${viewStyles['split-diff-cell']} ` + bgFor(r.right?.kind)}>{r.right?.num ?? ''}</td>
+              <td className={`${viewStyles['split-diff-cell-2']} ` + bgFor(r.right?.kind)}>
                 {r.right?.text || ''}
               </td>
             </tr>
@@ -117,47 +119,47 @@ function SplitDiff({ patch }: { patch: string }) {
 
 function bgFor(k?: string): string {
   switch (k) {
-    case 'add': return 'bg-emerald-950/30 text-emerald-200'
-    case 'del': return 'bg-red-950/30 text-red-200'
-    case 'hunk': return 'bg-bg-hover text-accent'
-    case 'meta': return 'bg-bg-hover text-fg-subtle'
-    default: return 'text-fg'
+    case 'add': return viewStyles['bg-for-add']
+    case 'del': return viewStyles['bg-for-del']
+    case 'hunk': return viewStyles['bg-for-hunk']
+    case 'meta': return viewStyles['bg-for-meta']
+    default: return viewStyles['bg-for-default']
   }
 }
 
 function UnifiedDiff({ patch }: { patch: string }) {
   const lines = useMemo(() => parsePatch(patch), [patch])
   if (!lines.length) {
-    return <div className="px-3 py-2 text-xs text-fg-subtle">No textual diff (binary or empty).</div>
+    return <div className={viewStyles['split-diff-detail']}>No textual diff (binary or empty).</div>
   }
   return (
-    <div className="overflow-x-auto text-xs font-mono leading-relaxed">
+    <div className={viewStyles['split-diff-detail-horizontal']}>
       {lines.map((l, i) => (
         <div
           key={i}
           className={
-            'flex ' +
+            `${viewStyles['unified-diff-content']} ` +
             (l.kind === 'add'
-              ? 'bg-emerald-950/30 text-emerald-200'
+              ? viewStyles['bg-for-add']
               : l.kind === 'del'
-                ? 'bg-red-950/30 text-red-200'
+                ? viewStyles['bg-for-del']
                 : l.kind === 'hunk'
-                  ? 'bg-bg-hover text-accent'
+                  ? viewStyles['bg-for-hunk']
                   : l.kind === 'meta'
-                    ? 'bg-bg-hover text-fg-subtle'
-                    : 'text-fg')
+                    ? viewStyles['bg-for-meta']
+                    : viewStyles['bg-for-default'])
           }
         >
-          <span className="select-none text-fg-subtle/70 text-right inline-block w-10 px-1 bg-fg/5 shrink-0">
+          <span className={viewStyles['unified-diff-caption']}>
             {l.oldLine ?? ''}
           </span>
-          <span className="select-none text-fg-subtle/70 text-right inline-block w-10 px-1 bg-fg/5 shrink-0">
+          <span className={viewStyles['unified-diff-caption']}>
             {l.newLine ?? ''}
           </span>
-          <span className="select-none text-fg-subtle inline-block w-5 px-1 shrink-0">
+          <span className={viewStyles['unified-diff-caption-muted']}>
             {l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '}
           </span>
-          <span className="whitespace-pre flex-1">{l.text}</span>
+          <span className={viewStyles['unified-diff-detail']}>{l.text}</span>
         </div>
       ))}
     </div>
@@ -228,12 +230,12 @@ function parsePatch(patch: string): DLine[] {
 function actionBadge(a: string) {
   switch (a) {
     case 'added':
-      return { label: 'added', className: 'bg-emerald-950/40 text-emerald-300' }
+      return { label: 'added', className: viewStyles['action-badge-added'] }
     case 'deleted':
-      return { label: 'deleted', className: 'bg-red-950/40 text-red-300' }
+      return { label: 'deleted', className: viewStyles['action-badge-deleted'] }
     case 'renamed':
-      return { label: 'renamed', className: 'bg-amber-950/40 text-amber-300' }
+      return { label: 'renamed', className: viewStyles['action-badge-renamed'] }
     default:
-      return { label: 'modified', className: 'bg-blue-950/40 text-blue-300' }
+      return { label: 'modified', className: viewStyles['action-badge-modified'] }
   }
 }

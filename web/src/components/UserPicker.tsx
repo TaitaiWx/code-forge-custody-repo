@@ -1,6 +1,8 @@
+import { Button, Card, Input } from 'minerva-design'
 import { useEffect, useRef, useState } from 'react'
 import { UserSearch } from '../api'
 import { useT } from '../i18n'
+import viewStyles from './UserPicker.module.css'
 
 type Hit = { username: string; email: string; is_admin: boolean }
 
@@ -46,8 +48,8 @@ export default function UserPicker({
   }
 
   return (
-    <div className="relative">
-      <input
+    <div className={viewStyles['content']}>
+      <Input
         value={value}
         onChange={(e) => { onChange(e.target.value); setOpen(true) }}
         onFocus={() => setOpen(true)}
@@ -60,31 +62,31 @@ export default function UserPicker({
           else if (e.key === 'Escape') { setOpen(false) }
         }}
         placeholder={placeholder ?? t('userpicker.placeholder')}
-        className="input"
+
         autoFocus={autoFocus}
         autoComplete="off"
       />
       {open && hits !== null && (
-        <div className="absolute z-50 left-0 right-0 mt-1 panel py-1 max-h-64 overflow-auto">
+        <Card padding="none" className={viewStyles['viewport']}>
           {hits.length === 0 ? (
-            <div className="px-3 py-2 text-xs text-fg-subtle">{t('userpicker.empty')}</div>
+            <div className={viewStyles['detail']}>{t('userpicker.empty')}</div>
           ) : hits.map((h, i) => (
-            <button
+            <Button variant="ghost" color="neutral" size="small"
               key={h.username}
               type="button"
               onMouseDown={(e) => { e.preventDefault(); pick(h) }}
               onMouseEnter={() => setActive(i)}
               className={
-                'block w-full text-left px-3 py-1.5 text-sm ' +
-                (i === active ? 'bg-bg-hover text-fg' : 'text-fg-muted hover:bg-bg-hover hover:text-fg')
+                `${viewStyles['action']} ` +
+                (i === active ? viewStyles['selected'] : viewStyles['muted'])
               }
             >
-              <span className="font-medium">{h.username}</span>
-              <span className="ml-2 text-xs text-fg-subtle">{h.email}</span>
-              {h.is_admin && <span className="ml-2 text-[10px] uppercase tracking-wider text-amber-400">admin</span>}
-            </button>
+              <span className={viewStyles['detail-2']}>{h.username}</span>
+              <span className={viewStyles['caption']}>{h.email}</span>
+              {h.is_admin && <span className={viewStyles['status']}>admin</span>}
+            </Button>
           ))}
-        </div>
+        </Card>
       )}
     </div>
   )

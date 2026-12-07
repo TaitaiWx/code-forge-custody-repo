@@ -1,0 +1,64 @@
+.forgot-password-page-content {
+  display: flex;
+  min-height: 100vh;
+  align-items: center;
+  justify-content: center;
+  padding-left: 1rem;
+  padding-right: 1rem;
+}
+.forgot-password-page-section {
+  width: 100%;
+  max-width: 24rem;
+  padding: 1.5rem;
+}
+.forgot-password-page-section > :not([hidden]) ~ :not([hidden]) { margin-top: 1.25rem; margin-bottom: 0; }
+.forgot-password-page-content-2 {
+  font-size: 1.5rem;
+  line-height: 2rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.forgot-password-page-detail {
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.forgot-password-page-status {
+  border-radius: 8px;
+  border-width: 1px;
+  border-color: rgb(6 78 59 / 0.4);
+  background-color: rgb(2 44 34 / 0.3);
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(52 211 153);
+}
+:global(:root.light) .forgot-password-page-status {
+  border-color: rgb(26 127 55 / 0.35);
+  background-color: rgb(26 127 55 / 0.10);
+  color: #1a7f37;
+}
+.forgot-password-page-link {
+  display: block;
+  text-align: center;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-muted));
+}
+.forgot-password-page-link:hover { color: rgb(var(--c-accent)); }
+.forgot-password-page-form > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem; margin-bottom: 0; }
+.forgot-password-page-action { width: 100%; }
+.verify-email-page-detail { font-size: 0.875rem; line-height: 1.25rem; }
+.verify-email-page-status { color: rgb(52 211 153); }
+:global(:root.light) .verify-email-page-status { color: #1a7f37; }
+.verify-email-page-status-error { color: rgb(248 113 113); }
+:global(:root.light) .verify-email-page-status-error { color: #cf222e; }
+.verify-email-page-link { width: 100%; text-align: center; }
+
+@media (min-width: 640px) {
+  .forgot-password-page-section { padding: 2rem; }
+}

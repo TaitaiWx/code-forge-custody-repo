@@ -17,7 +17,6 @@ jobs:
     timeout-minutes: 10
     outputs:
       tag: ${{ steps.previous.outputs.tag }}
-      runtime: ${{ steps.previous.outputs.runtime }}
     steps:
       - uses: actions/checkout@v5
         if: github.ref_type == 'tag'
@@ -29,7 +28,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          bash scripts/previous-release.sh "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" \
+          bash .github/release/fetch-previous-binary.sh "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" \
             "$RUNNER_TEMP/previous-release" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         if: steps.previous.outputs.tag != ''
@@ -93,9 +92,8 @@ jobs:
         with:
           name: forged-rust-integration
           path: ${{ runner.temp }}/forged-rust
-      - name: install Rust and restore dependencies
+      - name: install restore dependencies
         run: |
-          rustup toolchain install 1.94.1 --profile minimal
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends sqlite3 openssh-client
           archive=litestream-0.5.11-linux-x86_64.tar.gz
@@ -110,10 +108,7 @@ jobs:
       - name: recover SQLite data and Git repositories from disposable replicas
         env:
           FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
-          LS_TEST_MODE: fake
-          RUSTUP_TOOLCHAIN: '1.94.1'
-          CARGO_PROFILE_DEV_DEBUG: '0'
-        run: bash scripts/litestream-ha-test.sh all
+        run: bash backend/tests/acceptance/test-litestream-recovery.sh all
 
   rust-browser:
     name: browser integration (Rust, ${{ matrix.database }})
@@ -147,26 +142,83 @@ jobs:
         with:
           name: forged-rust-integration
           path: ${{ runner.temp }}/forged-rust
-      - name: prepare disposable PostgreSQL browser database
+      - name: prepare PostgreSQL schemas for the web services
         if: matrix.database == 'postgres'
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends postgresql-client-16
-          docker exec -i -e FORGED_POSTGRES_PASSWORD=browser-fixture-password \
+          docker exec -i -e FORGED_POSTGRES_PASSWORD=browser-app-password \
             "$POSTGRES_CONTAINER" sh -s < deploy/postgres-init.sh
-          echo "FORGED_TEST_E2E_POSTGRES_URL=postgres://forged:browser-fixture-password@127.0.0.1:$POSTGRES_PORT/forged_browser?sslmode=disable" >> "$GITHUB_ENV"
-      - name: browser and API end-to-end smoke
-        working-directory: e2e
+          docker exec "$POSTGRES_CONTAINER" psql -X -U postgres -d forged_browser -v ON_ERROR_STOP=1 \
+            -c 'CREATE SCHEMA web_e2e AUTHORIZATION forged;' \
+            -c 'CREATE SCHEMA rate_limit_e2e AUTHORIZATION forged;'
+          dsn="postgres://forged:browser-app-password@127.0.0.1:$POSTGRES_PORT/forged_browser?sslmode=disable"
+          printf 'E2E_DATABASE_URL=%s\n' "$dsn&search_path=web_e2e%2Cpublic" >> "$GITHUB_ENV"
+          printf 'E2E_RATE_LIMIT_DATABASE_URL=%s\n' "$dsn&search_path=rate_limit_e2e%2Cpublic" >> "$GITHUB_ENV"
+      - name: deploy Forge and run the web and API journeys
+        working-directory: web
         env:
           FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
+          FORGED_DB_DRIVER: ${{ matrix.database }}
+          FORGED_REPOSITORY_LAYOUT: id
+          FORGED_CI_DOCKER: 'false'
+          FORGED_BACKUP_SCHEDULE_HOURS: '0'
+          FORGED_TEST_BASE_URL: http://localhost:18080
+          FORGED_TEST_RATE_LIMIT_URL: http://localhost:18081
         run: |
           chmod +x "$FORGED_BIN"
-          npm ci
-          npx playwright install --with-deps chromium
-          npm test
+          google-chrome --version
+          npm install --global pnpm@11.23.0
+          pnpm install --frozen-lockfile
+
+          export FORGED_TEST_ADMIN_PASSWORD
+          FORGED_TEST_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+          work="$RUNNER_TEMP/forged-web-e2e"
+          mkdir -p "$work/logs"
+          pids=()
+          stop_forge() {
+            if ((${#pids[@]})); then
+              kill "${pids[@]}" 2>/dev/null || true
+              wait "${pids[@]}" 2>/dev/null || true
+            fi
+          }
+          trap stop_forge EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+
+          printf '%s\n' "$FORGED_TEST_ADMIN_PASSWORD" | FORGED_DATABASE_URL="${E2E_DATABASE_URL:-}" \
+            "$FORGED_BIN" --data-dir "$work/web" init --admin admin --email admin@example.test --password-stdin \
+            > "$work/logs/web-init.log" 2>&1
+          FORGED_DATABASE_URL="${E2E_DATABASE_URL:-}" FORGED_CI_LOCAL_RUNNER_DIR="$work/web/runner" \
+            FORGED_PUBLIC_URL="$FORGED_TEST_BASE_URL" FORGED_PUSH_MIRROR_ORIGINS=http://127.0.0.1:1 \
+            FORGED_DISABLE_RATE_LIMIT=1 \
+            "$FORGED_BIN" --data-dir "$work/web" serve --http 127.0.0.1:18080 --no-ssh \
+            > "$work/logs/web.log" 2>&1 &
+          pids+=("$!")
+
+          printf '%s\n' "$FORGED_TEST_ADMIN_PASSWORD" | FORGED_DATABASE_URL="${E2E_RATE_LIMIT_DATABASE_URL:-}" \
+            "$FORGED_BIN" --data-dir "$work/rate-limit" init --admin admin --email admin@example.test --password-stdin \
+            > "$work/logs/rate-limit-init.log" 2>&1
+          FORGED_DATABASE_URL="${E2E_RATE_LIMIT_DATABASE_URL:-}" FORGED_CI_LOCAL_RUNNER_DIR="$work/rate-limit/runner" \
+            FORGED_PUBLIC_URL="$FORGED_TEST_RATE_LIMIT_URL" FORGED_RATE_LIMIT_RPS=0.001 FORGED_RATE_LIMIT_BURST=8 \
+            "$FORGED_BIN" --data-dir "$work/rate-limit" serve --http 127.0.0.1:18081 --no-ssh \
+            > "$work/logs/rate-limit.log" 2>&1 &
+          pids+=("$!")
+
+          for url in "$FORGED_TEST_BASE_URL" "$FORGED_TEST_RATE_LIMIT_URL"; do
+            curl --fail --silent --show-error --output /dev/null --retry 30 --retry-delay 1 \
+              --retry-connrefused --connect-timeout 1 --max-time 2 "$url/readyz"
+          done
+          pnpm test:e2e
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: web-e2e-failures-${{ matrix.database }}
+          path: |
+            web/e2e/test-results/
+            ${{ runner.temp }}/forged-web-e2e/logs/
+          if-no-files-found: ignore
 
   rust-runner:
     name: Runner integration (Rust, ${{ matrix.database }})
@@ -203,16 +255,16 @@ jobs:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: |
-          docker exec -i -e FORGED_POSTGRES_PASSWORD=runner-fixture-password \
+          docker exec -i -e FORGED_POSTGRES_PASSWORD=runner-test-database-password \
             "$POSTGRES_CONTAINER" sh -s < deploy/postgres-init.sh
-          echo "FORGED_TEST_RUNNER_POSTGRES_URL=postgres://forged:runner-fixture-password@127.0.0.1:$POSTGRES_PORT/forged_runner?sslmode=disable" >> "$GITHUB_ENV"
+          echo "FORGED_TEST_RUNNER_POSTGRES_URL=postgres://forged:runner-test-database-password@127.0.0.1:$POSTGRES_PORT/forged_runner?sslmode=disable" >> "$GITHUB_ENV"
       - name: verify independent Docker Runner and embedded shell jobs
         env:
           FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
           FORGED_RUNNER_BIN: ${{ runner.temp }}/forged-rust/forged-runner
         run: |
           chmod +x "$FORGED_BIN" "$FORGED_RUNNER_BIN"
-          python3 scripts/runner-integration-test.py
+          python3 backend/tests/acceptance/test-runner.py
 
   rust-upgrade:
     name: Rust installation and upgrade (${{ matrix.installation }})
@@ -238,7 +290,6 @@ jobs:
           --health-timeout 3s
           --health-retries 15
     env:
-      FORGED_TEST_RUNTIME: rust
       FORGED_DB_DRIVER: ${{ matrix.installation == 'postgres' && 'postgres' || 'sqlite' }}
       FORGED_CI_DOCKER: 'false'
     steps:
@@ -254,14 +305,9 @@ jobs:
           path: ${{ runner.temp }}/previous-version
       - name: enable rollback to the previous published binary
         if: needs.previous-release.outputs.tag != '' && matrix.installation != 'cutover'
-        env:
-          PREVIOUS_RUNTIME: ${{ needs.previous-release.outputs.runtime }}
         run: |
           chmod +x "$RUNNER_TEMP/previous-version/previous-forged"
-          {
-            echo "FORGED_TEST_PREVIOUS_BINARY=$RUNNER_TEMP/previous-version/previous-forged"
-            echo "FORGED_TEST_PREVIOUS_RUNTIME=$PREVIOUS_RUNTIME"
-          } >> "$GITHUB_ENV"
+          echo "FORGED_TEST_PREVIOUS_BINARY=$RUNNER_TEMP/previous-version/previous-forged" >> "$GITHUB_ENV"
       - name: prepare PostgreSQL rehearsal databases
         if: matrix.installation != 'sqlite'
         env:
@@ -271,9 +317,9 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends postgresql-client-16
-          docker exec -i -e FORGED_POSTGRES_PASSWORD=upgrade-fixture-password \
+          docker exec -i -e FORGED_POSTGRES_PASSWORD=upgrade-test-database-password \
             "$POSTGRES_CONTAINER" sh -s < deploy/postgres-init.sh
-          dsn="postgres://forged:upgrade-fixture-password@127.0.0.1:$POSTGRES_PORT"
+          dsn="postgres://forged:upgrade-test-database-password@127.0.0.1:$POSTGRES_PORT"
           if [ "$INSTALLATION" = cutover ]; then
             echo "FORGED_TEST_DATABASE_MIGRATION_URL=$dsn/forged_upgrade?sslmode=disable" >> "$GITHUB_ENV"
           else
@@ -291,22 +337,17 @@ jobs:
           BINARY: ${{ runner.temp }}/forged-rust/forged
         run: |
           chmod +x "$BINARY"
-          ./scripts/integration-test.sh
-      - name: verify the Rust operator CLI against a fresh SQLite installation
-        if: matrix.installation == 'sqlite'
-        env:
-          BINARY: ${{ runner.temp }}/forged-rust/forged
-        run: ./scripts/cli-smoke.sh
+          ./backend/tests/acceptance/test-install-and-upgrade.sh
       - name: verify repository access, Git LFS, reviews and Runner registration
         if: matrix.installation == 'sqlite'
         env:
           BINARY: ${{ runner.temp }}/forged-rust/forged
-        run: ./scripts/scenarios.sh
+        run: ./backend/tests/acceptance/test-repository-workflows.sh
       - name: verify organization quotas with Git pushes and browser writes
         if: matrix.installation == 'sqlite'
         env:
           FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
-        run: python3 scripts/shared-storage-integration-test.py --organization-storage
+        run: python3 backend/tests/acceptance/test-shared-storage.py --organization-storage
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
@@ -336,22 +377,19 @@ jobs:
         env:
           FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
           FORGED_TEST_PG_BIN: /usr/lib/postgresql/16/bin
-          FORGED_TEST_RUNTIME: rust
         run: |
           chmod +x "$FORGED_BIN"
-          python3 scripts/shared-storage-integration-test.py --postgres-failover
+          python3 backend/tests/acceptance/test-shared-storage.py --postgres-failover
       - name: recover a committed pull request merge after the publishing process stops
         env:
           FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
           FORGED_TEST_PG_BIN: /usr/lib/postgresql/16/bin
-          FORGED_TEST_RUNTIME: rust
-        run: python3 scripts/shared-storage-integration-test.py --web-journal
+        run: python3 backend/tests/acceptance/test-shared-storage.py --web-journal
       - name: recover Git pushes interrupted before the client receives a response
         env:
           FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
           FORGED_TEST_PG_BIN: /usr/lib/postgresql/16/bin
-          FORGED_TEST_RUNTIME: rust
-        run: python3 scripts/shared-storage-integration-test.py --push-recovery
+        run: python3 backend/tests/acceptance/test-shared-storage.py --push-recovery
 
   rust-restore:
     name: Encrypted recovery drill (Rust, ${{ matrix.database }})
@@ -377,11 +415,10 @@ jobs:
         env:
           FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
           FORGED_TEST_PG_BIN: /usr/lib/postgresql/16/bin
-          FORGED_TEST_RUNTIME: rust
           DATABASE: ${{ matrix.database }}
         run: |
           chmod +x "$FORGED_BIN"
-          python3 scripts/shared-storage-integration-test.py --restore-drill "$DATABASE"
+          python3 backend/tests/acceptance/test-shared-storage.py --restore-drill "$DATABASE"
 
   rust-shared-storage:
     name: Shared Git and S3 storage (Rust)
@@ -393,7 +430,7 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: shared-fixture-admin-password
+          POSTGRES_PASSWORD: shared-storage-admin-password
           POSTGRES_DB: forged_objects
         ports:
           - 5432/tcp
@@ -415,11 +452,11 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends postgresql-client-16
-          docker exec -i -e FORGED_POSTGRES_PASSWORD=shared-fixture-password \
+          docker exec -i -e FORGED_POSTGRES_PASSWORD=shared-storage-test-password \
             "$POSTGRES_CONTAINER" sh -s < deploy/postgres-init.sh
           docker exec "$POSTGRES_CONTAINER" psql -X -U postgres -d forged_objects -v ON_ERROR_STOP=1 \
             -c 'CREATE DATABASE forged_objects_restore OWNER forged'
-          dsn="postgres://forged:shared-fixture-password@127.0.0.1:$POSTGRES_PORT"
+          dsn="postgres://forged:shared-storage-test-password@127.0.0.1:$POSTGRES_PORT"
           {
             echo "FORGED_TEST_OBJECTS_DATABASE_URL=$dsn/forged_objects?sslmode=disable"
             echo "FORGED_TEST_OBJECTS_BACKUP_RESTORE_URL=$dsn/forged_objects_restore?sslmode=disable"
@@ -427,10 +464,9 @@ jobs:
       - name: verify object migration and shared-storage failover
         env:
           FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
-          FORGED_TEST_RUNTIME: rust
         run: |
           chmod +x "$FORGED_BIN"
-          AWS_ACCESS_KEY_ID="fixture-$(openssl rand -hex 8)"
+          AWS_ACCESS_KEY_ID="storage-test-$(openssl rand -hex 8)"
           AWS_SECRET_ACCESS_KEY="$(openssl rand -hex 24)"
           export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
           export AWS_REGION=us-east-1 AWS_EC2_METADATA_DISABLED=true
@@ -443,7 +479,7 @@ jobs:
           export FORGED_S3_ENDPOINT
           curl --silent --show-error --max-time 2 --retry 20 --retry-delay 1 \
             --retry-all-errors "$FORGED_S3_ENDPOINT" --output /dev/null
-          python3 scripts/shared-storage-integration-test.py
+          python3 backend/tests/acceptance/test-shared-storage.py
 
   lint:
     name: Rust dependency audit
@@ -501,7 +537,7 @@ jobs:
       - name: verify both Compose installations, private Git and independent Runner dispatch
         env:
           FORGED_TEST_CONTAINER_IMAGE: forged:ci
-        run: python3 scripts/shared-storage-integration-test.py
+        run: python3 backend/tests/acceptance/test-shared-storage.py
       - name: verify Prometheus alert rules
         run: |
           docker run --rm --network none --entrypoint /bin/promtool -v "$PWD/deploy:/rules:ro" \

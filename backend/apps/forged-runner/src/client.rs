@@ -276,17 +276,17 @@ mod tests {
 
     #[tokio::test]
     async fn runner_job_requests_send_both_credentials_as_headers() -> anyhow::Result<()> {
-        let client = Client::new("http://127.0.0.1:8080/forge", "runner-fixture", false)?;
+        let client = Client::new("http://127.0.0.1:8080/forge", "runner-token", false)?;
         let claim = client
             .request(Method::POST, "/api/runners/claim", None)
             .build()?;
         assert_eq!(claim.url().path(), "/forge/api/runners/claim");
-        assert_eq!(claim.headers()["Authorization"], "Bearer runner-fixture");
+        assert_eq!(claim.headers()["Authorization"], "Bearer runner-token");
         assert!(!claim.headers().contains_key("X-Job-Token"));
 
         let job = Job {
             id: 5,
-            token: "job-fixture".to_owned(),
+            token: "claimed-job-token".to_owned(),
             ..Job::default()
         };
         for (method, suffix) in [
@@ -301,8 +301,8 @@ mod tests {
                 format!("/forge/api/runners/jobs/5{suffix}")
             );
             assert_eq!(request.url().query(), None);
-            assert_eq!(request.headers()["Authorization"], "Bearer runner-fixture");
-            assert_eq!(request.headers()["X-Job-Token"], "job-fixture");
+            assert_eq!(request.headers()["Authorization"], "Bearer runner-token");
+            assert_eq!(request.headers()["X-Job-Token"], "claimed-job-token");
         }
         Ok(())
     }

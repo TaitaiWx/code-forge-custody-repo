@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { RepoLicenseAPI, RepoTopics, RepoContributors } from '../api'
+import viewStyles from './RepoMetaChips.module.css'
 
 // Compact row of chips below the repo title: license + topic tags + contributor count.
 export default function RepoMetaChips({ owner, name }: { owner: string; name: string }) {
@@ -19,22 +20,22 @@ export default function RepoMetaChips({ owner, name }: { owner: string; name: st
   if ((!license?.spdx) && topics.length === 0 && !contribCount) return null
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+    <div className={viewStyles['row']}>
       {license?.spdx && (
         <Link to={`/${owner}/${name}/blob/HEAD/${license.path}`}
-          className="px-1.5 py-0.5 bg-bg-subtle border border-line rounded text-fg-muted hover:text-fg">
+          className={viewStyles['link']}>
           📄 {license.spdx}
         </Link>
       )}
       {topics.map((t) => (
         <Link key={t} to={`/discover?topic=${encodeURIComponent(t)}`}
-          className="px-1.5 py-0.5 bg-accent/10 text-accent rounded hover:bg-accent/20">
+          className={viewStyles['link-2']}>
           {t}
         </Link>
       ))}
       {contribCount !== null && contribCount > 0 && (
         <Link to={`/${owner}/${name}/contributors`}
-          className="ml-auto text-fg-subtle hover:text-fg">
+          className={viewStyles['link-muted']}>
           {contribCount} contributors
         </Link>
       )}

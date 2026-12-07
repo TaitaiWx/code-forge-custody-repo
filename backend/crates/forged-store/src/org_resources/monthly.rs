@@ -226,7 +226,7 @@ mod tests {
                 .create_user(
                     "finance-admin",
                     "finance@example.test",
-                    "fixture-password",
+                    "statement-test-password",
                     true,
                     false,
                 )
@@ -252,7 +252,7 @@ mod tests {
         .await?;
         let org = sqlx::query_scalar(
             "INSERT INTO orgs(name, creator_id, created_at, updated_at)
-            VALUES ('usage-fixture', $1, $2, $2) RETURNING id",
+            VALUES ('monthly-usage', $1, $2, $2) RETURNING id",
         )
         .bind(actor.id)
         .bind(started.to_rfc3339())
@@ -314,7 +314,7 @@ mod tests {
             .await?;
         let read = store
             .begin_organization_resource_read(
-                "usage-fixture",
+                "monthly-usage",
                 actor.id,
                 AccountCredential::PersonalToken(token),
             )

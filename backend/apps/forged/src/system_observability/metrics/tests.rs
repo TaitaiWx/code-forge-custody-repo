@@ -104,7 +104,7 @@ fn alerts_and_dashboard_query_metrics_exported_by_rust() -> anyhow::Result<()> {
         .collect();
     assert!(
         !expected.is_empty(),
-        "the deployment fixtures contain no Forge queries"
+        "the deployment rules and dashboard contain no Forge queries"
     );
     let body = exposition::render(&snapshot(0), EMPTY_REQUESTS, 0, 10, 0);
     let samples = samples(&body);

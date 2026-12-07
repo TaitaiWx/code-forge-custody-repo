@@ -16,6 +16,7 @@ import sql from 'highlight.js/lib/languages/sql'
 import rust from 'highlight.js/lib/languages/rust'
 import java from 'highlight.js/lib/languages/java'
 import dockerfile from 'highlight.js/lib/languages/dockerfile'
+import viewStyles from './Code.module.css'
 
 let registered = false
 function registerLangs() {
@@ -89,15 +90,15 @@ export default function Code({ source, path, className = '' }: { source: string;
   }, [source, lang])
   const lines = source.split('\n').length
   return (
-    <div className={'flex bg-bg-subtle rounded-md border border-line overflow-hidden ' + className}>
-      <div className="select-none text-fg-subtle text-right text-xs font-mono py-3 pl-3 pr-2 bg-bg-panel min-w-[3em]">
+    <div className={`${viewStyles['viewport']} ` + className}>
+      <div className={viewStyles['detail']}>
         {Array.from({ length: lines }, (_, i) => (
-          <div key={i} className="leading-relaxed">
+          <div key={i} className={viewStyles['content']}>
             {i + 1}
           </div>
         ))}
       </div>
-      <pre className="flex-1 overflow-auto py-3 px-4 text-xs leading-relaxed">
+      <pre className={viewStyles['code']}>
         <code className={`language-${lang}`} dangerouslySetInnerHTML={{ __html: html }} />
       </pre>
     </div>

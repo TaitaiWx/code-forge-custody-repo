@@ -1,7 +1,9 @@
+import { Button, Card } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { ApiError, Storage, type StorageOverview, type TrashItem } from '../api'
 import { useT } from '../i18n'
 import { useToast } from '../components/Toast'
+import viewStyles from './StorageAdmin.module.css'
 
 // Admin-only storage durability dashboard:
 //   - last run + status of every background housekeeping job
@@ -49,126 +51,126 @@ export default function StorageAdmin() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-baseline justify-between">
-        <h1 className="text-xl font-semibold">{t('storage.title')}</h1>
-        <button onClick={load} className="btn-ghost text-xs">{t('common.refresh')}</button>
+    <div className={viewStyles['section']}>
+      <div className={viewStyles['split']}>
+        <h1 className={viewStyles['heading']}>{t('storage.title')}</h1>
+        <Button variant="ghost" color="neutral" size="small" onClick={load} className={viewStyles['action']}>{t('common.refresh')}</Button>
       </div>
-      {error && <div className="text-sm text-red-400">{error}</div>}
+      {error && <div className="validation-message">{error}</div>}
 
       {/* Last-run for every job kind */}
-      <div className="panel p-4">
-        <div className="text-sm font-semibold mb-3">{t('storage.lastRun')}</div>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+      <Card padding="none" className={viewStyles['content']}>
+        <div className={viewStyles['detail']}>{t('storage.lastRun')}</div>
+        <div className={viewStyles['grid']}>
           {overview && Object.entries(overview.last_run).map(([kind, j]) => (
-            <div key={kind} className="border border-line rounded p-2">
-              <div className="font-mono text-xs text-fg-subtle">{kind}</div>
+            <div key={kind} className={viewStyles['content-2']}>
+              <div className={viewStyles['detail-compact']}>{kind}</div>
               {j ? (
                 <>
-                  <div className={'mt-1 ' + statusClass(j.status)}>{j.status}</div>
-                  <div className="text-[11px] text-fg-subtle">{new Date(j.started_at).toLocaleString()}</div>
-                  {j.notes && <div className="text-[11px] text-fg-subtle truncate" title={j.notes}>{j.notes}</div>}
+                  <div className={`${viewStyles['content-flow']} ` + statusClass(j.status)}>{j.status}</div>
+                  <div className={viewStyles['detail-muted']}>{new Date(j.started_at).toLocaleString()}</div>
+                  {j.notes && <div className={viewStyles['title']} title={j.notes}>{j.notes}</div>}
                 </>
               ) : (
-                <div className="text-[11px] text-fg-subtle mt-1">never run</div>
+                <div className={viewStyles['detail-flow']}>never run</div>
               )}
             </div>
           ))}
         </div>
-      </div>
+      </Card>
 
       {/* Unhealthy repos */}
       {overview?.unhealthy_repos && overview.unhealthy_repos.length > 0 && (
-        <div className="panel p-4 border-red-700/40 bg-red-950/10">
-          <div className="text-sm font-semibold mb-2 text-red-400">{t('storage.unhealthy')}</div>
-          <div className="rows-inset text-sm">
+        <Card padding="none" className={viewStyles['content-3']}>
+          <div className={viewStyles['status']}>{t('storage.unhealthy')}</div>
+          <div className={`rows-inset ${viewStyles['detail-small']}`}>
             {overview.unhealthy_repos.map((u) => (
-              <div key={u.repo_id} className="py-2 flex items-center justify-between">
+              <div key={u.repo_id} className={viewStyles['toolbar']}>
                 <div>
-                  <div className="font-mono text-xs">{u.owner}/{u.name}</div>
-                  <div className="text-[11px] text-fg-subtle">
+                  <div className="inline-code">{u.owner}/{u.name}</div>
+                  <div className={viewStyles['detail-muted']}>
                     last fsck: {new Date(u.last_fsck_at).toLocaleString()} — {u.last_fsck_msg.slice(0, 80)}
                   </div>
                 </div>
-                <button onClick={() => clearHealth(u.repo_id)} className="btn-ghost text-xs">
+                <Button variant="ghost" color="neutral" size="small" onClick={() => clearHealth(u.repo_id)} className={viewStyles['action']}>
                   {t('storage.clearFlag')}
-                </button>
+                </Button>
               </div>
             ))}
           </div>
-        </div>
+        </Card>
       )}
 
       {/* Trash */}
-      <div className="panel p-4">
-        <div className="text-sm font-semibold mb-2">{t('storage.trash')} ({trash.length})</div>
+      <Card padding="none" className={viewStyles['content']}>
+        <div className={viewStyles['detail-2']}>{t('storage.trash')} ({trash.length})</div>
         {trash.length === 0 ? (
-          <div className="text-xs text-fg-subtle">{t('storage.trashEmpty')}</div>
+          <div className="quiet-caption">{t('storage.trashEmpty')}</div>
         ) : (
-          <div className="rows-inset text-sm">
+          <div className={`rows-inset ${viewStyles['detail-small']}`}>
             {trash.map((it) => (
-              <div key={`${it.kind}-${it.id}`} className="py-2 flex items-center gap-3">
-                <span className="text-[10px] uppercase font-mono text-fg-subtle w-16">{it.kind}</span>
-                <span className="font-mono">{it.owner}{it.name && '/'}{it.name}</span>
-                <span className="text-[11px] text-fg-subtle ml-auto">
+              <div key={`${it.kind}-${it.id}`} className={viewStyles['row']}>
+                <span className={viewStyles['identifier']}>{it.kind}</span>
+                <span className={viewStyles['identifier-2']}>{it.owner}{it.name && '/'}{it.name}</span>
+                <span className={viewStyles['caption']}>
                   deleted {new Date(it.deleted_at).toLocaleDateString()} · purge {new Date(it.purge_at).toLocaleDateString()}
                 </span>
-                <button onClick={() => restore(it.kind, it.id)} className="btn-ghost text-xs">
+                <Button variant="ghost" color="neutral" size="small" onClick={() => restore(it.kind, it.id)} className={viewStyles['action']}>
                   {t('storage.restore')}
-                </button>
+                </Button>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </Card>
 
       {/* Backup mirrors */}
-      <div className="panel p-4">
-        <div className="text-sm font-semibold mb-2">{t('storage.mirrors')}</div>
+      <Card padding="none" className={viewStyles['content']}>
+        <div className={viewStyles['detail-2']}>{t('storage.mirrors')}</div>
         {(!overview?.backup_mirrors || overview.backup_mirrors.length === 0) ? (
-          <div className="text-xs text-fg-subtle break-words [overflow-wrap:anywhere]">{t('storage.mirrorsHelp')}</div>
+          <div className={viewStyles['detail-3']}>{t('storage.mirrorsHelp')}</div>
         ) : (
-          <div className="rows-inset text-sm">
+          <div className={`rows-inset ${viewStyles['detail-small']}`}>
             {overview.backup_mirrors.map((m) => (
-              <div key={m.id} className="py-2 grid grid-cols-2 sm:grid-cols-12 gap-x-2 gap-y-1">
-                <div className="col-span-2 sm:col-span-4 text-xs font-mono break-all">{m.target}</div>
-                <div className="col-span-2 sm:col-span-3 text-xs break-all">{m.backup_file}</div>
-                <div className={'col-span-1 sm:col-span-2 text-xs ' + statusClass(m.status)}>{m.status}</div>
-                <div className="col-span-1 sm:col-span-3 text-xs text-fg-subtle">{new Date(m.started_at).toLocaleString()}</div>
+              <div key={m.id} className={viewStyles['grid-columns']}>
+                <div className={viewStyles['detail-4']}>{m.target}</div>
+                <div className={viewStyles['detail-5']}>{m.backup_file}</div>
+                <div className={`${viewStyles['detail-6']} ` + statusClass(m.status)}>{m.status}</div>
+                <div className={viewStyles['detail-7']}>{new Date(m.started_at).toLocaleString()}</div>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </Card>
 
       {/* Recent jobs (raw log) */}
-      <div className="panel p-4">
-        <div className="text-sm font-semibold mb-2">{t('storage.recentJobs')}</div>
+      <Card padding="none" className={viewStyles['content']}>
+        <div className={viewStyles['detail-2']}>{t('storage.recentJobs')}</div>
         {(!overview?.recent_jobs || overview.recent_jobs.length === 0) ? (
-          <div className="text-xs text-fg-subtle">no runs yet</div>
+          <div className="quiet-caption">no runs yet</div>
         ) : (
-          <div className="rows-inset text-sm">
+          <div className={`rows-inset ${viewStyles['detail-small']}`}>
             {overview.recent_jobs.slice(0, 30).map((j) => (
-              <div key={j.id} className="py-1.5 grid grid-cols-2 sm:grid-cols-12 gap-x-2 gap-y-0.5 text-[12px]">
-                <div className="col-span-1 sm:col-span-3 font-mono text-fg-subtle break-all">{j.kind}</div>
-                <div className={'col-span-1 text-right sm:text-left ' + statusClass(j.status)}>{j.status}</div>
-                <div className="col-span-1 sm:col-span-3 text-fg-subtle">{new Date(j.started_at).toLocaleString()}</div>
-                <div className="col-span-1 sm:col-span-2 text-fg-subtle text-right sm:text-left">seen {j.items_seen} / acted {j.items_acted}</div>
-                <div className="col-span-2 sm:col-span-3 text-fg-subtle truncate" title={j.notes}>{j.notes}</div>
+              <div key={j.id} className={viewStyles['grid-2']}>
+                <div className={viewStyles['detail-8']}>{j.kind}</div>
+                <div className={`${viewStyles['content-right-aligned']} ` + statusClass(j.status)}>{j.status}</div>
+                <div className={viewStyles['detail-9']}>{new Date(j.started_at).toLocaleString()}</div>
+                <div className={viewStyles['detail-right-aligned']}>seen {j.items_seen} / acted {j.items_acted}</div>
+                <div className={viewStyles['title-muted']} title={j.notes}>{j.notes}</div>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </Card>
     </div>
   )
 }
 
 function statusClass(s: string) {
   switch (s) {
-    case 'ok': return 'text-emerald-400'
-    case 'failed': return 'text-red-400'
-    case 'running': return 'text-amber-400'
-    default: return 'text-fg-subtle'
+    case 'ok': return viewStyles['status-class-ok']
+    case 'failed': return viewStyles['status-class-failed']
+    case 'running': return viewStyles['status-class-running']
+    default: return "secondary-copy"
   }
 }

@@ -1,0 +1,81 @@
+.file-history-view-section > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem; margin-bottom: 0; }
+.file-history-view-link { color: rgb(var(--c-fg-muted)); }
+.file-history-view-link:hover { color: rgb(var(--c-fg)); }
+.file-history-view-link-2 {
+  display: block;
+  padding-left: 1rem;
+  padding-right: 1rem;
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+.file-history-view-detail {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg));
+}
+.file-history-view-row {
+  margin-top: 0.25rem;
+  display: flex;
+  gap: 0.75rem;
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}
+.blame-view-viewport { overflow: auto; }
+.blame-view-table {
+  width: 100%;
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.blame-view-table-row:hover { background-color: rgb(var(--c-bg-hover)); }
+.blame-view-cell {
+  width: 5rem;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+  white-space: nowrap;
+  background-color: rgb(var(--c-bg-subtle) / 0.6);
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  text-align: right;
+  color: rgb(var(--c-fg-subtle));
+}
+.blame-view-link:hover { color: rgb(var(--c-accent)); }
+.blame-view-td {
+  width: 8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background-color: rgb(var(--c-bg-subtle) / 0.6);
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  text-align: right;
+  color: rgb(var(--c-fg-subtle));
+}
+.blame-view-cell-right-aligned {
+  width: 3rem;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+  background-color: rgb(var(--c-bg-subtle) / 0.6);
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  text-align: right;
+  color: rgb(var(--c-fg-subtle));
+}
+.blame-view-cell-2 {
+  white-space: pre;
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  color: rgb(var(--c-fg));
+}

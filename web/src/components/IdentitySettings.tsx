@@ -1,7 +1,9 @@
+import { Button, Card, Input } from 'minerva-design'
 import { useEffect, useState, type FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ApiError, Identities, type ExternalIdentity, type IdentityProvider } from '../api'
 import { useT } from '../i18n'
+import viewStyles from './IdentitySettings.module.css'
 
 type Action = { kind: 'link'; provider: IdentityProvider } | { kind: 'unlink'; identity: ExternalIdentity }
 
@@ -89,68 +91,68 @@ export default function IdentitySettings() {
   }
 
   return (
-    <section className="space-y-4" aria-label={t('identity.title')}>
+    <section className={viewStyles['title-section']} aria-label={t('identity.title')}>
       <div>
-        <h2 className="text-lg font-semibold">{t('identity.title')}</h2>
-        <p className="text-sm text-fg-muted">{t('identity.description')}</p>
+        <h2 className={viewStyles['subheading']}>{t('identity.title')}</h2>
+        <p className="supporting-copy">{t('identity.description')}</p>
       </div>
-      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-      {token && <div className="panel space-y-3 p-4">
+      {error && <p role="alert" className="validation-message">{error}</p>}
+      {token && <Card padding="none" className={viewStyles['section']}>
         {approval && <div>
-          <p className="font-medium">{t('identity.link_confirm', { provider: approval.provider })}</p>
-          {approval.email && <p className="text-sm text-fg-muted">{t('identity.link_email', { email: approval.email })}</p>}
+          <p className={viewStyles['copy']}>{t('identity.link_confirm', { provider: approval.provider })}</p>
+          {approval.email && <p className="supporting-copy">{t('identity.link_email', { email: approval.email })}</p>}
         </div>}
-        <div className="flex justify-end gap-2">
-          <button type="button" className="btn-secondary" disabled={busy} onClick={() => navigate(location.pathname, { replace: true })}>{t('common.cancel')}</button>
-          {approval && <button type="button" className="btn-primary" disabled={busy} onClick={confirmLink}>{t('common.confirm')}</button>}
+        <div className={viewStyles['row']}>
+          <Button variant="outline" color="neutral" size="small" type="button"  disabled={busy} onClick={() => navigate(location.pathname, { replace: true })}>{t('common.cancel')}</Button>
+          {approval && <Button variant="solid" size="small" type="button"  disabled={busy} onClick={confirmLink}>{t('common.confirm')}</Button>}
         </div>
-      </div>}
-      {settings && settings.identities.length === 0 && <p className="text-sm text-fg-muted">{t('identity.empty')}</p>}
+      </Card>}
+      {settings && settings.identities.length === 0 && <p className="supporting-copy">{t('identity.empty')}</p>}
       {settings && settings.identities.length > 0 && (
-        <ul className="space-y-3">
+        <ul className={viewStyles['list']}>
           {settings.identities.map((identity) => {
             const provider = providers.get(identity.provider)
-            return <li key={identity.id} className="panel flex flex-wrap items-center justify-between gap-3 p-4">
-              <div className="min-w-0 text-sm">
-                <p className="font-medium">{provider?.display_name ?? identity.provider}</p>
-                {identity.email && <p className="break-all text-fg-muted">{identity.email}</p>}
-                {!identity.available && <p className="text-fg-muted">{t('identity.disabled')}</p>}
+            return <li key={identity.id} className={`panel ${viewStyles['toolbar']}`}>
+              <div className={viewStyles['detail']}>
+                <p className={viewStyles['copy']}>{provider?.display_name ?? identity.provider}</p>
+                {identity.email && <p className={viewStyles['description']}>{identity.email}</p>}
+                {!identity.available && <p className="muted-copy">{t('identity.disabled')}</p>}
               </div>
-              <button type="button" className="btn-secondary" disabled={editor !== null || !!token}
-                onClick={() => setEditor({ kind: 'unlink', identity })}>{t('identity.unlink')}</button>
+              <Button variant="outline" color="neutral" size="small" type="button"  disabled={editor !== null || !!token}
+                onClick={() => setEditor({ kind: 'unlink', identity })}>{t('identity.unlink')}</Button>
             </li>
           })}
         </ul>
       )}
       {settings && settings.providers.length > 0 && !editor && !token && (
-        <div className="flex flex-wrap gap-2">
+        <div className={viewStyles['row-spaced']}>
           {settings.providers.map((provider) => (
-            <button type="button" key={`${provider.kind}:${provider.name}`} className="btn-secondary" onClick={() => setEditor({ kind: 'link', provider })}>
+            <Button variant="outline" color="neutral" size="small" type="button" key={`${provider.kind}:${provider.name}`}  onClick={() => setEditor({ kind: 'link', provider })}>
               {t('identity.link', { provider: provider.display_name })}
-            </button>
+            </Button>
           ))}
         </div>
       )}
       {editor && !token && (
-        <form className="panel p-4" onSubmit={submit}>
-          <fieldset className="space-y-3" disabled={busy}>
-            <p className="text-sm">{editor.kind === 'unlink'
+        <form className={`panel ${viewStyles['form']}`} onSubmit={submit}>
+          <fieldset className={viewStyles['list']} disabled={busy}>
+            <p className={viewStyles['description-small']}>{editor.kind === 'unlink'
               ? t('identity.unlink_confirm', { provider: providers.get(editor.identity.provider)?.display_name ?? editor.identity.provider })
               : t('identity.link', { provider: editor.provider.display_name })}</p>
             {needsPassword && <>
-              <label className="block">
+              <label className={viewStyles['field-label']}>
                 <span className="label">{t('passkey.password')}</span>
-                <input name="password" className="input" type="password" autoComplete="current-password" required={!settings?.recent} />
+                <Input name="password"  type="password" autoComplete="current-password" required={!settings?.recent} />
               </label>
-              {settings?.totp_enabled && <label className="block">
+              {settings?.totp_enabled && <label className={viewStyles['field-label']}>
                 <span className="label">{t('account.totp.code')}</span>
-                <input name="totp_code" className="input font-mono" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required={!settings.recent} />
+                <Input name="totp_code" className={viewStyles['totp-code-field']} inputMode="numeric" autoComplete="one-time-code" maxLength={6} required={!settings.recent} />
               </label>}
-              {settings?.recent && <p className="text-xs text-fg-muted">{t('identity.unlink_password')}</p>}
+              {settings?.recent && <p className="supporting-caption">{t('identity.unlink_password')}</p>}
             </>}
-            <div className="flex justify-end gap-2">
-              <button type="button" className="btn-secondary" onClick={() => setEditor(null)}>{t('common.cancel')}</button>
-              <button type="submit" className="btn-primary">{t('common.confirm')}</button>
+            <div className={viewStyles['row']}>
+              <Button variant="outline" color="neutral" size="small" type="button"  onClick={() => setEditor(null)}>{t('common.cancel')}</Button>
+              <Button variant="solid" size="small" type="submit" >{t('common.confirm')}</Button>
             </div>
           </fieldset>
         </form>

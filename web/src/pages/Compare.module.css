@@ -1,0 +1,42 @@
+.compare-page-section > :not([hidden]) ~ :not([hidden]) { margin-top: 1.25rem; margin-bottom: 0; }
+.compare-page-subheading {
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+}
+.compare-page-description {
+  margin-top: 0.25rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg-muted));
+}
+.compare-page-grid {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr auto;
+  align-items: flex-end;
+  gap: 0.75rem;
+  padding: 1rem;
+}
+.compare-page-detail { padding-bottom: 0.5rem; color: rgb(var(--c-fg-subtle)); }
+.compare-page-emphasis { color: rgb(var(--c-fg)); }
+.compare-page-link {
+  display: block;
+  padding-left: 1rem;
+  padding-right: 1rem;
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+.compare-page-detail-small {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(var(--c-fg));
+}
+.compare-page-row {
+  margin-top: 0.25rem;
+  display: flex;
+  gap: 0.75rem;
+  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: rgb(var(--c-fg-subtle));
+}

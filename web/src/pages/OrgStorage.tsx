@@ -1,6 +1,8 @@
+import { Button, Card, Input } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Orgs, type OrgStorageUsage, type OrgUsageHistory, type OrgUsageStatement } from '../api'
 import { useT } from '../i18n'
+import viewStyles from './OrgStorage.module.css'
 
 function formatStorage(bytes: number): string {
   let scaled = bytes
@@ -60,38 +62,38 @@ export function OrgStoragePanel({ name, editable }: { name: string; editable: bo
   ] as const : []
 
   return (
-    <section aria-label={t('org.storage_title')} className="panel space-y-3 p-4">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-medium text-fg">{t('org.storage_title')}</h2>
-        <button type="button" className="btn-ghost text-xs" disabled={busy} onClick={refresh}>{t('common.refresh')}</button>
+    <Card as="section" padding="none" aria-label={t('org.storage_title')} className={viewStyles['org-storage-panel-storage-title-section']}>
+      <div className={viewStyles['org-storage-panel-toolbar']}>
+        <h2 className={viewStyles['org-storage-panel-subheading']}>{t('org.storage_title')}</h2>
+        <Button variant="ghost" color="neutral" size="small" type="button" className={viewStyles['org-storage-panel-action']} disabled={busy} onClick={refresh}>{t('common.refresh')}</Button>
       </div>
-      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-      {busy && !usage && <p role="status" className="text-sm text-fg-subtle">{t('common.loading')}</p>}
+      {error && <p role="alert" className="validation-message">{error}</p>}
+      {busy && !usage && <p role="status" className="quiet-copy">{t('common.loading')}</p>}
       {usage && (
         <>
-          <p className="text-sm text-fg">{t('org.storage_used', {
+          <p className={viewStyles['org-storage-panel-description']}>{t('org.storage_used', {
             used: formatStorage(usage.used_bytes),
             limit: usage.quota_bytes ? formatStorage(usage.quota_bytes) : t('org.storage_unlimited'),
           })}</p>
-          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-sm">
+          <dl className={viewStyles['org-storage-panel-dl']}>
             {breakdown.map(([label, amount]) => (
-              <div key={label}><dt className="text-fg-muted">{label}</dt><dd>{formatStorage(amount)}</dd></div>
+              <div key={label}><dt className="muted-copy">{label}</dt><dd>{formatStorage(amount)}</dd></div>
             ))}
           </dl>
           {editable && (
-            <form key={usage.quota_bytes} onSubmit={save} className="flex flex-wrap items-end gap-3">
-              <label className="space-y-1">
+            <form key={usage.quota_bytes} onSubmit={save} className={viewStyles['org-storage-panel-form']}>
+              <label className={viewStyles['org-storage-panel-field-label']}>
                 <span className="label">{t('org.storage_quota')}</span>
-                <input className="input" type="number" min={0} max={Number.MAX_SAFE_INTEGER} name="quota_bytes" defaultValue={usage.quota_bytes} required disabled={busy} />
+                <Input  type="number" min={0} max={Number.MAX_SAFE_INTEGER} name="quota_bytes" defaultValue={usage.quota_bytes} required disabled={busy} />
               </label>
-              <button className="btn-primary" type="submit" disabled={busy}>{t('common.save')}</button>
+              <Button variant="solid" size="small"  type="submit" disabled={busy}>{t('common.save')}</Button>
             </form>
           )}
         </>
       )}
       <OrgUsageHistoryPanel name={name} version={version} />
       <MonthlyUsagePanel name={name} editable={editable} version={version} />
-    </section>
+    </Card>
   )
 }
 
@@ -131,21 +133,21 @@ function MonthlyUsagePanel({ name, editable, version }: { name: string; editable
   const shown = statement?.month === month ? statement : null
   const minutes = (ms: string) => (Number(ms) / 60_000).toLocaleString(undefined, { maximumFractionDigits: 2 })
   return (
-    <section aria-label={t('org.usage_statement')} className="space-y-2 pt-2">
-      <h3 className="text-sm font-medium">{t('org.usage_statement')}</h3>
-      <label className="flex max-w-fit items-center gap-2 text-xs">
+    <section aria-label={t('org.usage_statement')} className={viewStyles['monthly-usage-panel-usage-statement-section']}>
+      <h3 className={viewStyles['monthly-usage-panel-group-heading']}>{t('org.usage_statement')}</h3>
+      <label className={viewStyles['monthly-usage-panel-field-label']}>
         <span>{t('org.usage_month')}</span>
-        <input type="month" className="input text-xs" value={month} max={currentMonth} disabled={saving}
+        <Input type="month" className={viewStyles['org-storage-panel-action']} value={month} max={currentMonth} disabled={saving}
           onChange={(event) => { if (event.target.value) setMonth(event.target.value) }} />
       </label>
-      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-      {!shown && !error && <p role="status" className="text-xs text-fg-muted">{t('common.loading')}</p>}
+      {error && <p role="alert" className="validation-message">{error}</p>}
+      {!shown && !error && <p role="status" className="supporting-caption">{t('common.loading')}</p>}
       {shown && (
         <>
-          <p className="text-xs text-fg-muted">{shown.finalized_at
+          <p className="supporting-caption">{shown.finalized_at
             ? t('org.usage_statement_saved', { time: new Date(shown.finalized_at).toLocaleString() })
             : t('org.usage_statement_preview')}</p>
-          <dl className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
+          <dl className={viewStyles['monthly-usage-panel-dl']}>
             <div><dt>{t('org.usage_storage_byte_days')}</dt><dd>{BigInt(shown.storage_byte_days).toLocaleString()}</dd></div>
             <div><dt>{t('org.usage_storage_days')}</dt><dd>{shown.storage_sample_days}</dd></div>
             <div><dt>{t('org.usage_ci_days')}</dt><dd>{shown.ci_covered_days}</dd></div>
@@ -153,11 +155,11 @@ function MonthlyUsagePanel({ name, editable, version }: { name: string; editable
             <div><dt>{t('org.usage_runner')}</dt><dd>{minutes(shown.ci_runner_run_ms)}</dd></div>
             <div><dt>{t('org.usage_open_attempts')}</dt><dd>{shown.open_ci_attempts}</dd></div>
           </dl>
-          <div className="flex flex-wrap gap-2">
-            <a className="btn-ghost text-xs" download={`forged-usage-${month}.json`}
+          <div className={viewStyles['monthly-usage-panel-row']}>
+            <a className={`btn-ghost ${viewStyles['org-storage-panel-action']}`} download={`forged-usage-${month}.json`}
               href={`/api/orgs/${encodeURIComponent(name)}/usage/monthly/${encodeURIComponent(month)}`}>{t('org.usage_statement_export')}</a>
             {editable && shown.period_closed && shown.ci_covered_days > 0 && !shown.open_ci_attempts && !shown.finalized_at &&
-              <button type="button" className="btn-ghost text-xs" disabled={saving} onClick={finalize}>{t('org.usage_statement_finalize')}</button>}
+              <Button variant="ghost" color="neutral" size="small" type="button" className={viewStyles['org-storage-panel-action']} disabled={saving} onClick={finalize}>{t('org.usage_statement_finalize')}</Button>}
           </div>
         </>
       )}
@@ -201,47 +203,47 @@ function OrgUsageHistoryPanel({ name, version }: { name: string; version: number
   }
 
   return (
-    <section aria-label={t('org.usage_history')} className="space-y-2 pt-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-medium">{t('org.usage_history')}</h3>
-        {download && <a className="btn-ghost text-xs" href={`/api/orgs/${encodeURIComponent(name)}/usage?${download}`}>{t('org.usage_export')}</a>}
+    <section aria-label={t('org.usage_history')} className={viewStyles['monthly-usage-panel-usage-statement-section']}>
+      <div className={viewStyles['org-usage-history-panel-toolbar']}>
+        <h3 className={viewStyles['monthly-usage-panel-group-heading']}>{t('org.usage_history')}</h3>
+        {download && <a className={`btn-ghost ${viewStyles['org-storage-panel-action']}`} href={`/api/orgs/${encodeURIComponent(name)}/usage?${download}`}>{t('org.usage_export')}</a>}
       </div>
-      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-      {!history && !error && <p role="status" className="text-xs text-fg-muted">{t('common.loading')}</p>}
+      {error && <p role="alert" className="validation-message">{error}</p>}
+      {!history && !error && <p role="status" className="supporting-caption">{t('common.loading')}</p>}
       {history && (
         <>
-          <form key={history.from + history.until} onSubmit={changeRange} className="flex flex-wrap items-end gap-2">
-            <label className="space-y-1">
+          <form key={history.from + history.until} onSubmit={changeRange} className={viewStyles['org-usage-history-panel-form']}>
+            <label className={viewStyles['org-storage-panel-field-label']}>
               <span className="label">{t('org.usage_from')}</span>
-              <input name="from" type="date" defaultValue={history.from} required className="input text-xs" />
+              <Input name="from" type="date" defaultValue={history.from} required className={viewStyles['org-storage-panel-action']} />
             </label>
-            <label className="space-y-1">
+            <label className={viewStyles['org-storage-panel-field-label']}>
               <span className="label">{t('org.usage_through')}</span>
-              <input name="through" type="date" defaultValue={shiftDate(history.until, -1)} required className="input text-xs" />
+              <Input name="through" type="date" defaultValue={shiftDate(history.until, -1)} required className={viewStyles['org-storage-panel-action']} />
             </label>
-            <button className="btn-ghost text-xs">{t('org.usage_apply')}</button>
+            <Button type="submit" variant="ghost" color="neutral" size="small" className={viewStyles['org-storage-panel-action']}>{t('org.usage_apply')}</Button>
           </form>
-          <p className="text-xs text-fg-muted">{t('org.usage_tracked_since', { time: new Date(history.tracked_since).toLocaleString() })}</p>
+          <p className="supporting-caption">{t('org.usage_tracked_since', { time: new Date(history.tracked_since).toLocaleString() })}</p>
           {days.length > 0 && (
-            <div className="max-h-80 overflow-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 bg-bg-subtle text-fg-muted">
+            <div className={viewStyles['org-usage-history-panel-viewport']}>
+              <table className={viewStyles['org-usage-history-panel-table']}>
+                <thead className={viewStyles['org-usage-history-panel-thead']}>
                   <tr>
-                    <th scope="col" className="p-2">{t('org.usage_date')}</th>
-                    <th scope="col" className="p-2">{t('org.usage_storage')}</th>
-                    <th scope="col" className="p-2">{t('org.usage_local')}</th>
-                    <th scope="col" className="p-2">{t('org.usage_runner')}</th>
-                    <th scope="col" className="p-2">{t('org.usage_finished')}</th>
+                    <th scope="col" className={viewStyles['org-usage-history-panel-column-heading']}>{t('org.usage_date')}</th>
+                    <th scope="col" className={viewStyles['org-usage-history-panel-column-heading']}>{t('org.usage_storage')}</th>
+                    <th scope="col" className={viewStyles['org-usage-history-panel-column-heading']}>{t('org.usage_local')}</th>
+                    <th scope="col" className={viewStyles['org-usage-history-panel-column-heading']}>{t('org.usage_runner')}</th>
+                    <th scope="col" className={viewStyles['org-usage-history-panel-column-heading']}>{t('org.usage_finished')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {days.map(({ date, storage, ci }) => (
-                    <tr key={date} className="odd:bg-bg-subtle">
-                      <th scope="row" className="p-2 font-medium tabular-nums">{date}</th>
-                      <td className="p-2">{storage ? formatStorage(storage.used_bytes) : '—'}</td>
-                      <td className="p-2 tabular-nums">{ci ? minutes(ci.local_run_ms) : '—'}</td>
-                      <td className="p-2 tabular-nums">{ci ? minutes(ci.runner_run_ms) : '—'}</td>
-                      <td className="p-2 tabular-nums">{ci?.attempts_finished ?? '—'}</td>
+                    <tr key={date} className={viewStyles['org-usage-history-panel-table-row']}>
+                      <th scope="row" className={viewStyles['org-usage-history-panel-column-heading-2']}>{date}</th>
+                      <td className={viewStyles['org-usage-history-panel-column-heading']}>{storage ? formatStorage(storage.used_bytes) : '—'}</td>
+                      <td className={viewStyles['org-usage-history-panel-cell']}>{ci ? minutes(ci.local_run_ms) : '—'}</td>
+                      <td className={viewStyles['org-usage-history-panel-cell']}>{ci ? minutes(ci.runner_run_ms) : '—'}</td>
+                      <td className={viewStyles['org-usage-history-panel-cell']}>{ci?.attempts_finished ?? '—'}</td>
                     </tr>
                   ))}
                 </tbody>

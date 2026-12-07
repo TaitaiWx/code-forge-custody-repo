@@ -1,6 +1,8 @@
+import { Button, Card, Input } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { Audit, type AuditEvent } from '../api'
 import { useT } from '../i18n'
+import viewStyles from './AuditLog.module.css'
 
 // Admin-only audit log viewer.
 export default function AuditLog() {
@@ -29,22 +31,22 @@ export default function AuditLog() {
   useEffect(() => { load() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [])
 
   return (
-    <div className="space-y-4">
+    <div className={viewStyles['section']}>
       <div>
-        <h1 className="text-xl font-semibold">{t('audit.title')}</h1>
-        <p className="text-sm text-fg-muted mt-1">{t('audit.help')}</p>
+        <h1 className={viewStyles['heading']}>{t('audit.title')}</h1>
+        <p className={viewStyles['description']}>{t('audit.help')}</p>
       </div>
-      {error && <div className="text-sm text-red-400">{error}</div>}
+      {error && <div className="validation-message">{error}</div>}
 
-      <div className="flex flex-wrap gap-2 items-end">
+      <div className={viewStyles['row']}>
         <div>
-          <label className="block text-xs text-fg-subtle mb-1" htmlFor="audit-action">action</label>
-          <input id="audit-action" className="input text-xs w-48" placeholder="e.g. repo.delete"
+          <label className={viewStyles['field-label']} htmlFor="audit-action">action</label>
+          <Input id="audit-action" className={viewStyles['audit-action-field']} placeholder="e.g. repo.delete"
             value={filter.action} onChange={(e) => setFilter({ ...filter, action: e.target.value })} />
         </div>
         <div>
-          <label className="block text-xs text-fg-subtle mb-1" htmlFor="audit-target">target_type</label>
-          <select id="audit-target" className="input text-xs w-40"
+          <label className={viewStyles['field-label']} htmlFor="audit-target">target_type</label>
+          <select id="audit-target" className={`input ${viewStyles['audit-target-choice']}`}
             value={filter.target_type} onChange={(e) => setFilter({ ...filter, target_type: e.target.value })}>
             <option value="">{t('audit.allTargets')}</option>
             <option value="org">org</option>
@@ -53,27 +55,27 @@ export default function AuditLog() {
             <option value="secret">secret</option>
           </select>
         </div>
-        <button className="btn-primary text-xs" disabled={loading} onClick={load}>{t('audit.refresh')}</button>
-        <a className="btn-secondary text-xs" href={Audit.exportCSV(appliedQuery)}>{t('audit.exportCSV')}</a>
+        <Button variant="solid" size="small" className={viewStyles['action']} disabled={loading} onClick={load}>{t('audit.refresh')}</Button>
+        <a className={`btn-secondary ${viewStyles['action']}`} href={Audit.exportCSV(appliedQuery)}>{t('audit.exportCSV')}</a>
       </div>
 
-      <div className="panel rows text-sm">
-        {loading && <div className="p-3 text-xs text-fg-subtle">{t('common.loading')}</div>}
-        {rows.length === 0 && !loading && <div className="p-3 text-xs text-fg-subtle">{t('audit.empty')}</div>}
+      <Card padding="none" className={`rows ${viewStyles['detail']}`}>
+        {loading && <div className={viewStyles['detail-compact']}>{t('common.loading')}</div>}
+        {rows.length === 0 && !loading && <div className={viewStyles['detail-compact']}>{t('audit.empty')}</div>}
         {rows.map((ev) => (
-          <div key={ev.id} className="px-3 py-2 grid grid-cols-2 sm:grid-cols-12 gap-x-2 gap-y-1">
-            <div className="col-span-2 sm:col-span-3 text-xs text-fg-subtle font-mono">
+          <div key={ev.id} className={viewStyles['grid']}>
+            <div className={viewStyles['detail-muted']}>
               {new Date(ev.ts).toLocaleString()}
             </div>
-            <div className="col-span-1 sm:col-span-2 text-xs">{ev.actor_name || '(system)'}</div>
-            <div className="col-span-1 sm:col-span-2 text-xs font-mono break-all">{ev.action}</div>
-            <div className="col-span-2 sm:col-span-3 text-xs text-fg-muted break-all">{ev.target_type}: {ev.target_name || ev.target_id}</div>
-            <div className="col-span-2 text-xs text-fg-subtle font-mono truncate" title={ev.detail}>
+            <div className={viewStyles['detail-2']}>{ev.actor_name || '(system)'}</div>
+            <div className={viewStyles['detail-3']}>{ev.action}</div>
+            <div className={viewStyles['detail-4']}>{ev.target_type}: {ev.target_name || ev.target_id}</div>
+            <div className={viewStyles['title']} title={ev.detail}>
               {ev.detail.slice(0, 30)}
             </div>
           </div>
         ))}
-      </div>
+      </Card>
     </div>
   )
 }

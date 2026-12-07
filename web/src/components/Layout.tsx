@@ -1,3 +1,4 @@
+import { Button, Input } from 'minerva-design'
 import { FormEvent, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Auth, type User } from '../api'
@@ -5,6 +6,7 @@ import NotificationsBell from './Notifications'
 import { useLang, useT } from '../i18n'
 import { useTheme } from '../theme'
 import { useGlobalKey } from '../hooks'
+import viewStyles from './Layout.module.css'
 
 type Props = {
   // Nullable so anonymous visitors can browse public repo pages. The
@@ -56,8 +58,8 @@ export default function Layout({ user, onLogout, children }: Props) {
         to={to}
         onClick={() => setMenuOpen(false)}
         className={
-          'rounded-md px-2.5 py-1 text-sm whitespace-nowrap transition-colors ' +
-          (active ? 'bg-bg-hover text-fg' : 'text-fg-muted hover:text-fg hover:bg-bg-hover')
+          `${viewStyles['nav-item-link']} ` +
+          (active ? viewStyles['nav-item-selected'] : viewStyles['nav-item-muted'])
         }
       >
         {label}
@@ -72,8 +74,8 @@ export default function Layout({ user, onLogout, children }: Props) {
       to="/orgs/new"
       onClick={() => setMenuOpen(false)}
       className={
-        'rounded-md px-2.5 py-1 text-sm whitespace-nowrap transition-colors ' +
-        (isOrgsActive ? 'bg-bg-hover text-fg' : 'text-fg-muted hover:text-fg hover:bg-bg-hover')
+        `${viewStyles['nav-item-link']} ` +
+        (isOrgsActive ? viewStyles['nav-item-selected'] : viewStyles['nav-item-muted'])
       }
     >
       {t('nav.orgs')}
@@ -92,101 +94,101 @@ export default function Layout({ user, onLogout, children }: Props) {
   ]
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="bg-bg-subtle shadow-sm">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 h-12 flex items-center gap-3 sm:gap-4">
-          <Link to="/repos" className="font-semibold tracking-tight text-fg">
+    <div className={viewStyles['stack']}>
+      <header className={viewStyles['header']}>
+        <div className={viewStyles['row']}>
+          <Link to="/repos" className={viewStyles['link']}>
             forged
           </Link>
-          <span className="hidden sm:inline lg:hidden xl:inline text-fg-subtle">/</span>
+          <span className={viewStyles['caption']}>/</span>
           {/* Desktop nav */}
-          <nav className="hidden lg:flex items-center gap-1">{navItems}</nav>
-          <form onSubmit={handleSearch} className="hidden lg:block ml-auto">
-            <input
+          <nav className={viewStyles['nav']}>{navItems}</nav>
+          <form onSubmit={handleSearch} className={viewStyles['form']}>
+            <Input
               ref={searchRef}
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder={t('nav.search.placeholder')}
-              className="input py-1 text-xs w-32 xl:w-48"
+              className={viewStyles['field']}
             />
           </form>
-          <div className="hidden lg:flex shrink-0 items-center gap-2 text-sm whitespace-nowrap">
-            <button
+          <div className={viewStyles['detail']}>
+            <Button variant="ghost" color="neutral" size="small"
               onClick={toggleTheme}
-              className="btn-ghost text-xs px-2"
+              className={viewStyles['action']}
               title={theme === 'dark' ? t('theme.light') : t('theme.dark')}
             >
               {theme === 'dark' ? '☼' : '☾'}
-            </button>
-            <button
+            </Button>
+            <Button variant="ghost" color="neutral" size="small"
               onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}
-              className="btn-ghost text-xs px-2"
+              className={viewStyles['action']}
               title="Language"
             >
               {t('lang.toggle')}
-            </button>
+            </Button>
             {user ? <NotificationsBell /> : null}
             {user ? (
               <>
-                <Link to={`/users/${user.username}`} className="text-fg-muted hover:text-fg">{user.username}</Link>
-                <button onClick={handleLogout} className="btn-ghost">{t('nav.signout')}</button>
+                <Link to={`/users/${user.username}`} className={viewStyles['link-muted']}>{user.username}</Link>
+                <Button variant="ghost" color="neutral" size="small" onClick={handleLogout} >{t('nav.signout')}</Button>
               </>
             ) : (
               <Link to="/login" className="btn-ghost">{t('nav.signin') || 'sign in'}</Link>
             )}
           </div>
           {/* Mobile burger */}
-          <button
-            className="lg:hidden ml-auto btn-ghost px-2"
+          <Button variant="ghost" color="neutral" size="small"
+            className={viewStyles['menu-action']}
             aria-label="menu"
             onClick={() => setMenuOpen((v) => !v)}
           >
             {menuOpen ? '✕' : '≡'}
-          </button>
+          </Button>
         </div>
         {/* Mobile menu drawer */}
         {menuOpen && (
-          <div className="lg:hidden bg-bg-panel">
-            <div className="mx-auto max-w-6xl px-4 py-3 flex flex-col gap-2">
+          <div className={viewStyles['content']}>
+            <div className={viewStyles['stack-spaced']}>
               <form onSubmit={handleSearch}>
-                <input
+                <Input
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
                   placeholder={t('nav.search.placeholder')}
-                  className="input py-1 text-xs w-full"
+                  className={viewStyles['field-compact']}
                 />
               </form>
-              <nav className="flex flex-wrap gap-1">{navItems}</nav>
-              <div className="flex items-center gap-2 text-sm mt-1 rounded-md bg-bg-subtle px-2 py-1">
-                <button onClick={toggleTheme} className="btn-ghost text-xs px-2">
+              <nav className={viewStyles['nav-dense']}>{navItems}</nav>
+              <div className={viewStyles['row-spaced']}>
+                <Button variant="ghost" color="neutral" size="small" onClick={toggleTheme} className={viewStyles['action']}>
                   {theme === 'dark' ? '☼' : '☾'}
-                </button>
-                <button onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')} className="btn-ghost text-xs px-2">
+                </Button>
+                <Button variant="ghost" color="neutral" size="small" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')} className={viewStyles['action']}>
                   {t('lang.toggle')}
-                </button>
+                </Button>
                 {user ? <NotificationsBell /> : null}
                 {user ? (
                   <>
-                    <Link to={`/users/${user.username}`} className="text-fg-muted hover:text-fg ml-auto">{user.username}</Link>
-                    <button onClick={handleLogout} className="btn-ghost">{t('nav.signout')}</button>
+                    <Link to={`/users/${user.username}`} className={viewStyles['link-2']}>{user.username}</Link>
+                    <Button variant="ghost" color="neutral" size="small" onClick={handleLogout} >{t('nav.signout')}</Button>
                   </>
                 ) : (
-                  <Link to="/login" className="btn-ghost ml-auto">{t('nav.signin') || 'sign in'}</Link>
+                  <Link to="/login" className={`btn-ghost ${viewStyles['link-3']}`}>{t('nav.signin') || 'sign in'}</Link>
                 )}
               </div>
             </div>
           </div>
         )}
       </header>
-      <main className="flex-1">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 sm:py-8">{children}</div>
+      <main className={viewStyles['main']}>
+        <div className={viewStyles['content-2']}>{children}</div>
       </main>
-      <footer className="bg-bg-subtle text-xs text-fg-subtle">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 h-10 flex items-center justify-between gap-3">
-          <span className="truncate">{t('app.tagline')}</span>
-          <div className="flex items-center gap-3">
-            <a href="/api/docs" target="_blank" rel="noopener" className="hover:text-fg-muted">API</a>
-            <a href="/api/health" target="_blank" rel="noopener" className="hover:text-fg-muted">{t('app.status')}</a>
+      <footer className={viewStyles['footer']}>
+        <div className={viewStyles['toolbar']}>
+          <span className="single-line-copy">{t('app.tagline')}</span>
+          <div className="inline-controls-spaced">
+            <a href="/api/docs" target="_blank" rel="noopener" className={viewStyles['link-4']}>API</a>
+            <a href="/api/health" target="_blank" rel="noopener" className={viewStyles['link-4']}>{t('app.status')}</a>
           </div>
         </div>
       </footer>

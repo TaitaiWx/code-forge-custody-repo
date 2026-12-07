@@ -1,8 +1,10 @@
+import { Card } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { ApiError, FileOps, type BlameLine, type Commit } from '../api'
 import RelativeTime from '../components/RelativeTime'
 import { repositoryFilePage, repositoryFileParams, repositoryPage } from '../repoPaths'
+import viewStyles from './FileViews.module.css'
 
 export function FileHistoryView() {
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
@@ -17,31 +19,31 @@ export function FileHistoryView() {
     FileOps.history(owner, name, ref, path).then(setCommits).catch((e) => setError(e instanceof ApiError ? e.message : 'Failed'))
   }, [owner, name, ref, path])
 
-  if (error) return <div className="text-sm text-red-400">{error}</div>
+  if (error) return <div className="validation-message">{error}</div>
 
   return (
-    <div className="space-y-3">
-      <div className="text-sm font-mono">
-        <Link to={repositoryFilePage(owner, name, 'blob', ref, path)} className="text-fg-muted hover:text-fg">← {path}</Link>
-        <span className="text-fg-subtle"> · history on {ref}</span>
+    <div className={viewStyles['file-history-view-section']}>
+      <div className="code-copy">
+        <Link to={repositoryFilePage(owner, name, 'blob', ref, path)} className={viewStyles['file-history-view-link']}>← {path}</Link>
+        <span className="secondary-copy"> · history on {ref}</span>
       </div>
       {commits === null ? (
-        <div className="text-sm text-fg-subtle">Loading…</div>
+        <div className="quiet-copy">Loading…</div>
       ) : commits.length === 0 ? (
-        <div className="text-sm text-fg-muted">No history.</div>
+        <div className="supporting-copy">No history.</div>
       ) : (
-        <div className="panel rows">
+        <Card padding="none" className="rows">
           {commits.map((c) => (
-            <Link key={c.Hash} to={`${repositoryPage(owner, name)}/commits/${c.Hash}`} className="block px-4 py-3 row-hover">
-              <div className="text-sm text-fg">{c.Subject}</div>
-              <div className="text-xs text-fg-subtle mt-1 font-mono flex gap-3">
+            <Link key={c.Hash} to={`${repositoryPage(owner, name)}/commits/${c.Hash}`} className={`row-hover ${viewStyles['file-history-view-link-2']}`}>
+              <div className={viewStyles['file-history-view-detail']}>{c.Subject}</div>
+              <div className={viewStyles['file-history-view-row']}>
                 <span>{c.Hash.slice(0, 7)}</span>
                 <span>{c.Author}</span>
                 <RelativeTime date={c.Timestamp} />
               </div>
             </Link>
           ))}
-        </div>
+        </Card>
       )}
     </div>
   )
@@ -60,33 +62,33 @@ export function BlameView() {
     FileOps.blame(owner, name, ref, path).then(setLines).catch((e) => setError(e instanceof ApiError ? e.message : 'Failed'))
   }, [owner, name, ref, path])
 
-  if (error) return <div className="text-sm text-red-400">{error}</div>
+  if (error) return <div className="validation-message">{error}</div>
 
   return (
-    <div className="space-y-3">
-      <div className="text-sm font-mono">
-        <Link to={repositoryFilePage(owner, name, 'blob', ref, path)} className="text-fg-muted hover:text-fg">← {path}</Link>
-        <span className="text-fg-subtle"> · blame on {ref}</span>
+    <div className={viewStyles['file-history-view-section']}>
+      <div className="code-copy">
+        <Link to={repositoryFilePage(owner, name, 'blob', ref, path)} className={viewStyles['file-history-view-link']}>← {path}</Link>
+        <span className="secondary-copy"> · blame on {ref}</span>
       </div>
       {lines === null ? (
-        <div className="text-sm text-fg-subtle">Loading…</div>
+        <div className="quiet-copy">Loading…</div>
       ) : (
-        <div className="panel overflow-auto">
-          <table className="w-full text-xs font-mono">
+        <Card padding="none" className={viewStyles['blame-view-viewport']}>
+          <table className={viewStyles['blame-view-table']}>
             <tbody>
               {lines.map((l) => (
-                <tr key={l.line} className="hover:bg-bg-hover">
-                  <td className="px-3 py-1 text-right text-fg-subtle bg-bg-subtle/60 whitespace-nowrap select-none w-20">
-                    <Link to={`${repositoryPage(owner, name)}/commits/${l.hash}`} className="hover:text-accent">{l.hash.slice(0, 7)}</Link>
+                <tr key={l.line} className={viewStyles['blame-view-table-row']}>
+                  <td className={viewStyles['blame-view-cell']}>
+                    <Link to={`${repositoryPage(owner, name)}/commits/${l.hash}`} className={viewStyles['blame-view-link']}>{l.hash.slice(0, 7)}</Link>
                   </td>
-                  <td className="px-2 py-1 text-fg-subtle text-right bg-bg-subtle/60 w-32 truncate">{l.author}</td>
-                  <td className="px-2 py-1 text-right text-fg-subtle bg-bg-subtle/60 select-none w-12">{l.line}</td>
-                  <td className="px-3 py-1 text-fg whitespace-pre">{l.text}</td>
+                  <td className={viewStyles['blame-view-td']}>{l.author}</td>
+                  <td className={viewStyles['blame-view-cell-right-aligned']}>{l.line}</td>
+                  <td className={viewStyles['blame-view-cell-2']}>{l.text}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
+        </Card>
       )}
     </div>
   )

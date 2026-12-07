@@ -1,8 +1,10 @@
+import { Button, Input, Textarea } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ApiError, Files, Repos as RepoApi } from '../api'
 import { confirm } from '../components/Confirm'
 import { repositoryFilePage, repositoryFileParams } from '../repoPaths'
+import viewStyles from './FileEdit.module.css'
 
 // Route: /<owner>/<name>/edit/<ref>/<path...>
 export default function FileEdit() {
@@ -54,34 +56,34 @@ export default function FileEdit() {
   }
 
   return (
-    <form onSubmit={save} className="space-y-4">
-      <div className="flex items-baseline justify-between">
-        <h2 className="text-lg font-semibold">
-          {isNew ? 'New file' : 'Edit file'}: <span className="font-mono text-accent">{path}</span>
+    <form onSubmit={save} className={viewStyles['form']}>
+      <div className={viewStyles['split']}>
+        <h2 className={viewStyles['subheading']}>
+          {isNew ? 'New file' : 'Edit file'}: <span className={viewStyles['identifier']}>{path}</span>
         </h2>
-        <Link to={repositoryFilePage(owner, name, 'blob', ref, path)} className="btn-ghost text-xs">Cancel</Link>
+        <Link to={repositoryFilePage(owner, name, 'blob', ref, path)} className={`btn-ghost ${viewStyles['link']}`}>Cancel</Link>
       </div>
-      <div className="text-xs text-fg-subtle">Branch: <span className="font-mono">{ref}</span></div>
+      <div className="quiet-caption">Branch: <span className={viewStyles['identifier-2']}>{ref}</span></div>
       {!loaded ? (
-        <div className="text-sm text-fg-subtle">Loading…</div>
+        <div className="quiet-copy">Loading…</div>
       ) : (
-        <textarea
+        <Textarea
           value={content}
           onChange={(e) => setContent(e.target.value)}
-          className="input font-mono text-xs h-96"
+          className={viewStyles['editor']}
           spellCheck={false}
         />
       )}
       <div>
         <label className="label">Commit message</label>
-        <input value={message} onChange={(e) => setMessage(e.target.value)} className="input" placeholder={isNew ? `Add ${path}` : `Update ${path}`} />
+        <Input value={message} onChange={(e) => setMessage(e.target.value)}  placeholder={isNew ? `Add ${path}` : `Update ${path}`} />
       </div>
-      {error && <div className="text-sm text-red-400 bg-red-950/30 border border-red-900/40 rounded-md px-3 py-2">{error}</div>}
-      <div className="flex justify-between gap-2">
-        {!isNew && <button type="button" onClick={remove} className="btn-ghost text-red-400" disabled={submitting}>Delete file</button>}
-        <button type="submit" className="btn-primary" disabled={submitting}>
+      {error && <div className={viewStyles['status']}>{error}</div>}
+      <div className={viewStyles['split-spaced']}>
+        {!isNew && <Button variant="ghost" color="neutral" size="small" type="button" onClick={remove} className={viewStyles['action']} disabled={submitting}>Delete file</Button>}
+        <Button variant="solid" size="small" type="submit"  disabled={submitting}>
           {submitting ? 'Committing…' : 'Commit changes'}
-        </button>
+        </Button>
       </div>
     </form>
   )

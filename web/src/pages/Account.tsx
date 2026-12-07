@@ -1,3 +1,4 @@
+import { Button, Card, Checkbox, Input, Select, SelectItem, Textarea } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -24,6 +25,7 @@ import { useDocumentTitle } from '../hooks'
 import { confirm } from '../components/Confirm'
 import PasskeySettings from '../components/PasskeySettings'
 import IdentitySettings from '../components/IdentitySettings'
+import viewStyles from './Account.module.css'
 
 export default function AccountPage() {
   const [me, setMe] = useState<User | null>(null)
@@ -32,10 +34,10 @@ export default function AccountPage() {
     Auth.me().then(setMe).catch(() => setMe(null))
   }, [])
 
-  if (!me) return <div className="text-sm text-fg-subtle">Loading…</div>
+  if (!me) return <div className="quiet-copy">Loading…</div>
 
   return (
-    <div className="space-y-10 max-w-2xl">
+    <div className={viewStyles['account-page-section']}>
       <AccountHeader />
       <ProfileForm me={me} onUpdate={setMe} />
       <PasswordForm />
@@ -49,7 +51,7 @@ export default function AccountPage() {
       <GPGSection />
       <SavedRepliesSection />
       <DeleteAccountForm me={me} />
-      {error && <div className="text-sm text-red-400">{error}</div>}
+      {error && <div className="validation-message">{error}</div>}
     </div>
   )
 }
@@ -57,7 +59,7 @@ export default function AccountPage() {
 function AccountHeader() {
   const t = useT()
   useDocumentTitle(t('account.title'))
-  return <h1 className="text-xl font-semibold">{t('account.title')}</h1>
+  return <h1 className={viewStyles['account-header-heading']}>{t('account.title')}</h1>
 }
 
 function TOTPSection() {
@@ -87,36 +89,36 @@ function TOTPSection() {
     catch (e) { setMsg(e instanceof ApiError ? e.message : 'disable failed') }
   }
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold">{t('account.totp.title')}</h2>
-      <div className="panel p-5 space-y-4">
-        {enabled === null ? <div className="text-sm text-fg-subtle">…</div> : enabled ? (
+    <section className={viewStyles['totp-section-section']}>
+      <h2 className={viewStyles['totp-section-subheading']}>{t('account.totp.title')}</h2>
+      <Card padding="none" className={viewStyles['totp-section-section-2']}>
+        {enabled === null ? <div className="quiet-copy">…</div> : enabled ? (
           <>
-            <div className="text-sm text-emerald-400">{t('account.totp.enabled')}</div>
+            <div className={viewStyles['totp-section-status']}>{t('account.totp.enabled')}</div>
             <div>
               <label className="label">{t('account.totp.code')}</label>
-              <input value={code} onChange={(e) => setCode(e.target.value)} className="input font-mono w-32" placeholder="123456" />
+              <Input value={code} onChange={(e) => setCode(e.target.value)} className={viewStyles['totp-section-field']} placeholder="123456" />
             </div>
-            <button onClick={disable} className="btn-secondary text-red-400 border-red-900/50">{t('account.totp.disable')}</button>
+            <Button variant="outline" color="neutral" size="small" onClick={disable} className={viewStyles['totp-section-action']}>{t('account.totp.disable')}</Button>
           </>
         ) : secret ? (
           <>
-            <div className="text-sm text-fg-muted">{t('account.totp.scan')}</div>
-            <code className="block bg-bg-subtle border border-line p-2 rounded font-mono text-xs break-all">{otpauth}</code>
-            <div className="text-xs text-fg-subtle font-mono">{secret}</div>
+            <div className="supporting-copy">{t('account.totp.scan')}</div>
+            <code className={viewStyles['totp-section-code']}>{otpauth}</code>
+            <div className={viewStyles['totp-section-detail']}>{secret}</div>
             <div>
               <label className="label">{t('account.totp.code')}</label>
-              <input value={code} onChange={(e) => setCode(e.target.value)} className="input font-mono w-32" placeholder="123456" />
+              <Input value={code} onChange={(e) => setCode(e.target.value)} className={viewStyles['totp-section-field']} placeholder="123456" />
             </div>
-            <button onClick={verify} className="btn-primary" disabled={!code}>{t('account.totp.confirm')}</button>
+            <Button variant="solid" size="small" onClick={verify}  disabled={!code}>{t('account.totp.confirm')}</Button>
           </>
         ) : (
           <>
-            <button onClick={enroll} className="btn-primary">{t('account.totp.enroll')}</button>
+            <Button variant="solid" size="small" onClick={enroll} >{t('account.totp.enroll')}</Button>
           </>
         )}
-        {msg && <div className="text-sm text-fg">{msg}</div>}
-      </div>
+        {msg && <div className={viewStyles['totp-section-detail-small']}>{msg}</div>}
+      </Card>
     </section>
   )
 }
@@ -138,25 +140,25 @@ function GPGSection() {
     await GPG.remove(id); refresh()
   }
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold">{t('account.gpg.title')}</h2>
-      <div className="panel p-5 space-y-3">
-        <textarea value={armored} onChange={(e) => setArmored(e.target.value)} className="input font-mono text-xs h-32" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----..." />
-        <button onClick={add} className="btn-primary" disabled={!armored.trim()}>{t('common.create')}</button>
-        {msg && <div className="text-sm text-fg-muted">{msg}</div>}
-      </div>
-      <div className="panel rows">
-        {list.length === 0 ? <div className="p-4 text-sm text-fg-subtle">—</div> : list.map((k) => (
-          <div key={k.id} className="p-3 flex items-center justify-between text-sm">
+    <section className={viewStyles['totp-section-section']}>
+      <h2 className={viewStyles['totp-section-subheading']}>{t('account.gpg.title')}</h2>
+      <Card padding="none" className={viewStyles['gpg-section-section']}>
+        <Textarea value={armored} onChange={(e) => setArmored(e.target.value)} className={viewStyles['gpg-section-editor']} placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----..." />
+        <Button variant="solid" size="small" onClick={add}  disabled={!armored.trim()}>{t('common.create')}</Button>
+        {msg && <div className="supporting-copy">{msg}</div>}
+      </Card>
+      <Card padding="none" className="rows">
+        {list.length === 0 ? <div className={viewStyles['gpg-section-detail']}>—</div> : list.map((k) => (
+          <div key={k.id} className={viewStyles['gpg-section-toolbar']}>
             <div>
-              <div className="font-mono">{k.key_id}</div>
-              <div className="text-xs text-fg-subtle font-mono">{k.fingerprint}</div>
-              {k.emails && <div className="text-xs text-fg-muted">{k.emails}</div>}
+              <div className={viewStyles['gpg-section-content']}>{k.key_id}</div>
+              <div className={viewStyles['totp-section-detail']}>{k.fingerprint}</div>
+              {k.emails && <div className="supporting-caption">{k.emails}</div>}
             </div>
-            <button onClick={() => del(k.id)} className="btn-ghost text-red-400 text-xs">{t('common.delete')}</button>
+            <Button variant="ghost" color="neutral" size="small" onClick={() => del(k.id)} className="validation-caption">{t('common.delete')}</Button>
           </div>
         ))}
-      </div>
+      </Card>
     </section>
   )
 }
@@ -196,33 +198,33 @@ function ProfileForm({ me, onUpdate }: { me: User; onUpdate: (u: User) => void }
   }
   const verified = me.email_verified === true
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold">{t('account.profile')}</h2>
-      <form onSubmit={save} className="panel p-5 space-y-3">
+    <section className={viewStyles['totp-section-section']}>
+      <h2 className={viewStyles['totp-section-subheading']}>{t('account.profile')}</h2>
+      <form onSubmit={save} className={`panel ${viewStyles['gpg-section-section']}`}>
         <div>
           <label className="label">{t('account.username')}</label>
-          <input value={me.username} disabled className="input opacity-60 cursor-not-allowed" />
+          <Input value={me.username} disabled className={viewStyles['profile-form-field']} />
         </div>
         <div>
           <label className="label">
             {t('account.email')}
             {verified ? (
-              <span className="ml-2 text-[10px] uppercase tracking-wider text-emerald-400">{t('account.email.verified')}</span>
+              <span className={viewStyles['profile-form-status']}>{t('account.email.verified')}</span>
             ) : (
-              <span className="ml-2 text-[10px] uppercase tracking-wider text-amber-400">{t('account.email.unverified')}</span>
+              <span className={viewStyles['profile-form-status-2']}>{t('account.email.unverified')}</span>
             )}
           </label>
-          <input value={email} onChange={(e) => setEmail(e.target.value)} className="input" type="email" required />
+          <Input value={email} onChange={(e) => setEmail(e.target.value)}  type="email" required />
         </div>
-        {error && <div className="text-sm text-red-400">{error}</div>}
-        {saved && <div className="text-sm text-emerald-400">{t('common.save')}d.</div>}
-        <div className="flex justify-between items-center">
+        {error && <div className="validation-message">{error}</div>}
+        {saved && <div className={viewStyles['totp-section-status']}>{t('common.save')}d.</div>}
+        <div className="split-header">
           {!verified ? (
-            <button type="button" onClick={sendVerify} disabled={sending} className="btn-ghost text-xs">
+            <Button variant="ghost" color="neutral" size="small" type="button" onClick={sendVerify} disabled={sending} className={viewStyles['profile-form-action']}>
               {t('account.email.send')}
-            </button>
+            </Button>
           ) : <span />}
-          <button type="submit" className="btn-primary">{t('common.save')}</button>
+          <Button variant="solid" size="small" type="submit" >{t('common.save')}</Button>
         </div>
       </form>
     </section>
@@ -255,25 +257,25 @@ function PasswordForm() {
     }
   }
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold">{t('account.password.title')}</h2>
-      <form onSubmit={save} className="panel p-5 space-y-3">
+    <section className={viewStyles['totp-section-section']}>
+      <h2 className={viewStyles['totp-section-subheading']}>{t('account.password.title')}</h2>
+      <form onSubmit={save} className={`panel ${viewStyles['gpg-section-section']}`}>
         <div>
           <label className="label">{t('account.password.current')}</label>
-          <input value={current} onChange={(e) => setCurrent(e.target.value)} className="input" type="password" required />
+          <Input value={current} onChange={(e) => setCurrent(e.target.value)}  type="password" required />
         </div>
         <div>
           <label className="label">{t('account.password.new')}</label>
-          <input value={next} onChange={(e) => setNext(e.target.value)} className="input" type="password" minLength={8} required />
+          <Input value={next} onChange={(e) => setNext(e.target.value)}  type="password" minLength={8} required />
         </div>
         <div>
           <label className="label">{t('account.password.confirm')}</label>
-          <input value={confirm} onChange={(e) => setConfirm(e.target.value)} className="input" type="password" minLength={8} required />
+          <Input value={confirm} onChange={(e) => setConfirm(e.target.value)}  type="password" minLength={8} required />
         </div>
-        {error && <div className="text-sm text-red-400">{error}</div>}
-        {saved && <div className="text-sm text-emerald-400">{t('common.save')}</div>}
-        <div className="flex justify-end">
-          <button type="submit" className="btn-primary">{t('account.password.change')}</button>
+        {error && <div className="validation-message">{error}</div>}
+        {saved && <div className={viewStyles['totp-section-status']}>{t('common.save')}</div>}
+        <div className={viewStyles['password-form-content']}>
+          <Button variant="solid" size="small" type="submit" >{t('account.password.change')}</Button>
         </div>
       </form>
     </section>
@@ -297,38 +299,38 @@ function SavedRepliesSection() {
     catch (e) { setError(e instanceof ApiError ? e.message : 'Failed') }
   }
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold">{t('account.replies.title')}</h2>
-      <form onSubmit={add} className="panel p-5 space-y-3">
+    <section className={viewStyles['totp-section-section']}>
+      <h2 className={viewStyles['totp-section-subheading']}>{t('account.replies.title')}</h2>
+      <form onSubmit={add} className={`panel ${viewStyles['gpg-section-section']}`}>
         <div>
           <label className="label">{t('common.create')}</label>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} className="input font-mono" placeholder="lgtm" required />
+          <Input value={title} onChange={(e) => setTitle(e.target.value)} className={viewStyles['gpg-section-content']} placeholder="lgtm" required />
         </div>
         <div>
           <label className="label">Markdown</label>
-          <textarea value={body} onChange={(e) => setBody(e.target.value)} className="input font-mono text-xs h-24" required />
+          <Textarea value={body} onChange={(e) => setBody(e.target.value)} className={viewStyles['saved-replies-section-editor']} required />
         </div>
-        {error && <div className="text-sm text-red-400">{error}</div>}
-        <div className="flex justify-end">
-          <button type="submit" className="btn-primary" disabled={!title.trim() || !body.trim()}>{t('common.create')}</button>
+        {error && <div className="validation-message">{error}</div>}
+        <div className={viewStyles['password-form-content']}>
+          <Button variant="solid" size="small" type="submit"  disabled={!title.trim() || !body.trim()}>{t('common.create')}</Button>
         </div>
       </form>
-      <div className="panel rows">
-        {list.length === 0 ? <div className="p-4 text-sm text-fg-subtle">—</div> : list.map((r) => (
-          <div key={r.id} className="p-3 flex items-start justify-between gap-3">
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-medium font-mono">{r.title}</div>
-              <div className="text-xs text-fg-muted mt-1 whitespace-pre-wrap break-words">{r.body}</div>
+      <Card padding="none" className="rows">
+        {list.length === 0 ? <div className={viewStyles['gpg-section-detail']}>—</div> : list.map((r) => (
+          <div key={r.id} className={viewStyles['saved-replies-section-split']}>
+            <div className="flexible-content">
+              <div className={viewStyles['saved-replies-section-detail']}>{r.title}</div>
+              <div className={viewStyles['saved-replies-section-detail-compact']}>{r.body}</div>
             </div>
-            <button
+            <Button variant="ghost" color="neutral" size="small"
               onClick={async () => { if (await confirm(t('common.delete') + '?')) { await SavedReplies.remove(r.id); refresh() } }}
-              className="btn-ghost text-red-400 text-xs"
+              className="validation-caption"
             >
               {t('common.delete')}
-            </button>
+            </Button>
           </div>
         ))}
-      </div>
+      </Card>
     </section>
   )
 }
@@ -351,17 +353,17 @@ function DeleteAccountForm({ me }: { me: User }) {
     }
   }
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold text-red-400">{t('account.delete.title')}</h2>
-      <form onSubmit={del} className="panel p-5 border-red-900/40 bg-red-950/10 space-y-3">
-        <div className="text-xs text-fg-muted">{t('account.delete.warning')}</div>
+    <section className={viewStyles['totp-section-section']}>
+      <h2 className={viewStyles['delete-account-form-subheading']}>{t('account.delete.title')}</h2>
+      <form onSubmit={del} className={`panel ${viewStyles['delete-account-form-form']}`}>
+        <div className="supporting-caption">{t('account.delete.warning')}</div>
         <div>
           <label className="label">{t('login.password')}</label>
-          <input value={pw} onChange={(e) => setPw(e.target.value)} className="input" type="password" required />
+          <Input value={pw} onChange={(e) => setPw(e.target.value)}  type="password" required />
         </div>
-        {error && <div className="text-sm text-red-400">{error}</div>}
-        <div className="flex justify-end">
-          <button type="submit" className="btn-secondary text-red-400 border-red-900/50">{t('account.delete.title')}</button>
+        {error && <div className="validation-message">{error}</div>}
+        <div className={viewStyles['password-form-content']}>
+          <Button variant="outline" color="neutral" size="small" type="submit" className={viewStyles['totp-section-action']}>{t('account.delete.title')}</Button>
         </div>
       </form>
     </section>
@@ -396,23 +398,23 @@ function RecoveryCodesSection() {
     toast.success(t('common.copied'))
   }
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold">{t('account.totp.recovery')}</h2>
-      <div className="panel p-5 space-y-3">
-        <p className="text-xs text-fg-muted">{t('account.totp.recovery.help')}</p>
+    <section className={viewStyles['totp-section-section']}>
+      <h2 className={viewStyles['totp-section-subheading']}>{t('account.totp.recovery')}</h2>
+      <Card padding="none" className={viewStyles['gpg-section-section']}>
+        <p className="supporting-caption">{t('account.totp.recovery.help')}</p>
         {status && (
-          <div className="text-sm">{t('account.totp.recovery.status', { unused: status.unused, total: status.total })}</div>
+          <div className={viewStyles['recovery-codes-section-detail']}>{t('account.totp.recovery.status', { unused: status.unused, total: status.total })}</div>
         )}
         {codes && (
-          <div className="bg-bg-subtle border border-line rounded p-3 font-mono text-xs grid grid-cols-2 gap-2">
+          <div className={viewStyles['recovery-codes-section-grid']}>
             {codes.map((c) => <div key={c}>{c}</div>)}
           </div>
         )}
-        <div className="flex gap-2">
-          <button onClick={generate} className="btn-secondary text-xs" disabled={busy}>{t('account.totp.recovery.regen')}</button>
-          {codes && <button onClick={copyAll} className="btn-ghost text-xs">{t('common.copied').replace('已', '')}</button>}
+        <div className={viewStyles['recovery-codes-section-row']}>
+          <Button variant="outline" color="neutral" size="small" onClick={generate} className={viewStyles['profile-form-action']} disabled={busy}>{t('account.totp.recovery.regen')}</Button>
+          {codes && <Button variant="ghost" color="neutral" size="small" onClick={copyAll} className={viewStyles['profile-form-action']}>{t('common.copied').replace('已', '')}</Button>}
         </div>
-      </div>
+      </Card>
     </section>
   )
 }
@@ -439,37 +441,37 @@ function SessionsSection() {
     } catch (e) { toast.error(e instanceof ApiError ? e.message : 'Failed') }
   }
   return (
-    <section className="space-y-4">
-      <div className="flex items-baseline justify-between">
-        <h2 className="text-lg font-semibold">{t('account.sessions.title')}</h2>
-        <button onClick={revokeOthers} className="btn-ghost text-xs text-red-400">{t('account.sessions.revokeOthers')}</button>
+    <section className={viewStyles['totp-section-section']}>
+      <div className={viewStyles['sessions-section-split']}>
+        <h2 className={viewStyles['totp-section-subheading']}>{t('account.sessions.title')}</h2>
+        <Button variant="ghost" color="neutral" size="small" onClick={revokeOthers} className="validation-caption">{t('account.sessions.revokeOthers')}</Button>
       </div>
-      <p className="text-xs text-fg-muted">{t('account.sessions.help')}</p>
-      <div className="panel rows">
+      <p className="supporting-caption">{t('account.sessions.help')}</p>
+      <Card padding="none" className="rows">
         {list === null ? (
-          <div className="p-4 text-sm text-fg-subtle">{t('common.loading')}</div>
+          <div className={viewStyles['gpg-section-detail']}>{t('common.loading')}</div>
         ) : list.length === 0 ? (
-          <div className="p-4 text-sm text-fg-subtle">—</div>
+          <div className={viewStyles['gpg-section-detail']}>—</div>
         ) : list.map((s) => (
-          <div key={s.id} className="p-3 flex items-center justify-between gap-3 text-sm">
-            <div className="min-w-0 flex-1">
-              <div className="font-mono text-xs">
+          <div key={s.id} className={viewStyles['sessions-section-toolbar']}>
+            <div className="flexible-content">
+              <div className="inline-code">
                 {s.id}
-                {s.current && <span className="ml-2 text-emerald-400 text-[10px] uppercase tracking-wider">{t('account.sessions.current')}</span>}
+                {s.current && <span className={viewStyles['profile-form-status']}>{t('account.sessions.current')}</span>}
               </div>
-              <div className="text-xs text-fg-subtle">
+              <div className="quiet-caption">
                 {s.ip || '—'} · {s.user_agent ? truncate(s.user_agent, 60) : '—'}
               </div>
-              <div className="text-[11px] text-fg-subtle">
+              <div className={viewStyles['sessions-section-detail']}>
                 last seen {new Date(s.last_seen_at).toLocaleString()}
               </div>
             </div>
             {!s.current && (
-              <button onClick={() => revoke(s.id)} className="btn-ghost text-red-400 text-xs">{t('account.sessions.revoke')}</button>
+              <Button variant="ghost" color="neutral" size="small" onClick={() => revoke(s.id)} className="validation-caption">{t('account.sessions.revoke')}</Button>
             )}
           </div>
         ))}
-      </div>
+      </Card>
     </section>
   )
 }
@@ -519,33 +521,28 @@ function NotifPrefsSection() {
 
   return (
     <section>
-      <h2 className="text-base font-semibold mb-2">{t('notifprefs.title')}</h2>
-      <p className="text-xs text-fg-muted mb-3">{t('notif.help')}</p>
-      <div className="panel p-4 space-y-3">
-        <div className="grid grid-cols-2 gap-y-2 gap-x-6 text-sm">
+      <h2 className={viewStyles['notif-prefs-section-subheading']}>{t('notifprefs.title')}</h2>
+      <p className={viewStyles['notif-prefs-section-description']}>{t('notif.help')}</p>
+      <Card padding="none" className={viewStyles['notif-prefs-section-section']}>
+        <div className={viewStyles['notif-prefs-section-grid']}>
           {events.map((e) => (
-            <label key={e.key} className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox"
-                checked={Boolean(p[e.key])}
-                onChange={(ev) => toggle(e.key, ev.target.checked)} />
-              <span>{e.label}</span>
-            </label>
+            <div key={e.key} className={viewStyles['notif-prefs-section-field-label']}><Checkbox checked={Boolean(p[e.key])} onChange={(checked) => toggle(e.key, checked)}><span>{e.label}</span></Checkbox></div>
           ))}
         </div>
-        <div className="rounded-md bg-bg-subtle p-3 flex items-center gap-3 text-sm">
+        <div className={viewStyles['notif-prefs-section-row']}>
           <span>{t('notif.digestCadence')}:</span>
-          <select className="input py-1 text-sm w-auto"
+          <Select size="small" className={viewStyles['notif-prefs-section-choice']}
             value={p.digest_cadence}
-            onChange={(e) => toggle('digest_cadence', e.target.value as NotifPrefs['digest_cadence'])}>
-            <option value="off">{t('notif.digestOff')}</option>
-            <option value="daily">{t('notif.digestDaily')}</option>
-            <option value="weekly">{t('notif.digestWeekly')}</option>
-          </select>
+            onChange={(value) => toggle('digest_cadence', value as NotifPrefs['digest_cadence'])}>
+            <SelectItem value="off">{t('notif.digestOff')}</SelectItem>
+            <SelectItem value="daily">{t('notif.digestDaily')}</SelectItem>
+            <SelectItem value="weekly">{t('notif.digestWeekly')}</SelectItem>
+          </Select>
         </div>
-        <button onClick={save} disabled={busy} className="btn-primary text-sm">
+        <Button variant="solid" size="small" onClick={save} disabled={busy} className={viewStyles['recovery-codes-section-detail']}>
           {busy ? t('common.saving') : t('common.save')}
-        </button>
-      </div>
+        </Button>
+      </Card>
     </section>
   )
 }
@@ -555,29 +552,29 @@ function LoginHistorySection() {
   const t = useT()
   const [rows, setRows] = useState<LoginRecord[] | null>(null)
   useEffect(() => { LoginHistory.list(50).then(setRows).catch(() => setRows([])) }, [])
-  if (rows === null) return <div className="text-xs text-fg-subtle">{t('common.loading')}</div>
+  if (rows === null) return <div className="quiet-caption">{t('common.loading')}</div>
   return (
     <section>
-      <h2 className="text-base font-semibold mb-2">{t('account.loginHistory')}</h2>
-      <p className="text-xs text-fg-muted mb-3">{t('account.loginHistoryHelp')}</p>
+      <h2 className={viewStyles['notif-prefs-section-subheading']}>{t('account.loginHistory')}</h2>
+      <p className={viewStyles['notif-prefs-section-description']}>{t('account.loginHistoryHelp')}</p>
       {rows.length === 0 ? (
-        <div className="text-xs text-fg-subtle">{t('account.loginHistoryEmpty')}</div>
+        <div className="quiet-caption">{t('account.loginHistoryEmpty')}</div>
       ) : (
-        <div className="panel rows text-sm">
+        <Card padding="none" className={`rows ${viewStyles['recovery-codes-section-detail']}`}>
           {rows.map((r) => (
-            <div key={r.id} className="px-3 py-2 grid grid-cols-12 gap-2 text-[12px]">
-              <div className="col-span-3 font-mono text-fg-subtle">{new Date(r.ts).toLocaleString()}</div>
-              <div className={'col-span-1 ' + (r.success ? 'text-emerald-400' : 'text-red-400')}>
+            <div key={r.id} className={viewStyles['login-history-section-grid']}>
+              <div className={viewStyles['login-history-section-detail']}>{new Date(r.ts).toLocaleString()}</div>
+              <div className={`${viewStyles['login-history-section-content']} ` + (r.success ? viewStyles['login-history-section-success'] : viewStyles['login-history-section-error'])}>
                 {r.success ? '✓' : '✗'}
               </div>
-              <div className="col-span-2 font-mono text-xs">{r.method}</div>
-              <div className="col-span-3 text-fg-muted">{r.ip}</div>
-              <div className="col-span-3 text-fg-subtle truncate" title={r.user_agent || r.fail_reason}>
+              <div className={viewStyles['login-history-section-detail-compact']}>{r.method}</div>
+              <div className={viewStyles['login-history-section-detail-muted']}>{r.ip}</div>
+              <div className={viewStyles['login-history-section-title']} title={r.user_agent || r.fail_reason}>
                 {r.fail_reason || truncate(r.user_agent, 40)}
               </div>
             </div>
           ))}
-        </div>
+        </Card>
       )}
     </section>
   )

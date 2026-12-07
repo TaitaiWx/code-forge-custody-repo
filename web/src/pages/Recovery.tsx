@@ -1,8 +1,10 @@
+import { Button, Card, Input } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, Recovery } from '../api'
 import { useT } from '../i18n'
 import PasswordStrength from '../components/PasswordStrength'
+import viewStyles from './Recovery.module.css'
 
 export function ForgotPasswordPage() {
   const t = useT()
@@ -21,39 +23,39 @@ export function ForgotPasswordPage() {
     setBusy(false)
   }
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
-      <div className="w-full max-w-sm space-y-5 panel p-6 sm:p-8">
+    <div className={viewStyles['forgot-password-page-content']}>
+      <Card padding="none" className={viewStyles['forgot-password-page-section']}>
         <div>
-          <div className="text-2xl font-semibold tracking-tight">forged</div>
-          <div className="text-sm text-fg-muted mt-1">{t('forgot.title')}</div>
+          <div className={viewStyles['forgot-password-page-content-2']}>forged</div>
+          <div className={viewStyles['forgot-password-page-detail']}>{t('forgot.title')}</div>
         </div>
         {done ? (
           <>
-            <div className="text-sm text-emerald-400 bg-emerald-950/30 border border-emerald-900/40 rounded-md px-3 py-2">
+            <div className={viewStyles['forgot-password-page-status']}>
               {t('forgot.sent')}
             </div>
-            <Link to="/login" className="text-xs text-fg-muted hover:text-accent block text-center">{t('forgot.back')}</Link>
+            <Link to="/login" className={viewStyles['forgot-password-page-link']}>{t('forgot.back')}</Link>
           </>
         ) : (
-          <form onSubmit={submit} className="space-y-4">
-            <p className="text-xs text-fg-muted">{t('forgot.help')}</p>
+          <form onSubmit={submit} className={viewStyles['forgot-password-page-form']}>
+            <p className="supporting-caption">{t('forgot.help')}</p>
             <div>
               <label className="label">{t('login.username')} / {t('account.email')}</label>
-              <input
+              <Input
                 autoFocus
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                className="input"
+
                 required
               />
             </div>
-            <button type="submit" disabled={busy || !identifier.trim()} className="btn-primary w-full">
+            <Button variant="solid" size="small" type="submit" disabled={busy || !identifier.trim()} className={viewStyles['forgot-password-page-action']}>
               {t('forgot.submit')}
-            </button>
-            <Link to="/login" className="text-xs text-fg-muted hover:text-accent block text-center">{t('forgot.back')}</Link>
+            </Button>
+            <Link to="/login" className={viewStyles['forgot-password-page-link']}>{t('forgot.back')}</Link>
           </form>
         )}
-      </div>
+      </Card>
     </div>
   )
 }
@@ -80,23 +82,23 @@ export function ResetPasswordPage() {
     } finally { setBusy(false) }
   }
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-5 panel p-6 sm:p-8">
+    <div className={viewStyles['forgot-password-page-content']}>
+      <form onSubmit={submit} className={`panel ${viewStyles['forgot-password-page-section']}`}>
         <div>
-          <div className="text-2xl font-semibold tracking-tight">forged</div>
-          <div className="text-sm text-fg-muted mt-1">{t('reset.title')}</div>
+          <div className={viewStyles['forgot-password-page-content-2']}>forged</div>
+          <div className={viewStyles['forgot-password-page-detail']}>{t('reset.title')}</div>
         </div>
         <div>
           <label className="label">{t('reset.password')}</label>
-          <input value={pw} onChange={(e) => setPw(e.target.value)} type="password" className="input" minLength={8} autoFocus required />
+          <Input value={pw} onChange={(e) => setPw(e.target.value)} type="password"  minLength={8} autoFocus required />
           <PasswordStrength password={pw} />
         </div>
         <div>
           <label className="label">{t('reset.confirm')}</label>
-          <input value={confirm} onChange={(e) => setConfirm(e.target.value)} type="password" className="input" minLength={8} required />
+          <Input value={confirm} onChange={(e) => setConfirm(e.target.value)} type="password"  minLength={8} required />
         </div>
-        {err && <div className="text-sm text-red-400">{err}</div>}
-        <button type="submit" disabled={busy} className="btn-primary w-full">{t('reset.submit')}</button>
+        {err && <div className="validation-message">{err}</div>}
+        <Button variant="solid" size="small" type="submit" disabled={busy} className={viewStyles['forgot-password-page-action']}>{t('reset.submit')}</Button>
       </form>
     </div>
   )
@@ -111,16 +113,16 @@ export function VerifyEmailPage() {
     Recovery.verifyEmail(tok).then(() => setState('ok')).catch(() => setState('fail'))
   }, [tok])
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
-      <div className="w-full max-w-sm space-y-5 panel p-6 sm:p-8">
-        <div className="text-2xl font-semibold tracking-tight">forged</div>
-        <div className="text-sm">
+    <div className={viewStyles['forgot-password-page-content']}>
+      <Card padding="none" className={viewStyles['forgot-password-page-section']}>
+        <div className={viewStyles['forgot-password-page-content-2']}>forged</div>
+        <div className={viewStyles['verify-email-page-detail']}>
           {state === 'loading' && t('common.loading')}
-          {state === 'ok' && <span className="text-emerald-400">{t('verify.ok')}</span>}
-          {state === 'fail' && <span className="text-red-400">{t('verify.fail')}</span>}
+          {state === 'ok' && <span className={viewStyles['verify-email-page-status']}>{t('verify.ok')}</span>}
+          {state === 'fail' && <span className={viewStyles['verify-email-page-status-error']}>{t('verify.fail')}</span>}
         </div>
-        <Link to="/login" className="btn-secondary w-full text-center">{t('forgot.back')}</Link>
-      </div>
+        <Link to="/login" className={`btn-secondary ${viewStyles['verify-email-page-link']}`}>{t('forgot.back')}</Link>
+      </Card>
     </div>
   )
 }

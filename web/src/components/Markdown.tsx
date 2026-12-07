@@ -18,7 +18,7 @@ import sql from 'highlight.js/lib/languages/sql'
 import rust from 'highlight.js/lib/languages/rust'
 import java from 'highlight.js/lib/languages/java'
 import dockerfile from 'highlight.js/lib/languages/dockerfile'
-import { useTheme } from '../theme'
+import viewStyles from './Markdown.module.css'
 
 let registered = false
 function registerLangs() {
@@ -69,7 +69,7 @@ function MarkdownCode({ node, className, children, ...props }: ComponentPropsWit
   const inPre = useContext(InPre)
   if (!inPre) {
     return (
-      <code className="px-1.5 py-0.5 rounded bg-bg-hover text-[0.92em] font-mono" {...props}>
+      <code className={viewStyles['markdown-code-code']} {...props}>
         {children}
       </code>
     )
@@ -81,52 +81,49 @@ function MarkdownCode({ node, className, children, ...props }: ComponentPropsWit
 }
 
 export default function Markdown({ children }: { children: string }) {
-  const { theme } = useTheme()
-  // Tailwind typography is opt-in; we keep our manual element styling so the
-  // wrapper just toggles invert for dark mode (where prose-invert flips text colors).
-  const proseClass = theme === 'dark' ? 'prose-sm prose-invert max-w-none' : 'prose-sm max-w-none'
+  const proseClass = viewStyles['prose-class']
   return (
     <div className={proseClass}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
           h1: ({ node, ...props }) => (
-            <h1 className="text-2xl font-semibold tracking-tight mt-6 mb-3 pb-2" {...props} />
+            <h1 className={viewStyles['heading']} {...props} />
           ),
           h2: ({ node, ...props }) => (
-            <h2 className="text-xl font-semibold tracking-tight mt-5 mb-2 pb-1" {...props} />
+            <h2 className={viewStyles['subheading']} {...props} />
           ),
           h3: ({ node, ...props }) => (
-            <h3 className="text-lg font-semibold mt-4 mb-2" {...props} />
+            <h3 className={viewStyles['group-heading']} {...props} />
           ),
-          h4: ({ node, ...props }) => <h4 className="text-base font-semibold mt-3 mb-1" {...props} />,
-          p: ({ node, ...props }) => <p className="my-2 text-fg leading-relaxed" {...props} />,
+          h4: ({ node, ...props }) => <h4 className={viewStyles['h4']} {...props} />,
+          p: ({ node, ...props }) => <p className={viewStyles['copy']} {...props} />,
           a: ({ node, ...props }) => (
-            <a className="text-accent underline-offset-2 hover:underline" target={(props.href || '').startsWith('http') ? '_blank' : undefined} rel="noopener" {...props} />
+            <a className={viewStyles['link']} target={(props.href || '').startsWith('http') ? '_blank' : undefined} rel="noopener" {...props} />
           ),
-          ul: ({ node, ...props }) => <ul className="my-2 ml-6 list-disc text-fg" {...props} />,
-          ol: ({ node, ...props }) => <ol className="my-2 ml-6 list-decimal text-fg" {...props} />,
-          li: ({ node, ...props }) => <li className="my-1" {...props} />,
+          ul: ({ node, ...props }) => <ul className={viewStyles['list']} {...props} />,
+          ol: ({ node, ...props }) => <ol className={viewStyles['ordered-list']} {...props} />,
+          li: ({ node, ...props }) => <li className={viewStyles['item']} {...props} />,
           blockquote: ({ node, ...props }) => (
-            <blockquote className="my-3 px-4 py-2 rounded-md bg-bg-subtle ring-1 ring-line text-fg-muted" {...props} />
+            <blockquote className={viewStyles['blockquote']} {...props} />
           ),
           code: MarkdownCode,
           pre: ({ node, ...props }) => (
             <InPre.Provider value={true}>
-              <pre className="my-3 p-3 rounded-md bg-bg-subtle border border-line overflow-x-auto text-xs" {...props} />
+              <pre className={viewStyles['code']} {...props} />
             </InPre.Provider>
           ),
           table: ({ node, ...props }) => (
-            <div className="overflow-x-auto my-3">
-              <table className="min-w-full border-collapse text-sm" {...props} />
+            <div className={viewStyles['viewport']}>
+              <table className={viewStyles['table']} {...props} />
             </div>
           ),
           th: ({ node, ...props }) => (
-            <th className="border border-line bg-bg-subtle px-3 py-1.5 text-left font-medium" {...props} />
+            <th className={viewStyles['column-heading']} {...props} />
           ),
-          td: ({ node, ...props }) => <td className="border border-line px-3 py-1.5" {...props} />,
-          hr: ({ node, ...props }) => <hr className="my-4 h-px border-0 bg-line" {...props} />,
-          img: ({ node, ...props }) => <img className="max-w-full rounded" {...props} />,
+          td: ({ node, ...props }) => <td className={viewStyles['cell']} {...props} />,
+          hr: ({ node, ...props }) => <hr className={viewStyles['hr']} {...props} />,
+          img: ({ node, ...props }) => <img className={viewStyles['image']} {...props} />,
         }}
       >
         {children}

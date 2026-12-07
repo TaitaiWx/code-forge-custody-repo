@@ -1,9 +1,11 @@
+import { Button, Input } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Auth, ApiError, OIDC, Passkeys, SAML, SiteInfo, type LoginResult, type OIDCProvider, type SAMLProvider, type User } from '../api'
 import { useT } from '../i18n'
 import { useDocumentTitle } from '../hooks'
 import { loginWithPasskey, supportsPasskeys } from '../passkeys'
+import viewStyles from './Login.module.css'
 
 export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const t = useT()
@@ -82,35 +84,35 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
+    <div className={viewStyles['content']}>
       <form
         onSubmit={step === 'creds' ? submitCreds : submitTOTP}
-        className="w-full max-w-sm space-y-5 panel p-6 sm:p-8"
+        className={`panel ${viewStyles['form']}`}
       >
         <div>
-          <div className="text-2xl font-semibold tracking-tight">forged</div>
-          <div className="text-sm text-fg-muted mt-1">{t('login.title')}</div>
+          <div className={viewStyles['content-2']}>forged</div>
+          <div className={viewStyles['detail']}>{t('login.title')}</div>
         </div>
 
         {step === 'creds' ? (
           <>
             <div>
               <label className="label">{t('login.username')}</label>
-              <input
+              <Input
                 autoFocus
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                className="input"
+
                 autoComplete="username"
               />
             </div>
             <div>
               <label className="label">{t('login.password')}</label>
-              <input
+              <Input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="input"
+
                 autoComplete="current-password"
               />
             </div>
@@ -118,63 +120,63 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
         ) : (
           <div>
             <label className="label">{t('account.totp.code')}</label>
-            <input
+            <Input
               autoFocus
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              className="input font-mono"
+              className={viewStyles['field']}
               placeholder="123456 / XXXX-XXXX-XXXX"
               autoComplete="one-time-code"
               maxLength={20}
             />
-            <div className="text-[11px] text-fg-subtle mt-1.5">
+            <div className={viewStyles['detail-muted']}>
               {t('account.totp.recovery.help')}
             </div>
           </div>
         )}
 
         {error && (
-          <div className="text-sm text-red-400 bg-red-950/30 border border-red-900/40 rounded-md px-3 py-2">
+          <div className={viewStyles['status']}>
             {error}
           </div>
         )}
 
-        <button type="submit" disabled={submitting} className="btn-primary w-full">
+        <Button variant="solid" size="small" type="submit" disabled={submitting} className={viewStyles['action']}>
           {submitting ? t('login.signing') : (step === 'creds' ? t('login.signin') : t('account.totp.confirm'))}
-        </button>
+        </Button>
 
         {step === 'creds' && (
           <>
             {passkeysAvailable && (
-              <button type="button" onClick={submitPasskey} disabled={submitting} className="btn-secondary w-full justify-center">
+              <Button variant="outline" color="neutral" size="small" type="button" onClick={submitPasskey} disabled={submitting} className={viewStyles['action-wide']}>
                 {t('passkey.login')}
-              </button>
+              </Button>
             )}
-            <div className="flex items-center justify-between text-xs">
-              <Link to="/forgot" className="text-fg-muted hover:text-accent">{t('login.forgot')}</Link>
+            <div className={viewStyles['toolbar']}>
+              <Link to="/forgot" className={viewStyles['link']}>{t('login.forgot')}</Link>
               {allowRegister && (
-                <Link to="/register" className="text-fg-muted hover:text-accent">{t('login.register')}</Link>
+                <Link to="/register" className={viewStyles['link']}>{t('login.register')}</Link>
               )}
             </div>
             {(ssoProviders.length > 0 || samlProviders.length > 0) && (
               <>
-                <div className="flex items-center gap-3 text-[11px] text-fg-subtle">
-                  <span className="flex-1 h-px bg-line" />
+                <div className={viewStyles['row']}>
+                  <span className={viewStyles['detail-2']} />
                   <span>{t('sso.divider')}</span>
-                  <span className="flex-1 h-px bg-line" />
+                  <span className={viewStyles['detail-2']} />
                 </div>
-                <div className="space-y-2">
+                <div className={viewStyles['section']}>
                   {ssoProviders.map((p) => (
                     <a key={'oidc-' + p.name}
                       href={OIDC.startURL(p.name)}
-                      className="btn-secondary w-full justify-center">
+                      className={`btn-secondary ${viewStyles['action-wide']}`}>
                       {t('sso.continue_with', { provider: p.display_name })}
                     </a>
                   ))}
                   {samlProviders.map((p) => (
                     <a key={'saml-' + p.name}
                       href={SAML.startURL(p.name)}
-                      className="btn-secondary w-full justify-center">
+                      className={`btn-secondary ${viewStyles['action-wide']}`}>
                       {t('sso.continue_with', { provider: p.display_name + ' (SAML)' })}
                     </a>
                   ))}
@@ -184,14 +186,14 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
           </>
         )}
         {step === 'totp' && (
-          <div className="text-center text-xs">
-            <button
+          <div className={viewStyles['detail-centered']}>
+            <Button variant="ghost" color="neutral" size="small"
               type="button"
-              className="text-fg-muted hover:text-accent"
+              className={viewStyles['link']}
               onClick={() => { setStep('creds'); setCode(''); setError(null) }}
             >
               {t('common.cancel')}
-            </button>
+            </Button>
           </div>
         )}
       </form>

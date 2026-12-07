@@ -40,6 +40,7 @@ import RepoRedirectToDefault from './components/RepoRedirect'
 import Landing from './pages/Landing'
 import DeploymentsView from './pages/Deployments'
 import { RepoServiceCatalog, ServiceCatalogPage } from './pages/ServiceCatalog'
+import viewStyles from './App.module.css'
 
 export default function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined)
@@ -51,7 +52,7 @@ export default function App() {
   }, [])
 
   if (user === undefined || setup.loading) {
-    return <div className="min-h-screen flex items-center justify-center text-fg-subtle text-sm">Loading…</div>
+    return <div className={viewStyles['detail']}>Loading…</div>
   }
   // First-run wizard wins over everything else if no users exist.
   if (setup.needs && !user) {

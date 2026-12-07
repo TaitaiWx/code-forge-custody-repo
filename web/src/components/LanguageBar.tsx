@@ -1,3 +1,5 @@
+import viewStyles from './LanguageBar.module.css'
+
 type Props = {
   languages: Record<string, number>
   total: number
@@ -15,17 +17,17 @@ export default function LanguageBar({ languages, total }: Props) {
     name, bytes, pct: (bytes / total) * 100, color: COLORS[i % COLORS.length],
   }))
   return (
-    <div className="space-y-2">
-      <div className="flex h-2 rounded-full overflow-hidden bg-bg-panel">
+    <div className={viewStyles['section']}>
+      <div className={viewStyles['viewport']}>
         {top.map((l) => (
           <div key={l.name} style={{ width: `${l.pct}%`, backgroundColor: l.color }} title={`${l.name}: ${l.pct.toFixed(1)}%`} />
         ))}
       </div>
-      <div className="flex flex-wrap gap-3 text-xs text-fg-muted">
+      <div className={viewStyles['row']}>
         {top.slice(0, 6).map((l) => (
-          <span key={l.name} className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: l.color }} />
-            <span className="text-fg">{l.name}</span>
+          <span key={l.name} className={viewStyles['detail']}>
+            <span className={viewStyles['detail-2']} style={{ backgroundColor: l.color }} />
+            <span className={viewStyles['detail-3']}>{l.name}</span>
             <span>{l.pct.toFixed(1)}%</span>
           </span>
         ))}

@@ -1,9 +1,11 @@
+import { Button, Card, Input, Select, SelectItem, Textarea } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, PRs as PRApi, Repos as RepoApi, type Branch, type PR } from '../api'
 import StatusBadge from '../components/StatusBadge'
 import RelativeTime from '../components/RelativeTime'
 import { useT } from '../i18n'
+import viewStyles from './PullRequests.module.css'
 
 export default function PullRequests() {
   const t = useT()
@@ -26,27 +28,27 @@ export default function PullRequests() {
   }, [owner, name, state])
 
   return (
-    <div className="space-y-6">
-      <header className="flex items-baseline justify-between">
-        <h2 className="text-lg font-semibold">{t('prs.title')}</h2>
-        <div className="flex items-center gap-2">
-          <button
-            className="btn-ghost text-sm"
+    <div className={viewStyles['section']}>
+      <header className={viewStyles['split']}>
+        <h2 className={viewStyles['subheading']}>{t('prs.title')}</h2>
+        <div className="inline-controls">
+          <Button variant="ghost" color="neutral" size="small"
+            className={viewStyles['action']}
             onClick={() => navigate(`/${owner}/${name}/prs/from-fork`)}
             title={t('prs.fromForkTitle')}
           >
             {t('prs.fromFork')}
-          </button>
-          <button
-            className="btn-secondary"
+          </Button>
+          <Button variant="outline" color="neutral" size="small"
+
             onClick={() => navigate(`/${owner}/${name}/prs/new`)}
           >
             {t('prs.newPR')}
-          </button>
+          </Button>
         </div>
       </header>
 
-      <div className="flex gap-2 text-sm">
+      <div className={viewStyles['row']}>
         <FilterLink to={`/${owner}/${name}/prs?state=open`} active={state === 'open'}>
           {t('prs.open')}
         </FilterLink>
@@ -61,32 +63,32 @@ export default function PullRequests() {
         </FilterLink>
       </div>
 
-      {error && <div className="text-sm text-red-400">{error}</div>}
+      {error && <div className="validation-message">{error}</div>}
 
-      <div className="panel rows">
+      <Card padding="none" className="rows">
         {prs === null ? (
-          <div className="p-4 text-sm text-fg-subtle">{t('common.loading')}</div>
+          <div className={viewStyles['detail']}>{t('common.loading')}</div>
         ) : prs.length === 0 ? (
-          <div className="p-8 text-center text-sm text-fg-muted">{t('prs.empty')}</div>
+          <div className={viewStyles['detail-centered']}>{t('prs.empty')}</div>
         ) : (
           prs.map((p) => (
             <Link
               key={p.id}
               to={`/${owner}/${name}/prs/${p.number}`}
-              className="block p-4 row-hover"
+              className={`row-hover ${viewStyles['link']}`}
             >
-              <div className="flex items-center gap-2">
+              <div className="inline-controls">
                 <StatusBadge status={p.state} />
-                <span className="font-medium text-fg">{p.title}</span>
+                <span className={viewStyles['detail-2']}>{p.title}</span>
               </div>
-              <div className="text-xs text-fg-subtle mt-1">
+              <div className={viewStyles['detail-compact']}>
                 #{p.number} · opened by {p.author} · <RelativeTime date={p.created_at} /> ·
-                <span className="font-mono ml-1">{p.source_branch_name ?? p.source_branch} → {p.target_branch}</span>
+                <span className={viewStyles['identifier']}>{p.source_branch_name ?? p.source_branch} → {p.target_branch}</span>
               </div>
             </Link>
           ))
         )}
-      </div>
+      </Card>
     </div>
   )
 }
@@ -96,8 +98,8 @@ function FilterLink({ to, active, children }: { to: string; active: boolean; chi
     <Link
       to={to}
       className={
-        'rounded-md px-2.5 py-1 text-sm transition-colors ' +
-        (active ? 'bg-bg-hover text-fg' : 'text-fg-muted hover:text-fg hover:bg-bg-hover')
+        `${viewStyles['filter-link-link']} ` +
+        (active ? viewStyles['filter-link-selected'] : viewStyles['filter-link-muted'])
       }
     >
       {children}
@@ -141,48 +143,48 @@ export function NewPullRequest() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 max-w-2xl">
-      <h2 className="text-lg font-semibold">Open a pull request</h2>
-      <div className="grid grid-cols-2 gap-4">
+    <form onSubmit={handleSubmit} className={viewStyles['new-pull-request-form']}>
+      <h2 className={viewStyles['subheading']}>Open a pull request</h2>
+      <div className={viewStyles['new-pull-request-grid']}>
         <div>
           <label className="label">From branch</label>
-          <select value={source} onChange={(e) => setSource(e.target.value)} className="input">
+          <Select size="small" value={source} onChange={(value) => setSource(value)} >
             {branches.map((b) => (
-              <option key={b.name} value={b.name}>
+              <SelectItem key={b.name} value={b.name}>
                 {b.name}
-              </option>
+              </SelectItem>
             ))}
-          </select>
+          </Select>
         </div>
         <div>
           <label className="label">Into branch</label>
-          <select value={target} onChange={(e) => setTarget(e.target.value)} className="input">
+          <Select size="small" value={target} onChange={(value) => setTarget(value)} >
             {branches.map((b) => (
-              <option key={b.name} value={b.name}>
+              <SelectItem key={b.name} value={b.name}>
                 {b.name} {b.name === defaultBranch ? '(default)' : ''}
-              </option>
+              </SelectItem>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
       <div>
         <label className="label">Title</label>
-        <input value={title} onChange={(e) => setTitle(e.target.value)} className="input" required />
+        <Input value={title} onChange={(e) => setTitle(e.target.value)}  required />
       </div>
       <div>
         <label className="label">Description</label>
-        <textarea value={description} onChange={(e) => setDescription(e.target.value)} className="input h-32" />
+        <Textarea value={description} onChange={(e) => setDescription(e.target.value)} className={viewStyles['new-pull-request-editor']} />
       </div>
       {error && (
-        <div className="text-sm text-red-400 bg-red-950/30 border border-red-900/40 rounded-md px-3 py-2">{error}</div>
+        <div className={viewStyles['new-pull-request-status']}>{error}</div>
       )}
-      <div className="flex justify-end gap-2">
-        <button type="button" className="btn-ghost" onClick={() => navigate(`/${owner}/${name}/prs`)}>
+      <div className={viewStyles['new-pull-request-row']}>
+        <Button variant="ghost" color="neutral" size="small" type="button"  onClick={() => navigate(`/${owner}/${name}/prs`)}>
           Cancel
-        </button>
-        <button type="submit" className="btn-primary" disabled={submitting || !title || source === target}>
+        </Button>
+        <Button variant="solid" size="small" type="submit"  disabled={submitting || !title || source === target}>
           {submitting ? 'Creating…' : 'Open pull request'}
-        </button>
+        </Button>
       </div>
     </form>
   )
