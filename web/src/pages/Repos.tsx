@@ -1,4 +1,4 @@
-import { Button, Input, Select, SelectItem } from 'minerva-design'
+import { Badge, Button, Card, Input, Select, SelectItem } from 'minerva-design'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ApiError, csrfHeader, Orgs as OrgsApi, Repos as RepoApi, type Org, type Repo, type User } from '../api'
@@ -94,12 +94,11 @@ export default function Repos({ user }: { user: User }) {
       <section className={styles.hero}>
         <div className={styles.heroGrid} aria-hidden="true" />
         <div className={styles.heroCopy}>
-          <span className={styles.eyebrow}><i /> WORKSPACE / OVERVIEW</span>
+          <Badge variant="subtle" color="neutral" size="small" className={styles.eyebrow} content="WORKSPACE / OVERVIEW" />
           <h1>{t('dashboard.title')}<em>.</em></h1>
           <p>{t('dashboard.subtitle')}</p>
         </div>
-        <Button variant="solid" size="small" className={styles.newButton} onClick={() => showForm ? closeForm() : setShowForm(true)}>
-          <Icon name={showForm ? 'close' : 'plus'} size={17} />
+        <Button variant="solid" size="small" className={styles.newButton} onClick={() => showForm ? closeForm() : setShowForm(true)} startIcon={<Icon name={showForm ? 'close' : 'plus'} size={17} />}>
           {showForm ? t('common.cancel') : t('repos.new')}
         </Button>
         <div className={styles.heroFlow} aria-hidden="true">
@@ -108,7 +107,7 @@ export default function Repos({ user }: { user: User }) {
         <div className={styles.stats}>
           <Stat value={repos?.length ?? '—'} label={t('dashboard.stats.total')} detail="REPOSITORIES" />
           <Stat value={repos ? activeCount : '—'} label={t('dashboard.stats.active')} detail="LAST 7 DAYS" accent />
-          <Stat value={repos ? publicCount : '—'} label={t('dashboard.stats.public')} detail="OPEN SOURCE" />
+          <Stat value={repos ? publicCount : '—'} label={t('dashboard.stats.public')} detail="PUBLIC" />
           <Stat value={repos ? privateCount : '—'} label={t('dashboard.stats.private')} detail="PRIVATE" />
         </div>
       </section>
@@ -138,23 +137,36 @@ export default function Repos({ user }: { user: User }) {
           <div className={styles.toolbar}>
             <div className={styles.filterSearch}><Icon name="search" size={15} /><Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('dashboard.filter')} aria-label={t('dashboard.filter')} /></div>
             <div className={styles.visibility} aria-label={t('repos.field.visibility')}>
-              {(['all', 'public', 'private'] as Visibility[]).map((item) => <button type="button" key={item} className={visibility === item ? styles.filterActive : ''} onClick={() => setVisibility(item)}>{t(`dashboard.visibility.${item}`)}</button>)}
+              {(['all', 'public', 'private'] as Visibility[]).map((item) => (
+                <Button
+                  key={item}
+                  type="button"
+                  variant="ghost"
+                  color={visibility === item ? 'primary' : 'neutral'}
+                  size="small"
+                  active={visibility === item}
+                  className={visibility === item ? styles.filterActive : ''}
+                  onClick={() => setVisibility(item)}
+                >
+                  {t(`dashboard.visibility.${item}`)}
+                </Button>
+              ))}
             </div>
             <Select size="small" value={sort} onChange={setSort} className={styles.sort} aria-label={t('dashboard.sort')}><SelectItem value="updated">{t('dashboard.sort.updated')}</SelectItem><SelectItem value="name">{t('dashboard.sort.name')}</SelectItem></Select>
           </div>
-          <div className={`panel ${styles.repoList}`}>
+          <Card padding="none" className={styles.repoList}>
             {repos === null ? (
               <div className={styles.loading}><span /><span /><span /></div>
             ) : repos.length === 0 ? (
               <EmptyRepos onCreate={() => setShowForm(true)} username={user.username} />
             ) : filtered.length === 0 ? (
-              <div className={styles.noResults}><Icon name="search" size={26} /><strong>{t('dashboard.noResults')}</strong><button type="button" onClick={() => { setQuery(''); setVisibility('all') }}>{t('dashboard.reset')}</button></div>
+              <div className={styles.noResults}><Icon name="search" size={26} /><strong>{t('dashboard.noResults')}</strong><Button variant="link" color="primary" size="small" onClick={() => { setQuery(''); setVisibility('all') }}>{t('dashboard.reset')}</Button></div>
             ) : filtered.map((repo, index) => <RepoCard key={repo.id} repo={repo} index={index} />)}
-          </div>
+          </Card>
         </section>
 
         <aside className={styles.aside}>
-          <section className={`panel ${styles.workflowCard}`}>
+          <Card as="section" padding="none" className={styles.workflowCard}>
             <div className={styles.asideHeading}><span>{t('dashboard.workflow')}</span><Icon name="branch" size={17} /></div>
             <p>{t('dashboard.workflow.help')}</p>
             <div className={styles.workflowSteps}>
@@ -163,13 +175,13 @@ export default function Repos({ user }: { user: User }) {
               <WorkflowStep number="03" icon="pipeline" title={t('dashboard.workflow.verify')} to={firstRepo ? `/${firstRepo.owner}/${firstRepo.name}/pipelines` : '/discover'} />
               <WorkflowStep number="04" icon="release" title={t('dashboard.workflow.ship')} to={firstRepo ? `/${firstRepo.owner}/${firstRepo.name}/releases` : '/discover'} last />
             </div>
-          </section>
-          <section className={`panel ${styles.quickCard}`}>
+          </Card>
+          <Card as="section" padding="none" className={styles.quickCard}>
             <div className={styles.asideHeading}><span>{t('dashboard.quick')}</span><Icon name="sparkles" size={16} /></div>
             <Link to="/import"><Icon name="import" size={17} /><span>{t('nav.import')}</span><Icon name="chevron" size={13} /></Link>
             <Link to="/packages"><Icon name="packages" size={17} /><span>{t('nav.packages')}</span><Icon name="chevron" size={13} /></Link>
             <Link to="/catalog"><Icon name="catalog" size={17} /><span>{t('nav.catalog')}</span><Icon name="chevron" size={13} /></Link>
-          </section>
+          </Card>
           <div className={styles.tip}><Icon name="code" size={16} /><p>{t('dashboard.tip')}</p><kbd>?</kbd></div>
         </aside>
       </div>

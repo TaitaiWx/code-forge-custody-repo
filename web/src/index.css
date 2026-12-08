@@ -6,8 +6,10 @@
 @import 'minerva-design/styles/checkbox.css';
 @import 'minerva-design/styles/confirm.css';
 @import 'minerva-design/styles/input.css';
+@import 'minerva-design/styles/icon-button.css';
 @import 'minerva-design/styles/modal.css';
 @import 'minerva-design/styles/select.css';
+@import 'minerva-design/styles/tabs.css';
 @import 'minerva-design/styles/textarea.css';
 @import 'minerva-design/styles/toast.css';
 @import './layout.css';
@@ -171,6 +173,8 @@
   transition: border-color .18s, box-shadow .18s, background .18s !important;
 }
 [data-minerva="input"]:focus-within, [data-minerva="select"]:focus-within, [data-minerva="textarea"]:focus-within { border-color: rgb(var(--c-accent) / .7) !important; box-shadow: 0 0 0 3px rgb(var(--c-accent) / .08) !important; }
+[data-minerva="badge"][data-color="neutral"] { --badge-fg: rgb(var(--c-fg-muted)); --badge-border: rgb(var(--c-line)); }
+[data-minerva="badge"][data-color="neutral"][data-variant="subtle"] { --badge-bg: rgb(var(--c-bg-hover)); }
 [data-minerva="card"] { border-color: rgb(var(--c-line-subtle)) !important; border-radius: 12px !important; background: rgb(var(--c-bg-panel) / .78) !important; box-shadow: none !important; }
 :where(.input) { width: 100%; border: 1px solid rgb(var(--c-line)); border-radius: 9px; background: rgb(var(--c-bg-panel)); padding: 9px 12px; font-size: 13px; transition: border-color .18s, box-shadow .18s; }
 :where(.input)::placeholder { color: rgb(var(--c-fg-subtle)); }
@@ -178,11 +182,10 @@
 :where(.label) { display: block; margin-block-end: 7px; color: rgb(var(--c-fg-muted)); font-size: 11px; line-height: 1rem; font-weight: 500; }
 :where(.panel) { border: 1px solid rgb(var(--c-line-subtle)); border-radius: 14px; background: rgb(var(--c-bg-panel) / .8); box-shadow: 0 1px 0 rgb(255 255 255 / .015); }
 
-:where(.rows, .rows-inset) { display: flex; flex-direction: column; gap: 0; }
-:where(.rows) { overflow: hidden; padding: 0; }
+:where(.rows, .rows-inset) { display: flex; flex-direction: column; gap: 3px; }
+:where(.rows) { overflow: hidden; padding: 4px; }
 :where(.rows-inset) { margin-inline: -8px; }
-:where(.rows > *, .rows-inset > *) { border-radius: 0; }
-:where(.rows > * + *) { border-top: 1px solid rgb(var(--c-line-subtle)); }
+:where(.rows > *, .rows-inset > *) { border-radius: 8px; }
 :where(.rows-inset > *) { padding-inline: 8px; }
 :where(.rows-inset > :nth-child(even), .rows-table > tr:nth-child(even)) { background: rgb(var(--c-bg-subtle) / .4); }
 :where(.row-hover) { transition: background-color .18s, color .18s; }

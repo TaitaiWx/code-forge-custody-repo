@@ -32,7 +32,7 @@
   align-items: baseline;
   justify-content: space-between;
   font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 10px;
+  font-size: 11px;
   color: rgb(var(--c-fg-subtle));
 }
 .insights-view-viewport {
@@ -124,7 +124,7 @@
   font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 .risk-files-panel-caption { margin-left: auto; color: rgb(var(--c-fg-subtle)); }
-.risk-files-panel-detail-muted { font-size: 10px; color: rgb(var(--c-fg-subtle)); }
+.risk-files-panel-detail-muted { font-size: 11px; color: rgb(var(--c-fg-subtle)); }
 .stat-content { padding: 0.75rem; }
 .stat-detail {
   font-size: 11px;

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { RepoLicenseAPI, RepoTopics, RepoContributors } from '../api'
 import viewStyles from './RepoMetaChips.module.css'
+import { Icon } from './Icon'
 
 // Compact row of chips below the repo title: license + topic tags + contributor count.
 export default function RepoMetaChips({ owner, name }: { owner: string; name: string }) {
@@ -24,7 +25,7 @@ export default function RepoMetaChips({ owner, name }: { owner: string; name: st
       {license?.spdx && (
         <Link to={`/${owner}/${name}/blob/HEAD/${license.path}`}
           className={viewStyles['link']}>
-          📄 {license.spdx}
+          <Icon name="file" size={12} /> {license.spdx}
         </Link>
       )}
       {topics.map((t) => (

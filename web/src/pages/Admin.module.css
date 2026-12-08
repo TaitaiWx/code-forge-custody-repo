@@ -70,7 +70,7 @@
   color: rgb(var(--c-fg-muted));
 }
 .users-list-status {
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: rgb(251 191 36);
@@ -189,7 +189,7 @@
 .repos-list-detail { font-weight: 500; color: rgb(var(--c-fg)); }
 .repos-list-detail-2 { color: rgb(var(--c-accent)); }
 .repos-list-caption {
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: rgb(var(--c-fg-subtle));

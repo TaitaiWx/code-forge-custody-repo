@@ -37,6 +37,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10px;
+  font-size: 11px;
   color: rgb(var(--c-fg-subtle));
 }

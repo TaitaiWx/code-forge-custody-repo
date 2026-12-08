@@ -6,7 +6,7 @@ import { useT } from '../i18n'
 import { useDocumentTitle } from '../hooks'
 import { loginWithPasskey, supportsPasskeys } from '../passkeys'
 import viewStyles from './Login.module.css'
-import { ForgeMark, Icon } from '../components/Icon'
+import { ForgeMark } from '../components/Icon'
 
 export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const t = useT()
@@ -94,12 +94,10 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
           <h1>{t('login.welcome.title')}</h1>
           <p>{t('login.welcome.body')}</p>
         </div>
-        <div className={viewStyles['orbit']} aria-hidden="true">
-          <div className={viewStyles['orbitRing']} /><div className={viewStyles['orbitRing2']} />
-          <ForgeMark size={65} />
-          <span className={viewStyles['orbitGit']}><Icon name="branch" size={17} />GIT</span>
-          <span className={viewStyles['orbitPr']}><Icon name="pr" size={17} />REVIEW</span>
-          <span className={viewStyles['orbitCi']}><Icon name="pipeline" size={17} />CI / CD</span>
+        <div className={viewStyles['storyMeta']}>
+          <span>Git & Pull Requests</span>
+          <span>CI & Deployments</span>
+          <span>Packages & AI</span>
         </div>
         <div className={viewStyles['storyFoot']}><span><i />{t('login.secure')}</span><code>SELF-HOSTED / FOREVER</code></div>
       </section>

@@ -74,7 +74,7 @@
 .profile-form-field { cursor: not-allowed; opacity: 0.6; }
 .profile-form-status {
   margin-left: 0.5rem;
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: rgb(52 211 153);
@@ -82,7 +82,7 @@
 :global(:root.light) .profile-form-status { color: #1a7f37; }
 .profile-form-status-2 {
   margin-left: 0.5rem;
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: rgb(251 191 36);

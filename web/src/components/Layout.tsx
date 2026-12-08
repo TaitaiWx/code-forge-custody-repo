@@ -1,4 +1,4 @@
-import { Button, Input } from 'minerva-design'
+import { Button, IconButton, Input } from 'minerva-design'
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Auth, type User } from '../api'
@@ -163,18 +163,33 @@ export default function Layout({ user, onLogout, children }: Props) {
             <kbd>/</kbd>
           </form>
           <div className={styles.actions}>
-            <Button variant="ghost" color="neutral" size="small" onClick={toggleTheme} className={styles.iconAction} title={theme === 'dark' ? t('theme.light') : t('theme.dark')} aria-label={theme === 'dark' ? t('theme.light') : t('theme.dark')}>
-              <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} />
-            </Button>
+            <IconButton
+              icon={<Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} />}
+              label={theme === 'dark' ? t('theme.light') : t('theme.dark')}
+              showTooltip={false}
+              variant="ghost"
+              color="neutral"
+              size="small"
+              className={styles.iconAction}
+              onClick={toggleTheme}
+            />
             <Button variant="ghost" color="neutral" size="small" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')} className={styles.langAction} title="Language">
               {t('lang.toggle')}
             </Button>
             {user && <NotificationsBell />}
             {!user && <Link to="/login" className="btn-primary">{t('nav.signin')}</Link>}
           </div>
-          <Button variant="ghost" color="neutral" size="small" className={styles.menuAction} aria-label="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)}>
-            <Icon name={menuOpen ? 'close' : 'menu'} size={21} />
-          </Button>
+          <IconButton
+            icon={<Icon name={menuOpen ? 'close' : 'menu'} size={21} />}
+            label="menu"
+            showTooltip={false}
+            variant="ghost"
+            color="neutral"
+            size="small"
+            className={styles.menuAction}
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((v) => !v)}
+          />
         </header>
 
         {menuOpen && (
@@ -185,7 +200,7 @@ export default function Layout({ user, onLogout, children }: Props) {
             </form>
             <div className={styles.mobileNav}>{navigation}</div>
             <div className={styles.mobileUtilities}>
-              <Button variant="ghost" color="neutral" size="small" onClick={toggleTheme}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} /></Button>
+              <IconButton icon={<Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} />} label={theme === 'dark' ? t('theme.light') : t('theme.dark')} showTooltip={false} variant="ghost" color="neutral" size="small" onClick={toggleTheme} />
               <Button variant="ghost" color="neutral" size="small" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>{t('lang.toggle')}</Button>
               {user && <NotificationsBell />}
               {user ? (

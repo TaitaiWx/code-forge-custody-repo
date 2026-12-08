@@ -17,7 +17,7 @@
   background-color: rgb(var(--c-accent));
   padding-left: 0.25rem;
   padding-right: 0.25rem;
-  font-size: 10px;
+  font-size: 11px;
   color: rgb(var(--c-bg));
 }
 .notifications-bell-viewport {

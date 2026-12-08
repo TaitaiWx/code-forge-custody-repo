@@ -88,7 +88,7 @@
 .identifier {
   width: 4rem;
   font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
   color: rgb(var(--c-fg-subtle));
 }

@@ -1,3 +1,4 @@
+import { Badge } from 'minerva-design'
 import type { CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import RelativeTime from './RelativeTime'
@@ -35,5 +36,14 @@ export default function RepoCard({ repo, starCount, index = 0 }: { repo: Repo; s
 }
 
 function Chip({ kind, label }: { kind: 'public' | 'private' | 'archived' | 'fork'; label: string }) {
-  return <span className={`${styles.chip} ${styles[kind]}`}>{kind === 'private' && <Icon name="lock" size={9} />}{label}</span>
+  return (
+    <Badge
+      variant={kind === 'public' ? 'subtle' : 'outline'}
+      color={kind === 'public' ? 'success' : kind === 'archived' ? 'warning' : 'neutral'}
+      size="small"
+      className={styles.chip}
+      icon={kind === 'private' ? <Icon name="lock" size={10} /> : undefined}
+      content={label}
+    />
+  )
 }
