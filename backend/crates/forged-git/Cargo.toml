@@ -13,7 +13,7 @@ getrandom.workspace = true
 hex.workspace = true
 libc = "0.2"
 regex = "1"
-sequoia-openpgp = { version = "2.5.1", default-features = false, features = ["crypto-openssl"] }
+sequoia-openpgp = { version = "2.6.0", default-features = false, features = ["crypto-openssl"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.10"

@@ -33,7 +33,7 @@ test('create repo via API + visit + check no console crash', async (context) => 
 
   // Visit list
   await page.goto(`${forge.baseURL}/repos`)
-  await assertVisible(page.getByText('admin/'))
+  await assertVisible(page.getByText('admin/').first())
   // Should have a public chip
   await assertVisible(page.getByText(/^公开$|^Public$/i).first())
 })
