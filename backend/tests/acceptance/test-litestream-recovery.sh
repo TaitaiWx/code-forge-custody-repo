@@ -288,6 +288,12 @@ run_backend() {
   done
   echo "    ✓ prometheus metrics exposed (--metrics-addr)"
 
+  if [[ "$kind" == "sftp" ]]; then
+    wait_for 65 grep -Eq 'msg="compaction complete".* (ltx_)?level=1([[:space:]]|$)' "$lslog" \
+      || { cat "$lslog"; die "[$kind] no level-1 compaction completed"; }
+    echo "    ✓ level-1 compaction completed over SFTP"
+  fi
+
   step "[$kind] stop primary, final sync, restore into fresh dir"
   stop_pid "$primary_pid"
   SERVE_PID=""

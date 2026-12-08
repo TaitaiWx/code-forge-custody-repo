@@ -96,11 +96,12 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends sqlite3 openssh-client
-          archive=litestream-0.5.11-linux-x86_64.tar.gz
+          version=0.5.19
+          archive="litestream-$version-linux-x86_64.tar.gz"
           mkdir -p "$RUNNER_TEMP/litestream-bin"
-          curl -fsSL --retry 3 "https://github.com/benbjohnson/litestream/releases/download/v0.5.11/$archive" \
+          curl -fsSL --retry 3 "https://github.com/benbjohnson/litestream/releases/download/v$version/$archive" \
             -o "$RUNNER_TEMP/$archive"
-          printf '2f80fdb6b0a0ff7a116ee37adf02d3de8e977ef76e052b28a6690218f0f7ab55  %s\n' "$RUNNER_TEMP/$archive" \
+          printf '35d6df14ea5462e442a56f819318a6fd305ae7d9f8a5d9b71b27662124c2ec87  %s\n' "$RUNNER_TEMP/$archive" \
             | sha256sum --check
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/litestream-bin"
           echo "$RUNNER_TEMP/litestream-bin" >> "$GITHUB_PATH"

@@ -24,7 +24,6 @@ async function launchBrowser(): Promise<Browser> {
     ...(executablePath ? { executablePath } : { channel: 'chrome' }),
     headless: process.env.FORGED_TEST_HEADED !== '1',
     defaultViewport: { width: 1280, height: 720 },
-    timeout,
     protocolTimeout: 20_000,
   })
 }
