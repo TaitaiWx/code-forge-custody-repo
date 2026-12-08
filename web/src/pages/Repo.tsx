@@ -23,6 +23,7 @@ import CloneURLBox from '../components/CloneURLBox'
 import RepoMetaChips from '../components/RepoMetaChips'
 import { RepoOnboard } from '../api'
 import AskRepoAI from '../components/AskRepoAI'
+import { Icon, type IconName } from '../components/Icon'
 import { useDocumentTitle } from '../hooks'
 import { decodeRepositorySegment, repositoryFilePage, repositoryFileParams } from '../repoPaths'
 
@@ -55,23 +56,17 @@ export default function RepoLayout({ showCatalog = false }: { showCatalog?: bool
   return (
     <div className={viewStyles['repo-layout-section']}>
       <header className={viewStyles['repo-layout-header']}>
+        <div className={viewStyles['repo-layout-eyebrow']}><span>REPOSITORY</span><i />{repo.is_private ? 'PRIVATE WORKSPACE' : 'OPEN SOURCE'}</div>
         <div className={viewStyles['repo-layout-split']}>
           <div className={viewStyles['repo-layout-row']}>
+            <span className={viewStyles['repo-layout-icon']}><Icon name="repos" size={22} /></span>
             <h1 className={viewStyles['repo-layout-heading']}>
-              <Link to={`/${owner}/${name}`} className={viewStyles['repo-layout-link']}>{owner}</Link>
+              <Link to={`/users/${owner}`} className={viewStyles['repo-layout-link']}>{owner}</Link>
               <span className="secondary-copy">/</span>
               <span className={viewStyles['repo-layout-detail']}>{name}</span>
             </h1>
-            {repo.is_private && (
-              <span className={viewStyles['repo-layout-caption']}>
-                private
-              </span>
-            )}
-            {repo.is_archived && (
-              <span className={viewStyles['repo-layout-status']}>
-                archived
-              </span>
-            )}
+            {repo.is_private && <span className={viewStyles['repo-layout-caption']}><Icon name="lock" size={9} />private</span>}
+            {repo.is_archived && <span className={viewStyles['repo-layout-status']}>archived</span>}
           </div>
           <div className="inline-controls">
             <ForkButton owner={owner} name={name} />
@@ -79,30 +74,46 @@ export default function RepoLayout({ showCatalog = false }: { showCatalog?: bool
           </div>
         </div>
         {repo.parent_id && <ParentLink parentID={repo.parent_id} />}
-        {repo.description && <p className="supporting-copy">{repo.description}</p>}
+        {repo.description && <p className={viewStyles['repo-layout-description']}>{repo.description}</p>}
         <RepoMetaChips owner={owner} name={name} />
-        <div className={viewStyles['repo-layout-row-spaced']}>
-          <code className={viewStyles['repo-layout-code']}>
-            git clone {cloneURL}
-          </code>
+        <div className={viewStyles['repo-layout-bottom']}>
+          <CloneCommand value={cloneURL} />
+          <div className={viewStyles['repo-layout-facts']}>
+            <span><Icon name="branch" size={14} /><strong>{repo.default_branch}</strong><small>DEFAULT</small></span>
+            <Link to={`/${owner}/${name}/branches`}><Icon name="fork" size={14} /><strong>{branches.length}</strong><small>BRANCHES</small></Link>
+            <Link to={`/${owner}/${name}/prs`}><Icon name="pr" size={14} /><strong>{openPRs}</strong><small>OPEN PRS</small></Link>
+            <Link to={`/${owner}/${name}/issues`}><Icon name="issue" size={14} /><strong>{openIssues}</strong><small>ISSUES</small></Link>
+          </div>
         </div>
       </header>
 
-      <nav className={`tabs ${viewStyles['repo-layout-nav']}`}>
-        <RepoTab to={repositoryFilePage(owner, name, 'tree', repo.default_branch)}>Code</RepoTab>
-        <RepoTab to={`/${owner}/${name}/commits/branch/${repo.default_branch}`}>Commits</RepoTab>
-        <RepoTab to={`/${owner}/${name}/prs`} count={openPRs}>Pull requests</RepoTab>
-        <RepoTab to={`/${owner}/${name}/issues`} count={openIssues}>Issues</RepoTab>
-        <RepoTab to={`/${owner}/${name}/pipelines`}>Pipelines</RepoTab>
-        <RepoTab to={`/${owner}/${name}/releases`}>Releases</RepoTab>
-        <RepoTab to={`/${owner}/${name}/wiki`}>Wiki</RepoTab>
-        <RepoTab to={`/${owner}/${name}/deployments`}>Deployments</RepoTab>
-        {showCatalog && <RepoTab to={`/${owner}/${name}/catalog`}>{t('nav.catalog')}</RepoTab>}
-        <RepoTab to={`/${owner}/${name}/insights`}>Insights</RepoTab>
-        <RepoTab to={`/${owner}/${name}/settings`}>Settings</RepoTab>
+      <nav className={`tabs ${viewStyles['repo-layout-nav']}`} aria-label="Repository sections">
+        <RepoTab icon="code" to={repositoryFilePage(owner, name, 'tree', repo.default_branch)}>Code</RepoTab>
+        <RepoTab icon="commit" to={`/${owner}/${name}/commits/branch/${repo.default_branch}`}>Commits</RepoTab>
+        <RepoTab icon="pr" to={`/${owner}/${name}/prs`} count={openPRs}>Pull requests</RepoTab>
+        <RepoTab icon="issue" to={`/${owner}/${name}/issues`} count={openIssues}>Issues</RepoTab>
+        <RepoTab icon="pipeline" to={`/${owner}/${name}/pipelines`}>Pipelines</RepoTab>
+        <RepoTab icon="release" to={`/${owner}/${name}/releases`}>Releases</RepoTab>
+        <RepoTab icon="wiki" to={`/${owner}/${name}/wiki`}>Wiki</RepoTab>
+        <RepoTab icon="deploy" to={`/${owner}/${name}/deployments`}>Deployments</RepoTab>
+        {showCatalog && <RepoTab icon="catalog" to={`/${owner}/${name}/catalog`}>{t('nav.catalog')}</RepoTab>}
+        <RepoTab icon="insights" to={`/${owner}/${name}/insights`}>Insights</RepoTab>
+        <RepoTab icon="settings" to={`/${owner}/${name}/settings`}>Settings</RepoTab>
       </nav>
 
       <Outlet context={{ repo, branches, setRepo }} />
+    </div>
+  )
+}
+
+function CloneCommand({ value }: { value: string }) {
+  const toast = useToast()
+  const t = useT()
+  const command = `git clone ${value}`
+  return (
+    <div className={viewStyles['repo-layout-clone']}>
+      <span>$</span><code>{command}</code>
+      <button type="button" onClick={() => { navigator.clipboard.writeText(command); toast.success(t('common.copied')) }} aria-label={t('common.copy')}><Icon name="copy" size={14} /></button>
     </div>
   )
 }
@@ -156,7 +167,7 @@ function ParentLink({ parentID }: { parentID: number }) {
   )
 }
 
-function RepoTab({ to, count, children }: { to: string; count?: number; children: React.ReactNode }) {
+function RepoTab({ to, count, icon, children }: { to: string; count?: number; icon: IconName; children: React.ReactNode }) {
   const loc = useLocation()
   // Active when current pathname starts with the tab's "category".
   const cat = to.split('/').slice(0, 4).join('/') // /<owner>/<name>/<section>
@@ -175,6 +186,7 @@ function RepoTab({ to, count, children }: { to: string; count?: number; children
         'tab' + (active ? ' tab-active' : '')
       }
     >
+      <Icon name={icon} size={14} />
       {children}
       {count !== undefined && count > 0 && (
         <span className={viewStyles['repo-tab-caption']}>
@@ -308,11 +320,10 @@ export function TreeView() {
             const to = repositoryFilePage(owner, name, e.Type === 'tree' ? 'tree' : 'blob', ref, child)
             return (
               <Link key={e.Name} to={to} className={`row-hover ${viewStyles['tree-view-link-2']}`}>
-                <span className={viewStyles['tree-view-caption']}>{e.Type === 'tree' ? '▸' : '·'}</span>
-                <span className={`${viewStyles['tree-view-caption-small']} ` + (e.Type === 'tree' ? viewStyles['repo-layout-detail'] : "muted-copy")}>{e.Name}</span>
-                {e.Type === 'blob' && (
-                  <span className={viewStyles['tree-view-identifier']}>{formatSize(e.Size)}</span>
-                )}
+                <span className={`${viewStyles['tree-view-caption']} ${e.Type === 'tree' ? viewStyles['tree-view-folder'] : ''}`}><Icon name={e.Type === 'tree' ? 'folder' : 'file'} size={16} /></span>
+                <span className={`${viewStyles['tree-view-caption-small']} ` + (e.Type === 'tree' ? viewStyles['repo-layout-detail'] : viewStyles['tree-view-file'])}>{e.Name}</span>
+                {e.Type === 'blob' && <span className={viewStyles['tree-view-identifier']}>{formatSize(e.Size)}</span>}
+                <Icon name="chevron" size={13} className={viewStyles['tree-view-open']} />
               </Link>
             )
           })

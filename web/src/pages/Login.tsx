@@ -6,6 +6,7 @@ import { useT } from '../i18n'
 import { useDocumentTitle } from '../hooks'
 import { loginWithPasskey, supportsPasskeys } from '../passkeys'
 import viewStyles from './Login.module.css'
+import { ForgeMark, Icon } from '../components/Icon'
 
 export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
   const t = useT()
@@ -85,12 +86,30 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
 
   return (
     <div className={viewStyles['content']}>
+      <div className={viewStyles['backdrop']} aria-hidden="true" />
+      <section className={viewStyles['story']}>
+        <Link to="/" className={viewStyles['storyBrand']}><ForgeMark size={37} /><span>forged<i>.</i></span></Link>
+        <div className={viewStyles['storyCopy']}>
+          <span>YOUR INFRASTRUCTURE. YOUR RULES.</span>
+          <h1>{t('login.welcome.title')}</h1>
+          <p>{t('login.welcome.body')}</p>
+        </div>
+        <div className={viewStyles['orbit']} aria-hidden="true">
+          <div className={viewStyles['orbitRing']} /><div className={viewStyles['orbitRing2']} />
+          <ForgeMark size={65} />
+          <span className={viewStyles['orbitGit']}><Icon name="branch" size={17} />GIT</span>
+          <span className={viewStyles['orbitPr']}><Icon name="pr" size={17} />REVIEW</span>
+          <span className={viewStyles['orbitCi']}><Icon name="pipeline" size={17} />CI / CD</span>
+        </div>
+        <div className={viewStyles['storyFoot']}><span><i />{t('login.secure')}</span><code>SELF-HOSTED / FOREVER</code></div>
+      </section>
       <form
         onSubmit={step === 'creds' ? submitCreds : submitTOTP}
         className={`panel ${viewStyles['form']}`}
       >
         <div>
-          <div className={viewStyles['content-2']}>forged</div>
+          <Link to="/" className={viewStyles['formBrand']}><ForgeMark size={29} /><span>forged<i>.</i></span></Link>
+          <span className={viewStyles['formKicker']}>SECURE ACCESS / 01</span>
           <div className={viewStyles['detail']}>{t('login.title')}</div>
         </div>
 

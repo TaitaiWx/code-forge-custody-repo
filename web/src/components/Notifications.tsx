@@ -5,6 +5,7 @@ import { Notifications, type Notif } from '../api'
 import RelativeTime from './RelativeTime'
 import { useT } from '../i18n'
 import viewStyles from './Notifications.module.css'
+import { Icon } from './Icon'
 
 export default function NotificationsBell() {
   const t = useT()
@@ -69,7 +70,7 @@ export default function NotificationsBell() {
         className={viewStyles['notifications-bell-action']}
         title={t('notif.title')}
       >
-        <span>🔔</span>
+        <span className={viewStyles['notifications-bell-glyph']}><Icon name="bell" size={17} /></span>
         {count > 0 && (
           <span className={
             `${viewStyles['notifications-bell-detail']} ` +

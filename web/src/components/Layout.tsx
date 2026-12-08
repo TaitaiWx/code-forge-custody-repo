@@ -1,22 +1,21 @@
 import { Button, Input } from 'minerva-design'
-import { FormEvent, useRef, useState } from 'react'
+import { FormEvent, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Auth, type User } from '../api'
 import NotificationsBell from './Notifications'
+import { ForgeMark, Icon, type IconName } from './Icon'
 import { useLang, useT } from '../i18n'
 import { useTheme } from '../theme'
 import { useGlobalKey } from '../hooks'
-import viewStyles from './Layout.module.css'
+import styles from './Layout.module.css'
 
 type Props = {
-  // Nullable so anonymous visitors can browse public repo pages. The
-  // backend serves public repo data without auth; rendering an "anon"
-  // shell here lets the SPA show that data instead of forcing a login
-  // bounce on `/:owner/:name`.
   user: User | null
   onLogout: () => void
   children: React.ReactNode
 }
+
+type NavEntry = { to: string; label: string; icon: IconName; active?: boolean }
 
 export default function Layout({ user, onLogout, children }: Props) {
   const navigate = useNavigate()
@@ -28,16 +27,15 @@ export default function Layout({ user, onLogout, children }: Props) {
   const [menuOpen, setMenuOpen] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
 
-  // Press "/" anywhere to focus the search box (skip when already in a field).
   useGlobalKey(
     (e) => e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey,
     (e) => { e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select() },
   )
 
+  useEffect(() => { setMenuOpen(false) }, [loc.pathname])
+
   async function handleLogout() {
-    try {
-      await Auth.logout()
-    } catch {}
+    try { await Auth.logout() } catch {}
     onLogout()
     navigate('/login', { replace: true })
   }
@@ -49,149 +47,162 @@ export default function Layout({ user, onLogout, children }: Props) {
     setMenuOpen(false)
   }
 
-  const navItem = (to: string, label: string) => {
-    const active =
-      to === '/repos' ? loc.pathname === '/repos' || loc.pathname === '/' : loc.pathname.startsWith(to)
+  const isAdminPath = loc.pathname === '/admin' || ['/admin/audit', '/admin/storage', '/admin/sso', '/admin/alerts'].some((path) => loc.pathname.startsWith(path))
+  const pathParts = loc.pathname.split('/').filter(Boolean)
+  const reserved = new Set(['login', 'register', 'forgot', 'reset', 'verify-email', 'repos', 'search', 'discover', 'packages', 'import', 'settings', 'account', 'users', 'catalog', 'orgs', 'api', 'assets'])
+  const isRepoPath = !isAdminPath && pathParts.length >= 2 && !reserved.has(pathParts[0])
+  const entries: NavEntry[] = [
+    { to: '/repos', label: t('nav.repos'), icon: 'repos', active: loc.pathname === '/repos' || loc.pathname === '/' || isRepoPath },
+    { to: '/orgs/new', label: t('nav.orgs'), icon: 'orgs', active: loc.pathname.startsWith('/orgs') },
+    { to: '/discover', label: t('nav.discover'), icon: 'discover' },
+    { to: '/packages', label: t('nav.packages'), icon: 'packages' },
+    ...(user ? [{ to: '/catalog', label: t('nav.catalog'), icon: 'catalog' as IconName }] : []),
+  ]
+  const utilities: NavEntry[] = [
+    { to: '/import', label: t('nav.import'), icon: 'import' },
+    { to: '/settings/keys', label: t('nav.settings'), icon: 'settings' },
+    ...(user?.is_admin ? [{ to: '/admin', label: t('nav.admin'), icon: 'admin' as IconName, active: isAdminPath }] : []),
+  ]
+
+  function navLink(item: NavEntry) {
+    const active = item.active ?? (item.to === '/repos'
+      ? loc.pathname === '/repos' || loc.pathname === '/'
+      : loc.pathname.startsWith(item.to))
     return (
-      <Link
-        key={to}
-        to={to}
-        onClick={() => setMenuOpen(false)}
-        className={
-          `${viewStyles['nav-item-link']} ` +
-          (active ? viewStyles['nav-item-selected'] : viewStyles['nav-item-muted'])
-        }
-      >
-        {label}
+      <Link key={item.to} to={item.to} className={`${styles.navItem} ${active ? styles.navActive : ''}`} title={item.label}>
+        <Icon name={item.icon} size={19} />
+        <span className={styles.navLabel}>{item.label}</span>
+        {active && <span className={styles.activeDot} />}
       </Link>
     )
   }
 
-  const isOrgsActive = loc.pathname.startsWith('/orgs')
-  const orgsItem = (
-    <Link
-      key="/orgs/new"
-      to="/orgs/new"
-      onClick={() => setMenuOpen(false)}
-      className={
-        `${viewStyles['nav-item-link']} ` +
-        (isOrgsActive ? viewStyles['nav-item-selected'] : viewStyles['nav-item-muted'])
-      }
-    >
-      {t('nav.orgs')}
-    </Link>
+  const navigation = (
+    <>
+      <nav className={styles.nav} aria-label="Workspace">
+        <span className={styles.navSection}>WORKSPACE</span>
+        {entries.map(navLink)}
+      </nav>
+      <nav className={`${styles.nav} ${styles.utilities}`} aria-label="Tools">
+        <span className={styles.navSection}>TOOLS</span>
+        {utilities.map(navLink)}
+      </nav>
+    </>
   )
 
-  const navItems = [
-    navItem('/repos', t('nav.repos')),
-    orgsItem,
-    navItem('/discover', t('nav.discover')),
-    navItem('/packages', t('nav.packages')),
-    user ? navItem('/catalog', t('nav.catalog')) : null,
-    navItem('/import', t('nav.import')),
-    navItem('/settings/keys', t('nav.settings')),
-    user?.is_admin ? navItem('/admin', t('nav.admin')) : null,
-  ]
+  const pageName = loc.pathname === '/repos' ? t('repos.title')
+    : loc.pathname.startsWith('/discover') ? t('nav.discover')
+    : loc.pathname.startsWith('/packages') ? t('nav.packages')
+    : loc.pathname.startsWith('/settings') ? t('nav.settings')
+    : isAdminPath ? t('nav.admin')
+    : loc.pathname.split('/').filter(Boolean).slice(0, 2).join(' / ') || 'forged'
 
   return (
-    <div className={viewStyles['stack']}>
-      <header className={viewStyles['header']}>
-        <div className={viewStyles['row']}>
-          <Link to="/repos" className={viewStyles['link']}>
-            forged
+    <div className={styles.shell} onPointerMove={(e) => {
+      e.currentTarget.style.setProperty('--pointer-x', `${e.clientX}px`)
+      e.currentTarget.style.setProperty('--pointer-y', `${e.clientY}px`)
+    }}>
+      <div className={styles.ambient} aria-hidden="true" />
+      <aside className={styles.sidebar}>
+        <div className={styles.brandRow}>
+          <Link to="/repos" className={styles.brand} aria-label="forged home">
+            <ForgeMark size={34} />
+            <span className={styles.brandWord}>forged<span className={styles.brandDot}>.</span></span>
           </Link>
-          <span className={viewStyles['caption']}>/</span>
-          {/* Desktop nav */}
-          <nav className={viewStyles['nav']}>{navItems}</nav>
-          <form onSubmit={handleSearch} className={viewStyles['form']}>
+          <span className={styles.edition}>CORE</span>
+        </div>
+        {user && (
+          <Link to="/repos?create=1" className={styles.createButton}>
+            <Icon name="plus" size={17} />
+            <span>{t('repos.new')}</span>
+            <span className={styles.createKey}>C</span>
+          </Link>
+        )}
+        {navigation}
+        <div className={styles.sidebarFooter}>
+          {user ? (
+            <>
+              <Link to={`/users/${user.username}`} className={styles.profile}>
+                <span className={styles.avatar}>{user.username.slice(0, 1).toUpperCase()}</span>
+                <span className={styles.profileText}>
+                  <strong>{user.username}</strong>
+                  <span><i /> {t('app.online')}</span>
+                </span>
+                <Icon name="chevron" size={14} />
+              </Link>
+              <Button variant="ghost" color="neutral" size="small" onClick={handleLogout} className={styles.signout}>
+                {t('nav.signout')}
+              </Button>
+            </>
+          ) : (
+            <Link to="/login" className={styles.signin}>{t('nav.signin')}<Icon name="arrow" size={16} /></Link>
+          )}
+        </div>
+      </aside>
+
+      <div className={styles.workspace}>
+        <header className={styles.topbar}>
+          <div className={styles.mobileBrand}>
+            <Link to="/repos" className={styles.brand}><ForgeMark size={29} /><span className={styles.brandWord}>forged<span className={styles.brandDot}>.</span></span></Link>
+          </div>
+          <div className={styles.breadcrumb}>
+            <span className={styles.breadcrumbRoot}>FORGE</span>
+            <span>/</span>
+            <strong>{pageName}</strong>
+          </div>
+          <form onSubmit={handleSearch} className={styles.search}>
+            <Icon name="search" size={16} />
             <Input
               ref={searchRef}
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder={t('nav.search.placeholder')}
-              className={viewStyles['field']}
+              aria-label={t('nav.search.label')}
+              className={styles.searchField}
             />
+            <kbd>/</kbd>
           </form>
-          <div className={viewStyles['detail']}>
-            <Button variant="ghost" color="neutral" size="small"
-              onClick={toggleTheme}
-              className={viewStyles['action']}
-              title={theme === 'dark' ? t('theme.light') : t('theme.dark')}
-            >
-              {theme === 'dark' ? '☼' : '☾'}
+          <div className={styles.actions}>
+            <Button variant="ghost" color="neutral" size="small" onClick={toggleTheme} className={styles.iconAction} title={theme === 'dark' ? t('theme.light') : t('theme.dark')} aria-label={theme === 'dark' ? t('theme.light') : t('theme.dark')}>
+              <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} />
             </Button>
-            <Button variant="ghost" color="neutral" size="small"
-              onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}
-              className={viewStyles['action']}
-              title="Language"
-            >
+            <Button variant="ghost" color="neutral" size="small" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')} className={styles.langAction} title="Language">
               {t('lang.toggle')}
             </Button>
-            {user ? <NotificationsBell /> : null}
-            {user ? (
-              <>
-                <Link to={`/users/${user.username}`} className={viewStyles['link-muted']}>{user.username}</Link>
-                <Button variant="ghost" color="neutral" size="small" onClick={handleLogout} >{t('nav.signout')}</Button>
-              </>
-            ) : (
-              <Link to="/login" className="btn-ghost">{t('nav.signin') || 'sign in'}</Link>
-            )}
+            {user && <NotificationsBell />}
+            {!user && <Link to="/login" className="btn-primary">{t('nav.signin')}</Link>}
           </div>
-          {/* Mobile burger */}
-          <Button variant="ghost" color="neutral" size="small"
-            className={viewStyles['menu-action']}
-            aria-label="menu"
-            onClick={() => setMenuOpen((v) => !v)}
-          >
-            {menuOpen ? '✕' : '≡'}
+          <Button variant="ghost" color="neutral" size="small" className={styles.menuAction} aria-label="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)}>
+            <Icon name={menuOpen ? 'close' : 'menu'} size={21} />
           </Button>
-        </div>
-        {/* Mobile menu drawer */}
+        </header>
+
         {menuOpen && (
-          <div className={viewStyles['content']}>
-            <div className={viewStyles['stack-spaced']}>
-              <form onSubmit={handleSearch}>
-                <Input
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  placeholder={t('nav.search.placeholder')}
-                  className={viewStyles['field-compact']}
-                />
-              </form>
-              <nav className={viewStyles['nav-dense']}>{navItems}</nav>
-              <div className={viewStyles['row-spaced']}>
-                <Button variant="ghost" color="neutral" size="small" onClick={toggleTheme} className={viewStyles['action']}>
-                  {theme === 'dark' ? '☼' : '☾'}
-                </Button>
-                <Button variant="ghost" color="neutral" size="small" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')} className={viewStyles['action']}>
-                  {t('lang.toggle')}
-                </Button>
-                {user ? <NotificationsBell /> : null}
-                {user ? (
-                  <>
-                    <Link to={`/users/${user.username}`} className={viewStyles['link-2']}>{user.username}</Link>
-                    <Button variant="ghost" color="neutral" size="small" onClick={handleLogout} >{t('nav.signout')}</Button>
-                  </>
-                ) : (
-                  <Link to="/login" className={`btn-ghost ${viewStyles['link-3']}`}>{t('nav.signin') || 'sign in'}</Link>
-                )}
-              </div>
+          <div className={styles.mobileMenu}>
+            <form onSubmit={handleSearch} className={styles.mobileSearch}>
+              <Icon name="search" size={17} />
+              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('nav.search.placeholder')} aria-label={t('nav.search.label')} />
+            </form>
+            <div className={styles.mobileNav}>{navigation}</div>
+            <div className={styles.mobileUtilities}>
+              <Button variant="ghost" color="neutral" size="small" onClick={toggleTheme}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} /></Button>
+              <Button variant="ghost" color="neutral" size="small" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>{t('lang.toggle')}</Button>
+              {user && <NotificationsBell />}
+              {user ? (
+                <Button variant="ghost" color="neutral" size="small" onClick={handleLogout}>{t('nav.signout')}</Button>
+              ) : <Link to="/login" className="btn-primary">{t('nav.signin')}</Link>}
             </div>
           </div>
         )}
-      </header>
-      <main className={viewStyles['main']}>
-        <div className={viewStyles['content-2']}>{children}</div>
-      </main>
-      <footer className={viewStyles['footer']}>
-        <div className={viewStyles['toolbar']}>
-          <span className="single-line-copy">{t('app.tagline')}</span>
-          <div className="inline-controls-spaced">
-            <a href="/api/docs" target="_blank" rel="noopener" className={viewStyles['link-4']}>API</a>
-            <a href="/api/health" target="_blank" rel="noopener" className={viewStyles['link-4']}>{t('app.status')}</a>
-          </div>
-        </div>
-      </footer>
+
+        <main className={styles.main}>
+          <div className={styles.content}>{children}</div>
+        </main>
+        <footer className={styles.footer}>
+          <span><i className={styles.statusDot} /> {t('app.tagline')}</span>
+          <div><a href="/api/docs" target="_blank" rel="noopener">API</a><a href="/api/health" target="_blank" rel="noopener">{t('app.status')}</a><span>Rust + React</span></div>
+        </footer>
+      </div>
     </div>
   )
 }
