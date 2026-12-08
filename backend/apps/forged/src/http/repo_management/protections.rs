@@ -244,7 +244,7 @@ async fn save_tag_rule(
 }
 
 fn valid_tag_pattern(pattern: &str) -> bool {
-    // Go validates a full tag ref after replacing each `*` with a literal.
+    // Validate as a full tag ref with each `*` treated as a literal character.
     !pattern.starts_with('-')
         && !pattern.ends_with('.')
         && !pattern.contains("..")

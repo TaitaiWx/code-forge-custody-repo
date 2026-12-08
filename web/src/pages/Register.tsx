@@ -1,4 +1,4 @@
-import { Button, Card, Input } from 'minerva-design'
+import { Alert, Button, Card, Input, LoadingState } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ApiError, Register, SiteInfo, type User } from '../api'
@@ -36,7 +36,7 @@ export default function RegisterPage({ onLogin }: { onLogin: (u: User) => void }
   }
 
   if (allowed === null) {
-    return <div className={viewStyles['register-page-detail']}>{t('common.loading')}</div>
+    return <LoadingState size="small" label={t('common.loading')} className={viewStyles['register-page-detail']} />
   }
 
   return (
@@ -48,9 +48,9 @@ export default function RegisterPage({ onLogin }: { onLogin: (u: User) => void }
         </div>
         {!allowed ? (
           <>
-            <div className={viewStyles['register-page-status']}>
+            <Alert color="warning" variant="subtle" size="small">
               {t('register.disabled')}
-            </div>
+            </Alert>
             <Link to="/login" className={viewStyles['register-page-link']}>{t('forgot.back')}</Link>
           </>
         ) : (
@@ -61,18 +61,18 @@ export default function RegisterPage({ onLogin }: { onLogin: (u: User) => void }
             </div>
             <div>
               <label className="label">{t('register.email')}</label>
-              <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)}  required />
+              <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
             </div>
             <div>
               <label className="label">{t('register.password')}</label>
-              <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)}  minLength={8} required />
+              <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={8} required />
               <PasswordStrength password={password} />
             </div>
             <div>
               <label className="label">{t('reset.confirm')}</label>
-              <Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)}  minLength={8} required />
+              <Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} minLength={8} required />
             </div>
-            {err && <div className="validation-message">{err}</div>}
+            {err && <Alert color="danger" variant="subtle" size="small">{err}</Alert>}
             <Button variant="solid" size="small" type="submit" disabled={busy} className={viewStyles['register-page-action']}>
               {busy ? t('register.signing') : t('register.submit')}
             </Button>

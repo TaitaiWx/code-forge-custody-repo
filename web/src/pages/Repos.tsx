@@ -1,4 +1,4 @@
-import { Badge, Button, Card, Input, Select, SelectItem } from 'minerva-design'
+import { Alert, Badge, Button, Card, Empty, Input, SegmentedControl, Select, SelectItem } from 'minerva-design'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ApiError, csrfHeader, Orgs as OrgsApi, Repos as RepoApi, type Org, type Repo, type User } from '../api'
@@ -98,7 +98,7 @@ export default function Repos({ user }: { user: User }) {
           <h1>{t('dashboard.title')}<em>.</em></h1>
           <p>{t('dashboard.subtitle')}</p>
         </div>
-        <Button variant="solid" size="small" className={styles.newButton} onClick={() => showForm ? closeForm() : setShowForm(true)} startIcon={<Icon name={showForm ? 'close' : 'plus'} size={17} />}>
+        <Button variant="solid" size="small" className={styles.newButton} onClick={() => showForm ? closeForm() : setShowForm(true)} startIcon={<Icon name={showForm ? 'close' : 'plus'} size={16} />}>
           {showForm ? t('common.cancel') : t('repos.new')}
         </Button>
         <div className={styles.heroFlow} aria-hidden="true">
@@ -115,7 +115,7 @@ export default function Repos({ user }: { user: User }) {
       {showForm && (
         <form onSubmit={handleCreate} className={`panel ${styles.form}`}>
           <div className={styles.formHeading}>
-            <div className={styles.formIcon}><Icon name="repos" size={21} /></div>
+            <div className={styles.formIcon}><Icon name="repos" size={20} /></div>
             <div><h2>{t('repos.new')}</h2><p>{t('dashboard.form.help')}</p></div>
             <span>01 / REPOSITORY</span>
           </div>
@@ -125,33 +125,28 @@ export default function Repos({ user }: { user: User }) {
             <div><label className="label">{t('repos.field.visibility')}</label><Select size="small" value={isPrivate ? 'private' : 'public'} onChange={(value) => setIsPrivate(value === 'private')}><SelectItem value="private">{t('repos.visibility.private')}</SelectItem><SelectItem value="public">{t('repos.visibility.public')}</SelectItem></Select></div>
           </div>
           <div><label className="label">{t('repos.field.description')}</label><Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t('dashboard.form.description')} /></div>
-          <div className={styles.formActions}><Button variant="ghost" color="neutral" size="small" type="button" onClick={closeForm}>{t('common.cancel')}</Button><Button variant="solid" size="small" type="submit" disabled={creating || !name.trim()}>{creating ? t('repos.creating') : t('repos.create')}<Icon name="arrow" size={15} /></Button></div>
+          <div className={styles.formActions}><Button variant="ghost" color="neutral" size="small" type="button" onClick={closeForm}>{t('common.cancel')}</Button><Button variant="solid" size="small" type="submit" disabled={creating || !name.trim()} endIcon={<Icon name="arrow" size={15} />}>{creating ? t('repos.creating') : t('repos.create')}</Button></div>
         </form>
       )}
 
-      {error && <div className={styles.status}>{error}</div>}
+      {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
 
       <div className={styles.workspaceGrid}>
         <section className={styles.repositories}>
           <div className={styles.listHeading}><div><span>YOUR WORK</span><h2>{t('repos.title')}<b aria-hidden="true">{repos?.length ?? 0}</b></h2></div><Link to="/discover">{t('nav.discover')}<Icon name="arrow" size={14} /></Link></div>
           <div className={styles.toolbar}>
             <div className={styles.filterSearch}><Icon name="search" size={15} /><Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('dashboard.filter')} aria-label={t('dashboard.filter')} /></div>
-            <div className={styles.visibility} aria-label={t('repos.field.visibility')}>
-              {(['all', 'public', 'private'] as Visibility[]).map((item) => (
-                <Button
-                  key={item}
-                  type="button"
-                  variant="ghost"
-                  color={visibility === item ? 'primary' : 'neutral'}
-                  size="small"
-                  active={visibility === item}
-                  className={visibility === item ? styles.filterActive : ''}
-                  onClick={() => setVisibility(item)}
-                >
-                  {t(`dashboard.visibility.${item}`)}
-                </Button>
-              ))}
-            </div>
+            <SegmentedControl<Visibility>
+              size="small"
+              value={visibility}
+              onChange={setVisibility}
+              aria-label={t('repos.field.visibility')}
+              className={styles.visibility}
+              options={(['all', 'public', 'private'] as Visibility[]).map((item) => ({
+                value: item,
+                label: t(`dashboard.visibility.${item}`),
+              }))}
+            />
             <Select size="small" value={sort} onChange={setSort} className={styles.sort} aria-label={t('dashboard.sort')}><SelectItem value="updated">{t('dashboard.sort.updated')}</SelectItem><SelectItem value="name">{t('dashboard.sort.name')}</SelectItem></Select>
           </div>
           <Card padding="none" className={styles.repoList}>
@@ -160,7 +155,16 @@ export default function Repos({ user }: { user: User }) {
             ) : repos.length === 0 ? (
               <EmptyRepos onCreate={() => setShowForm(true)} username={user.username} />
             ) : filtered.length === 0 ? (
-              <div className={styles.noResults}><Icon name="search" size={26} /><strong>{t('dashboard.noResults')}</strong><Button variant="link" color="primary" size="small" onClick={() => { setQuery(''); setVisibility('all') }}>{t('dashboard.reset')}</Button></div>
+              <Empty
+                size="small"
+                icon={<Icon name="search" size={24} />}
+                description={t('dashboard.noResults')}
+                action={
+                  <Button variant="link" color="primary" size="small" onClick={() => { setQuery(''); setVisibility('all') }}>
+                    {t('dashboard.reset')}
+                  </Button>
+                }
+              />
             ) : filtered.map((repo, index) => <RepoCard key={repo.id} repo={repo} index={index} />)}
           </Card>
         </section>
@@ -205,7 +209,7 @@ function EmptyRepos({ onCreate, username }: { onCreate: () => void; username: st
     <div className={styles.empty}>
       <div className={styles.emptyIntro}><div className={styles.emptyIcon}><Icon name="branch" size={28} /></div><div><h3>{t('empty.repos.title')}</h3><p>{t('empty.repos.help')}</p></div></div>
       <ol className={styles.emptySteps}>
-        <li><span>01</span><div><strong>{t('empty.repos.step1')}</strong><Button variant="solid" size="small" onClick={onCreate}><Icon name="plus" size={14} />{t('repos.new')}</Button></div></li>
+        <li><span>01</span><div><strong>{t('empty.repos.step1')}</strong><Button variant="solid" size="small" onClick={onCreate} startIcon={<Icon name="plus" size={14} />}>{t('repos.new')}</Button></div></li>
         <li><span>02</span><div><strong>{t('empty.repos.step2')}</strong><Link to="/settings/keys" className="btn-secondary">{t('nav.settings')} · SSH<Icon name="arrow" size={13} /></Link></div></li>
         <li><span>03</span><div><strong>{t('empty.repos.step3')}</strong><code>{`git clone ${httpURL}\ncd <repo>\ngit push origin main`}</code></div></li>
       </ol>

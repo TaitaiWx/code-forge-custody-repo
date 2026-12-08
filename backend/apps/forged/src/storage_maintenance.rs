@@ -65,7 +65,7 @@ impl StorageMaintenance {
             Ok(metadata) => ensure!(metadata.is_dir(), "invalid registry storage root"),
             Err(error) => return Err(error).context("inspect registry storage root"),
         }
-        // Existing Go installations use this same lock for their storage scheduler.
+        // Acquire the shared storage maintenance lock before running registry jobs.
         let Some(_lock) = crate::http::try_storage_maintenance_lock(&self.registry).await? else {
             return Ok(());
         };

@@ -306,8 +306,8 @@ impl ReadRepository {
         Ok(())
     }
 
-    /// Build the queue's fixed result without exposing any refs or objects to
-    /// other readers. The timestamp and commit metadata mirror Go's queue.
+    /// Build the merge queue candidate commit without exposing any refs or
+    /// objects to other readers.
     pub async fn prepare_merge_queue_candidate(
         &self,
         request: QueueCandidateRequest<'_>,

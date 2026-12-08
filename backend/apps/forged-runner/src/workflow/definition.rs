@@ -292,8 +292,8 @@ impl WorkflowJob {
         {
             return Ok(values);
         }
-        // Accept keys from Rust pipelines written before Go-style scalar
-        // resolution, using the same bounded source and axis order.
+        // Fall back to stringified matrix keys using the same bounded source
+        // and axis order.
         self.rust_matrix(MAX_WORKFLOW_JOBS)?
             .find(claimed)
             .context("claimed matrix variant is missing from its workflow")

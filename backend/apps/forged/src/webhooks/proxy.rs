@@ -11,8 +11,8 @@ pub(super) fn from_environment() -> Proxy {
         .and_then(NoProxy::from_string);
 
     Proxy::custom(move |destination| {
-        // Match the Go transport's local bypass. Reusing a host's ambient
-        // ALL_PROXY here could forward a local webhook's private payload.
+        // Bypass proxies for loopback destinations so an ambient ALL_PROXY
+        // cannot forward a local webhook's private payload.
         let local = match destination.host() {
             Some(Host::Domain(name)) => name == "localhost",
             Some(Host::Ipv4(ip)) => ip.is_loopback(),

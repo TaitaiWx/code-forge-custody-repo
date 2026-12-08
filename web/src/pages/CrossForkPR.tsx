@@ -1,4 +1,4 @@
-import { Button, Card, Input, Textarea } from 'minerva-design'
+import { Alert, Button, Empty, Input, Select, SelectItem, Textarea } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ApiError, CrossForkPR, type ForkSource } from '../api'
@@ -6,11 +6,6 @@ import { useT } from '../i18n'
 import { useToast } from '../components/Toast'
 import viewStyles from './CrossForkPR.module.css'
 
-// Cross-fork PR form. Lets a contributor pick:
-//   - source repo (fork they pushed to)
-//   - source branch
-//   - target branch (in the upstream repo we're already on)
-// Forge imports the fork's head as a review snapshot in the upstream repository.
 export default function CrossForkPRPage() {
   const t = useT()
   const toast = useToast()
@@ -67,26 +62,27 @@ export default function CrossForkPRPage() {
         <p className={viewStyles['cross-fork-pr-page-description']}>{t('crossfork.help')}</p>
       </div>
 
-      {error && <div className="validation-message">{error}</div>}
+      {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
 
       {sources.length <= 1 && (
-        <Card padding="none" className={viewStyles['cross-fork-pr-page-detail']}>
-          {t('crossfork.noForks')}
-        </Card>
+        <Empty size="small" description={t('crossfork.noForks')} />
       )}
 
       {sources.length > 1 && (
         <form onSubmit={submit} className={viewStyles['cross-fork-pr-page-form']}>
           <div>
             <label className="quiet-caption">{t('crossfork.sourceRepo')}</label>
-            <select className={`input ${viewStyles['cross-fork-pr-page-choice']}`} required
-              value={sourceID}
-              onChange={(e) => setSourceID(e.target.value ? Number(e.target.value) : '')}>
-              <option value="">{t('crossfork.pickFork')}</option>
+            <Select
+              size="small"
+              className={viewStyles['cross-fork-pr-page-choice']}
+              placeholder={t('crossfork.pickFork')}
+              value={sourceID === '' ? undefined : String(sourceID)}
+              onChange={(value) => setSourceID(value ? Number(value) : '')}
+            >
               {sources.filter((s) => !s.is_root).map((s) => (
-                <option key={s.id} value={s.id}>{s.owner}/{s.name}</option>
+                <SelectItem key={s.id} value={String(s.id)}>{s.owner}/{s.name}</SelectItem>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div className={viewStyles['cross-fork-pr-page-grid']}>
@@ -114,7 +110,7 @@ export default function CrossForkPRPage() {
               value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
 
-          <Button type="submit" variant="solid" size="small" disabled={busy} className={viewStyles['cross-fork-pr-page-action']}>
+          <Button type="submit" variant="solid" size="small" disabled={busy || !selected} className={viewStyles['cross-fork-pr-page-action']}>
             {busy ? t('crossfork.creating') : t('crossfork.submit')}
           </Button>
         </form>

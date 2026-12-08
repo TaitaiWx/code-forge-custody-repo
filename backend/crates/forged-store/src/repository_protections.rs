@@ -104,7 +104,7 @@ struct SecretScanEvent {
     detail: SecretScanDetail,
 }
 
-// Only expose the same redacted fields as Go's secret protection endpoint.
+// Expose only redacted fields on the secret protection endpoint.
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 struct SecretScanDetail {

@@ -56,9 +56,8 @@ impl<'a> WorkflowYaml<'a> {
         Ok(serde_yaml::from_slice(&self.source)?)
     }
 
-    /// Typed string maps use the lexical view. Keep legacy YAML whose
-    /// untyped trigger or gate changes type during normalization on its
-    /// compatibility scheduler.
+    /// Return whether all untyped trigger and job gate values keep their
+    /// expected types under the lexical YAML view.
     pub fn planning_values_supported(&self) -> bool {
         if !self.trigger_values_supported() {
             return false;
@@ -100,8 +99,8 @@ impl<'a> WorkflowYaml<'a> {
             Kind::Sequence(values) => {
                 let mut labels = Vec::new();
                 for value in values {
-                    // The Go planner treats only string items as runner labels.
-                    // Preserve quoted numerals while ignoring unquoted scalars.
+                    // Treat only string items as runner labels, preserving
+                    // quoted numerals while ignoring unquoted scalars.
                     if let Kind::Scalar(label) = &value.kind
                         && legacy_scalar::resolve(&label.text, label.tag_name(), label.plain)?
                             .is_none()
@@ -234,8 +233,8 @@ fn append_matrix_value(node: &Node, output: &mut MatrixValue) -> Result<()> {
             let mut entries = Vec::new();
             collect_matrix_entries(mapping, false, &mut HashSet::new(), &mut entries)?;
             if let Some((first, _)) = entries.first() {
-                // Go's heterogeneous map ordering depends on its process's
-                // runtime type addresses. Homogeneous maps have stable keys.
+                // Require homogeneous key types in matrix value mappings so
+                // key ordering stays deterministic.
                 ensure!(
                     entries.iter().all(
                         |(key, _)| std::mem::discriminant(key) == std::mem::discriminant(first)
@@ -321,8 +320,8 @@ fn collect_matrix_entries<'a>(
     seen: &mut HashSet<MatrixMapKey<'a>>,
     entries: &mut Vec<(MatrixMapKey<'a>, &'a Node)>,
 ) -> Result<()> {
-    // Go assigns explicit entries in order, then fills through each merge
-    // source in order without replacing a key it has already seen.
+    // Apply explicit entries in order, then fill through each merge source
+    // in order without overwriting a key that has already been seen.
     let explicit = mapping.explicit();
     for index in 0..explicit.len() {
         let index = if inherited {

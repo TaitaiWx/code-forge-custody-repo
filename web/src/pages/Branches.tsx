@@ -1,4 +1,4 @@
-import { Button, Card, Input } from 'minerva-design'
+import { Alert, Badge, Button, Card, Empty, Input, Tab, TabList, TabPanel, Tabs } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useOutletContext, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, Repos as RepoApi, type Branch, type Repo, type Tag, Tags } from '../api'
@@ -22,7 +22,7 @@ export default function Branches() {
 
   useEffect(() => {
     Promise.all([RepoApi.branches(owner, name), Tags.list(owner, name)])
-      .then(([b, t]) => { setBranches(b); setTags(t ?? []) })
+      .then(([b, tList]) => { setBranches(b); setTags(tList ?? []) })
       .catch((e) => setError(e instanceof ApiError ? e.message : 'Failed'))
   }, [owner, name])
 
@@ -51,7 +51,7 @@ export default function Branches() {
       setTags((current) => current.filter((entry) => entry.name !== tag.name))
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
-      try { setTags(await Tags.list(owner, name)) } catch { /* Keep the original error visible. */ }
+      try { setTags(await Tags.list(owner, name)) } catch {}
     } finally {
       setBusy(false)
     }
@@ -62,63 +62,71 @@ export default function Branches() {
       <header>
         <h2 className={viewStyles['subheading']}>Branches & tags</h2>
       </header>
-      <nav className="tabs">
-        <Button variant="ghost" color="neutral" size="small" onClick={() => setParams({})} className={'tab' + (tab === 'branches' ? ' tab-active' : '')}>Branches ({branches.length})</Button>
-        <Button variant="ghost" color="neutral" size="small" onClick={() => setParams({ tab: 'tags' })} className={'tab' + (tab === 'tags' ? ' tab-active' : '')}>Tags ({tags.length})</Button>
-      </nav>
-      {error && <p role="alert" className="validation-message">{error}</p>}
+      {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
 
-      {tab === 'branches' && (
-        <Card padding="none" className="rows">
-          {branches.length === 0 ? (
-            <div className={viewStyles['detail']}>No branches.</div>
-          ) : branches.map((b) => (
-            <Link key={b.name} to={repositoryFilePage(owner, name, 'tree', b.name)} className={`row-hover ${viewStyles['toolbar']}`}>
-              <span className={viewStyles['identifier']}>{b.name}</span>
-              <span className={viewStyles['identifier-compact']}>{b.commit.slice(0, 7)}</span>
-            </Link>
-          ))}
-        </Card>
-      )}
+      <Tabs
+        value={tab}
+        onChange={(next) => setParams(next === 'tags' ? { tab: 'tags' } : {})}
+        variant="soft"
+        color="primary"
+      >
+        <TabList>
+          <Tab value="branches">Branches ({branches.length})</Tab>
+          <Tab value="tags">Tags ({tags.length})</Tab>
+        </TabList>
 
-      {tab === 'tags' && (
-        <>
+        <TabPanel value="branches">
+          <Card padding="none" className="rows">
+            {branches.length === 0 ? (
+              <Empty size="small" description="No branches." />
+            ) : branches.map((b) => (
+              <Link key={b.name} to={repositoryFilePage(owner, name, 'tree', b.name)} className={`row-hover ${viewStyles['toolbar']}`}>
+                <span className={viewStyles['identifier']}>{b.name}</span>
+                <span className={viewStyles['identifier-compact']}>{b.commit.slice(0, 7)}</span>
+              </Link>
+            ))}
+          </Card>
+        </TabPanel>
+
+        <TabPanel value="tags">
           {repo.can_write && (
-            <form onSubmit={createTag} className={`panel ${viewStyles['form']}`}>
-              <label className={viewStyles['field-label']}>
-                <span className="label">{t('tags.name')}</span>
-                <Input className={viewStyles['field']} value={tagName} onChange={(e) => setTagName(e.target.value)} required disabled={busy} />
-              </label>
-              <label className={viewStyles['field-label']}>
-                <span className="label">{t('tags.target')}</span>
-                <Input className={viewStyles['field']} value={target} onChange={(e) => setTarget(e.target.value)}
-                  placeholder={repo.default_branch} disabled={busy} />
-              </label>
-              <Button type="submit" variant="solid" size="small"  disabled={busy || !tagName.trim()}>{t('tags.create')}</Button>
-            </form>
+            <Card padding="none">
+              <form onSubmit={createTag} className={viewStyles['form']}>
+                <label className={viewStyles['field-label']}>
+                  <span className="label">{t('tags.name')}</span>
+                  <Input className={viewStyles['field']} value={tagName} onChange={(e) => setTagName(e.target.value)} required disabled={busy} />
+                </label>
+                <label className={viewStyles['field-label']}>
+                  <span className="label">{t('tags.target')}</span>
+                  <Input className={viewStyles['field']} value={target} onChange={(e) => setTarget(e.target.value)}
+                    placeholder={repo.default_branch} disabled={busy} />
+                </label>
+                <Button type="submit" variant="solid" size="small" disabled={busy || !tagName.trim()}>{t('tags.create')}</Button>
+              </form>
+            </Card>
           )}
           <Card padding="none" className="rows">
-          {tags.length === 0 ? (
-            <div className={viewStyles['detail']}>
-              {t('tags.empty')}
-            </div>
-          ) : tags.map((entry) => (
-            <div key={entry.name} className={viewStyles['toolbar-2']}>
-              <div>
-                <span className={viewStyles['identifier']}>{entry.name}</span>
-                {entry.protected && <span className={viewStyles['caption']}>{t('tags.protected')}</span>}
-                {entry.message && <div className={viewStyles['detail-compact']}>{entry.message.slice(0, 100)}</div>}
+            {tags.length === 0 ? (
+              <Empty size="small" description={t('tags.empty')} />
+            ) : tags.map((entry) => (
+              <div key={entry.name} className={viewStyles['toolbar-2']}>
+                <div>
+                  <span className={viewStyles['identifier']}>{entry.name}</span>
+                  {entry.protected && <Badge variant="subtle" color="warning" size="small" content={t('tags.protected')} />}
+                  {entry.message && <div className={viewStyles['detail-compact']}>{entry.message.slice(0, 100)}</div>}
+                </div>
+                <div className={viewStyles['row']}>
+                  <span className={viewStyles['identifier-compact']}>{(entry.commit || entry.object_id).slice(0, 7)}</span>
+                  {entry.can_delete && (
+                    <Button variant="ghost" color="danger" size="small" disabled={busy}
+                      onClick={() => void deleteTag(entry)}>{t('common.delete')}</Button>
+                  )}
+                </div>
               </div>
-              <div className={viewStyles['row']}>
-                <span className={viewStyles['identifier-compact']}>{(entry.commit || entry.object_id).slice(0, 7)}</span>
-                {entry.can_delete && <Button variant="ghost" color="neutral" size="small" className="validation-caption" disabled={busy}
-                  onClick={() => void deleteTag(entry)}>{t('common.delete')}</Button>}
-              </div>
-            </div>
-          ))}
+            ))}
           </Card>
-        </>
-      )}
+        </TabPanel>
+      </Tabs>
     </div>
   )
 }

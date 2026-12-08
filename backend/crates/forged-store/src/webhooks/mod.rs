@@ -202,8 +202,8 @@ impl Store {
             return Ok(false);
         }
 
-        // The delivery result is committed before updating the webhook summary,
-        // matching the Go worker's best-effort summary update.
+        // Commit the delivery result before applying the best-effort webhook
+        // summary update.
         let _ = delivery_query!(
             self,
             sqlx::query(

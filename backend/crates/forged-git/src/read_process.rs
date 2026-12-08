@@ -81,7 +81,7 @@ pub(crate) async fn lock_git_shared(
     lock_git(root, namespace, id, timeout, FileExt::try_lock_shared).await
 }
 
-/// Serializes a repository mutation with Go transfers and policy changes.
+/// Serialize a repository mutation with transfers and policy changes.
 pub async fn lock_repository_merge_queue(root: &Path, id: i64, timeout: Duration) -> Result<File> {
     let (_, lock) = lock_git(
         root,
@@ -229,7 +229,7 @@ impl ReadRepository {
         }
     }
 
-    /// Serialize search and metadata snapshots with the Go post-push worker.
+    /// Serialize search and metadata snapshots with post-push indexing.
     /// The shared location lock is already held when taking this lock.
     pub async fn lock_index(&self, timeout: Duration) -> Result<File> {
         let root = self.root.clone();
@@ -434,8 +434,8 @@ impl ReadRepository {
 
     pub fn spawn_archive(&self, commit: &str, format: ArchiveFormat) -> Result<GitProcess> {
         ensure!(object_id(commit), "invalid archive commit ID");
-        // Archive the same raw tree as Go without loading tracked export
-        // attributes or configured smudge and compression commands.
+        // Archive the raw tree without loading tracked export attributes
+        // or configured smudge and compression commands.
         let metadata = tempfile::tempdir().context("create archive metadata directory")?;
         let git_directory = metadata.path().canonicalize()?;
         fs::create_dir(git_directory.join("refs"))?;

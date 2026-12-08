@@ -15,7 +15,7 @@ function ForgeApp() {
   return (
     <ConfigProvider
       theme={theme === 'dark' ? 'github-dark' : 'light'}
-      primaryColor={theme === 'dark' ? '#ff7549' : '#d34b23'}
+      primaryColor={theme === 'dark' ? '#ff7549' : '#c8431b'}
       locale={{ language }}
     >
       <ToastProvider position="bottom-right">

@@ -38,7 +38,7 @@ pub(crate) struct BranchProtection {
     pub(crate) requires_approvals: bool,
 }
 
-// UNION terminates legacy cyclic hierarchies. The lock acquisition rejects
+// UNION terminates cyclic organization hierarchies; lock acquisition rejects
 // organization repositories without a root.
 pub(crate) const APPROVAL_SCOPE: &str = "WITH RECURSIVE target AS (
     SELECT id, org_id, default_branch FROM repos WHERE id = $1 AND deleted_at = ''
@@ -390,7 +390,7 @@ impl Store {
     }
 
     /// Records the measured repository size, including its quarantine. Quota
-    /// accounting is serialized with Go and Rust uploads to the same owner.
+    /// accounting is serialized across concurrent uploads to the same owner.
     pub async fn admit_push_git_storage(&self, repo_id: i64, staged_size: i64) -> Result<bool> {
         ensure!(staged_size >= 0, "invalid staged repository size");
         let mut tx = self.begin_storage_transaction().await?;
@@ -439,8 +439,8 @@ fn match_protection(protections: Vec<BranchProtection>, branch: &str) -> Option<
         .into_iter()
         .filter(|protection| branch_pattern_matches(&protection.pattern, branch));
     let mut effective = matches.next()?;
-    // The first matching rule supplies legacy flags. All matching codeowner
-    // and explicit approval rules are enforced.
+    // The first matching rule supplies base protection flags; all matching
+    // codeowner and explicit approval rules are combined.
     effective.require_pr |= effective.requires_approvals;
     for protection in matches {
         effective.require_codeowner_review |= protection.require_codeowner_review;
@@ -490,7 +490,7 @@ pub(crate) async fn locked_merge_git_storage_limit(
 }
 
 /// Account Git bytes within a caller's transaction after locking its repo
-/// row. This also serializes with Go's personal and organization quota writes.
+/// row, serializing with personal and organization quota writes.
 pub(crate) async fn admit_git_storage_in(
     tx: &mut UploadTransaction,
     repo_id: i64,
@@ -580,8 +580,8 @@ pub(crate) async fn personal_git_storage_fits(
     Ok(i128::from(used) + bytes_delta <= i128::from(quota))
 }
 
-// Go path.Match searches for the first matching chunk after a star and never
-// skips across a slash. Preserve this behavior for policy patterns already stored.
+// Match branch protection glob patterns by searching for the first matching
+// chunk after `*` without crossing `/`.
 pub fn branch_pattern_matches(pattern: &str, branch: &str) -> bool {
     let mut pattern = pattern.as_bytes();
     let mut branch = branch.as_bytes();
@@ -715,8 +715,8 @@ fn match_glob_chunk<'a>(terms: &[GlobTerm], mut branch: &'a [u8]) -> Option<&'a 
 }
 
 fn take_character(input: &mut &[u8]) -> Option<char> {
-    // A star may have skipped part of a UTF-8 character. Go consumes one
-    // invalid byte as U+FFFD when matching '?' or a character class.
+    // A `*` may have skipped part of a UTF-8 character; consume one invalid
+    // byte as U+FFFD when matching `?` or a character class.
     let prefix = &input[..input.len().min(4)];
     let character = prefix.utf8_chunks().next()?.valid().chars().next();
     *input = &input[character.map_or(1, char::len_utf8)..];

@@ -62,8 +62,8 @@ impl Dispatcher {
     }
 
     async fn claim(&self, limit: i64) -> Result<Vec<AuditDelivery>> {
-        // Browser setup may select Rust after the listener starts. In Go
-        // mode, avoid issuing an UPDATE on each tick, especially on SQLite.
+        // Browser setup may enable the durable dispatcher after the listener
+        // starts. Avoid issuing an UPDATE on each tick when inactive, especially on SQLite.
         if self.store.audit_delivery_engine().await? != "rust" {
             return Ok(Vec::new());
         }

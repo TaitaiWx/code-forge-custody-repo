@@ -91,8 +91,8 @@ impl Store {
                 AND rtrim(expires_at, 'Z') > $3
              ORDER BY rtrim(COALESCE(last_seen_at, created_at), 'Z') DESC, token"
         );
-        // Go stored some timestamps with trailing fractional zeros omitted.
-        // Dropping the UTC suffix lets those values compare chronologically.
+        // Stored timestamps may omit trailing fractional zeros; stripping
+        // the UTC suffix preserves chronological lexicographic ordering.
         let cutoff = now();
         for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(user_id)

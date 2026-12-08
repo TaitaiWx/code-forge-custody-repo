@@ -69,7 +69,7 @@ impl Store {
 
     /// Commit the due occurrence and its checkpoint together. A duplicate
     /// occurrence can advance the checkpoint because its marker was committed
-    /// with the original pipeline by this scheduler or the Go scheduler.
+    /// with the original pipeline.
     pub async fn commit_schedule(
         &self,
         repository: &Repository,
@@ -99,7 +99,7 @@ impl Store {
 
         let mut pipeline_id = None;
         if let Some(pipeline) = pipeline {
-            // Match Go queue creation's repository, workspace, marker order.
+            // Lock repository, workspace, and schedule marker in queue-creation order.
             ensure_dispatch_workspace(&mut tx, repository.id).await?;
             let timestamp = DateTime::from_timestamp(minute_timestamp(pipeline.minute), 0)
                 .context("invalid scheduled run minute")?

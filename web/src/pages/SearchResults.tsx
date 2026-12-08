@@ -5,8 +5,7 @@ import { Search, SiteSearch, type EntityHit, type SearchHit } from '../api'
 import { repositoryFilePage } from '../repoPaths'
 import viewStyles from './SearchResults.module.css'
 
-// Semantic search hits (migration 0022). Shape kept inline because the only
-// consumer is this page.
+// Semantic search result row.
 type SemanticHit = { file: string; score: number; sha256: string; snippet: string }
 
 export default function SearchResults() {
@@ -93,9 +92,9 @@ export default function SearchResults() {
         </div>
         {repoParam && (
           <div className="inline-controls">
-            <Button variant="solid" size="small"
+            <Button variant={mode === 'semantic' ? 'solid' : 'outline'} color={mode === 'semantic' ? 'primary' : 'neutral'} size="small"
               onClick={toggleMode}
-              className={`${viewStyles['action']} ` + (mode === 'semantic' ? 'btn-primary' : 'btn-secondary')}
+              className={viewStyles['action']}
               title="Semantic search uses embeddings: finds files by meaning, not just keyword match"
             >
               {mode === 'semantic' ? '✨ Semantic' : 'Switch to Semantic'}

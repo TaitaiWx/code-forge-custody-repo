@@ -102,7 +102,7 @@ use std::time::{Duration, Instant};
 const REPOSITORY_LOCATION_LOCKS: &str = ".forged-repo-locations";
 const PERSONAL_MIRROR_LOCKS: &str = ".forged-personal-mirrors";
 
-/// Uses the same lock file as Go receivers, repository transfers and mirroring.
+/// Acquire the repository location lock shared by receives, transfers, and mirroring.
 pub fn lock_repository_location(root: &Path, id: i64, timeout: Duration) -> Result<File> {
     lock_git_directory(root, REPOSITORY_LOCATION_LOCKS, id, timeout)
 }

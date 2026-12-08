@@ -1,3 +1,4 @@
+import { LoadingState } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Auth, type User } from './api'
@@ -52,26 +53,19 @@ export default function App() {
   }, [])
 
   if (user === undefined || setup.loading) {
-    return <div className={viewStyles['detail']}>Loading…</div>
+    return <div className={viewStyles['detail']}><LoadingState size="medium" /></div>
   }
-  // First-run wizard wins over everything else if no users exist.
   if (setup.needs && !user) {
     return <SetupPage onLogin={setUser} />
   }
   if (!user) {
-    if (location.pathname === '/' ) return <Landing />
+    if (location.pathname === '/') return <Landing />
     if (location.pathname === '/login') return <Login onLogin={setUser} />
     if (location.pathname === '/register') return <RegisterPage onLogin={setUser} />
     if (location.pathname === '/forgot') return <ForgotPasswordPage />
     if (location.pathname === '/reset') return <ResetPasswordPage />
     if (location.pathname === '/verify-email') return <VerifyEmailPage />
-    // Public repo browsing: a path like `/<owner>/<name>[/...]` is the repo
-    // canonical URL. Anonymous visitors must be able to load these pages —
-    // the backend serves public-repo data without auth (route_audit asserts
-    // this), and bouncing the whole page to /login is the customer-blocking
-    // bug Phase 7 surfaced. We render the same Routes with a null-user
-    // Layout; private repos will naturally degrade because their API calls
-    // return 401 and the page-level error handling kicks in.
+    // Allow anonymous browsing of public repository routes; private repos degrade via 401.
     if (isAnonRepoPath(location.pathname)) {
       return (
         <Layout user={null} onLogout={() => setUser(null)}>
@@ -164,10 +158,6 @@ export default function App() {
   )
 }
 
-// AdminGuard redirects non-admins back to /repos with a toast-friendly state.
-// The backend already enforces admin on every /api/admin/* endpoint, so this
-// is purely a UX guard — it stops a non-admin who fat-fingers /admin from
-// staring at a row of permission errors.
 function AdminGuard({ user, children }: { user: User; children: React.ReactNode }) {
   if (!user.is_admin) {
     return <Navigate to="/repos" replace />
@@ -175,14 +165,6 @@ function AdminGuard({ user, children }: { user: User; children: React.ReactNode 
   return <>{children}</>
 }
 
-// isAnonRepoPath: does `path` look like a repo URL we should serve to an
-// anonymous visitor? Canonical repo URL is `/<owner>/<name>(/...)`. We only
-// exclude SPA-owned non-repo top-levels that can never be a username
-// (`/repos`, `/discover`, `/search`, ...). Top-levels that ARE legitimate
-// usernames (admin, alice) — even though they prefix internal pages like
-// `/admin/audit` — must flow through so `/admin/oss-demo` resolves as the
-// repo `oss-demo` owned by `admin`. React-router's literal-over-wildcard
-// priority handles the collision at render time.
 function isAnonRepoPath(path: string): boolean {
   const parts = path.split('/').filter(Boolean)
   if (parts.length < 2) return false

@@ -27,7 +27,7 @@ pub(super) async fn variables(
         return Ok(empty());
     }
 
-    // Go transfers and policy editors acquire the queue lock before the
+    // Transfers and policy editors acquire the queue lock before the
     // location lock. Keep the protected-branch rules stable until we reply.
     let _policy_lock = if state.protect_secrets {
         let guard = forged_git::lock_repository_receive_policy(

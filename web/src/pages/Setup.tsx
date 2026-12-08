@@ -1,4 +1,4 @@
-import { Button, Input } from 'minerva-design'
+import { Alert, Button, Card, Input } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ApiError, Setup, type User } from '../api'
@@ -6,8 +6,7 @@ import { useT } from '../i18n'
 import PasswordStrength from '../components/PasswordStrength'
 import viewStyles from './Setup.module.css'
 
-// First-run wizard. Mounted only when /api/setup/status returns needs_setup=true.
-// Renders BEFORE auth so it doesn't redirect to /login.
+// First-run wizard mounted when /api/setup/status returns needs_setup=true.
 export default function SetupPage({ onLogin }: { onLogin: (u: User) => void }) {
   const t = useT()
   const navigate = useNavigate()
@@ -34,39 +33,40 @@ export default function SetupPage({ onLogin }: { onLogin: (u: User) => void }) {
 
   return (
     <div className={viewStyles['setup-page-content']}>
-      <form onSubmit={submit} className={`panel ${viewStyles['setup-page-form']}`}>
-        <div>
-          <div className={viewStyles['setup-page-content-2']}>forged</div>
-          <div className={viewStyles['setup-page-detail']}>{t('setup.title')}</div>
-          <div className={viewStyles['setup-page-detail-compact']}>{t('setup.help')}</div>
-        </div>
-        <div>
-          <label className="label">{t('setup.username')}</label>
-          <Input value={username} onChange={(e) => setUsername(e.target.value)} className={viewStyles['setup-page-field']} required pattern="[A-Za-z][\w-]*" autoFocus />
-        </div>
-        <div>
-          <label className="label">{t('setup.email')}</label>
-          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)}  required />
-        </div>
-        <div>
-          <label className="label">{t('setup.password')}</label>
-          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)}  minLength={8} required />
-          <PasswordStrength password={password} />
-        </div>
-        <div>
-          <label className="label">{t('reset.confirm')}</label>
-          <Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)}  minLength={8} required />
-        </div>
-        {err && <div className="validation-message">{err}</div>}
-        <Button variant="solid" size="small" type="submit" disabled={busy} className={viewStyles['setup-page-action']}>
-          {busy ? t('setup.creating') : t('setup.submit')}
-        </Button>
-      </form>
+      <Card padding="none" className={viewStyles['setup-page-card']}>
+        <form onSubmit={submit} className={viewStyles['setup-page-form']}>
+          <div>
+            <div className={viewStyles['setup-page-content-2']}>forged</div>
+            <div className={viewStyles['setup-page-detail']}>{t('setup.title')}</div>
+            <div className={viewStyles['setup-page-detail-compact']}>{t('setup.help')}</div>
+          </div>
+          <div>
+            <label className="label">{t('setup.username')}</label>
+            <Input value={username} onChange={(e) => setUsername(e.target.value)} className={viewStyles['setup-page-field']} required pattern="[A-Za-z][\w-]*" autoFocus />
+          </div>
+          <div>
+            <label className="label">{t('setup.email')}</label>
+            <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          </div>
+          <div>
+            <label className="label">{t('setup.password')}</label>
+            <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={8} required />
+            <PasswordStrength password={password} />
+          </div>
+          <div>
+            <label className="label">{t('reset.confirm')}</label>
+            <Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} minLength={8} required />
+          </div>
+          {err && <Alert color="danger" variant="subtle" size="small">{err}</Alert>}
+          <Button variant="solid" size="small" type="submit" disabled={busy} className={viewStyles['setup-page-action']}>
+            {busy ? t('setup.creating') : t('setup.submit')}
+          </Button>
+        </form>
+      </Card>
     </div>
   )
 }
 
-// Helper hook so App can quickly check if setup is required.
 export function useNeedsSetup(): { loading: boolean; needs: boolean | null } {
   const [s, setS] = useState<{ loading: boolean; needs: boolean | null }>({ loading: true, needs: null })
   useEffect(() => {

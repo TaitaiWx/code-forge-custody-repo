@@ -1,6 +1,6 @@
-import { Card } from 'minerva-design'
+import { Alert, Avatar, Badge, Card, Empty, LoadingState } from 'minerva-design'
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { ApiError, Profile, type ActivityEntry, type Repo, type User } from '../api'
 import RelativeTime from '../components/RelativeTime'
 import RepoCard from '../components/RepoCard'
@@ -16,20 +16,18 @@ export default function ProfilePage() {
     Profile.get(username).then(setData).catch((e) => setError(e instanceof ApiError ? e.message : 'Failed'))
   }, [username])
 
-  if (error) return <div className="validation-message">{error}</div>
-  if (!data) return <div className="quiet-copy">{t('common.loading')}</div>
+  if (error) return <Alert color="danger" variant="subtle" size="small">{error}</Alert>
+  if (!data) return <LoadingState size="medium" label={t('common.loading')} />
 
   return (
     <div className={viewStyles['profile-page-grid']}>
       <aside className={viewStyles['profile-page-aside']}>
-        <div className={viewStyles['profile-page-detail']}>
-          {data.user.username[0]?.toUpperCase()}
-        </div>
+        <Avatar name={data.user.username} size="large" shape="rounded" />
         <div>
           <h1 className={viewStyles['profile-page-heading']}>{data.user.username}</h1>
           <div className={viewStyles['profile-page-detail-small']}>{data.user.email}</div>
           {data.user.is_admin && (
-            <div className={viewStyles['profile-page-status']}>{t('nav.admin')}</div>
+            <Badge variant="subtle" color="primary" size="small" content={t('nav.admin')} />
           )}
         </div>
       </aside>
@@ -37,7 +35,7 @@ export default function ProfilePage() {
       <main className={viewStyles['profile-page-main']}>
         <Section title={`${t('nav.repos')} (${data.repos.length})`}>
           {data.repos.length === 0 ? (
-            <div className={viewStyles['profile-page-detail-muted']}>—</div>
+            <Empty size="small" description="—" />
           ) : (
             <Card padding="none" className="rows">
               {data.repos.map((r) => <RepoCard key={r.id} repo={r} />)}
@@ -47,7 +45,7 @@ export default function ProfilePage() {
 
         <Section title={`★ (${data.starred.length})`}>
           {data.starred.length === 0 ? (
-            <div className={viewStyles['profile-page-detail-muted']}>—</div>
+            <Empty size="small" description="—" />
           ) : (
             <Card padding="none" className="rows">
               {data.starred.map((r) => <RepoCard key={r.id} repo={r} />)}
@@ -57,7 +55,7 @@ export default function ProfilePage() {
 
         <Section title={`${t('admin.tab.activity')} (${data.activity.length})`}>
           {data.activity.length === 0 ? (
-            <div className={viewStyles['profile-page-detail-muted']}>—</div>
+            <Empty size="small" description="—" />
           ) : (
             <Card padding="none" className="rows">
               {data.activity.map((a) => (

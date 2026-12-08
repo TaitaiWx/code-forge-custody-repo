@@ -115,7 +115,7 @@ impl Store {
         .context("read alert evaluator engine")
     }
 
-    /// Hand a quiescent alert queue back to a compatibility deployment.
+    /// Release alert queue ownership once the evaluator is idle and drained.
     pub async fn hand_off_alerts_to_go(&self) -> Result<bool> {
         let mut tx = self.begin_storage_transaction().await?;
         let lease_sql = tx.locking_sql(

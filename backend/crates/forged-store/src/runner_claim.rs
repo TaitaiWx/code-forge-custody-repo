@@ -710,7 +710,7 @@ fn label_set(csv: &str) -> BTreeSet<String> {
 }
 
 pub fn normalize_runner_label(label: &str) -> String {
-    // Go's strings.ToLower maps each rune to one lowercase rune.
+    // Lowercase each character to a single lowercase Unicode scalar value.
     label
         .trim()
         .chars()
@@ -726,7 +726,7 @@ fn new_token(prefix: &str) -> Result<String> {
 }
 
 fn hash_runner_token(plain: &str) -> Result<String> {
-    // This stable format preserves credentials provisioned by the Go store.
+    // Use fixed Argon2id parameters and domain salt for stable runner token hashes.
     let mut digest = [0_u8; 32];
     let params = Params::new(16 * 1024, 1, 2, Some(digest.len()))
         .map_err(|error| anyhow!("runner token hash parameters: {error}"))?;

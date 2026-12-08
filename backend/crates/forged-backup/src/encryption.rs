@@ -33,7 +33,7 @@ fn random_bytes<const N: usize>() -> Result<[u8; N]> {
     Ok(bytes)
 }
 
-/// Write a Go-compatible Forge v2 encrypted stream using bounded memory.
+/// Write a Forge v2 encrypted backup stream using bounded memory.
 /// The caller should publish the output only after this operation succeeds.
 pub fn encrypt_stream(
     mut output: impl Write,

@@ -163,11 +163,10 @@ export type ReviewComment = {
   side: 'old' | 'new'
   body: string
   created_at: string
-  // migration 0020: thread-resolution state. Present on freshly-loaded rows
-  // from upgraded servers; older servers omit (which we treat as unresolved).
+  // Thread resolution metadata.
   resolved_at?: string
   resolved_by?: number
-  // migration 0020: review_id groups inline comments under a batch submit.
+  // Groups inline comments submitted in a single batch review.
   review_id?: number
   start_line?: number
 }
@@ -740,7 +739,7 @@ export const Reviews = {
   add: (o: string, n: string, num: number, body: { file: string; line: number; side: 'old' | 'new'; body: string }) =>
     api.post<ReviewComment>(`${repoBase(o, n)}/prs/${num}/reviews`, body),
 
-  // Batch submit (migration 0020): one verdict + body + N inline comments, atomic.
+  // Atomically submits one verdict, body, and inline comments.
   submit: (
     o: string,
     n: string,
@@ -772,7 +771,7 @@ export const Reviews = {
     api.delete<void>(`${repoBase(o, n)}/pulls/${num}/reviewers/${reviewerID}/verdict`, body),
 }
 
-// Auto-merge (migration 0024). Arm: pipeline-pass triggers merge. Disarm: cancel.
+// Auto-merge controls: arm to merge on pipeline pass, or disarm to cancel.
 export const AutoMerge = {
   enable: (
     o: string,
@@ -854,7 +853,7 @@ export const FileOps = {
 export const Search = {
   query: (q: string) => api.get<SearchHit[]>(`/api/search?q=${encodeURIComponent(q)}`),
 
-  // Semantic search (migration 0022). Per-repo; runs the query through the
+  // Per-repo semantic search; runs the query through the
   // embedding model and ranks by cosine similarity against indexed files.
   // Returns `indexed_count: 0` when no files are indexed yet — surface the
   // `hint` field to suggest running /ai/reindex.
@@ -875,7 +874,7 @@ export const Search = {
 }
 
 export const Diagnoses = {
-  // GET pipeline diagnoses (migration 0022). Newest first.
+  // Returns pipeline diagnoses ordered newest first.
   list: (o: string, n: string, pipelineID: number) =>
     api.get<{ id: number; body: string; model: string; created_at: string; job_id?: number }[]>(
       `${repoBase(o, n)}/pipelines/${pipelineID}/diagnoses`,
@@ -906,7 +905,7 @@ export const AI = {
   commitMessage: (diff: string) =>
     api.post<{ message: string; model: string }>('/api/ai/commit-msg', { diff }),
 
-  // Server-computed-diff commit-msg (migration 0022): client sends base+head
+  // Server-computed-diff commit message generation: client sends base+head
   // refs; server runs the diff. Saves uploading megabytes of patch text.
   commitMessageFromDiff: (o: string, n: string, body: { base: string; head: string }) =>
     api.post<{ message: string; model: string }>(`${repoBase(o, n)}/ai/commit-msg-from-diff`, body),
@@ -1001,7 +1000,7 @@ export const Notifications = {
   markAllRead: () => api.post<void>('/api/notifications/read-all'),
 }
 
-// --- Round 6 ---
+// --- Search & Activity ---
 
 export type EntityHit = { kind: 'user' | 'repo'; id: number; name: string; description: string }
 
@@ -1038,7 +1037,7 @@ export const Maintenance = {
     api.post<{ enabled: boolean; message: string }>('/api/admin/maintenance', { enabled, message }),
 }
 
-// --- Round 7 ---
+// --- Reactions ---
 
 export type Reaction = { emoji: string; count: number; mine: boolean }
 export type DiscoverRepo = { owner: string; name: string; description: string; stars: number; updated_at: string; topics?: string[]; license?: string }
@@ -1085,7 +1084,7 @@ export const Import = {
   list: () => api.get<ImportStatus[]>('/api/imports'),
 }
 
-// --- Round 8: orgs, transfer, saved replies, body reactions ---
+// --- Organizations, Transfer, Saved Replies & Body Reactions ---
 
 export type Org = { id: number; name: string; description: string; created_at: string; parent_id?: number }
 export type OrgMember = { username: string; role: 'owner' | 'admin' | 'member'; joined_at: string }
@@ -1489,7 +1488,7 @@ export const Account = {
     api.post<void>('/api/account/delete', { current }),
 }
 
-// --- Round 11: account recovery ---
+// --- Account Recovery & Sessions ---
 
 export type ActiveSession = {
   id: string
@@ -1543,7 +1542,7 @@ export const Deliveries = {
     api.get<Delivery[]>(`${repoBase(o, n)}/webhooks/${hookID}/deliveries?limit=${limit}`),
 }
 
-// --- Round 9: system console ---
+// --- System Console ---
 
 export type SystemStats = {
   runtime: 'rust'
@@ -1608,7 +1607,7 @@ export const SystemAPI = {
 }
 
 // =============================================================================
-// Round 23: OSS-collab + packages + audit + Actions compat APIs
+// Packages, Audit Log & Workflow APIs
 // =============================================================================
 
 export const RepoTopics = {
@@ -1765,7 +1764,7 @@ export const Packages = {
 }
 
 // =============================================================================
-// Round 24: storage durability — trash, scrubber status, quotas
+// Storage Durability — Trash, Scrubber & Quotas
 // =============================================================================
 
 export type TrashItem = {
@@ -1817,7 +1816,7 @@ export const Storage = {
 }
 
 // =============================================================================
-// Round 25: enterprise hardening — org policies, sessions, login history,
+// Enterprise Policies, Sessions, Login History & Audit Sinks
 // audit sinks, 2FA enforcement.
 // =============================================================================
 
@@ -1870,7 +1869,7 @@ export const SiteSecurity = {
 }
 
 // =============================================================================
-// Round 26: insights, notification preferences
+// Insights & Notification Preferences
 // =============================================================================
 
 export type RepoInsights = {
@@ -1899,7 +1898,7 @@ export const NotifPrefsAPI = {
 }
 
 // =============================================================================
-// Round 29: Environments + Deployments + SAML
+// Environments, Deployments & SAML
 // =============================================================================
 
 export type Environment = {

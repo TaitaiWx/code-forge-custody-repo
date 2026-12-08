@@ -58,8 +58,8 @@ impl Passkeys {
         let rp_id = rp_id.to_owned();
         let origin = url.origin().ascii_serialization();
         let origin_url = Url::parse(&origin).ok()?;
-        // Keep Go's opaque 32-byte account handles. The core builder
-        // accepts arbitrary handles and the Forge origin is an exact match.
+        // Use opaque 32-byte account handles; the core builder accepts
+        // arbitrary handles and the Forge origin is an exact match.
         let core = WebauthnCore::new_unsafe_experts_only(
             "Forge",
             &rp_id,
@@ -147,8 +147,8 @@ impl Passkeys {
                 _ => "none",
             }
         } else {
-            // The relying party requests no attestation, so browsers supply
-            // an empty attestation statement for otherwise valid legacy keys.
+            // The relying party requests no attestation, so browsers may
+            // supply an empty attestation statement for valid credentials.
             parts.verify_without_attestation()?;
             "none"
         };

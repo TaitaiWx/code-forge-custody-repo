@@ -78,8 +78,8 @@ pub fn lfs_object_key(repo_id: i64, oid: &str) -> Option<String> {
 }
 
 fn object_basename(location: &str) -> Option<&str> {
-    // Legacy records may store an absolute path. Only the generated filename
-    // belongs to the object key. The owning row supplies all directory names.
+    // Stored locations may contain an absolute path; only the generated
+    // filename belongs to the object key, while the owning row supplies directories.
     let name = location.trim_end_matches('/').rsplit('/').next()?;
     if matches!(name, "" | "." | "..") || name.contains(['\\', '\0', '\r', '\n']) {
         return None;

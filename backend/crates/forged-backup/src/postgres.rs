@@ -20,8 +20,8 @@ pub const POSTGRES_DUMP_ENTRY: &str = ".forged-backup-postgres.pgdump";
 const POSTGRES_MAGIC: [u8; 5] = *b"PGDMP";
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 
-/// Write a Go-compatible custom-format PostgreSQL dump. An empty passphrase
-/// yields a plain dump. The caller must publish the output only on success.
+/// Write a custom-format PostgreSQL dump. An empty passphrase yields a
+/// plain dump. The caller must publish the output only on success.
 pub fn write_postgres_dump(dsn: &str, mut output: impl Write, passphrase: &[u8]) -> Result<()> {
     write_postgres_dump_measured(dsn, &mut output, passphrase)?;
     Ok(())
@@ -216,8 +216,8 @@ pub fn restore_postgres_dump(dsn: &str, path: &Path, passphrase: &[u8]) -> Resul
 }
 
 fn require_empty_database(dsn: &str) -> Result<()> {
-    // A managed provider may already have installed extensions. Their
-    // objects are allowed, consistent with the Go restore preflight.
+    // A managed provider may already have installed extensions; their
+    // objects are allowed during the restore preflight check.
     let inspection = r#"
         SELECT CASE
             WHEN pg_catalog.current_setting('transaction_read_only') = 'on' THEN 'read-only'

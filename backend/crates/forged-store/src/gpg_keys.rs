@@ -168,8 +168,8 @@ impl Store {
         max_bytes: i64,
         limit: i64,
     ) -> Result<Vec<VerificationKey>> {
-        // Old installations and the compatibility Go server do not write
-        // subkey identifiers. Include their certificates in bounded pages.
+        // Some stored GPG keys lack indexed subkey identifiers; include
+        // those certificates in bounded pages.
         macro_rules! page {
             ($pool:ident, $size:literal) => {
                 sqlx::query_as(concat!(

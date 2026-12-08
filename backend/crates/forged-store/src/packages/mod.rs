@@ -25,8 +25,8 @@ const PACKAGE_FIELDS: &str = "p.id, COALESCE(p.owner_id, 0) AS owner_id, p.org_i
 const VERSION_FIELDS: &str = "id, package_id, version, digest, size, metadata,
     COALESCE(uploaded_by, 0) AS uploaded_by, uploaded_at";
 
-// Limit traversals to the same ancestor depth as Go packages. The authenticated
-// viewer is rechecked alongside the package ACL in the same read.
+// Cap organization ancestor traversal depth and recheck the authenticated
+// viewer alongside the package ACL in the same read.
 const CAN_READ: &str = "(p.visibility = 'public' OR EXISTS (
     SELECT 1 FROM users u WHERE u.id = $1 AND u.deleted_at = '' AND u.retired_at = ''
     AND (u.is_admin <> 0 OR p.owner_id = u.id OR EXISTS (

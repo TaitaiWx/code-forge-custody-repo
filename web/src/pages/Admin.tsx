@@ -1,4 +1,4 @@
-import { Button, Card, Checkbox, Input, Select, SelectItem } from 'minerva-design'
+import { Button, Card, Checkbox, Input, Select, SelectItem, Tab as MinervaTab, TabList, Tabs } from 'minerva-design'
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -45,19 +45,15 @@ export default function AdminPanel() {
           <Link to="/admin/alerts" className={viewStyles['admin-panel-link']}>Alerts</Link>
         </div>
       </header>
-      <nav className={`tabs ${viewStyles['admin-panel-nav']}`}>
-        {(['overview', 'system', 'users', 'repos', 'activity'] as const).map((k) => (
-          <Button variant="ghost" color="neutral" size="small"
-            key={k}
-            onClick={() => setTab(k)}
-            className={
-              'tab' + (tab === k ? ' tab-active' : '')
-            }
-          >
-            {tabLabel(k)}
-          </Button>
-        ))}
-      </nav>
+      <Tabs value={tab} onChange={(value) => setTab(value as Tab)} variant="soft" color="primary" className={viewStyles['admin-panel-nav']}>
+        <TabList>
+          {(['overview', 'system', 'users', 'repos', 'activity'] as const).map((k) => (
+            <MinervaTab key={k} value={k}>
+              {tabLabel(k)}
+            </MinervaTab>
+          ))}
+        </TabList>
+      </Tabs>
       {tab === 'overview' && <Overview />}
       {tab === 'system' && <SystemConsole />}
       {tab === 'users' && <UsersList />}
@@ -413,7 +409,7 @@ function Pager({ total, limit, offset, onChange }: { total: number; limit: numbe
   )
 }
 
-// --- System Console (Round 9) ---
+// --- System Console ---
 
 function SystemConsole() {
   return (

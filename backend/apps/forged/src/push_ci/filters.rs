@@ -50,7 +50,7 @@ impl Triggers<'_> {
                     .collect::<Option<Vec<_>>>()?;
                 Some(events.is_empty() || events.into_iter().any(matching))
             }
-            _ => Some(false), // Go defaults an absent or non-event `on` to push.
+            _ => Some(false), // Absent or non-event `on` defaults to push.
         }
     }
 

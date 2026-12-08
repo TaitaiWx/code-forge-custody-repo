@@ -242,8 +242,8 @@ impl FileClaim {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error).context("open Git journal entry"),
         };
-        // Go takes LOCK_EX|LOCK_NB on this same file. Check that its name
-        // still points to the acquired inode after a competing claim or rename.
+        // Acquire LOCK_EX|LOCK_NB on the journal file and verify that its
+        // path still resolves to the locked inode after a competing claim or rename.
         match FileExt::try_lock_exclusive(&file) {
             Ok(()) => (),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(None),

@@ -107,8 +107,8 @@ pub struct ReleaseAssetDeletion {
 }
 
 impl ReleaseAssetDeletion {
-    /// Legacy local locations are resolved from the release ID and basename.
-    /// Remote references must match their complete release-scoped key.
+    /// Local paths are resolved from the release ID and basename; remote
+    /// references must match their complete release-scoped key.
     pub fn object(&self) -> Option<(bool, String)> {
         let (local, remote) = release_asset_keys(self.release_id, &self.storage_path)?;
         match self.storage_path.strip_prefix("s3:") {
@@ -402,7 +402,7 @@ impl Store {
             .rsplit('/')
             .next()
             .context("invalid release asset basename")?;
-        // Compare legacy local paths by the same basename rule as downloads.
+        // Compare local paths by the same basename rule used for downloads.
         let sql = "SELECT EXISTS (
             SELECT 1 FROM release_assets WHERE release_id = $1 AND
              (storage_path = $2 OR (NOT $4 AND substr(storage_path, 1, 3) <> 's3:' AND

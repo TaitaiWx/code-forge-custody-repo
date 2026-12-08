@@ -63,7 +63,7 @@ impl ComponentGlob {
         })
     }
 
-    /// Match one slash-free component using Go's bytewise star search and rune-based classes.
+    /// Match one slash-free component using bytewise star search and character classes.
     pub(super) fn matches(&self, mut name: &[u8], budget: &mut PlanBudget) -> Option<bool> {
         for (index, chunk) in self.chunks.iter().enumerate() {
             let must_end = index + 1 == self.chunks.len() && !self.trailing_star;

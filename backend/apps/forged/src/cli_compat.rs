@@ -1,7 +1,7 @@
 use std::{env, ffi::OsString};
 
-// The Go CLI accepted both -name and --name. Preserve the documented
-// spellings without prefix-matching flags or changing arguments after --.
+// Accept both -name and --name for documented long flags without
+// prefix-matching flags or changing arguments after --.
 const LEGACY_OPTIONS: &[&[u8]] = &[
     b"action",
     b"admin",

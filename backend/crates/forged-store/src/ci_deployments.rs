@@ -485,8 +485,8 @@ impl Store {
         )
         .context("resolve CI deployment approval")?;
         if let Some(resolved) = &deployment {
-            // Share Go's lock order. Runner finalization writes in_progress
-            // rows, while this transition only owns pending rows.
+            // Preserve lock ordering with runner finalization: finalization
+            // writes in_progress rows, while this transition only owns pending rows.
             if let Some(pipeline_id) = resolved.pipeline_id {
                 storage_query!(
                     &mut tx,

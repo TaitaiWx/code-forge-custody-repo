@@ -25,8 +25,8 @@ impl Store {
         }
         let viewer = viewer.unwrap_or(0);
         let columns = "e.kind, CAST(e.id AS BIGINT) AS id, e.name, e.description";
-        // Match live records before limiting results. Legacy writers sometimes
-        // indexed private email addresses or represented organizations as users.
+        // Match live records before limiting results, excluding stale entries
+        // with non-empty descriptions or mismatched usernames.
         let scope = format!(
             "LEFT JOIN users u ON e.kind = 'user' AND u.id = e.id
              WHERE ((e.kind = 'repo' AND EXISTS ({VISIBLE_ENTITY_REPOSITORY}))

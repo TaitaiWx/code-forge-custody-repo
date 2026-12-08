@@ -1,4 +1,4 @@
-import { Badge, Button, Card, Select, SelectItem } from 'minerva-design'
+import { Alert, Badge, Button, Card, LoadingState, Select, SelectItem } from 'minerva-design'
 import { useEffect, useMemo, useState } from 'react'
 import viewStyles from './Repo.module.css'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
@@ -48,8 +48,8 @@ export default function RepoLayout({ showCatalog = false }: { showCatalog?: bool
     IssueApi.list(owner, name, 'open').then((i) => setOpenIssues(i?.length || 0)).catch(() => {})
   }, [owner, name])
 
-  if (error) return <div className="validation-message">{error}</div>
-  if (!repo) return <div className="quiet-copy">Loading…</div>
+  if (error) return <Alert color="danger" variant="subtle" size="small">{error}</Alert>
+  if (!repo) return <LoadingState size="medium" />
 
   const cloneURL = `${window.location.origin}/${owner}/${name}.git`
 
@@ -152,8 +152,7 @@ function ForkButton({ owner, name }: { owner: string; name: string }) {
 function ParentLink({ parentID }: { parentID: number }) {
   const [parent, setParent] = useState<{ owner: string; name: string } | null>(null)
   useEffect(() => {
-    // We don't have a direct lookup-by-id API; cheat by hitting Admin.repos when admin,
-    // otherwise leave a generic note. Improvement: dedicated /api/repos/by-id/{id}.
+    // Resolve parent repository metadata when available.
     fetch(`/api/admin/repos`, { credentials: 'include' })
       .then((r) => r.ok ? r.json() : [])
       .then((body: Page<RepoT> | RepoT[]) => {
@@ -280,7 +279,7 @@ export function TreeView() {
     }))
   }, [owner, name, ref, subpath])
 
-  if (error) return <div className="validation-message">{error}</div>
+  if (error) return <Alert color="danger" variant="subtle" size="small">{error}</Alert>
   if (isEmpty) {
     return <EmptyRepoOnboarding owner={owner} name={name} onCreated={reloadAfterInit} />
   }
@@ -414,7 +413,7 @@ export function BlobView() {
           <img src={RepoApi.blobURL(owner, name, ref, path)} alt={path} className={viewStyles['blob-view-image']} />
         </Card>
       ) : content === null ? (
-        <div className="quiet-copy">Loading…</div>
+        <LoadingState size="small" />
       ) : isMD ? (
         <Card padding="none" className={viewStyles['blob-view-content-2']}>
           <Markdown>{content}</Markdown>

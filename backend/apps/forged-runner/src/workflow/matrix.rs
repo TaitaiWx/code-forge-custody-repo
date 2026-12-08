@@ -38,9 +38,9 @@ impl MatrixValue {
         let mut previous = 0;
         for zone in &self.numeric_zones {
             suffix = suffix.strip_prefix(&self.text[previous..zone.start])?;
-            // An old Go planner may have emitted its local zone name for
-            // this offset. Only that token varies, after the exact clock
-            // value and numeric offset taken from the frozen workflow.
+            // A stored matrix key may include a local timezone abbreviation
+            // for this offset; allow that token to vary after the exact
+            // clock value and numeric offset from the frozen workflow.
             let length = suffix
                 .bytes()
                 .take_while(|byte| {
@@ -123,7 +123,7 @@ impl<'a> Matrix<'a> {
     }
 
     fn combination(&self, mut index: usize) -> impl Iterator<Item = (&str, &MatrixValue)> {
-        // The first sorted axis changes fastest in the Go planner.
+        // The first sorted axis varies fastest when enumerating combinations.
         self.axes.iter().map(move |(axis, values)| {
             let value = &values[index % values.len()];
             index /= values.len();

@@ -85,7 +85,7 @@ fn unsigned_decimal(value: &str) -> Option<i64> {
     if value.is_empty() {
         return None;
     }
-    // Match the Go decimal parser's signed 64-bit arithmetic on overflow.
+    // Use wrapping signed 64-bit decimal arithmetic on overflow.
     value.bytes().try_fold(0_i64, |number, digit| {
         digit.is_ascii_digit().then(|| {
             number

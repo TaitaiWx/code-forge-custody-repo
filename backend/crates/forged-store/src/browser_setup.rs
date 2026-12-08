@@ -116,9 +116,8 @@ impl Store {
         if setup_occupied(&mut tx).await? {
             return Err(BrowserSetupError::SetupComplete);
         }
-        // Migrations keep the legacy default for upgrades and Go installs.
-        // The first Rust administrator selects the durable dispatcher unless
-        // the instance already has audit sinks configured.
+        // Initial setup selects the durable audit dispatcher unless audit
+        // sinks are already configured.
         storage_query!(
             &mut tx,
             sqlx::query(

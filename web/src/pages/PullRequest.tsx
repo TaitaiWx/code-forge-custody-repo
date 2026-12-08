@@ -1,4 +1,4 @@
-import { Button, Card, Select, SelectItem, Textarea } from 'minerva-design'
+import { Badge, Button, Card, Select, SelectItem, Tab as MinervaTab, TabList, Tabs, Textarea } from 'minerva-design'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AI, ApiError, type AIPRNudge, AutoMerge, csrfHeader, Labels, PRDrafts, PRs as PRApi, Reviewers, Reviews as ReviewApi, type BatchReview, type Comment, type CompareDetail, type FileDiff, type Label, type MergeStyle, type PR, type Reviewer, type ReviewComment } from '../api'
@@ -38,10 +38,8 @@ export default function PullRequest() {
   const [body, setBody] = useState('')
   const [actionInProgress, setAction] = useState(false)
 
-  // Batch review (migration 0020): when batchOpen is true, inline comments on
-  // the diff land in `pending` (client-side only) instead of posting to the
-  // server immediately. Clicking "Submit review" sends the whole batch with
-  // a verdict + body in one atomic call — exactly like GitHub's flow.
+  // Batch review: when batchOpen is true, inline diff comments stay in
+  // `pending` until "Submit review" submits the verdict, summary, and comments atomically.
   const [batchOpen, setBatchOpen] = useState(false)
   const [batchHeadSHA, setBatchHeadSHA] = useState<string>()
   const [batchBody, setBatchBody] = useState('')
@@ -64,8 +62,7 @@ export default function PullRequest() {
         Labels.list(owner, name).catch(() => [] as Label[]),
         Labels.list(owner, name).catch(() => [] as Label[]),
         AI.status().catch(() => ({ enabled: false, model: '' })),
-        // listSubmitted is new in migration 0020; older builds 404 — tolerate
-        // it so this page still renders on un-upgraded servers.
+        // Submitted batch review history.
         ReviewApi.listSubmitted(owner, name, num).catch(() => [] as BatchReview[]),
       ])
       setPr(p); setDiff(d); setComments(c ?? []); setReviews(r ?? []); setReviewers(rev ?? [])
@@ -288,17 +285,19 @@ export default function PullRequest() {
       </div>
 
       <nav className={viewStyles['nav']}>
-        <div className="tabs">
-          <Tab active={tab === 'conversation'} onClick={() => setTab('conversation')}>
-            Conversation {comments && comments.length > 0 && <span className={viewStyles['caption']}>{comments.length}</span>}
-          </Tab>
-          <Tab active={tab === 'commits'} onClick={() => setTab('commits')}>
-            Commits {diff && <span className={viewStyles['caption']}>{diff.ahead}</span>}
-          </Tab>
-          <Tab active={tab === 'diff'} onClick={() => setTab('diff')}>
-            Files {diff && <span className={viewStyles['caption']}>{diff.files.length}</span>}
-          </Tab>
-        </div>
+        <Tabs value={tab} onChange={(value) => setTab(value as 'conversation' | 'commits' | 'diff')} variant="soft" color="primary">
+          <TabList>
+            <MinervaTab value="conversation">
+              Conversation {comments && comments.length > 0 && <Badge variant="subtle" color="neutral" size="small" content={comments.length} />}
+            </MinervaTab>
+            <MinervaTab value="commits">
+              Commits {diff && <Badge variant="subtle" color="neutral" size="small" content={diff.ahead} />}
+            </MinervaTab>
+            <MinervaTab value="diff">
+              Files {diff && <Badge variant="subtle" color="neutral" size="small" content={diff.files.length} />}
+            </MinervaTab>
+          </TabList>
+        </Tabs>
         <div className={viewStyles['row-spaced']}>
           {pr.state === 'open' && !batchOpen && (
             <Button variant="outline" color="neutral" size="small" onClick={startBatchReview} className={viewStyles['action-compact']}>
@@ -419,7 +418,7 @@ export default function PullRequest() {
                     )}
                     {pr.merge_queue_required ? (
                       pr.can_manage_merge_queue && !pr.is_draft && (
-                        <Button variant="solid" size="small" className={queueActive ? 'btn-secondary' : 'btn-primary'} type="button"
+                        <Button variant={queueActive ? 'outline' : 'solid'} color={queueActive ? 'neutral' : 'primary'} size="small" type="button"
                           disabled={actionInProgress} onClick={updateMergeQueue}>
                           {t(queueActive ? 'merge_queue.remove' : 'merge_queue.add')}
                         </Button>
@@ -960,19 +959,6 @@ function LabelsPanel({ owner, name, num, kind, labels, all, onChange }: {
   )
 }
 
-function Tab({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <Button variant="ghost" color="neutral" size="small"
-      onClick={onClick}
-      className={
-        'tab' + (active ? ' tab-active' : '')
-      }
-    >
-      {children}
-    </Button>
-  )
-}
-
 // PendingReviewComment is a client-side draft that hasn't been sent to the
 // server yet. tempId is just a UUID so React can key it without persisting.
 type PendingReviewComment = {
@@ -1146,11 +1132,11 @@ function AutoMergeButton({
           {headSHA ? `Confirm auto-merge for ${headSHA.slice(0, 7)}` : 'Confirm auto-merge'}
         </Button>
       )}
-      <Button variant="outline" color="neutral" size="small"
+      <Button variant={armed ? 'ghost' : 'outline'} color="neutral" size="small"
         type="button"
         onClick={() => update(false)}
         disabled={busy}
-        className={(armed ? 'btn-ghost' : 'btn-secondary') + ` ${viewStyles['auto-merge-button-action']}`}
+        className={viewStyles['auto-merge-button-action']}
         title={armed ? 'Cancel auto-merge' : 'Auto-merge using the selected merge style'}
       >
         {busy ? '…' : armed ? 'Cancel auto-merge' : '⚡ Auto-merge when ready'}

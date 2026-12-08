@@ -15,7 +15,7 @@ use crate::{
     object_storage::remove_local,
 };
 
-/// The caller holds the same exclusive volume lock used by Go. Package
+/// The caller must hold the exclusive storage volume lock so package
 /// writers cannot add references while the reachability scan and unlink run.
 pub(super) async fn collect(
     store: &Store,

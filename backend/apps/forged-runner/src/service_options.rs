@@ -75,7 +75,7 @@ pub(crate) fn parse_service_options(
     };
     let mut mapped_ports = 0;
     for (index, port) in ports.iter().enumerate() {
-        // The Go workflow decoder skips nulls in a list of strings.
+        // Skip null entries in the port list.
         let Some(port) = port else {
             continue;
         };

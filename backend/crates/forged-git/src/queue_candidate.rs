@@ -13,7 +13,7 @@ const REF_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_COMMIT_BYTES: u64 = 1024 * 1024;
 
 impl ReadRepository {
-    /// Pin the admitted commit under the same internal ref Go workers use.
+    /// Pin the admitted merge-queue commit under its internal queue ref.
     /// The caller holds the shared repository queue lock.
     pub async fn pin_merge_queue_candidate(&self, entry_id: i64, oid: &str) -> Result<()> {
         self.require_live_objects()?;

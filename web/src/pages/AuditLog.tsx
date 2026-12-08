@@ -1,10 +1,11 @@
-import { Button, Card, Input } from 'minerva-design'
+import { Alert, Button, Card, Empty, Input, LoadingState, Select, SelectItem } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { Audit, type AuditEvent } from '../api'
 import { useT } from '../i18n'
 import viewStyles from './AuditLog.module.css'
 
-// Admin-only audit log viewer.
+const ALL_TARGETS = '__all__'
+
 export default function AuditLog() {
   const t = useT()
   const [rows, setRows] = useState<AuditEvent[]>([])
@@ -36,7 +37,7 @@ export default function AuditLog() {
         <h1 className={viewStyles['heading']}>{t('audit.title')}</h1>
         <p className={viewStyles['description']}>{t('audit.help')}</p>
       </div>
-      {error && <div className="validation-message">{error}</div>}
+      {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
 
       <div className={viewStyles['row']}>
         <div>
@@ -45,23 +46,30 @@ export default function AuditLog() {
             value={filter.action} onChange={(e) => setFilter({ ...filter, action: e.target.value })} />
         </div>
         <div>
-          <label className={viewStyles['field-label']} htmlFor="audit-target">target_type</label>
-          <select id="audit-target" className={`input ${viewStyles['audit-target-choice']}`}
-            value={filter.target_type} onChange={(e) => setFilter({ ...filter, target_type: e.target.value })}>
-            <option value="">{t('audit.allTargets')}</option>
-            <option value="org">org</option>
-            <option value="repo">repo</option>
-            <option value="user">user</option>
-            <option value="secret">secret</option>
-          </select>
+          <label id="audit-target-label" className={viewStyles['field-label']} htmlFor="audit-target">target_type</label>
+          <Select
+            id="audit-target"
+            aria-label="target_type"
+            aria-labelledby="audit-target-label"
+            size="small"
+            className={viewStyles['audit-target-choice']}
+            value={filter.target_type || ALL_TARGETS}
+            onChange={(value) => setFilter({ ...filter, target_type: value === ALL_TARGETS ? '' : value })}
+          >
+            <SelectItem value={ALL_TARGETS}>{t('audit.allTargets')}</SelectItem>
+            <SelectItem value="org">org</SelectItem>
+            <SelectItem value="repo">repo</SelectItem>
+            <SelectItem value="user">user</SelectItem>
+            <SelectItem value="secret">secret</SelectItem>
+          </Select>
         </div>
         <Button variant="solid" size="small" className={viewStyles['action']} disabled={loading} onClick={load}>{t('audit.refresh')}</Button>
         <a className={`btn-secondary ${viewStyles['action']}`} href={Audit.exportCSV(appliedQuery)}>{t('audit.exportCSV')}</a>
       </div>
 
       <Card padding="none" className={`rows ${viewStyles['detail']}`}>
-        {loading && <div className={viewStyles['detail-compact']}>{t('common.loading')}</div>}
-        {rows.length === 0 && !loading && <div className={viewStyles['detail-compact']}>{t('audit.empty')}</div>}
+        {loading && <LoadingState size="small" label={t('common.loading')} />}
+        {rows.length === 0 && !loading && <Empty size="small" description={t('audit.empty')} />}
         {rows.map((ev) => (
           <div key={ev.id} className={viewStyles['grid']}>
             <div className={viewStyles['detail-muted']}>

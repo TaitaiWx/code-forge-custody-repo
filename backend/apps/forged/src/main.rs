@@ -102,7 +102,7 @@ enum Command {
         #[command(subcommand)]
         command: AuditCommand,
     },
-    /// Inspect site alert ownership or hand off to a stopped Go deployment.
+    /// Inspect site alert ownership or hand off a drained alert queue.
     Alerts {
         #[command(subcommand)]
         command: AlertsCommand,
@@ -129,7 +129,7 @@ enum Command {
         #[arg(long)]
         http: Option<String>,
     },
-    /// Serve authorized repository reads while the Rust server is being migrated.
+    /// Serve authorized repository reads.
     ServeRead {
         #[arg(long)]
         http: Option<String>,
@@ -289,7 +289,7 @@ enum AuditCommand {
 #[derive(Subcommand)]
 enum AlertsCommand {
     Status,
-    /// Select Go compatibility after Rust workers stop and pending alerts drain.
+    /// Hand off alert queue ownership after workers stop and pending alerts drain.
     HandOffToGo,
 }
 

@@ -124,7 +124,7 @@ impl Store {
         .await
     }
 
-    /// Local administration keeps the legacy command's personal-account destination.
+    /// Prepare a local CLI repository transfer targeting a personal account.
     pub async fn prepare_cli_repository_transfer(
         &self,
         repository: &Repository,
@@ -177,8 +177,8 @@ async fn prepare_transfer(
     {
         return Err(WikiCollision);
     }
-    // Legacy ordinary repositories could use names now reserved for Wiki.
-    // A legacy collision at either end is ambiguous without operator review.
+    // Reject transfers when a `.wiki`-suffixed repository collides with a
+    // repository name reserved for Wiki at either the source or destination.
     if source.name.to_ascii_lowercase().ends_with(".wiki") {
         let base = &source.name[..source.name.len() - ".wiki".len()];
         let exists: bool = storage_query!(

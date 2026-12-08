@@ -21,7 +21,7 @@ use super::{api_error, private_response, read_json, repository::RepositoryState,
 
 const LIST: &str = "/api/repos/{owner}/{name}/releases";
 const DETAIL: &str = "/api/repos/{owner}/{name}/releases/{tag}";
-// Match Go's path segment escaping so a slash in a tag stays in one route segment.
+// Escape path segments so a slash in a tag stays within a single route segment.
 const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'_')

@@ -77,8 +77,8 @@ impl Store {
         let (mut tx, can_admin) = self.begin_pipeline_control(repository, actor).await?;
         load_control_pipeline(&mut tx, repository.id, pipeline_id, can_admin).await?;
 
-        // Fence both Go's dispatcher and the Runner before changing jobs. A
-        // finished run keeps its recorded status, and repeated cancels are safe.
+        // Fence the dispatcher and runners before updating jobs. A finished
+        // run keeps its recorded status, and repeated cancels are safe.
         let ended_at = now();
         let canceled: Option<i64> = storage_query!(
             &mut tx,
@@ -157,7 +157,7 @@ impl Store {
         Ok(new_id)
     }
 
-    /// Return the last queued workflow, matching the dispatch response in Go.
+    /// Queue the dispatched workflows and return the last queued pipeline ID.
     pub async fn dispatch_repository_workflows(
         &self,
         repository: &ReadableRepository,

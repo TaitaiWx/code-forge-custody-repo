@@ -12,7 +12,7 @@ pub(super) fn schedule(state: &RepositoryState, author_id: i64, notification_ids
 
     let store = state.store.clone();
     let base = state.mail_base.clone();
-    // Go sends mentions independently of the issue and PR comment preferences.
+    // Send mention notifications independently of issue and PR comment preferences.
     let _ = state.mail_tasks.try_spawn(async move {
         for notification_id in notification_ids {
             let (to, summary, path) = match store.mention_email(notification_id, author_id).await {

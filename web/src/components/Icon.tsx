@@ -4,8 +4,8 @@ export type IconName =
   | 'admin' | 'arrow' | 'bell' | 'branch' | 'catalog' | 'check' | 'chevron' | 'clock'
   | 'close' | 'code' | 'commit' | 'copy' | 'deploy' | 'discover' | 'file'
   | 'folder' | 'fork' | 'import' | 'insights' | 'issue' | 'lock' | 'menu'
-  | 'moon' | 'orgs' | 'packages' | 'pipeline' | 'plus' | 'pr' | 'release'
-  | 'repos' | 'search' | 'settings' | 'sparkles' | 'star' | 'sun' | 'wiki'
+  | 'moon' | 'orgs' | 'packages' | 'pipeline' | 'plus' | 'pr' | 'refresh' | 'release'
+  | 'repos' | 'search' | 'settings' | 'sparkles' | 'star' | 'sun' | 'terminal' | 'wiki'
 
 export function Icon({ name, size = 18, ...props }: SVGProps<SVGSVGElement> & { name: IconName; size?: number }) {
   const paths: Record<IconName, React.ReactNode> = {
@@ -37,6 +37,7 @@ export function Icon({ name, size = 18, ...props }: SVGProps<SVGSVGElement> & { 
     pipeline: <><rect x="3" y="4" width="6" height="5" rx="1"/><rect x="15" y="15" width="6" height="5" rx="1"/><path d="M9 6.5h5a3 3 0 0 1 3 3V15m-3-3 3 3 3-3"/></>,
     plus: <path d="M12 5v14M5 12h14"/>,
     pr: <><circle cx="6" cy="5" r="2"/><circle cx="18" cy="19" r="2"/><path d="M6 7v12m12-2V9a4 4 0 0 0-4-4h-3m3-3-3 3 3 3"/></>,
+    refresh: <><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></>,
     release: <><path d="m12 3 2.2 5.1L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.8-.9L12 3Z"/></>,
     repos: <><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2V5Z"/><path d="M4 19a2 2 0 0 1 2-2h13M8 7h7"/></>,
     search: <><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></>,
@@ -44,6 +45,7 @@ export function Icon({ name, size = 18, ...props }: SVGProps<SVGSVGElement> & { 
     sparkles: <><path d="m12 3 1.4 4.6L18 9l-4.6 1.4L12 15l-1.4-4.6L6 9l4.6-1.4L12 3Z"/><path d="m19 15 .7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7L19 15Z"/></>,
     star: <path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3Z"/>,
     sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></>,
+    terminal: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m5 0h5"/></>,
     wiki: <><path d="M4 4h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H4V4Z"/><path d="M20 4h-4a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h4V4Z"/></>,
   }
   return (

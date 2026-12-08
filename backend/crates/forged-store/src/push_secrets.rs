@@ -29,7 +29,7 @@ impl SecretProtectionMode {
     }
 }
 
-// UNION terminates even if legacy organization data contains a cycle.
+// UNION terminates even if organization parent links contain a cycle.
 pub(crate) const REPOSITORY_POLICY: &str = "
     WITH RECURSIVE target(parent_id, mode) AS (
         SELECT r.org_id, COALESCE(p.mode, 'disabled')

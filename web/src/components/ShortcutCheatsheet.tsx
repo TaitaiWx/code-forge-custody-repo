@@ -1,43 +1,23 @@
-import { Button, Card } from 'minerva-design'
+import { Button, Modal, ModalBody, ModalFooter } from 'minerva-design'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useGlobalShortcuts } from '../hooks/keyboard'
 import { useT } from '../i18n'
 import viewStyles from './ShortcutCheatsheet.module.css'
 
-// Site-wide keyboard shortcuts:
-//   ?  open the cheatsheet
-//   /  focus the search box (if visible)
-//   gr go to repos page
-//   gd go to discover
-//   gp go to packages
-//   gs go to settings
-//   ge go to admin (admins)
-// Esc closes the cheatsheet.
-//
-// The `g`-prefixed bindings use a 1.5 s window to capture the second key
-// (vim-style). Only the cheatsheet itself opens on `?`.
 export default function ShortcutCheatsheet() {
   const t = useT()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState<string | null>(null)
-  // Mirror `pending` into a ref so the shortcut handlers below read the
-  // current value at call-time, not the value captured when the listener
-  // was bound. Without this, a fast `g` → `r` sequence loses the race:
-  // the `r` handler runs with a stale pending=null closure because React
-  // hasn't yet re-rendered after setPending('g'). The browser test was reliably
-  // hitting that race and reporting "g r didn't navigate".
   const pendingRef = useRef<string | null>(null)
   useEffect(() => { pendingRef.current = pending }, [pending])
   const setPendingBoth = (v: string | null) => { pendingRef.current = v; setPending(v) }
 
-  // Reset pending after 1.5 s.
   useEffect(() => {
     if (!pending) return
     const id = setTimeout(() => setPendingBoth(null), 1500)
     return () => clearTimeout(id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending])
 
   useGlobalShortcuts({
@@ -56,8 +36,6 @@ export default function ShortcutCheatsheet() {
     a: () => { if (pendingRef.current === 'g') { navigate('/account'); setPendingBoth(null) } },
   })
 
-  if (!open) return null
-
   const rows: Array<[string, string]> = [
     ['?',   t('keys.cheatsheet')],
     ['/',   t('keys.search')],
@@ -70,14 +48,14 @@ export default function ShortcutCheatsheet() {
   ]
 
   return (
-    <div className={viewStyles['content']}
-      onClick={() => setOpen(false)}>
-      <Card padding="none" className={viewStyles['section']}
-        onClick={(e) => e.stopPropagation()}>
-        <div className={viewStyles['split']}>
-          <h2 className={viewStyles['subheading']}>{t('keys.title')}</h2>
-          <Button variant="ghost" color="neutral" size="small" onClick={() => setOpen(false)} className={viewStyles['action']}>{t('common.close')}</Button>
-        </div>
+    <Modal
+      open={open}
+      onOpenChange={setOpen}
+      title={<h2 className={viewStyles['heading']}>{t('keys.title')}</h2>}
+      size="small"
+      closeLabel={t('common.close')}
+    >
+      <ModalBody>
         <table className={viewStyles['table']}>
           <tbody className="rows-table">
             {rows.map(([k, label]) => (
@@ -92,7 +70,12 @@ export default function ShortcutCheatsheet() {
             ))}
           </tbody>
         </table>
-      </Card>
-    </div>
+      </ModalBody>
+      <ModalFooter>
+        <Button variant="outline" color="neutral" size="small" onClick={() => setOpen(false)}>
+          {t('common.close')}
+        </Button>
+      </ModalFooter>
+    </Modal>
   )
 }

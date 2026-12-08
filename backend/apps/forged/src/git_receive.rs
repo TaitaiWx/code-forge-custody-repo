@@ -99,7 +99,7 @@ impl ReceiveSettings {
         if !repository.can_write {
             return Err(ReceiveError::ReadOnly);
         }
-        // Follow Go's queue → repository location → group policy lock order.
+        // Acquire locks in queue → repository location → group policy order.
         let queue = forged_git::lock_repository_receive_policy(
             &self.repositories,
             repository.id,

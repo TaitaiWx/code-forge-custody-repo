@@ -27,7 +27,7 @@ const PREPARE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const BATCH_TIMEOUT: Duration = Duration::from_secs(45);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Shares the persistent repository lock with Go history workers.
+/// Persistent repository lock coordinating secret history scans across workers.
 pub struct SecretHistoryLock {
     root: PathBuf,
     id: i64,
@@ -94,7 +94,7 @@ impl fmt::Display for HistoryStop {
 impl std::error::Error for HistoryStop {}
 
 impl ReadRepository {
-    /// Pin the branch and tag tips and persist the same worklist Go can resume.
+    /// Pin the branch and tag tips and persist a resumable scan worklist.
     pub async fn prepare_secret_history(
         &self,
         lock: &SecretHistoryLock,
@@ -254,7 +254,7 @@ impl ReadRepository {
                     reached_byte_limit = true;
                     break;
                 }
-                // The synchronous Go scan counts tree bytes against its limit.
+                // Count tree object bytes against the synchronous scan limit.
                 bytes += object.size as usize;
                 if object.kind != "tree" {
                     selected.push(object);

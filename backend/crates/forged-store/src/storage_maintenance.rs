@@ -35,7 +35,7 @@ impl StorageMaintenanceJob {
 }
 
 impl Store {
-    /// The caller holds the maintenance lock shared with the Go scheduler.
+    /// The caller must hold the exclusive storage maintenance lock.
     pub async fn storage_maintenance_due(
         &self,
         job: StorageMaintenanceJob,

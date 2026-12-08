@@ -20,7 +20,7 @@ pub(crate) fn registered_fingerprint(open_ssh: &str) -> Result<String> {
 }
 
 pub(super) fn certificate_fingerprint(certificate: &Certificate) -> Result<String> {
-    // Go fingerprints the entire SSH certificate, including its issuer signature.
+    // Fingerprint the entire SSH certificate, including its issuer signature.
     let digest = Sha256::digest(certificate.to_bytes()?);
     Ok(format!("SHA256:{}", STANDARD_NO_PAD.encode(digest)))
 }

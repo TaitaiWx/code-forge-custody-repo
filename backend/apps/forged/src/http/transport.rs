@@ -76,7 +76,7 @@ pub(super) async fn advertisement(repo: &ReadRepository, service: Service) -> Re
 }
 
 pub(super) async fn upload_pack(repo: &ReadRepository, request: Request) -> Response {
-    // Keep Go's protocol v0 security semantics for existing object stores.
+    // Use Git wire protocol v0 for upload-pack object-store semantics.
     rpc(Service::Upload, request, async {
         repo.spawn_upload_pack(None)
     })

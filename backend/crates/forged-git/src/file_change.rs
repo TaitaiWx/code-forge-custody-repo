@@ -328,7 +328,7 @@ async fn require_remaining_file(
     tree: &str,
 ) -> Result<()> {
     let empty = write_object(git, scratch, before, "tree", &[]).await?;
-    // Empty directories and gitlinks do not count as files in Go's worktree.
+    // Empty directories and gitlinks do not count as worktree files.
     let (status, _) = scratch
         .run(
             git,

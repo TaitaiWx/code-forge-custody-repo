@@ -265,7 +265,7 @@ pub(crate) fn lock_pending_ref(directory: &Path, name: &str, wait: bool) -> Resu
         .strip_suffix(TRANSACTION_SUFFIX)
         .filter(|key| key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .context("invalid ref journal filename")?;
-    // Go reference hooks and drain workers share these stable lock inodes.
+    // Reference hooks and drain workers share these stable sharded lock inodes.
     let lock = journal_open_options()
         .create(true)
         .truncate(false)

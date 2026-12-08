@@ -46,8 +46,8 @@ impl Endpoint {
             path.is_empty() || (path == uri.path() && path == url.path() && valid_escapes(path)),
             "{invalid}"
         );
-        // Go's net/url lowercases the scheme and preserves explicitly written
-        // ports and the distinction between an empty path and a trailing slash.
+        // Lowercase the scheme while preserving explicitly written ports and
+        // the distinction between an empty path and a trailing slash.
         let canonical = format!("{}://{address}", url.scheme());
         let source = hex::encode(Sha256::digest(canonical));
         Ok(Some(Self { url, source }))

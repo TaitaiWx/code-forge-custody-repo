@@ -425,8 +425,8 @@ impl Store {
         let name = cleanup
             .object_name()
             .context("invalid pending artifact basename")?;
-        // Older Go metadata can use an absolute local path. A basename with
-        // the same owner and backend still resolves to the exact same bytes.
+        // Local metadata may store an absolute path; a basename with the
+        // same owner and backend resolves to the exact same bytes.
         let sql = "
             SELECT EXISTS (SELECT 1 FROM ci_artifacts
                 WHERE pipeline_id = $1 AND job_id = $2 AND (
@@ -496,7 +496,7 @@ impl Store {
 impl UploadTransaction {
     async fn lock_artifact_repository(&mut self, repo_id: i64) -> Result<(), sqlx::Error> {
         if let Self::Postgres(tx) = self {
-            // Exclude repository writes and Go quota holders while allowing
+            // Exclude repository writes and quota updates while allowing
             // deployment creation to check its repository foreign key.
             sqlx::query("SELECT id FROM repos WHERE id = $1 FOR NO KEY UPDATE")
                 .bind(repo_id)

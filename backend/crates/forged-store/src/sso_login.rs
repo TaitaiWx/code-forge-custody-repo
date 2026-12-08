@@ -83,7 +83,7 @@ impl Store {
             return finish(tx, account.user, claim.kind, info).await;
         }
 
-        // Provisioning and pinning old links serialize against Go and Rust
+        // Provisioning and pinning unbound links serialize against concurrent
         // account changes. No network request is made with this lock held.
         drop(tx);
         let mut tx = self.begin_site_write_transaction().await?;

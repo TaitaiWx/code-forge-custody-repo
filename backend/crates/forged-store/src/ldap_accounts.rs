@@ -48,8 +48,8 @@ impl Store {
             return complete_login(tx, account, claim.issuer, request).await;
         }
 
-        // Only provisioning and migration of legacy links need the exclusive
-        // site lock. Re-read after acquiring it to resolve races with Go and Rust.
+        // Only provisioning and binding unbound links need the exclusive
+        // site lock. Re-read after acquiring it to resolve concurrent logins.
         drop(tx);
         let mut tx = self.begin_site_write_transaction().await?;
         let account = match ldap_account(&mut tx, claim.dn).await? {

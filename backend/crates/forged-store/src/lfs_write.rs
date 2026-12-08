@@ -189,7 +189,7 @@ impl Store {
             getrandom::fill(&mut random).map_err(LfsUploadError::ReservationId)?;
             let id = hex::encode(random);
             // Expired rows are ignored in accounting and no longer block a
-            // transfer. Reap them here even on a Rust-only installation.
+            // transfer; reap them here before inserting a new reservation.
             query!(
                 &mut tx,
                 sqlx::query(
@@ -372,8 +372,8 @@ impl Store {
                     "BEGIN ISOLATION LEVEL READ COMMITTED"
                 };
                 let mut tx = pool.begin_with(statement).await?;
-                // Go and Rust account lifecycle changes acquire this lock
-                // before touching users, ACLs or their repositories.
+                // Account lifecycle changes acquire this lock before touching
+                // users, ACLs, or their repositories.
                 sqlx::query("SELECT id FROM site_settings WHERE id = 1 FOR SHARE")
                     .execute(&mut *tx)
                     .await?;
@@ -423,7 +423,7 @@ impl UploadTransaction {
             return Err(LfsUploadError::Archived);
         }
 
-        // Use the same repository-then-root-organization lock order as Go.
+        // Lock the repository row before its root organization row.
         let quota = if let Some(org_id) = repository.root_org_id {
             let sql = self.locking_sql(
                 "SELECT storage_quota_bytes FROM orgs WHERE id = $1 AND parent_id IS NULL",

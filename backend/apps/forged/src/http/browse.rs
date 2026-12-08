@@ -132,8 +132,8 @@ async fn list_commits(repo: &ReadRepository, start: String, limit: usize) -> Res
 
         let (commit, parents) = Commit::decode(hash, &object)?;
         commits.push(commit);
-        // The Go history walks a merge's parents in commit order, descending
-        // the first parent's history before visiting the remaining parents.
+        // Walk a merge's parents in commit order, descending the first
+        // parent's history before visiting the remaining parents.
         pending.extend(parents.into_iter().rev());
     }
     drop(input);

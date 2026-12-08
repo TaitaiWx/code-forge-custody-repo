@@ -124,7 +124,7 @@ impl Workflow {
             .jobs
             .iter()
             .map(|(name, job)| {
-                // Go's scheduler reads the expanded job name and CSV dependency
+                // The scheduler reads the expanded job name and CSV dependency
                 // list. Only accept keys that survive both representations.
                 if name.trim() != name
                     || name.is_empty()
@@ -317,8 +317,8 @@ impl Workflow {
 pub(super) fn yaml_string(value: &Value) -> Option<&str> {
     let text = value.as_str()?;
     let unsigned = text.strip_prefix(['-', '+']).unwrap_or(text);
-    // yaml.v3 resolves timestamps, legacy octal, and grouped numbers in
-    // untyped fields. serde_yaml preserves them as strings in some cases.
+    // Reject untyped strings that resemble timestamps, 0-prefixed octal,
+    // or underscore-grouped numbers so scalar resolution stays unambiguous.
     let date_like = unsigned
         .as_bytes()
         .get(..5)

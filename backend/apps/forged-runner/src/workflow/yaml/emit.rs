@@ -123,8 +123,8 @@ impl Emitter {
 
     fn scalar(&mut self, scalar: &Scalar) -> Result<()> {
         use yaml::*;
-        // Let typed string fields read the original lexeme even when a tag
-        // has Go-only syntax. The matrix renderer retains the original tag.
+        // Let typed string fields read the original lexeme regardless of
+        // scalar tag syntax. The matrix renderer retains the original tag.
         let tag = if scalar.emit_as_string {
             Some(c"tag:yaml.org,2002:str")
         } else {

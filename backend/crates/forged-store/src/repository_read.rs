@@ -104,8 +104,8 @@ impl Store {
             Pool::Sqlite(_) => ("$1", ""),
             Pool::Postgres(_) => ("CAST($1 AS citext)", " COLLATE \"C\""),
         };
-        // Go's CanRead and CanWrite use direct organization roles and repository
-        // collaborators. The joins also exclude disabled or retired actors.
+        // Read and write permissions check direct organization roles and
+        // repository collaborators, excluding disabled or retired actors.
         let sql = format!(
             "WITH candidate AS (
                 SELECT r.id, CAST(COALESCE(o.name, repo_owner.username) AS TEXT) AS namespace,

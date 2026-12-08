@@ -127,7 +127,7 @@ impl Store {
         Ok(report)
     }
 
-    /// Check the live mutation authorization before starting the compatibility scan.
+    /// Check live mutation authorization before starting an inline secret history scan.
     pub async fn authorize_inline_secret_history(
         &self,
         repo: &ReadableRepository,

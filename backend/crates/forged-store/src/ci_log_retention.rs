@@ -15,8 +15,8 @@ impl Store {
         (job, sequence): (i64, i64),
     ) -> Result<(i64, Option<(i64, i64)>)> {
         let mut tx = self.begin_storage_transaction().await?;
-        // Go stored a variable number of fractional digits. Comparing UTC
-        // text without the suffix keeps whole seconds ordered correctly.
+        // Stored timestamps have variable fractional-second precision;
+        // comparing UTC text without the `Z` suffix keeps whole seconds ordered.
         let before = cutoff.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
         let before = before.trim_end_matches('0').trim_end_matches('.');
         let select = "SELECT l.job_id, l.seq FROM job_logs l

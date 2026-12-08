@@ -14,7 +14,7 @@ pub enum BackupMirrorAttempt {
 }
 
 impl Store {
-    /// The caller holds the storage maintenance lock shared with the Go worker.
+    /// The caller must hold the exclusive storage maintenance lock.
     pub async fn start_backup_mirror(
         &self,
         target: &str,

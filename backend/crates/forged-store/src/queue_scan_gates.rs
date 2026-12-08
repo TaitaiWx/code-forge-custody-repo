@@ -239,8 +239,8 @@ async fn dependency_gate(
             fetch_all
         )
         .context("lock dependency advisory results for the current job attempts")?;
-        // The compatible Go worker already prioritizes rows associated with
-        // active queue pipelines and claims stale or changed-source reports.
+        // The rescan worker prioritizes rows associated with active queue
+        // pipelines and claims stale or changed-source reports.
         (
             rescans
                 .into_iter()

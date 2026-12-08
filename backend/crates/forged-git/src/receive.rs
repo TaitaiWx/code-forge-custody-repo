@@ -25,8 +25,8 @@ fi
 exec "$FORGED_REF_EXECUTABLE" git-record-ref-transaction "$@"
 "#;
 
-// Fingerprints of the complete Go-managed scripts, including historical
-// pre-receive versions shipped before secret scanning and ref journaling.
+// SHA-256 fingerprints of previously installed Forge-managed hook scripts
+// that are safe to upgrade in place without clobbering custom hooks.
 const GO_PRE_RECEIVE: &[&str] = &[
     "8f3f7a527a3c46e90f424c00a191df64284cb777bb36eb89078e87a711c918ab",
     "e1ce19307c46931084aa9725c9f3065755ad8226c83fb088e61d0d5fa0affb25",
@@ -74,7 +74,7 @@ impl SshCertificateValidity {
 }
 
 /// Hold the queue lock before opening the repository location, matching the
-/// lock order used by Go's transfers and repository settings.
+/// lock order used by transfers and repository settings.
 pub struct RepositoryReceiveQueueLock {
     root: PathBuf,
     repo_id: i64,

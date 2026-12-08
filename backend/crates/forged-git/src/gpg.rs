@@ -167,7 +167,7 @@ impl CommitSignature {
     pub fn verify_gpg(signature: &[u8], payload: &[u8], public_keys: &[String]) -> Option<String> {
         let certs: Vec<Cert> = public_keys
             .iter()
-            // Older Go deployments stored the whole keyring in one row.
+            // A single stored key row may contain a multi-certificate keyring.
             .filter_map(|key| CertParser::from_bytes(key).ok())
             .flat_map(|keyring| keyring.flatten())
             .filter(|cert| !cert.is_tsk())

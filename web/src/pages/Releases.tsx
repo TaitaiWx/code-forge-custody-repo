@@ -1,7 +1,7 @@
-import { Button, Card, Checkbox, Input, Textarea } from 'minerva-design'
-import { FormEvent, useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
-import { ApiError, Releases as RelApi, Tags as TagApi, type Release, type Tag } from '../api'
+import { Alert, Badge, Button, Card, Checkbox, Empty, Input, LoadingState, Tag, Textarea } from 'minerva-design'
+import { FormEvent, useEffect, useRef, useState } from 'react'
+import { useParams } from 'react-router-dom'
+import { ApiError, Releases as RelApi, Tags as TagApi, type Release, type Tag as GitTag } from '../api'
 import RelativeTime from '../components/RelativeTime'
 import Markdown from '../components/Markdown'
 import StatusBadge from '../components/StatusBadge'
@@ -14,7 +14,7 @@ export default function ReleasesPage() {
   const t = useT()
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   const [releases, setReleases] = useState<Release[] | null>(null)
-  const [tags, setTags] = useState<Tag[]>([])
+  const [tags, setTags] = useState<GitTag[]>([])
   const [showForm, setShowForm] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -40,7 +40,7 @@ export default function ReleasesPage() {
             {tags.length} tag{tags.length === 1 ? '' : 's'}
           </p>
         </div>
-        <Button variant="outline" color="neutral" size="small" onClick={() => setShowForm((v) => !v)} >
+        <Button variant="outline" color="neutral" size="small" onClick={() => setShowForm((v) => !v)}>
           {showForm ? t('common.cancel') : t('releases.new')}
         </Button>
       </header>
@@ -49,30 +49,27 @@ export default function ReleasesPage() {
         <NewReleaseForm
           tags={tags}
           onCancel={() => setShowForm(false)}
-          onCreated={async (rel) => {
+          onCreated={async () => {
             setShowForm(false)
             await refresh()
-            // Inline asset uploader could be added here
           }}
           owner={owner}
           name={name}
         />
       )}
 
-      {error && <div className="validation-message">{error}</div>}
+      {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
 
       <div className={viewStyles['releases-page-section-2']}>
         {releases === null ? (
-          <div className="quiet-copy">{t('common.loading')}</div>
+          <LoadingState size="small" label={t('common.loading')} />
         ) : releases.length === 0 ? (
-          <Card padding="none" className={viewStyles['releases-page-detail']}>
-            {t('releases.empty')}
-            {tags.length > 0 && (
-              <div className={viewStyles['releases-page-detail-compact']}>
-                {tags[0].name}
-              </div>
-            )}
-          </Card>
+          <Empty
+            size="small"
+            description={t('releases.empty')}
+          >
+            {tags.length > 0 && <Tag variant="subtle" color="neutral" size="small">{tags[0].name}</Tag>}
+          </Empty>
         ) : (
           releases.map((r) => <ReleaseCard key={r.id} owner={owner} name={name} rel={r} onChange={refresh} />)
         )}
@@ -85,7 +82,9 @@ function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: stri
   const t = useT()
   const [uploading, setUploading] = useState(false)
   const [editing, setEditing] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const onChanged = (_updated: Release) => onChange()
+
   async function handleUpload(file: File) {
     setUploading(true)
     try {
@@ -97,14 +96,16 @@ function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: stri
       setUploading(false)
     }
   }
+
   async function handleDelete() {
     if (!(await confirm(`Delete release ${rel.tag}?`))) return
     await RelApi.remove(owner, name, rel.tag)
     onChange()
   }
-  // When `name` is missing fall back to the tag so we don't render an empty heading.
+
   const displayName = rel.name?.trim() ? rel.name : rel.tag
   const showSeparateTag = rel.name?.trim() && rel.name !== rel.tag
+
   return (
     <Card padding="none" className={viewStyles['release-card-section']}>
       <div className={viewStyles['release-card-split']}>
@@ -112,10 +113,10 @@ function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: stri
           <div className={viewStyles['release-card-row']}>
             <h3 className={viewStyles['release-card-group-heading']}>{displayName}</h3>
             {showSeparateTag && (
-              <span className={viewStyles['release-card-identifier']}>{rel.tag}</span>
+              <Tag variant="subtle" color="neutral" size="small">{rel.tag}</Tag>
             )}
             {rel.is_draft && <StatusBadge status="pending" />}
-            {rel.is_prerelease && <span className={viewStyles['release-card-status']}>prerelease</span>}
+            {rel.is_prerelease && <Badge variant="subtle" color="warning" size="small" content="prerelease" />}
           </div>
           <div className={viewStyles['release-card-detail']}>
             by {rel.author} · <RelativeTime date={rel.created_at} />
@@ -125,7 +126,7 @@ function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: stri
           <Button variant="ghost" color="neutral" size="small" onClick={() => setEditing((v) => !v)} className={viewStyles['release-card-action']}>
             {editing ? t('common.cancel') : t('common.edit') || 'Edit'}
           </Button>
-          <Button variant="ghost" color="neutral" size="small" onClick={handleDelete} className="validation-caption">
+          <Button variant="ghost" color="danger" size="small" onClick={handleDelete}>
             {t('common.delete')}
           </Button>
         </div>
@@ -154,18 +155,29 @@ function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: stri
         ) : (
           <div className="quiet-caption">No assets attached.</div>
         )}
-        <label className={viewStyles['release-card-field-label']}>
+        <div>
           <input
+            ref={fileInputRef}
             type="file"
             className={viewStyles['release-card-field']}
             disabled={uploading}
             onChange={(e) => {
               const f = e.target.files?.[0]
               if (f) handleUpload(f)
+              e.target.value = ''
             }}
           />
-          <span className="btn-ghost">{uploading ? 'Uploading…' : '+ Attach asset'}</span>
-        </label>
+          <Button
+            variant="outline"
+            color="neutral"
+            size="small"
+            disabled={uploading}
+            loading={uploading}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {uploading ? 'Uploading…' : '+ Attach asset'}
+          </Button>
+        </div>
       </div>
     </Card>
   )
@@ -205,7 +217,7 @@ function ReleaseEditForm({ rel, owner, name, onSaved }: { rel: Release; owner: s
         <div className="inline-controls"><Checkbox checked={isDraft} onChange={(checked) => setIsDraft(checked)}>{t('releases.field.draft')}</Checkbox></div>
         <div className="inline-controls"><Checkbox checked={isPre} onChange={(checked) => setIsPre(checked)}>{t('releases.field.prerelease')}</Checkbox></div>
       </div>
-      {error && <div className="validation-caption">{error}</div>}
+      {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
       <div className={viewStyles['release-edit-form-row-spaced']}>
         <Button variant="solid" size="small" type="submit" className={viewStyles['release-card-detail-small']} disabled={submitting}>
           {submitting ? t('common.saving') : t('common.save')}
@@ -220,7 +232,7 @@ function NewReleaseForm({
 }: {
   owner: string
   name: string
-  tags: Tag[]
+  tags: GitTag[]
   onCancel: () => void
   onCreated: (r: Release) => void
 }) {
@@ -246,36 +258,38 @@ function NewReleaseForm({
     }
   }
   return (
-    <form onSubmit={handleSubmit} className={`panel ${viewStyles['new-release-form-form']}`}>
-      <div className={viewStyles['new-release-form-grid']}>
-        <div>
-          <label className="label">{t('releases.field.tag')}</label>
-          <Input value={tag} onChange={(e) => setTag(e.target.value)} className={viewStyles['new-release-form-field']} required />
-          {tags.length > 0 && (
-            <div className={viewStyles['new-release-form-detail']}>
-              {tags.slice(0, 5).map((tg) => tg.name).join(', ')}
-            </div>
-          )}
+    <Card padding="none">
+      <form onSubmit={handleSubmit} className={viewStyles['new-release-form-form']}>
+        <div className={viewStyles['new-release-form-grid']}>
+          <div>
+            <label className="label">{t('releases.field.tag')}</label>
+            <Input value={tag} onChange={(e) => setTag(e.target.value)} className={viewStyles['new-release-form-field']} required />
+            {tags.length > 0 && (
+              <div className={viewStyles['new-release-form-detail']}>
+                {tags.slice(0, 5).map((tg) => tg.name).join(', ')}
+              </div>
+            )}
+          </div>
+          <div>
+            <label className="label">{t('releases.field.name')}</label>
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+          </div>
         </div>
         <div>
-          <label className="label">{t('releases.field.name')}</label>
-          <Input value={title} onChange={(e) => setTitle(e.target.value)}  />
+          <label className="label">{t('releases.field.body')}</label>
+          <Textarea value={body} onChange={(e) => setBody(e.target.value)} className={viewStyles['new-release-form-editor']} />
         </div>
-      </div>
-      <div>
-        <label className="label">{t('releases.field.body')}</label>
-        <Textarea value={body} onChange={(e) => setBody(e.target.value)} className={viewStyles['new-release-form-editor']} />
-      </div>
-      <div className={viewStyles['release-edit-form-row']}>
-        <div className="inline-controls"><Checkbox checked={isDraft} onChange={(checked) => setIsDraft(checked)}>{t('releases.field.draft')}</Checkbox></div>
-        <div className="inline-controls"><Checkbox checked={isPre} onChange={(checked) => setIsPre(checked)}>{t('releases.field.prerelease')}</Checkbox></div>
-      </div>
-      {error && <div className="validation-message">{error}</div>}
-      <div className={viewStyles['new-release-form-row']}>
-        <Button variant="ghost" color="neutral" size="small" type="button"  onClick={onCancel}>{t('common.cancel')}</Button>
-        <Button variant="solid" size="small" type="submit"  disabled={submitting || !tag}>{submitting ? t('common.loading') : t('releases.create')}</Button>
-      </div>
-    </form>
+        <div className={viewStyles['release-edit-form-row']}>
+          <div className="inline-controls"><Checkbox checked={isDraft} onChange={(checked) => setIsDraft(checked)}>{t('releases.field.draft')}</Checkbox></div>
+          <div className="inline-controls"><Checkbox checked={isPre} onChange={(checked) => setIsPre(checked)}>{t('releases.field.prerelease')}</Checkbox></div>
+        </div>
+        {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
+        <div className={viewStyles['new-release-form-row']}>
+          <Button variant="ghost" color="neutral" size="small" type="button" onClick={onCancel}>{t('common.cancel')}</Button>
+          <Button variant="solid" size="small" type="submit" disabled={submitting || !tag}>{submitting ? t('common.loading') : t('releases.create')}</Button>
+        </div>
+      </form>
+    </Card>
   )
 }
 

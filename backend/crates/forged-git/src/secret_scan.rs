@@ -495,7 +495,7 @@ fn match_position(pattern: &Regex, payload: &[u8]) -> Option<usize> {
 }
 
 fn aws_match_position(pattern: &Regex, payload: &[u8]) -> Option<usize> {
-    // Match Go's Unicode case folding while treating invalid UTF-8 bytes as
+    // Use Unicode case folding while treating invalid UTF-8 bytes as
     // delimiters, including binary data immediately after a credential.
     let mut offset = 0;
     for chunk in payload.utf8_chunks() {

@@ -346,7 +346,7 @@ struct LiveLogs {
 
 impl LiveLogs {
     fn install(&mut self, mut batch: PipelineLogBatch) {
-        // A legacy sequence may occupy the final signed integer.
+        // Stop advancing if a stored log sequence reaches i64::MAX.
         if self.next.is_none() {
             batch.lines.clear();
         }
@@ -359,8 +359,8 @@ impl LiveLogs {
         } else {
             self.send_end = self.terminal_seen && batch.terminal;
             self.terminal_seen = batch.terminal;
-            // Give the Go dispatcher a final polling interval to append logs
-            // emitted after the terminal job update.
+            // Allow one final polling interval to read logs appended after
+            // the terminal job update.
             self.poll_at = now + POLL_INTERVAL;
         }
         self.lines = batch.lines.into_iter();

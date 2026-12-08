@@ -18,9 +18,9 @@ pub enum SnapshotDatabase<'a> {
     Postgres(Option<&'a str>),
 }
 
-/// Publish a scheduled backup using the same embedded database layout as the
-/// Go scheduler. The caller holds the backup volume lock and provides a
-/// private workspace on the same filesystem as the archive destination.
+/// Publish a scheduled backup archive with its embedded database snapshot.
+/// The caller holds the backup volume lock and provides a private workspace
+/// on the same filesystem as the archive destination.
 pub fn create_scheduled_archive(
     data_dir: &Path,
     output: &Path,

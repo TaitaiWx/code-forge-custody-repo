@@ -25,8 +25,8 @@ pub struct RecordedMergeEffect<'a> {
     pub payload: &'a RawValue,
 }
 
-// Keep Go's map key order so the webhook emitter signs the same body bytes
-// whichever worker enqueues it.
+// Keep fields in alphabetical order so webhook payloads serialize to
+// deterministic body bytes for signature verification.
 #[derive(Serialize)]
 struct PushPayload<'a> {
     #[serde(skip_serializing_if = "is_false")]
@@ -331,7 +331,7 @@ pub(crate) fn webhook_body(
 }
 
 pub(crate) fn push_event_key(event_id: &str, scope: &str, event: &str) -> String {
-    // Matches Go's WithPushEvent followed by pushEventKey(event).
+    // Compute the stable SHA-256 deduplication key for a push event.
     hex::encode(Sha256::digest(format!("{event_id}\0{scope}\0{event}")))
 }
 

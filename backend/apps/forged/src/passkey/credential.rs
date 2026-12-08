@@ -225,7 +225,7 @@ impl GoCredential {
             !regression || eligible,
             "passkey counter may indicate a copied authenticator"
         );
-        // Preserve attestation and fields maintained by existing Go versions.
+        // Preserve stored attestation data and update authenticator sign count and flags.
         self.payload["authenticator"]["signCount"] = json!(counter.max(previous));
         self.payload["authenticator"]["cloneWarning"] =
             json!(self.fields.authenticator.clone_warning || regression);

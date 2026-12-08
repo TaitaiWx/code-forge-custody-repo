@@ -1,4 +1,4 @@
-import { Button, Input } from 'minerva-design'
+import { Alert, Button, Divider, Input } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Auth, ApiError, OIDC, Passkeys, SAML, SiteInfo, type LoginResult, type OIDCProvider, type SAMLProvider, type User } from '../api'
@@ -69,7 +69,6 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
     try {
       const r = await Auth.loginTOTP(totpToken, code.trim())
       if (r.kind === 'totp') {
-        // Wrong code; server re-staged. Tell user.
         setTotpToken(r.totpToken)
         setError(t('login.bad_code'))
         setCode('')
@@ -79,7 +78,7 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t('common.failed'))
-      setStep('creds') // restart — staging token expired
+      setStep('creds')
       setCode('')
     } finally { setSubmitting(false) }
   }
@@ -119,7 +118,6 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
                 autoFocus
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-
                 autoComplete="username"
               />
             </div>
@@ -129,7 +127,6 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-
                 autoComplete="current-password"
               />
             </div>
@@ -153,19 +150,19 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
         )}
 
         {error && (
-          <div className={viewStyles['status']}>
+          <Alert color="danger" variant="subtle" size="small">
             {error}
-          </div>
+          </Alert>
         )}
 
-        <Button variant="solid" size="small" type="submit" disabled={submitting} className={viewStyles['action']}>
+        <Button variant="solid" size="medium" fullWidth type="submit" disabled={submitting} className={viewStyles['action']}>
           {submitting ? t('login.signing') : (step === 'creds' ? t('login.signin') : t('account.totp.confirm'))}
         </Button>
 
         {step === 'creds' && (
           <>
             {passkeysAvailable && (
-              <Button variant="outline" color="neutral" size="small" type="button" onClick={submitPasskey} disabled={submitting} className={viewStyles['action-wide']}>
+              <Button variant="outline" color="neutral" size="small" fullWidth type="button" onClick={submitPasskey} disabled={submitting} className={viewStyles['action-wide']}>
                 {t('passkey.login')}
               </Button>
             )}
@@ -177,25 +174,31 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
             </div>
             {(ssoProviders.length > 0 || samlProviders.length > 0) && (
               <>
-                <div className={viewStyles['row']}>
-                  <span className={viewStyles['detail-2']} />
-                  <span>{t('sso.divider')}</span>
-                  <span className={viewStyles['detail-2']} />
-                </div>
+                <Divider spacing={8}>{t('sso.divider')}</Divider>
                 <div className={viewStyles['section']}>
                   {ssoProviders.map((p) => (
-                    <a key={'oidc-' + p.name}
-                      href={OIDC.startURL(p.name)}
-                      className={`btn-secondary ${viewStyles['action-wide']}`}>
+                    <Button
+                      key={'oidc-' + p.name}
+                      variant="outline"
+                      color="neutral"
+                      size="small"
+                      fullWidth
+                      onClick={() => { window.location.assign(OIDC.startURL(p.name)) }}
+                    >
                       {t('sso.continue_with', { provider: p.display_name })}
-                    </a>
+                    </Button>
                   ))}
                   {samlProviders.map((p) => (
-                    <a key={'saml-' + p.name}
-                      href={SAML.startURL(p.name)}
-                      className={`btn-secondary ${viewStyles['action-wide']}`}>
+                    <Button
+                      key={'saml-' + p.name}
+                      variant="outline"
+                      color="neutral"
+                      size="small"
+                      fullWidth
+                      onClick={() => { window.location.assign(SAML.startURL(p.name)) }}
+                    >
                       {t('sso.continue_with', { provider: p.display_name + ' (SAML)' })}
-                    </a>
+                    </Button>
                   ))}
                 </div>
               </>

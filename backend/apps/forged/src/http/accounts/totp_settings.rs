@@ -16,7 +16,7 @@ use super::{
 use crate::http::{api_error, private_response, read_json};
 
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
-// Match net/url.PathEscape on the issuer and account label.
+// Percent-encode the issuer and account label for a single URI path segment.
 const LABEL_ESCAPE: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'.')

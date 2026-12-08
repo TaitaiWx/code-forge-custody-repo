@@ -128,7 +128,7 @@ async fn load(state: &RepositoryState, path: &str, request: &Parts) -> Result<Re
         return Err(Error::Invalid);
     }
     let actor = viewer(state, &request.headers, false).await?;
-    // Go stored each file under a version/filename composite key.
+    // Look up files stored under a version/filename composite key.
     if let [owner, group @ .., artifact, version, filename] = parts.as_slice()
         && !group.is_empty()
     {

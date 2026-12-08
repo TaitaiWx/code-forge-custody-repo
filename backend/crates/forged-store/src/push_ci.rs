@@ -206,8 +206,8 @@ pub(crate) async fn record_workflow_validation_job(
 }
 
 impl Store {
-    /// Publish the workflows and their jobs to the existing CI dispatcher.
-    /// The journal ref and event scope are also the Go dispatcher's deduplication key.
+    /// Publish the workflows and their jobs to the CI dispatcher, using the
+    /// journal ref and event scope as the deduplication key.
     pub async fn queue_push_workflows(
         &self,
         event: PushWorkflowEvent<'_>,
@@ -251,8 +251,8 @@ impl Store {
         event_key.update(b"\0");
         let now = Utc::now().format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string();
 
-        // Both drivers use the same writes. Take the repository lock first,
-        // matching repository moves and CI queue creation in Go.
+        // Acquire the repository lock first to match repository moves and
+        // CI queue creation lock ordering.
         let mut tx = match &self.pool {
             Pool::Sqlite(pool) => {
                 UploadTransaction::Sqlite(pool.begin_with("BEGIN IMMEDIATE").await?)

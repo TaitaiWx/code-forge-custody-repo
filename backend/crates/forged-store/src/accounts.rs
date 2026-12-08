@@ -227,8 +227,8 @@ impl Store {
                     .await?,
             ),
         };
-        // Keep the site lock shared with Go account lifecycle operations and
-        // acquire it before touching credentials or personal repositories.
+        // Acquire the site-wide account lifecycle lock before touching
+        // credentials or personal repositories.
         storage_query!(&mut tx, sqlx::query(ACCOUNT_LOCK), execute)?;
         Ok(tx)
     }

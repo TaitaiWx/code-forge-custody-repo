@@ -784,7 +784,7 @@ fn valid_url_characters(value: &str) -> bool {
     true
 }
 
-// Go duration strings consist of decimal values followed by units, such as
+// Duration strings consist of decimal values followed by units, such as
 // "1h30m" and "250ms". Read integral and fractional nanoseconds separately.
 fn positive_go_duration(mut value: &str) -> Option<Duration> {
     value = value.strip_prefix('+').unwrap_or(value);

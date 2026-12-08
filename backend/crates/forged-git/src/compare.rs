@@ -413,7 +413,7 @@ impl ReadRepository {
     }
 }
 
-/// Go stores PR-specific refs and previously used shared per-fork refs.
+/// Extract the branch name from a PR-specific or shared per-fork snapshot ref.
 pub fn fork_snapshot_branch(reference: &str, source_repo_id: i64) -> Option<&str> {
     if source_repo_id <= 0 || reference.len() > MAX_REF_LENGTH || !literal_ref(reference) {
         return None;

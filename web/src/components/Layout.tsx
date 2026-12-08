@@ -1,4 +1,4 @@
-import { Button, IconButton, Input } from 'minerva-design'
+import { Avatar, Button, IconButton, Input, Tag } from 'minerva-design'
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Auth, type User } from '../api'
@@ -70,7 +70,7 @@ export default function Layout({ user, onLogout, children }: Props) {
       : loc.pathname.startsWith(item.to))
     return (
       <Link key={item.to} to={item.to} className={`${styles.navItem} ${active ? styles.navActive : ''}`} title={item.label}>
-        <Icon name={item.icon} size={19} />
+        <Icon name={item.icon} size={18} />
         <span className={styles.navLabel}>{item.label}</span>
         {active && <span className={styles.activeDot} />}
       </Link>
@@ -106,24 +106,30 @@ export default function Layout({ user, onLogout, children }: Props) {
       <aside className={styles.sidebar}>
         <div className={styles.brandRow}>
           <Link to="/repos" className={styles.brand} aria-label="forged home">
-            <ForgeMark size={34} />
+            <ForgeMark size={32} />
             <span className={styles.brandWord}>forged<span className={styles.brandDot}>.</span></span>
           </Link>
-          <span className={styles.edition}>CORE</span>
+          <Tag variant="subtle" color="neutral" size="small" className={styles.edition}>CORE</Tag>
         </div>
         {user && (
-          <Link to="/repos?create=1" className={styles.createButton}>
-            <Icon name="plus" size={17} />
-            <span>{t('repos.new')}</span>
-            <span className={styles.createKey}>C</span>
-          </Link>
+          <Button
+            variant="solid"
+            color="primary"
+            size="medium"
+            fullWidth
+            startIcon={<Icon name="plus" size={16} />}
+            className={styles.createButton}
+            onClick={() => navigate('/repos?create=1')}
+          >
+            <span className={styles.createLabel}>{t('repos.new')}</span>
+          </Button>
         )}
         {navigation}
         <div className={styles.sidebarFooter}>
           {user ? (
             <>
               <Link to={`/users/${user.username}`} className={styles.profile}>
-                <span className={styles.avatar}>{user.username.slice(0, 1).toUpperCase()}</span>
+                <Avatar name={user.username} size="small" shape="rounded" />
                 <span className={styles.profileText}>
                   <strong>{user.username}</strong>
                   <span><i /> {t('app.online')}</span>
@@ -135,7 +141,16 @@ export default function Layout({ user, onLogout, children }: Props) {
               </Button>
             </>
           ) : (
-            <Link to="/login" className={styles.signin}>{t('nav.signin')}<Icon name="arrow" size={16} /></Link>
+            <Button
+              variant="outline"
+              color="primary"
+              size="small"
+              fullWidth
+              endIcon={<Icon name="arrow" size={15} />}
+              onClick={() => navigate('/login')}
+            >
+              {t('nav.signin')}
+            </Button>
           )}
         </div>
       </aside>
@@ -143,7 +158,7 @@ export default function Layout({ user, onLogout, children }: Props) {
       <div className={styles.workspace}>
         <header className={styles.topbar}>
           <div className={styles.mobileBrand}>
-            <Link to="/repos" className={styles.brand}><ForgeMark size={29} /><span className={styles.brandWord}>forged<span className={styles.brandDot}>.</span></span></Link>
+            <Link to="/repos" className={styles.brand}><ForgeMark size={28} /><span className={styles.brandWord}>forged<span className={styles.brandDot}>.</span></span></Link>
           </div>
           <div className={styles.breadcrumb}>
             <span className={styles.breadcrumbRoot}>FORGE</span>
@@ -177,7 +192,11 @@ export default function Layout({ user, onLogout, children }: Props) {
               {t('lang.toggle')}
             </Button>
             {user && <NotificationsBell />}
-            {!user && <Link to="/login" className="btn-primary">{t('nav.signin')}</Link>}
+            {!user && (
+              <Button variant="solid" color="primary" size="small" onClick={() => navigate('/login')}>
+                {t('nav.signin')}
+              </Button>
+            )}
           </div>
           <IconButton
             icon={<Icon name={menuOpen ? 'close' : 'menu'} size={21} />}
@@ -205,7 +224,9 @@ export default function Layout({ user, onLogout, children }: Props) {
               {user && <NotificationsBell />}
               {user ? (
                 <Button variant="ghost" color="neutral" size="small" onClick={handleLogout}>{t('nav.signout')}</Button>
-              ) : <Link to="/login" className="btn-primary">{t('nav.signin')}</Link>}
+              ) : (
+                <Button variant="solid" color="primary" size="small" onClick={() => navigate('/login')}>{t('nav.signin')}</Button>
+              )}
             </div>
           </div>
         )}

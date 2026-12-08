@@ -5,7 +5,7 @@ use std::{fs::File, io, path::Path, time::Duration};
 
 const PUSH_MIRROR_LOCKS: &str = ".forged-push-mirrors";
 
-/// Acquire the Go-compatible exclusive mirror lock if no replica holds it.
+/// Acquire the exclusive push-mirror lock if no replica currently holds it.
 pub async fn try_lock_push_mirror(root: &Path, id: i64) -> Result<Option<File>> {
     let lock = open_mirror_lock(root, PUSH_MIRROR_LOCKS, id).await?;
     match FileExt::try_lock_exclusive(&lock) {

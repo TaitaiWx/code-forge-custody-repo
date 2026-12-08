@@ -480,8 +480,7 @@ function truncate(s: string, n: number): string {
   return s.length > n ? s.slice(0, n) + '…' : s
 }
 
-// Round 26: per-user notification preferences. Granular event toggles +
-// digest cadence (off / daily / weekly).
+// Per-user notification preferences and digest cadence.
 function NotifPrefsSection() {
   const t = useT()
   const toast = useToast()
@@ -547,7 +546,7 @@ function NotifPrefsSection() {
   )
 }
 
-// Round 25: per-user login history with success / failure + IP / UA / method.
+// Per-user login history with outcome, IP, user agent, and auth method.
 function LoginHistorySection() {
   const t = useT()
   const [rows, setRows] = useState<LoginRecord[] | null>(null)

@@ -31,7 +31,7 @@ pub struct PasskeyTotpContext<'a> {
     pub browser: &'a str,
 }
 
-// Keep these field names and the RFC 3339 expiry compatible with Go replicas.
+// Pending TOTP session payload serialized with PascalCase keys and an RFC 3339 expiry.
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct PendingTotp {
@@ -313,7 +313,7 @@ async fn consume_recovery_code(
     user_id: i64,
     code: &str,
 ) -> Result<bool> {
-    // Go hashes the submitted recovery code verbatim.
+    // Hash the submitted recovery code verbatim before lookup.
     let used: Vec<i64> = storage_query!(
         tx,
         sqlx::query_scalar(

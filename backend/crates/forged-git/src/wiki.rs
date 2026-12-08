@@ -57,7 +57,7 @@ pub fn wiki_sibling(path: &Path) -> Result<PathBuf> {
     Ok(path.with_file_name(format!("{name}.wiki.git")))
 }
 
-/// Accept unmarked Go wikis, but never a normal repository or another wiki's data.
+/// Accept unmarked wiki repositories, but never a normal repository or another wiki's data.
 pub fn verify_wiki_identity(path: &Path, repository_id: i64) -> Result<()> {
     match fs::symlink_metadata(path.join(".forged-repo-id")) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}

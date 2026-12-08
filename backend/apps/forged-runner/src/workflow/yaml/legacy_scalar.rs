@@ -5,7 +5,7 @@ use regex::Regex;
 
 const TAG_PREFIX: &str = "tag:yaml.org,2002:";
 
-/// Format a resolved Go planner matrix scalar with the equivalent of `%v`.
+/// Format a resolved workflow matrix scalar into its canonical string key.
 pub(super) fn render(text: &str, tag: Option<&str>, plain: bool) -> Result<Option<String>> {
     Ok(resolve(text, tag, plain)?.map(|value| value.render()))
 }
@@ -23,8 +23,8 @@ pub(super) fn resolve(text: &str, tag: Option<&str>, plain: bool) -> Result<Opti
     };
     let value = resolve_value(text, matches!(tag, None | Some("timestamp")));
     if let Some(tag) = tag {
-        // Go promotes signed integers for an explicit float tag. Numbers
-        // that resolve to uint64 without a sign do not take this path.
+        // Promote signed integers when an explicit `!!float` tag is present.
+        // Unsigned integers without a sign do not take this path.
         if tag == "float"
             && let Some(Scalar::Signed(value)) = &value
         {
@@ -116,8 +116,8 @@ fn resolve_value(text: &str, allow_timestamp: bool) -> Option<Scalar> {
             {
                 return Some(value);
             }
-            // Go also retries lower-case binary and octal prefixes with a
-            // fixed radix, which accepts a sign immediately after the prefix.
+            // Retry lowercase binary (`0b`) and octal (`0o`) prefixes with a
+            // fixed radix, accepting a sign immediately after the prefix.
             let (digits, radix) = if let Some(digits) = text.strip_prefix("0b") {
                 (digits, 2)
             } else {
@@ -240,8 +240,8 @@ fn parse_timestamp(text: &str) -> Option<Scalar> {
         digits[..digits.len().min(9)].trim_end_matches('0')
     });
     let fraction_dot = if fraction.is_empty() { "" } else { "." };
-    // Use a fixed zone for numeric offsets. The legacy Go key may instead
-    // contain the old planner host's local abbreviation for the same offset.
+    // Use a fixed zone for numeric offsets; stored keys may instead
+    // contain a local timezone abbreviation for the same offset.
     let (zone, numeric_zone) = match offset {
         None | Some("Z") => ("+0000 UTC".to_owned(), false),
         Some(offset) => {

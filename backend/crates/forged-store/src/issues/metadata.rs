@@ -295,7 +295,7 @@ impl Store {
         actor: &Identity,
         credential: AccountCredential<'_>,
     ) -> Result<UploadTransaction, IssueMetadataError> {
-        // Go's metadata routes use repository roles even on archived repositories.
+        // Issue metadata routes evaluate repository roles even on archived repositories.
         let (mut tx, _) = self
             .begin_repository_change(repo, actor, true, false)
             .await?;
