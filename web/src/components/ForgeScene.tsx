@@ -1,4 +1,4 @@
-import { Avatar, Badge, Button, IconButton, Tab, TabList, Tabs, Tag } from 'minerva-design'
+import { IconButton, Tab, TabList, Tabs } from 'minerva-design'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon, type IconName } from './Icon'
 import { useT } from '../i18n'
@@ -12,11 +12,6 @@ type StageConfig = {
   codeNum: string
   label: string
   icon: IconName
-  title: string
-  body: string
-  meta: string
-  command: string
-  checks: string[]
   accentDark: [number, number, number]
   accentLight: [number, number, number]
   targetYaw: number
@@ -65,7 +60,6 @@ type ProjectedNode = {
   scale: number
 }
 
-// Wide, sculpturally balanced tetrahedral constellation filling the 3D stage.
 const ANCHOR_POSITIONS: ReadonlyArray<readonly [number, number, number]> = [
   [-1.62, -0.44, 0.46],
   [-0.16, -0.88, -0.52],
@@ -90,7 +84,6 @@ function buildGraph(): { nodes: Node3D[]; edges: Edge3D[] } {
     })
   })
 
-  // Main delivery spine connecting code -> review -> verify -> ship
   edges.push({ from: 0, to: 1, stageIndex: 0, isSpine: true })
   edges.push({ from: 1, to: 2, stageIndex: 1, isSpine: true })
   edges.push({ from: 2, to: 3, stageIndex: 2, isSpine: true })
@@ -98,7 +91,6 @@ function buildGraph(): { nodes: Node3D[]; edges: Edge3D[] } {
   edges.push({ from: 0, to: 2, stageIndex: 1, isSpine: true })
   edges.push({ from: 1, to: 3, stageIndex: 2, isSpine: true })
 
-  // Orbital satellite commit/job clusters around each delivery stage
   let nextId = nodes.length
   for (let stage = 0; stage < 4; stage++) {
     const anchor = nodes[stage]
@@ -128,7 +120,6 @@ function buildGraph(): { nodes: Node3D[]; edges: Edge3D[] } {
     }
   }
 
-  // Outer celestial telemetry dust field forming the spatial shell
   for (let i = 0; i < 34; i++) {
     const phi = Math.acos(1 - (2 * (i + 0.5)) / 34)
     const theta = Math.PI * (1 + Math.sqrt(5)) * i
@@ -178,7 +169,6 @@ export default function ForgeScene() {
   const { theme } = useTheme()
   const [active, setActive] = useState<StageKey>('review')
   const [hoveredStage, setHoveredStage] = useState<StageKey | null>(null)
-  const [pulseCount, setPulseCount] = useState(128)
   const [dragging, setDragging] = useState(false)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -213,11 +203,6 @@ export default function ForgeScene() {
       codeNum: '01',
       label: t('scene.tab.code'),
       icon: 'code',
-      title: t('scene.code.title'),
-      body: t('scene.code.body'),
-      meta: 'main · 8f3c2a1',
-      command: 'git push origin main --signed',
-      checks: ['Git HTTP / SSH', 'Signed commits', 'Branch protection'],
       accentDark: [255, 117, 73],
       accentLight: [200, 67, 27],
       targetYaw: -0.32,
@@ -228,11 +213,6 @@ export default function ForgeScene() {
       codeNum: '02',
       label: t('scene.tab.review'),
       icon: 'pr',
-      title: t('scene.review.title'),
-      body: t('scene.review.body'),
-      meta: '2 approvals · 0 unresolved',
-      command: 'forge pr merge #128 --queue',
-      checks: ['CODEOWNERS', 'Line comments', 'Merge queue'],
       accentDark: [255, 168, 86],
       accentLight: [194, 96, 20],
       targetYaw: 0.24,
@@ -243,11 +223,6 @@ export default function ForgeScene() {
       codeNum: '03',
       label: t('scene.tab.verify'),
       icon: 'pipeline',
-      title: t('scene.verify.title'),
-      body: t('scene.verify.body'),
-      meta: '12 checks · 1m 42s',
-      command: 'forged-runner exec matrix:rust-24',
-      checks: ['Build & test', 'Security scan', 'Artifacts'],
       accentDark: [108, 208, 248],
       accentLight: [22, 118, 164],
       targetYaw: 0.72,
@@ -258,11 +233,6 @@ export default function ForgeScene() {
       codeNum: '04',
       label: t('scene.tab.ship'),
       icon: 'deploy',
-      title: t('scene.ship.title'),
-      body: t('scene.ship.body'),
-      meta: 'production · healthy',
-      command: 'forge release publish v1.0.0',
-      checks: ['Release', 'Registry', 'Deployment'],
       accentDark: [104, 211, 153],
       accentLight: [31, 126, 78],
       targetYaw: -0.78,
@@ -273,8 +243,6 @@ export default function ForgeScene() {
   const stagesRef = useRef(stages)
   stagesRef.current = stages
   themeRef.current = theme
-
-  const activeStage = stages.find((s) => s.value === active) ?? stages[1]
 
   const triggerPulse = useCallback((stageIdx: number, originX?: number, originY?: number) => {
     const canvas = canvasRef.current
@@ -298,7 +266,6 @@ export default function ForgeScene() {
         stageIndex: stageIdx,
       })
     }
-    setPulseCount((prev) => prev + 1)
   }, [])
 
   const selectStage = useCallback((next: StageKey, fireWave = true) => {
@@ -398,7 +365,6 @@ export default function ForgeScene() {
 
       const cx = width * 0.5
       const cy = height * 0.5
-      // Wide architectural camera framing so the 3D constellation fills ~78% of the canvas
       const fov = Math.min(width * 0.62, height * 1.18)
       const cameraZ = 3.72
 
@@ -411,7 +377,6 @@ export default function ForgeScene() {
         return { sx: cx + x1 * sc, sy: cy + y2 * sc, depth: z2, scale: sc }
       }
 
-      // Project all 3D nodes first so volumetric lighting tracks the live active stage
       const projected: ProjectedNode[] = new Array(graph.nodes.length)
       const anchors: ProjectedNode[] = []
 
@@ -425,7 +390,6 @@ export default function ForgeScene() {
         let sx = p.sx
         let sy = p.sy
 
-        // Tactile magnetic cursor field
         if (state.pointerActive && !state.isDragging) {
           const dx = sx - state.pointerX
           const dy = sy - state.pointerY
@@ -443,7 +407,6 @@ export default function ForgeScene() {
       }
       projectedAnchorsRef.current = anchors
 
-      // Dynamic volumetric aura anchored to active 3D stage + secondary counter-light
       const activeAnchor = anchors[stageIdx]
       const lightX = activeAnchor ? activeAnchor.sx : cx
       const lightY = activeAnchor ? activeAnchor.sy : cy
@@ -454,7 +417,6 @@ export default function ForgeScene() {
       ctx.fillStyle = aura
       ctx.fillRect(0, 0, width, height)
 
-      // Three tilted 3D gyroscopic orbital rings with meridian ticks
       const ringSpecs = [
         { radius: 2.02, tiltX: 0.3, speed: 0.12, accent: true, width: 1.25, ticks: true },
         { radius: 1.62, tiltX: -0.56, speed: -0.17, accent: false, width: 0.9, ticks: false },
@@ -505,7 +467,6 @@ export default function ForgeScene() {
         }
       }
 
-      // Draw edges: luminous curved ribbons on the main pipeline spine, crisp hairlines on satellites
       for (let i = 0; i < graph.edges.length; i++) {
         const edge = graph.edges[i]
         const a = projected[edge.from]
@@ -535,7 +496,6 @@ export default function ForgeScene() {
         ctx.stroke()
       }
 
-      // Luminous comet-tail commit & CI packets streaming along edges
       const nextPackets: PulsePacket[] = []
       for (let i = 0; i < packetsRef.current.length; i++) {
         const p = packetsRef.current[i]
@@ -601,7 +561,6 @@ export default function ForgeScene() {
       }
       packetsRef.current = nextPackets
 
-      // Interactive shockwave ripples on click
       const nextWaves: Shockwave[] = []
       for (let i = 0; i < shockwavesRef.current.length; i++) {
         const w = shockwavesRef.current[i]
@@ -618,7 +577,6 @@ export default function ForgeScene() {
       }
       shockwavesRef.current = nextWaves
 
-      // Draw non-anchor nodes back-to-front first, then anchors & callouts on top for crisp clarity
       const sorted = [...projected].sort((a, b) => a.depth - b.depth)
       let closestAnchorIdx = -1
       let closestDist = 48
@@ -668,14 +626,12 @@ export default function ForgeScene() {
         ctx.arc(sx, sy, haloRadius, 0, Math.PI * 2)
         ctx.fill()
 
-        // Outer precision beacon ring
         ctx.beginPath()
         ctx.arc(sx, sy, r + (isActiveStage ? 7 + Math.sin(time * 3) * 1.8 : 4), 0, Math.PI * 2)
         ctx.strokeStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${isActiveStage ? 0.94 : 0.48})`
         ctx.lineWidth = isActiveStage ? 1.8 : 1.1
         ctx.stroke()
 
-        // Core luminous sphere
         ctx.beginPath()
         ctx.arc(sx, sy, r, 0, Math.PI * 2)
         ctx.fillStyle = `rgb(${col[0]}, ${col[1]}, ${col[2]})`
@@ -686,9 +642,8 @@ export default function ForgeScene() {
         ctx.fillStyle = 'rgba(255, 255, 255, 0.88)'
         ctx.fill()
 
-        // Crisp frosted pill badge callout, offset away from canvas center so labels stay separated
         const labelText = `${nodeStageCfg.codeNum} ${nodeStageCfg.label}`
-        ctx.font = `600 12px "SFMono-Regular", "JetBrains Mono", "PingFang SC", sans-serif`
+        ctx.font = '600 12px "SFMono-Regular", "JetBrains Mono", "PingFang SC", sans-serif'
         const textWidth = ctx.measureText(labelText).width
         const pillW = textWidth + 18
         const pillH = 24
@@ -824,36 +779,19 @@ export default function ForgeScene() {
     }
   }
 
-  const nextStage = () => {
-    const idx = stages.findIndex((s) => s.value === active)
-    const next = stages[(idx + 1) % stages.length]
-    selectStage(next.value, true)
-  }
-
   return (
     <div ref={stageRef} className={styles.stage} data-dragging={dragging ? 'true' : 'false'}>
       <div className={styles.canvasShell}>
-        <div className={styles.topBar}>
-          <div className={styles.repoPill}>
-            <Avatar name="Forge Core" size="xsmall" shape="rounded" />
-            <div className={styles.repoIdentity}>
-              <strong>acme / forge-core</strong>
-              <span>main · PR #{pulseCount}</span>
-            </div>
-          </div>
-          <div className={styles.topControls}>
-            <Badge variant="subtle" color="success" size="small" content={activeStage.meta} />
-            <IconButton
-              icon={<Icon name="refresh" size={15} />}
-              label="Reset orbit"
-              showTooltip={false}
-              variant="ghost"
-              color="neutral"
-              size="small"
-              onClick={resetOrbit}
-            />
-          </div>
-        </div>
+        <IconButton
+          icon={<Icon name="refresh" size={14} />}
+          label="Reset view"
+          showTooltip={false}
+          variant="ghost"
+          color="neutral"
+          size="small"
+          className={styles.resetBtn}
+          onClick={resetOrbit}
+        />
 
         <canvas
           ref={canvasRef}
@@ -879,52 +817,15 @@ export default function ForgeScene() {
               {stages.map((stage) => (
                 <Tab key={stage.value} value={stage.value}>
                   <span className={styles.tabLabel}>
-                    <Icon name={stage.icon} size={15} />
+                    <Icon name={stage.icon} size={14} />
                     {stage.label}
                   </span>
                 </Tab>
               ))}
             </TabList>
           </Tabs>
-
-          <div className={styles.readout}>
-            <div className={styles.readoutCopy}>
-              <h2>{activeStage.title}</h2>
-              <p>{activeStage.body}</p>
-            </div>
-            <div className={styles.tagsRow}>
-              {activeStage.checks.map((check) => (
-                <Tag
-                  key={check}
-                  variant="subtle"
-                  color="neutral"
-                  size="small"
-                  icon={<Icon name="check" size={12} />}
-                >
-                  {check}
-                </Tag>
-              ))}
-            </div>
-            <div className={styles.commandBar}>
-              <code><span>$</span> {activeStage.command}</code>
-              <Button
-                variant="outline"
-                color="neutral"
-                size="small"
-                onClick={nextStage}
-                endIcon={<Icon name="arrow" size={14} />}
-              >
-                {t('scene.next')}
-              </Button>
-            </div>
-          </div>
         </div>
       </div>
-
-      <p className={styles.hint}>
-        <Icon name="sparkles" size={14} />
-        <span>{t('scene.interact')}</span>
-      </p>
     </div>
   )
 }

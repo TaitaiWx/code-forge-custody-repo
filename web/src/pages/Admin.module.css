@@ -18,6 +18,7 @@
 .admin-panel-link { color: rgb(var(--c-fg-muted)); }
 .admin-panel-link:hover { color: rgb(var(--c-fg)); }
 .admin-panel-nav { overflow-x: auto; }
+.admin-panel-nav :global([data-part="list"]) { width: fit-content; max-width: 100%; }
 .overview-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -27,12 +28,11 @@
 .stat-detail {
   font-size: 0.75rem;
   line-height: 1rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.03em;
   color: rgb(var(--c-fg-subtle));
 }
 .stat-content-flow {
-  margin-top: 0.25rem;
+  margin-top: 0.35rem;
   font-size: 1.5rem;
   line-height: 2rem;
   font-weight: 600;
@@ -338,6 +338,10 @@
 @media (min-width: 640px) {
   .create-user-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .system-stats-panel-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 960px) {
+  .overview-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 @media (min-width: 1024px) {

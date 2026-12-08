@@ -42,7 +42,7 @@ export default function AdminPanel() {
           <Link to="/admin/storage" className={viewStyles['admin-panel-link']}>{t('storage.title')}</Link>
           <Link to="/admin/audit" className={viewStyles['admin-panel-link']}>{t('audit.title')}</Link>
           <Link to="/admin/sso" className={viewStyles['admin-panel-link']}>SSO</Link>
-          <Link to="/admin/alerts" className={viewStyles['admin-panel-link']}>Alerts</Link>
+          <Link to="/admin/alerts" className={viewStyles['admin-panel-link']}>{t('admin.alerts')}</Link>
         </div>
       </header>
       <Tabs value={tab} onChange={(value) => setTab(value as Tab)} variant="soft" color="primary" className={viewStyles['admin-panel-nav']}>
@@ -64,6 +64,7 @@ export default function AdminPanel() {
 }
 
 function Overview() {
+  const t = useT()
   const [health, setHealth] = useState<Awaited<ReturnType<typeof Health>> | null>(null)
   const [userCount, setUserCount] = useState(0)
   const [repoCount, setRepoCount] = useState(0)
@@ -74,12 +75,20 @@ function Overview() {
   }, [])
   return (
     <div className={viewStyles['overview-grid']}>
-      <Stat label="Users" value={userCount} />
-      <Stat label="Repositories" value={repoCount} />
+      <Stat label={t('admin.tab.users')} value={userCount} />
+      <Stat label={t('admin.tab.repos')} value={repoCount} />
       {health && (
         <>
-          <Stat label="Runtime" value="Rust" sub={health.version} />
-          <Stat label="Status" value={health.status} sub={`Rust on ${health.num_cpu} CPU`} />
+          <Stat
+            label={t('admin.overview.status')}
+            value={health.status === 'ok' ? t('admin.status.ok') : health.status}
+            sub={health.db ? t('admin.overview.db_ok') : t('admin.overview.db_err')}
+          />
+          <Stat
+            label={t('admin.overview.resources')}
+            value={`${health.num_cpu} CPU`}
+            sub={health.git_present ? 'Git OK' : 'Git missing'}
+          />
         </>
       )}
     </div>
@@ -180,7 +189,7 @@ function CreateUserForm({ onCreated }: { onCreated: (r: AdminCreateUserResp) => 
         </div>
         <div>
           <label className="label">{t('adminuser.email')}</label>
-          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)}  required />
+          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </div>
       </div>
       <div>
@@ -189,7 +198,7 @@ function CreateUserForm({ onCreated }: { onCreated: (r: AdminCreateUserResp) => 
       </div>
       <div className={viewStyles['create-user-form-field-label']}><Checkbox checked={admin} onChange={(checked) => setAdmin(checked)}>{t('adminuser.is_admin')}</Checkbox></div>
       <div className={viewStyles['create-user-form-content']}>
-        <Button variant="solid" size="small" type="submit" disabled={busy} >
+        <Button variant="solid" size="small" type="submit" disabled={busy}>
           {busy ? t('adminuser.creating') : t('common.create')}
         </Button>
       </div>
@@ -324,17 +333,16 @@ function SiteSettingsPanel() {
             <Input
               defaultValue={s.site_name}
               onBlur={(e) => { if (e.target.value !== s.site_name) save({ site_name: e.target.value }) }}
-
               placeholder="forged"
             />
           </div>
           <div>
             <label className="label">{t('sitesettings.allow_register')}</label>
-            <Select size="small"
+            <Select
+              size="small"
               value={String(s.allow_registration)}
               onChange={(value) => save({ allow_registration: value === 'true' })}
               disabled={busy}
-
             >
               <SelectItem value="false">关闭 / off</SelectItem>
               <SelectItem value="true">开启 / on</SelectItem>
@@ -400,16 +408,14 @@ function Pager({ total, limit, offset, onChange }: { total: number; limit: numbe
     <div className={viewStyles['pager-toolbar']}>
       <span className="secondary-copy">{offset + 1}–{Math.min(offset + limit, total)} of {total}</span>
       <div className={viewStyles['pager-row']}>
-        <Button variant="ghost" color="neutral" size="small"  disabled={offset <= 0} onClick={() => onChange(0)}>« First</Button>
-        <Button variant="ghost" color="neutral" size="small"  disabled={offset <= 0} onClick={() => onChange(Math.max(0, offset - limit))}>‹ Prev</Button>
-        <Button variant="ghost" color="neutral" size="small"  disabled={offset + limit >= total} onClick={() => onChange(offset + limit)}>Next ›</Button>
-        <Button variant="ghost" color="neutral" size="small"  disabled={offset + limit >= total} onClick={() => onChange(last)}>Last »</Button>
+        <Button variant="ghost" color="neutral" size="small" disabled={offset <= 0} onClick={() => onChange(0)}>« First</Button>
+        <Button variant="ghost" color="neutral" size="small" disabled={offset <= 0} onClick={() => onChange(Math.max(0, offset - limit))}>‹ Prev</Button>
+        <Button variant="ghost" color="neutral" size="small" disabled={offset + limit >= total} onClick={() => onChange(offset + limit)}>Next ›</Button>
+        <Button variant="ghost" color="neutral" size="small" disabled={offset + limit >= total} onClick={() => onChange(last)}>Last »</Button>
       </div>
     </div>
   )
 }
-
-// --- System Console ---
 
 function SystemConsole() {
   return (
@@ -459,7 +465,7 @@ function SystemStatsPanel() {
       <h2 className={viewStyles['system-stats-panel-subheading']}>Live runtime</h2>
       <div className={viewStyles['system-stats-panel-grid']}>
         <Stat label="Uptime" value={uptime} sub={`since ${new Date(s.started_at).toLocaleString()}`} />
-        <Stat label="Threads" value={s.threads ?? '—'} sub={`Rust · ${s.num_cpu} CPU`} />
+        <Stat label="Threads" value={s.threads ?? '—'} sub={`${s.num_cpu} CPU`} />
         <Stat label="Resident memory" value={s.resident_bytes === null ? '—' : fmtBytes(s.resident_bytes)} />
         <Stat label="Peak resident memory" value={s.peak_resident_bytes === null ? '—' : fmtBytes(s.peak_resident_bytes)} />
         <Stat label="Load avg" value={load?.map((value) => value.toFixed(2)).join(' / ') ?? '—'} sub="1m / 5m / 15m" />
@@ -501,14 +507,14 @@ function ServicesPanel() {
         {svc ? (
           <>
             <Row label="HTTP" value={String(svc.http_addr)} ok />
-            <Row label="SSH"  value={String(svc.ssh_addr)} ok />
+            <Row label="SSH" value={String(svc.ssh_addr)} ok />
             <Row label="Git binary" value={svc.git ? 'present' : 'missing'} ok={!!svc.git} />
             <Row label="Docker" value={svc.docker ? 'present' : 'fallback to exec'} ok={!!svc.docker} muted={!svc.docker} />
             <Row label="Database" value={svc.db_open ? 'open' : 'closed'} ok={!!svc.db_open} />
             <div className="split-header">
               <span className="muted-copy">AI provider</span>
               <span className="inline-controls">
-                <span className={svc.ai_enabled ? viewStyles['services-panel-success'] : "secondary-copy"}>
+                <span className={svc.ai_enabled ? viewStyles['services-panel-success'] : 'secondary-copy'}>
                   {svc.ai_enabled ? `enabled · ${svc.ai_model}` : t('system.test.disabled')}
                 </span>
                 {svc.ai_enabled && (
@@ -521,7 +527,7 @@ function ServicesPanel() {
             <div className="split-header">
               <span className="muted-copy">SMTP</span>
               <span className="inline-controls">
-                <span className={svc.smtp_enabled ? viewStyles['services-panel-success'] : "secondary-copy"}>
+                <span className={svc.smtp_enabled ? viewStyles['services-panel-success'] : 'secondary-copy'}>
                   {svc.smtp_enabled ? 'configured' : t('system.test.disabled')}
                 </span>
                 {svc.smtp_enabled && (
@@ -727,8 +733,8 @@ function LogsPanel() {
       <div className={viewStyles['admin-panel-split']}>
         <h2 className={viewStyles['system-stats-panel-subheading']}>Recent logs (live tail)</h2>
         <div className={viewStyles['logs-panel-row']}>
-          <Button variant="ghost" color="neutral" size="small"  onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</Button>
-          <Button variant="ghost" color="neutral" size="small"  onClick={() => setLines([])}>Clear</Button>
+          <Button variant="ghost" color="neutral" size="small" onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</Button>
+          <Button variant="ghost" color="neutral" size="small" onClick={() => setLines([])}>Clear</Button>
         </div>
       </div>
       <Card padding="none" ref={boxRef} className={viewStyles['logs-panel-viewport']}>
@@ -741,7 +747,7 @@ function LogsPanel() {
               <span className={
                 l.level === 'ERROR' ? viewStyles['logs-panel-error'] :
                 l.level === 'WARN' ? viewStyles['logs-panel-warning'] :
-                l.level === 'DEBUG' ? "secondary-copy" : viewStyles['services-panel-success']
+                l.level === 'DEBUG' ? 'secondary-copy' : viewStyles['services-panel-success']
               }>{l.level}</span>{' '}
               <span className={viewStyles['activity-feed-emphasis']}>{l.msg}</span>
               {l.attrs && <span className="muted-copy">  {l.attrs}</span>}
@@ -782,7 +788,7 @@ function Row({ label, value, ok, muted }: { label: string; value: string; ok?: b
     <div className="split-header">
       <span className="muted-copy">{label}</span>
       <span className={
-        muted ? "secondary-copy" :
+        muted ? 'secondary-copy' :
         ok ? viewStyles['services-panel-success'] : viewStyles['logs-panel-error']
       }>{value}</span>
     </div>

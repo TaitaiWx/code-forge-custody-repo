@@ -1,4 +1,4 @@
-import { Avatar, Button, IconButton, Input, Tag } from 'minerva-design'
+import { Avatar, Button, IconButton, Input } from 'minerva-design'
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Auth, type User } from '../api'
@@ -80,11 +80,9 @@ export default function Layout({ user, onLogout, children }: Props) {
   const navigation = (
     <>
       <nav className={styles.nav} aria-label="Workspace">
-        <span className={styles.navSection}>WORKSPACE</span>
         {entries.map(navLink)}
       </nav>
       <nav className={`${styles.nav} ${styles.utilities}`} aria-label="Tools">
-        <span className={styles.navSection}>TOOLS</span>
         {utilities.map(navLink)}
       </nav>
     </>
@@ -106,10 +104,9 @@ export default function Layout({ user, onLogout, children }: Props) {
       <aside className={styles.sidebar}>
         <div className={styles.brandRow}>
           <Link to="/repos" className={styles.brand} aria-label="forged home">
-            <ForgeMark size={32} />
+            <ForgeMark size={30} />
             <span className={styles.brandWord}>forged<span className={styles.brandDot}>.</span></span>
           </Link>
-          <Tag variant="subtle" color="neutral" size="small" className={styles.edition}>CORE</Tag>
         </div>
         {user && (
           <Button
@@ -132,7 +129,6 @@ export default function Layout({ user, onLogout, children }: Props) {
                 <Avatar name={user.username} size="small" shape="rounded" />
                 <span className={styles.profileText}>
                   <strong>{user.username}</strong>
-                  <span><i /> {t('app.online')}</span>
                 </span>
                 <Icon name="chevron" size={14} />
               </Link>
@@ -161,21 +157,20 @@ export default function Layout({ user, onLogout, children }: Props) {
             <Link to="/repos" className={styles.brand}><ForgeMark size={28} /><span className={styles.brandWord}>forged<span className={styles.brandDot}>.</span></span></Link>
           </div>
           <div className={styles.breadcrumb}>
-            <span className={styles.breadcrumbRoot}>FORGE</span>
-            <span>/</span>
             <strong>{pageName}</strong>
           </div>
           <form onSubmit={handleSearch} className={styles.search}>
-            <Icon name="search" size={16} />
             <Input
               ref={searchRef}
+              size="small"
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder={t('nav.search.placeholder')}
               aria-label={t('nav.search.label')}
+              prefix={<Icon name="search" size={15} />}
+              suffix={<kbd className={styles.searchKbd}>/</kbd>}
               className={styles.searchField}
             />
-            <kbd>/</kbd>
           </form>
           <div className={styles.actions}>
             <IconButton
@@ -214,8 +209,14 @@ export default function Layout({ user, onLogout, children }: Props) {
         {menuOpen && (
           <div className={styles.mobileMenu}>
             <form onSubmit={handleSearch} className={styles.mobileSearch}>
-              <Icon name="search" size={17} />
-              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('nav.search.placeholder')} aria-label={t('nav.search.label')} />
+              <Input
+                size="small"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder={t('nav.search.placeholder')}
+                aria-label={t('nav.search.label')}
+                prefix={<Icon name="search" size={15} />}
+              />
             </form>
             <div className={styles.mobileNav}>{navigation}</div>
             <div className={styles.mobileUtilities}>
@@ -235,8 +236,10 @@ export default function Layout({ user, onLogout, children }: Props) {
           <div className={styles.content}>{children}</div>
         </main>
         <footer className={styles.footer}>
-          <span><i className={styles.statusDot} /> {t('app.tagline')}</span>
-          <div><a href="/api/docs" target="_blank" rel="noopener">API</a><a href="/api/health" target="_blank" rel="noopener">{t('app.status')}</a><span>Rust + React</span></div>
+          <div>
+            <a href="/api/docs" target="_blank" rel="noopener">API</a>
+            <a href="/api/health" target="_blank" rel="noopener">{t('app.status')}</a>
+          </div>
         </footer>
       </div>
     </div>

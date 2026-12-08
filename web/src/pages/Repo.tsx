@@ -56,7 +56,6 @@ export default function RepoLayout({ showCatalog = false }: { showCatalog?: bool
   return (
     <div className={viewStyles['repo-layout-section']}>
       <header className={viewStyles['repo-layout-header']}>
-        <div className={viewStyles['repo-layout-eyebrow']}><span>REPOSITORY</span><i />{repo.is_private ? 'PRIVATE REPOSITORY' : 'PUBLIC REPOSITORY'}</div>
         <div className={viewStyles['repo-layout-split']}>
           <div className={viewStyles['repo-layout-row']}>
             <span className={viewStyles['repo-layout-icon']}><Icon name="repos" size={22} /></span>
@@ -65,8 +64,8 @@ export default function RepoLayout({ showCatalog = false }: { showCatalog?: bool
               <span className="secondary-copy">/</span>
               <span className={viewStyles['repo-layout-detail']}>{name}</span>
             </h1>
-            {repo.is_private && <Badge variant="outline" color="neutral" size="small" icon={<Icon name="lock" size={10} />} content="private" />}
-            {repo.is_archived && <Badge variant="subtle" color="warning" size="small" content="archived" />}
+            {repo.is_private && <Badge variant="outline" color="neutral" size="small" icon={<Icon name="lock" size={10} />} content={t('repo.private')} />}
+            {repo.is_archived && <Badge variant="subtle" color="warning" size="small" content={t('repo.archived')} />}
           </div>
           <div className="inline-controls">
             <ForkButton owner={owner} name={name} />

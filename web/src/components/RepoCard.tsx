@@ -30,7 +30,7 @@ export default function RepoCard({ repo, starCount, index = 0 }: { repo: Repo; s
           {typeof starCount === 'number' && starCount > 0 && <span><Icon name="star" size={12} />{starCount}</span>}
         </div>
       </div>
-      <div className={styles.open}><span>OPEN</span><Icon name="arrow" size={16} /></div>
+      <div className={styles.open}><Icon name="arrow" size={16} /></div>
     </Link>
   )
 }

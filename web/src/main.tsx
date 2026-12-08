@@ -14,7 +14,7 @@ function ForgeApp() {
   const [language] = useLang()
   return (
     <ConfigProvider
-      theme={theme === 'dark' ? 'github-dark' : 'light'}
+      theme={theme === 'dark' ? 'dark' : 'light'}
       primaryColor={theme === 'dark' ? '#ff7549' : '#c8431b'}
       locale={{ language }}
     >
