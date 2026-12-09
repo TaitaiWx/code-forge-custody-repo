@@ -28,7 +28,6 @@ export default function InsightsView() {
   if (error) return <div className="validation-message">{error}</div>
   if (!d) return <div className="quiet-copy">{t('common.loading')}</div>
 
-  // Defensive: API may return null instead of [] (older instances or empty repos).
   const commitsPerWeek  = d.commits_per_week  ?? []
   const languages       = d.languages         ?? []
   const topContributors = d.top_contributors  ?? []

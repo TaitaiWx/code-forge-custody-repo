@@ -20,7 +20,6 @@ test('create repo via API + visit + check no console crash', async (context) => 
   context.after(() => close('passed' in context && context.passed === false ? context.name : undefined))
   await login(page, forge.baseURL)
 
-  // Create via API (faster + deterministic)
   const create = await request.post(`${forge.baseURL}/api/repos`, {
     headers: {
       Cookie: forge.cookieJar,
@@ -31,10 +30,8 @@ test('create repo via API + visit + check no console crash', async (context) => 
   })
   assert.ok(create.ok)
 
-  // Visit list
   await page.goto(`${forge.baseURL}/repos`)
   await assertVisible(page.getByText('admin/').first())
-  // Should have a public chip
   await assertVisible(page.getByText(/^公开$|^Public$/i).first())
 })
 
@@ -49,14 +46,10 @@ test('every major repo tab loads without console error on the empty repo', async
   })
   await login(page, forge.baseURL)
 
-  // For each subroute, navigate + wait for SPA to mount (header/nav appears).
-  // Assert no React/JS crash (collected by listeners above).
   for (const tab of ['', '/commits', '/prs', '/issues', '/pipelines', '/releases', '/wiki', '/insights', '/settings']) {
     const url = `${forge.baseURL}/admin/sample${tab}`
     await page.goto(url, { waitUntil: 'domcontentloaded' })
-    // Wait a short moment for React to mount and any client-side fetches to settle.
     await page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {})
-    // Body should not be empty.
     const bodyText = await page.locator('body').textContent({ timeout: 3000 })
     assert.ok((bodyText?.trim().length ?? 0) > 20, `tab "${tab}" rendered no content (blank page)`)
   }

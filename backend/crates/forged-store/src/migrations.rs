@@ -10,8 +10,7 @@ mod tests;
 
 static MIGRATIONS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/migrations");
 
-// Versions 1 through 80 were used by pre-release builds.
-const FIRST_RELEASE_SCHEMA_VERSION: i64 = 81;
+const BASELINE_SCHEMA_VERSION: i64 = 81;
 const CREATE_VERSIONS: &str =
     "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)";
 const SELECT_VERSIONS: &str = "SELECT CAST(version AS BIGINT) FROM schema_version ORDER BY version";
@@ -57,8 +56,8 @@ pub(crate) fn files(postgres: bool) -> Result<Vec<Migration>> {
     migrations.sort_unstable_by_key(|file| file.version);
     let first = migrations.first().context("empty migration set")?;
     ensure!(
-        first.version == FIRST_RELEASE_SCHEMA_VERSION,
-        "migration set must start at version {FIRST_RELEASE_SCHEMA_VERSION}",
+        first.version == BASELINE_SCHEMA_VERSION,
+        "migration set must start at version {BASELINE_SCHEMA_VERSION}",
     );
     ensure!(
         migrations
@@ -120,8 +119,8 @@ impl Store {
 pub(crate) fn verify_history(applied: &[i64], migrations: &[Migration]) -> Result<()> {
     for version in applied {
         ensure!(
-            !(1..FIRST_RELEASE_SCHEMA_VERSION).contains(version),
-            "pre-release Forge database at migration {version} cannot be upgraded to this release; use a fresh database",
+            !(1..BASELINE_SCHEMA_VERSION).contains(version),
+            "migration {version} is older than the supported baseline {BASELINE_SCHEMA_VERSION}; use a fresh database",
         );
         ensure!(
             migrations
@@ -173,7 +172,7 @@ async fn migrate_postgres(pool: &PostgresPool) -> Result<()> {
         .await?;
         ensure!(
             empty,
-            "first Forge release requires an empty PostgreSQL schema"
+            "Forge initialization requires an empty PostgreSQL schema"
         );
     }
     for migration in &migrations[applied.len()..] {
@@ -273,7 +272,7 @@ async fn apply_sqlite(
         .await?;
         ensure!(
             empty,
-            "first Forge release requires an empty SQLite database"
+            "Forge initialization requires an empty SQLite database"
         );
     }
     sqlx::raw_sql(migration.sql)

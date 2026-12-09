@@ -1,18 +1,5 @@
 name: release
 
-# Cuts a real release when a vX.Y.Z tag is pushed.
-#
-# Outputs:
-#   1. Rust binaries (Linux and macOS, amd64 and arm64) attached to the
-#      GitHub Release with SHA256SUMS-rust.
-#   2. Signed multi-arch image at ghcr.io/<owner>/forged-rust:<tag>, also
-#      used to produce and verify the Linux binaries.
-#
-# Trigger:
-#   git tag -a v0.1.0 -m "first cut" && git push origin v0.1.0
-#
-# The published Rust server artifacts run self-test on their target architecture.
-
 on:
   push:
     tags:
@@ -33,8 +20,6 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
-
       - uses: actions/download-artifact@v7
         with:
           pattern: forged-rust-linux-*
@@ -64,34 +49,17 @@ jobs:
           done
           shasum -a 256 "${assets[@]}" > SHA256SUMS-rust
 
-      - name: extract changelog section
-        id: changelog
-        run: |
-          # Pull the Unreleased section (or the section matching this tag) out of
-          # CHANGELOG.md so the GH Release body is the same text we maintain by hand.
-          tag="${GITHUB_REF_NAME}"
-          if grep -q "^## ${tag}" CHANGELOG.md 2>/dev/null; then
-            awk "/^## ${tag}/{flag=1; next} /^## /{flag=0} flag" CHANGELOG.md > release-notes.md
-          elif grep -q "^## Unreleased" CHANGELOG.md 2>/dev/null; then
-            awk "/^## Unreleased/{flag=1; next} /^## /{flag=0} flag" CHANGELOG.md > release-notes.md
-          else
-            echo "Initial release. See repository for details." > release-notes.md
-          fi
-          {
-            echo ""
-            echo "## Verify"
-            echo ""
-            echo '```bash'
-            echo 'cd dist && shasum -a 256 -c SHA256SUMS-rust'
-            echo '```'
-          } >> release-notes.md
-
       - name: create release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
-          body_path: release-notes.md
+          body: |
+            To verify all release binaries, download them and SHA256SUMS-rust to the same directory, then run
+
+            ```bash
+            shasum -a 256 -c SHA256SUMS-rust
+            ```
           files: |
             dist/*-rust-*
             dist/SHA256SUMS-rust

@@ -61,8 +61,6 @@ function escapeHTML(s: string) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 }
 
-// react-markdown v9 dropped the `inline` prop, so block vs inline code is
-// decided by whether the <code> sits inside a <pre> (fenced / indented block).
 const InPre = createContext(false)
 
 function MarkdownCode({ node, className, children, ...props }: ComponentPropsWithoutRef<'code'> & ExtraProps) {

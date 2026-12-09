@@ -1,4 +1,4 @@
-# Compatibility overlay for Rust images published with a plain "serve" command.
+# Apply pending migrations when starting the Rust service.
 services:
   forged:
     build:

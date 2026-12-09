@@ -55,7 +55,6 @@ systemd、反向代理和其余部署参数见 [部署文档](docs/deploy-01.md)
 | [operate-02.md](docs/operate-02.md) | 备份恢复、监控、故障排查和上线验收 |
 | [user-guide-03.md](docs/user-guide-03.md) | 仓库、PR、CI、Runner 和包仓库 |
 | [api-04.md](docs/api-04.md) | REST API、Webhook、审计和 MCP |
-| [CHANGELOG.md](CHANGELOG.md) | 版本变更 |
 
 运行时:`/api/docs`(OpenAPI 浏览器)、`/metrics`、`/readyz`。
 
@@ -73,14 +72,14 @@ systemd、反向代理和其余部署参数见 [部署文档](docs/deploy-01.md)
 | `web/` | React + Vite 前端和 `web/e2e/` 端到端验收。`make build` 将 `web/dist/` 嵌入 Rust 服务端 |
 | `deploy/` | 发行包安装、PostgreSQL 初始化、代理样板和监控配置 |
 | `.github/` | CI 工作流和发行包自动化 |
-| `tests/` | 系统验收和性能测试 |
+| `backend/tests/` | 系统验收和性能测试 |
 | `docs/` | 部署 / 运维 / 用户 / API 文档 |
 
 容易混淆的几点:
 
 - `backend/apps/forged/` 是默认构建的源码。根目录的 `./forged` 是构建产物。
 - `make web` 生成 `web/dist/`。`make build` 把这份前端产物嵌入 Rust 服务端。
-- 首发数据库在 [`forged-store/migrations/`](backend/crates/forged-store/migrations) 各有一份 SQLite 和 PostgreSQL 基线。首发后在两个目录新增同名的 `版本号_变更用途.sql`，从 `0082` 开始递增。
+- SQLite 和 PostgreSQL 的迁移脚本都从 `0081_initial_schema.sql` 开始。新增迁移时，在两种数据库的目录中使用相同的版本号和描述，文件名格式为 `版本号_变更用途.sql`。 [迁移目录](backend/crates/forged-store/migrations)
 - Rust 持久化代码在 `backend/crates/forged-store/`，通过 SQLx 在两种数据库上使用 `$N` 绑定参数。
 ---
 
@@ -107,7 +106,7 @@ make ci-local                                # Rust 检查、依赖审计、测�
 ```
 
 - `make vuln` 和 `make ci-local` 使用 `cargo-audit`，可通过 `cargo install cargo-audit --locked` 安装。
-- 默认 CI 和发布门槛构建 Rust。升级和回滚演练通过历史发行二进制覆盖旧版数据。
+- CI 和发布流程构建 Rust 二进制。有已发布的稳定版时，CI 使用该版本创建测试数据，验证升级和回滚。
 - **PostgreSQL 迁移回归**由 CI 提供测试数据库。手动运行 `make migration-postgres-test` 时，用 `FORGED_TEST_POSTGRES_URL` 指向尚未安装 `citext` 的可丢弃数据库。数据库账号需要创建 schema 和 `citext` 扩展的权限。
 - **Web 端到端验收**使用 Node.js 24。浏览器用例通过 `puppeteer-core` 驱动已安装的 Chrome，HTTP 用例用 Supertest 请求实际运行的 Forge 服务。可用 `FORGED_TEST_CHROME_PATH` 指定 Chromium 路径，设 `FORGED_TEST_HEADED=1` 可显示浏览器窗口。
 

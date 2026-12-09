@@ -1,8 +1,8 @@
-import { Alert, Button, Card, Input } from 'minerva-design'
+import { Alert, Button, Card, FormField, Input } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { ApiError, Import, type ImportStatus } from '../api'
-import { Icon } from '../components/Icon'
+import RepoCreationNav from '../components/RepoCreationNav'
 import RelativeTime from '../components/RelativeTime'
 import { useDocumentTitle } from '../hooks'
 import { useT } from '../i18n'
@@ -55,39 +55,28 @@ export default function ImportRepoPage() {
   return (
     <div className={styles.page}>
       <header className={styles.header}>
-        <div className={styles.modeTabs} role="tablist">
-          <Link to="/repos/new" className={styles.modeTab} role="tab" aria-selected="false">
-            <Icon name="repos" size={14} />
-            <span>{t('repo.new.tab.create')}</span>
-          </Link>
-          <Link to="/import" className={`${styles.modeTab} ${styles.modeTabActive}`} role="tab" aria-selected="true">
-            <Icon name="import" size={14} />
-            <span>{t('repo.new.tab.import')}</span>
-          </Link>
-        </div>
+        <RepoCreationNav />
         <h1 className={styles.title}>{t('import.title')}</h1>
         <p className={styles.subtitle}>{t('import.subtitle')}</p>
       </header>
 
       <Card padding="none" className={styles.card}>
         <form onSubmit={start} className={styles.form} autoComplete="off">
-          <div className={styles.field}>
-            <label className="label">{t('import.sourceUrl')}</label>
+          <FormField label={t('import.sourceUrl')} required>
             <Input
               size="small"
               name="import-source-url"
+              required
               autoComplete="off"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               className={styles.monoField}
               placeholder="https://github.com/owner/repo.git"
-              required
               autoFocus
             />
-          </div>
+          </FormField>
 
-          <div className={styles.field}>
-            <label className="label">{t('import.targetName')}</label>
+          <FormField label={t('import.targetName')}>
             <Input
               size="small"
               name="import-repo-name"
@@ -96,10 +85,9 @@ export default function ImportRepoPage() {
               onChange={(e) => setName(e.target.value)}
               placeholder={t('import.targetNamePlaceholder')}
             />
-          </div>
+          </FormField>
 
-          <div className={styles.field}>
-            <label className="label">{t('import.authToken')}</label>
+          <FormField label={t('import.authToken')}>
             <Input
               size="small"
               name="import-pat-token"
@@ -110,7 +98,7 @@ export default function ImportRepoPage() {
               className={styles.monoField}
               placeholder={t('import.authTokenPlaceholder')}
             />
-          </div>
+          </FormField>
 
           {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
 

@@ -13,7 +13,6 @@
   display: flex;
   flex-direction: column;
   background: rgb(var(--c-bg-sidebar));
-  box-shadow: inset -1px 0 0 rgb(var(--c-line-subtle));
   z-index: 40;
 }
 
@@ -44,10 +43,6 @@
 
 .brandDot {
   color: rgb(var(--c-accent));
-}
-
-.mobileClose {
-  display: none !important;
 }
 
 .sidebarBody {
@@ -151,7 +146,6 @@
   height: 20px;
   border-radius: 6px;
   background: rgb(var(--c-bg-panel));
-  box-shadow: inset 0 0 0 1px rgb(var(--c-line-subtle));
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -199,7 +193,6 @@
 
 .sidebarFooter {
   padding: 12px;
-  box-shadow: inset 0 1px 0 rgb(var(--c-line-subtle));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -258,7 +251,6 @@
   height: 56px;
   background: color-mix(in srgb, rgb(var(--c-bg)) 90%, transparent);
   backdrop-filter: blur(12px);
-  box-shadow: inset 0 -1px 0 rgb(var(--c-line-subtle));
   display: flex;
   align-items: center;
 }
@@ -347,45 +339,9 @@
   font-size: 12px !important;
 }
 
-.dropdownWrap {
-  position: relative;
-}
-
-.createTrigger {
-  height: 32px;
-  padding: 0 8px;
-  border-radius: var(--button-radius);
-  border: 1px solid rgb(var(--c-line));
-  background: rgb(var(--c-bg-panel));
-  color: rgb(var(--c-fg-muted));
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  cursor: pointer;
-  transition: border-color .15s ease, color .15s ease, background .15s ease;
-}
-
-.createTrigger:hover {
-  border-color: rgb(var(--c-fg-subtle));
-  color: rgb(var(--c-fg));
-}
-
 .userTrigger {
-  height: 32px;
-  padding: 0 8px 0 4px;
-  border-radius: var(--button-radius);
-  border: 1px solid rgb(var(--c-line-subtle));
-  background: rgb(var(--c-bg-panel));
-  color: rgb(var(--c-fg));
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  cursor: pointer;
-  transition: border-color .15s ease, background .15s ease;
-}
-
-.userTrigger:hover {
-  border-color: rgb(var(--c-line));
+  --button-gap: 6px;
+  --button-padding-x: 6px;
 }
 
 .userTriggerName {
@@ -398,29 +354,16 @@
 }
 
 .dropdownMenu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
   min-width: 196px;
-  padding: 6px;
-  border-radius: 10px;
-  border: 1px solid rgb(var(--c-line));
-  background: rgb(var(--c-bg-panel));
-  box-shadow: 0 12px 32px rgba(24, 21, 18, .12), 0 2px 6px rgba(24, 21, 18, .05);
-  z-index: 60;
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-
-.userDropdown {
-  min-width: 220px;
+  padding: 6px;
 }
 
 .dropdownHeader {
   padding: 8px 10px 10px;
   margin-bottom: 4px;
-  box-shadow: inset 0 -1px 0 rgb(var(--c-line-subtle));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -431,24 +374,6 @@
   font-size: 13px;
   font-weight: 600;
   color: rgb(var(--c-fg));
-}
-
-.superBadge {
-  padding: 2px 6px;
-  border-radius: 5px;
-  background: rgb(var(--c-accent) / .12);
-  color: rgb(var(--c-accent));
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.dropdownSection {
-  margin-top: 4px;
-  padding-top: 4px;
-  box-shadow: inset 0 1px 0 rgb(var(--c-line-subtle));
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
 .dropdownItem {
@@ -475,9 +400,8 @@
   color: rgb(var(--c-fg));
 }
 
-.dropdownDanger:hover {
-  color: rgb(var(--c-danger));
-  background: rgb(var(--c-danger) / .12);
+.logout {
+  justify-content: flex-start;
 }
 
 .main {
@@ -491,36 +415,18 @@
   min-width: 0;
 }
 
-.backdrop {
-  display: none;
+.sidebarDrawer {
+  width: min(278px, 88vw);
+  background: rgb(var(--c-bg-sidebar));
 }
 
 @media (max-width: 960px) {
   .sidebar {
-    position: fixed;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    transform: translateX(-100%);
-    transition: transform .2s ease;
-    box-shadow: 0 20px 48px rgba(24, 21, 18, .22);
+    display: none;
   }
 
-  .sidebarOpen {
-    transform: translateX(0);
-  }
-
-  .mobileClose,
   .menuButton {
     display: inline-flex !important;
-  }
-
-  .backdrop {
-    display: block;
-    position: fixed;
-    inset: 0;
-    background: rgba(15, 13, 10, .35);
-    z-index: 35;
   }
 
   .topbarInner {

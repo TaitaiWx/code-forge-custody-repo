@@ -1,4 +1,4 @@
-import { Badge, Card, SegmentedControl } from 'minerva-design'
+import { Alert, Badge, Card, Empty, LoadingState, SegmentedControl } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Discover, type DiscoverRepo } from '../api'
@@ -9,11 +9,17 @@ import viewStyles from './Discover.module.css'
 export default function DiscoverPage() {
   const t = useT()
   const [params, setParams] = useSearchParams()
-  const sort = (params.get('sort') as 'stars' | 'recent') || 'stars'
+  const sort = params.get('sort') === 'recent' ? 'recent' : 'stars'
   const [items, setItems] = useState<DiscoverRepo[] | null>(null)
+  const [failed, setFailed] = useState(false)
   useEffect(() => {
+    let current = true
     setItems(null)
-    Discover.list(sort, 50).then(setItems).catch(() => setItems([]))
+    setFailed(false)
+    Discover.list(sort, 50)
+      .then((repos) => { if (current) setItems(repos ?? []) })
+      .catch(() => { if (current) setFailed(true) })
+    return () => { current = false }
   }, [sort])
   return (
     <div className={viewStyles['discover-page-section']}>
@@ -21,6 +27,7 @@ export default function DiscoverPage() {
         <h1 className={viewStyles['discover-page-heading']}>{t('nav.discover')}</h1>
         <SegmentedControl
           size="small"
+          aria-label={t('nav.discover')}
           value={sort}
           onChange={(v) => setParams({ sort: v })}
           options={[
@@ -29,10 +36,12 @@ export default function DiscoverPage() {
           ]}
         />
       </header>
-      {items === null ? (
-        <div className="quiet-copy">{t('common.loading')}</div>
+      {failed ? (
+        <Alert color="danger" size="small">{t('common.failed')}</Alert>
+      ) : items === null ? (
+        <LoadingState size="small" label={t('common.loading')} />
       ) : items.length === 0 ? (
-        <div className="supporting-copy">{t('discover.empty')}</div>
+        <Empty size="small" description={t('discover.empty')} />
       ) : (
         <Card padding="none" className="rows">
           {items.map((r) => (

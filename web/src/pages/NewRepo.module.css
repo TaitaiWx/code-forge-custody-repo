@@ -11,43 +11,6 @@
   gap: 8px;
 }
 
-.modeTabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 10px;
-  background: rgb(var(--c-bg-subtle));
-  border: 1px solid rgb(var(--c-line-subtle));
-  align-self: flex-start;
-  margin-bottom: 6px;
-}
-
-.modeTab {
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 7px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 500;
-  color: rgb(var(--c-fg-subtle));
-  text-decoration: none;
-  transition: background .15s ease, color .15s ease, box-shadow .15s ease;
-}
-
-.modeTab:hover {
-  color: rgb(var(--c-fg));
-}
-
-.modeTabActive {
-  background: rgb(var(--c-bg-panel));
-  color: rgb(var(--c-fg));
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(24, 21, 18, .08);
-}
-
 .title {
   margin: 0;
   font-family: var(--font-display);
@@ -106,77 +69,32 @@
   color: rgb(var(--c-fg-subtle));
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
 
-.visibilityGrid {
+.visibility [data-part="list"] {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
-.visibilityCard {
-  padding: 14px;
-  border-radius: 10px;
-  border: 1px solid rgb(var(--c-line-subtle));
-  background: rgb(var(--c-bg-subtle));
-  display: flex;
+.visibility label {
+  height: 100%;
+  padding: 12px;
   align-items: flex-start;
-  gap: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+  border: 1px solid rgb(var(--c-line));
+  border-radius: var(--radius-md);
 }
 
-.visibilityCard:hover {
-  border-color: rgb(var(--c-line));
-  background: rgb(var(--c-bg-panel));
+.visibility [data-state="checked"] label {
+  background: rgb(var(--c-accent) / .07);
+  border-color: rgb(var(--c-accent) / .65);
 }
 
-.visibilityCardActive {
-  border-color: rgb(var(--c-accent));
-  background: rgb(var(--c-bg-panel));
-  box-shadow: 0 0 0 2px rgb(var(--c-accent) / .12);
-}
-
-.visibilityIcon {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  background: rgb(var(--c-bg-panel));
-  border: 1px solid rgb(var(--c-line-subtle));
+.visibilityHint {
+  display: block;
+  margin-top: 4px;
   color: rgb(var(--c-fg-muted));
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.visibilityCardActive .visibilityIcon {
-  color: rgb(var(--c-accent));
-  border-color: color-mix(in srgb, rgb(var(--c-accent)) 40%, transparent);
-  background: rgb(var(--c-accent) / .12);
-}
-
-.visibilityCopy {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.visibilityTitle {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: rgb(var(--c-fg));
-}
-
-.visibilityDesc {
   font-size: 12px;
-  line-height: 1.45;
-  color: rgb(var(--c-fg-subtle));
+  line-height: 1.5;
 }
 
 .actions {
@@ -197,7 +115,7 @@
   .slash {
     display: none;
   }
-  .visibilityGrid {
+  .visibility [data-part="list"] {
     grid-template-columns: 1fr;
   }
 }

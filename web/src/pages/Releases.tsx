@@ -1,5 +1,5 @@
-import { Alert, Badge, Button, Card, Checkbox, Empty, Input, LoadingState, Tag, Textarea } from 'minerva-design'
-import { FormEvent, useEffect, useRef, useState } from 'react'
+import { Alert, Badge, Button, Card, Checkbox, Empty, Input, LoadingState, Tag, Textarea, Upload } from 'minerva-design'
+import { FormEvent, useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { ApiError, Releases as RelApi, Tags as TagApi, type Release, type Tag as GitTag } from '../api'
 import RelativeTime from '../components/RelativeTime'
@@ -80,20 +80,19 @@ export default function ReleasesPage() {
 
 function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: string; rel: Release; onChange: () => void }) {
   const t = useT()
-  const [uploading, setUploading] = useState(false)
+  const [uploading, setUploading] = useState<File | null>(null)
   const [editing, setEditing] = useState(false)
-  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const onChanged = (_updated: Release) => onChange()
 
   async function handleUpload(file: File) {
-    setUploading(true)
+    setUploading(file)
     try {
       await RelApi.uploadAsset(owner, name, rel.tag, file)
       onChange()
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : 'Upload failed')
     } finally {
-      setUploading(false)
+      setUploading(null)
     }
   }
 
@@ -140,7 +139,13 @@ function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: stri
         </div>
       )}
       <div className={viewStyles['release-card-section-2']}>
-        <div className="quiet-caption">Assets</div>
+        <Upload
+          label={t('releases.assets')}
+          labels={{ select: t('releases.upload') }}
+          value={uploading ? [{ id: uploading.name, name: uploading.name, status: 'uploading' }] : []}
+          loading={uploading !== null}
+          onFilesSelected={([file]) => { if (file) void handleUpload(file) }}
+        />
         {rel.assets && rel.assets.length > 0 ? (
           <div className={`rows ${viewStyles['release-card-content']}`}>
             {rel.assets.map((a) => (
@@ -155,29 +160,6 @@ function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: stri
         ) : (
           <div className="quiet-caption">No assets attached.</div>
         )}
-        <div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            className={viewStyles['release-card-field']}
-            disabled={uploading}
-            onChange={(e) => {
-              const f = e.target.files?.[0]
-              if (f) handleUpload(f)
-              e.target.value = ''
-            }}
-          />
-          <Button
-            variant="outline"
-            color="neutral"
-            size="small"
-            disabled={uploading}
-            loading={uploading}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            {uploading ? 'Uploading…' : '+ Attach asset'}
-          </Button>
-        </div>
       </div>
     </Card>
   )

@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Checkbox, Input, Select, SelectItem, Tab as MinervaTab, TabList, Tabs } from 'minerva-design'
+import { Alert, Button, Card, Checkbox, Input, Select, SelectItem, Tab as MinervaTab, TabList, Tabs, TextLink } from 'minerva-design'
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -687,7 +687,7 @@ function BackupsPanel() {
                   {verify && b.healthy && <span className={viewStyles['backups-panel-status-2']}>· healthy</span>}
                 </div>
               </div>
-              <a className={`btn-ghost ${viewStyles['generated-password-card-action']}`} href={SystemAPI.backupDownloadURL(b.name)} download>Download</a>
+              <TextLink className={viewStyles['generated-password-card-action']} href={SystemAPI.backupDownloadURL(b.name)} download>Download</TextLink>
               <Button variant="ghost" color="neutral" size="small" className="validation-caption" onClick={() => del(b.name)}>Delete</Button>
             </div>
           ))

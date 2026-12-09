@@ -5,8 +5,6 @@ import { openBrowser } from '../browser.ts'
 import { request, signIn } from '../request.ts'
 import { eventually } from '../assertions.ts'
 
-// Verify that insights render for both empty and populated repositories.
-
 test('insights API on empty repo returns shape-stable (no nulls)', async () => {
   const forge = await signIn(webURL, 'admin', adminPassword)
   const headers = { Cookie: forge.cookieJar, 'X-CSRF-Token': forge.csrf, 'Content-Type': 'application/json' }
@@ -18,7 +16,6 @@ test('insights API on empty repo returns shape-stable (no nulls)', async () => {
   })
   assert.ok(r.ok)
   const j = r.body as Record<string, unknown>
-  // None of the array fields should be null; total_commits = 0.
   assert.ok(Array.isArray(j.commits_per_week))
   assert.ok(Array.isArray(j.top_contributors))
   assert.ok(Array.isArray(j.languages))

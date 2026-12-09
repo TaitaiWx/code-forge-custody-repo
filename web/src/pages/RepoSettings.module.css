@@ -118,6 +118,11 @@
   width: 4rem;
   padding: 0.25rem;
 }
+.labels-section-field input {
+  cursor: pointer;
+  height: 100%;
+  padding: 0;
+}
 .labels-section-caption {
   border-radius: 6px;
   padding-left: 0.5rem;

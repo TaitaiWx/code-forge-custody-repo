@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Empty, Input, LoadingState, Select, SelectItem } from 'minerva-design'
+import { Alert, Button, Card, Empty, Input, LoadingState, Select, SelectItem, TextLink } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { Audit, type AuditEvent } from '../api'
 import { useT } from '../i18n'
@@ -64,7 +64,7 @@ export default function AuditLog() {
           </Select>
         </div>
         <Button variant="solid" size="small" className={viewStyles['action']} disabled={loading} onClick={load}>{t('audit.refresh')}</Button>
-        <a className={`btn-secondary ${viewStyles['action']}`} href={Audit.exportCSV(appliedQuery)}>{t('audit.exportCSV')}</a>
+        <TextLink className={viewStyles['action']} href={Audit.exportCSV(appliedQuery)}>{t('audit.exportCSV')}</TextLink>
       </div>
 
       <Card padding="none" className={`rows ${viewStyles['detail']}`}>

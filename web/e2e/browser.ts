@@ -12,18 +12,19 @@ import puppeteer, {
   type HTTPResponse,
   type Page,
   type Protocol,
+  type Viewport,
 } from 'puppeteer-core'
 import { BrowserQueries } from './queries.ts'
 import type { RequestOptions } from './request.ts'
 
 const timeout = 10_000
 
-async function launchBrowser(): Promise<Browser> {
+async function launchBrowser(viewport: Viewport): Promise<Browser> {
   const executablePath = process.env.FORGED_TEST_CHROME_PATH
   return puppeteer.launch({
     ...(executablePath ? { executablePath } : { channel: 'chrome' }),
     headless: process.env.FORGED_TEST_HEADED !== '1',
-    defaultViewport: { width: 1280, height: 720 },
+    defaultViewport: viewport,
     protocolTimeout: 20_000,
   })
 }
@@ -112,6 +113,10 @@ export class BrowserPage extends BrowserQueries {
 
   content(): Promise<string> {
     return this.chrome.content()
+  }
+
+  evaluate<T>(read: () => T): Promise<Awaited<T>> {
+    return this.chrome.evaluate(read)
   }
 
   async screenshot(path: string): Promise<void> {
@@ -304,8 +309,8 @@ async function openPage(browser: Browser): Promise<{ page: BrowserPage; close():
   }
 }
 
-export async function openBrowser() {
-  const browser = await launchBrowser()
+export async function openBrowser(viewport: Viewport = { width: 1280, height: 720 }) {
+  const browser = await launchBrowser(viewport)
   try {
     const { page, close } = await openPage(browser)
     return {

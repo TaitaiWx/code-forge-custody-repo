@@ -1,4 +1,5 @@
-import { Button, Card, Input } from 'minerva-design'
+import { Button, Card, Input, TextLink } from 'minerva-design'
+import { confirm } from '../components/Confirm'
 import { FormEvent, useEffect, useState } from 'react'
 import { Orgs, type OrgStorageUsage, type OrgUsageHistory, type OrgUsageStatement } from '../api'
 import { useT } from '../i18n'
@@ -118,7 +119,7 @@ function MonthlyUsagePanel({ name, editable, version }: { name: string; editable
   }, [name, month, version])
 
   async function finalize() {
-    if (!statement || statement.month !== month || !window.confirm(t('org.usage_statement_confirm'))) return
+    if (!statement || statement.month !== month || !(await confirm(t('org.usage_statement_confirm')))) return
     setSaving(true)
     setError('')
     try {
@@ -156,8 +157,8 @@ function MonthlyUsagePanel({ name, editable, version }: { name: string; editable
             <div><dt>{t('org.usage_open_attempts')}</dt><dd>{shown.open_ci_attempts}</dd></div>
           </dl>
           <div className={viewStyles['monthly-usage-panel-row']}>
-            <a className={`btn-ghost ${viewStyles['org-storage-panel-action']}`} download={`forged-usage-${month}.json`}
-              href={`/api/orgs/${encodeURIComponent(name)}/usage/monthly/${encodeURIComponent(month)}`}>{t('org.usage_statement_export')}</a>
+            <TextLink className={viewStyles['org-storage-panel-action']} download={`forged-usage-${month}.json`}
+              href={`/api/orgs/${encodeURIComponent(name)}/usage/monthly/${encodeURIComponent(month)}`}>{t('org.usage_statement_export')}</TextLink>
             {editable && shown.period_closed && shown.ci_covered_days > 0 && !shown.open_ci_attempts && !shown.finalized_at &&
               <Button variant="ghost" color="neutral" size="small" type="button" className={viewStyles['org-storage-panel-action']} disabled={saving} onClick={finalize}>{t('org.usage_statement_finalize')}</Button>}
           </div>
@@ -206,7 +207,7 @@ function OrgUsageHistoryPanel({ name, version }: { name: string; version: number
     <section aria-label={t('org.usage_history')} className={viewStyles['monthly-usage-panel-usage-statement-section']}>
       <div className={viewStyles['org-usage-history-panel-toolbar']}>
         <h3 className={viewStyles['monthly-usage-panel-group-heading']}>{t('org.usage_history')}</h3>
-        {download && <a className={`btn-ghost ${viewStyles['org-storage-panel-action']}`} href={`/api/orgs/${encodeURIComponent(name)}/usage?${download}`}>{t('org.usage_export')}</a>}
+        {download && <TextLink className={viewStyles['org-storage-panel-action']} href={`/api/orgs/${encodeURIComponent(name)}/usage?${download}`}>{t('org.usage_export')}</TextLink>}
       </div>
       {error && <p role="alert" className="validation-message">{error}</p>}
       {!history && !error && <p role="status" className="supporting-caption">{t('common.loading')}</p>}

@@ -383,12 +383,11 @@
   gap: 12px;
   text-decoration: none;
   color: rgb(var(--c-fg));
-  box-shadow: inset 0 -1px 0 rgb(var(--c-line-subtle));
   transition: background .15s ease;
 }
 
-.subgroupRow:last-child {
-  box-shadow: none;
+.subgroupRow:nth-child(even) {
+  background: rgb(var(--c-bg-subtle) / .55);
 }
 
 .subgroupRow:hover {
@@ -445,11 +444,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  box-shadow: inset 0 -1px 0 rgb(var(--c-line-subtle));
 }
 
-.memberRow:last-child {
-  box-shadow: none;
+.memberRow:nth-child(even) {
+  background: rgb(var(--c-bg-subtle) / .55);
 }
 
 .memberLink {

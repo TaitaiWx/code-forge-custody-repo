@@ -1,4 +1,4 @@
-import { Button, Card, Checkbox, Input, Select, SelectItem } from 'minerva-design'
+import { Button, Card, Checkbox, FormField, Input, Select, SelectItem, TextLink } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import {
@@ -35,6 +35,7 @@ import { useT } from '../i18n'
 import viewStyles from './RepoSettings.module.css'
 
 export default function RepoSettings() {
+  const t = useT()
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   const navigate = useNavigate()
   const { repo, setRepo } = useOutletContext<{ repo: Repo; setRepo: (repo: Repo) => void }>()
@@ -63,8 +64,14 @@ export default function RepoSettings() {
   }
 
   async function handleDelete() {
-    if (!(await confirm(`Delete ${owner}/${name}? This removes all data and the on-disk git repo. Cannot be undone.`))) return
-    if (prompt(`Type ${name} to confirm`) !== name) return
+    const confirmed = await confirm({
+      title: t('repo.delete.title', { repo: `${owner}/${name}` }),
+      body: t('repo.delete.warning'),
+      confirmLabel: t('common.delete'),
+      danger: true,
+      requireText: name,
+    })
+    if (!confirmed) return
     try {
       await RepoApi.remove(owner, name)
       navigate('/repos')
@@ -129,8 +136,8 @@ export default function RepoSettings() {
               Removes all git data, PRs, issues, pipelines, webhooks, and collaborators.
             </div>
           </div>
-          <Button variant="outline" color="neutral" size="small" onClick={handleDelete} className={viewStyles['action']}>
-            Delete
+          <Button variant="outline" color="danger" size="small" onClick={handleDelete}>
+            {t('common.delete')}
           </Button>
         </Card>
       </section>
@@ -348,9 +355,15 @@ function LabelsSection({ owner, name }: { owner: string; name: string }) {
     <section className={viewStyles['section-2']}>
       <h2 className={viewStyles['subheading']}>Labels</h2>
       <form onSubmit={async (e) => { e.preventDefault(); await Labels.create(owner, name, { name: n, color: c, description: d }); setN(''); setD(''); refresh() }} className={`panel ${viewStyles['labels-section-form']}`}>
-        <div className={viewStyles['collabs-section-content']}><label className="label">Name</label><Input value={n} onChange={(e) => setN(e.target.value)}  required /></div>
-        <div><label className="label">Color</label><input value={c} onChange={(e) => setC(e.target.value)} type="color" className={`input ${viewStyles['labels-section-field']}`} /></div>
-        <div className={viewStyles['collabs-section-content']}><label className="label">Description</label><Input value={d} onChange={(e) => setD(e.target.value)}  /></div>
+        <FormField label="Name" className={viewStyles['collabs-section-content']} required>
+          <Input value={n} onChange={(e) => setN(e.target.value)} required />
+        </FormField>
+        <FormField label="Color">
+          <Input type="color" value={c} onChange={(e) => setC(e.target.value)} className={viewStyles['labels-section-field']} />
+        </FormField>
+        <FormField label="Description" className={viewStyles['collabs-section-content']}>
+          <Input value={d} onChange={(e) => setD(e.target.value)} />
+        </FormField>
         <Button variant="solid" size="small" type="submit"  disabled={!n.trim()}>Create</Button>
       </form>
       <Card padding="none" className="rows">
@@ -582,7 +595,7 @@ function TagProtectionsSection({ owner, name }: { owner: string; name: string })
     <section aria-label={t('tags.protection')} className={viewStyles['tag-protections-section-protection-section']}>
       <div className={viewStyles['tag-protections-section-toolbar']}>
         <h2 className={viewStyles['subheading']}>{t('tags.protection')}</h2>
-        <Link className={`btn-ghost ${viewStyles['collabs-section-detail-small']}`} to="../branches?tab=tags">{t('tags.view')}</Link>
+        <TextLink asChild><Link to="../branches?tab=tags">{t('tags.view')}</Link></TextLink>
       </div>
       {error && <div role="alert" className="validation-message">{error}</div>}
       {rules === null && !error && <p className="supporting-copy">{t('common.loading')}</p>}

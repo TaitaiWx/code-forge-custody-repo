@@ -7,8 +7,6 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import path from 'path'
 
-// Push code via real git CLI (the binary is on PATH for a forged dev box) +
-// open an issue + open a PR via API. Verifies the full state transitions.
 test('issues: open + comment + close', async () => {
   const forge = await signIn(webURL, 'admin', adminPassword)
   const headers = {
@@ -18,7 +16,6 @@ test('issues: open + comment + close', async () => {
     headers, data: { name: 'pr-issue-e2e', is_private: false },
   })
 
-  // Open issue
   let r = await request.post(
     `${forge.baseURL}/api/repos/admin/pr-issue-e2e/issues`,
     { headers, data: { title: 'Login button missing on mobile', description: 'screenshot attached' } },
@@ -28,14 +25,12 @@ test('issues: open + comment + close', async () => {
   assert.equal(issue.number, 1)
   assert.equal(issue.state, 'open')
 
-  // Comment
   r = await request.post(
     `${forge.baseURL}/api/repos/admin/pr-issue-e2e/issues/${issue.number}/comments`,
     { headers, data: { body: 'Reproduced on Safari iOS 17' } },
   )
   assert.ok(r.ok)
 
-  // Close
   r = await request.post(
     `${forge.baseURL}/api/repos/admin/pr-issue-e2e/issues/${issue.number}/action`,
     { headers, data: { action: 'close' } },
@@ -78,7 +73,6 @@ test('PR: push branch via git CLI + open PR + check diff endpoint', async () => 
     rmSync(tmp, { recursive: true, force: true })
   }
 
-  // Open PR
   const r = await request.post(repository + '/prs', {
     headers,
     data: { title: 'Add feature', description: 'see diff', source_branch: 'feature/x', target_branch: 'main' },
@@ -88,7 +82,6 @@ test('PR: push branch via git CLI + open PR + check diff endpoint', async () => 
   assert.ok(pr.number > 0)
   assert.equal(pr.state, 'open')
 
-  // Diff has 1 ahead
   const d = await request.get(`${repository}/prs/${pr.number}/diff`, {
     headers: { Cookie: forge.cookieJar },
   })

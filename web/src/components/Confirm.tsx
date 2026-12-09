@@ -1,5 +1,5 @@
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
-import { ConfirmDialog, Input } from 'minerva-design'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { Button, ConfirmDialog, FormField, Input, Modal, ModalBody, ModalFooter } from 'minerva-design'
 import { useT } from '../i18n'
 
 type Options = {
@@ -19,7 +19,6 @@ export const confirm: Confirm = (input) => active(input)
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const t = useT()
-  const field = useId()
   const requests = useRef<Pending[]>([])
   const [pending, setPending] = useState<Pending>()
   const [typed, setTyped] = useState('')
@@ -41,6 +40,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 
   function answer(confirmed: boolean) {
     if (!pending || requests.current[0] !== pending) return
+    if (confirmed && pending.requireText && typed !== pending.requireText) return
     requests.current.shift()
     setTyped('')
     setPending(requests.current[0])
@@ -50,23 +50,35 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   return (
     <>
       {children}
-      {pending && (
+      {pending?.requireText ? (
+        <Modal
+          open size="small" role="alertdialog"
+          title={pending.title ?? t('common.confirm')}
+          description={pending.body}
+          onOpenChange={(open) => { if (!open) answer(false) }}
+        >
+          <ModalBody>
+            <FormField label={t('confirm.type', { text: pending.requireText })}>
+              <Input value={typed} onChange={(event) => setTyped(event.target.value)} autoComplete="off" />
+            </FormField>
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="outline" color="neutral" onClick={() => answer(false)}>{pending.cancelLabel ?? t('common.cancel')}</Button>
+            <Button color={pending.danger ? 'danger' : 'primary'} disabled={typed !== pending.requireText} onClick={() => answer(true)}>
+              {pending.confirmLabel ?? t('common.confirm')}
+            </Button>
+          </ModalFooter>
+        </Modal>
+      ) : pending && (
         <ConfirmDialog
           open
           onOpenChange={(open) => { if (!open) answer(false) }}
           onConfirm={() => answer(true)}
           title={pending.title ?? t('common.confirm')}
-          description={pending.requireText ? (
-            <>
-              {pending.body}
-              <label htmlFor={field}>{t('confirm.type', { text: pending.requireText })}</label>
-              <Input id={field} value={typed} onChange={(event) => setTyped(event.target.value)} />
-            </>
-          ) : pending.body}
+          description={pending.body}
           confirmLabel={pending.confirmLabel ?? t('common.confirm')}
           cancelLabel={pending.cancelLabel ?? t('common.cancel')}
           color={pending.danger ? 'danger' : 'primary'}
-          confirmDisabled={Boolean(pending.requireText && typed !== pending.requireText)}
         />
       )}
     </>

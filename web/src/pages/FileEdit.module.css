@@ -13,7 +13,6 @@
   font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   color: rgb(var(--c-accent));
 }
-.link { font-size: 0.75rem; line-height: 1rem; }
 .identifier-2 { font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 .editor {
   height: 24rem;

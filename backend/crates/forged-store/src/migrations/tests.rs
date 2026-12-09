@@ -44,7 +44,7 @@ fn postgres_and_sqlite_ship_matching_named_migrations() -> Result<()> {
     assert_eq!(
         sqlite.first().map(|migration| migration.name.as_str()),
         Some("0081_initial_schema.sql"),
-        "first release migration changed"
+        "schema baseline changed"
     );
     for migration in sqlite {
         let (_, description) = migration

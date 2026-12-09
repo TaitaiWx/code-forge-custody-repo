@@ -106,7 +106,6 @@
   line-height: 1rem;
   color: rgb(var(--c-fg-muted));
 }
-.release-card-field { display: none; }
 .release-edit-form-form > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem; margin-bottom: 0; }
 .release-edit-form-form {
   border-radius: 6px;

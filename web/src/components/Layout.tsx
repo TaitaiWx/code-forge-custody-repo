@@ -1,4 +1,4 @@
-import { Avatar, Button, IconButton, Input } from 'minerva-design'
+import { Avatar, Badge, Button, DrawerContent, DrawerRoot, DrawerTrigger, IconButton, Input, Popover, PopoverContent, PopoverTrigger } from 'minerva-design'
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Auth, Orgs, type Org, type User } from '../api'
@@ -29,11 +29,9 @@ export default function Layout({ user, onLogout, children }: Props) {
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [myOrgs, setMyOrgs] = useState<Org[]>([])
   const searchRef = useRef<HTMLInputElement>(null)
-  const createRef = useRef<HTMLDivElement>(null)
-  const userMenuRef = useRef<HTMLDivElement>(null)
 
   useGlobalKey(
-    (e) => e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey,
+    (e) => !!user && e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey,
     (e) => { e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select() },
   )
 
@@ -53,25 +51,14 @@ export default function Layout({ user, onLogout, children }: Props) {
   }, [user, loc.pathname])
 
   useEffect(() => {
-    function onDocClick(e: MouseEvent) {
-      const target = e.target as Node
-      if (createRef.current && !createRef.current.contains(target)) setCreateOpen(false)
-      if (userMenuRef.current && !userMenuRef.current.contains(target)) setUserMenuOpen(false)
+    if (!drawerOpen) return
+    const narrowScreen = window.matchMedia('(max-width: 960px)')
+    function closeOnDesktop(event: MediaQueryListEvent) {
+      if (!event.matches) setDrawerOpen(false)
     }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        setCreateOpen(false)
-        setUserMenuOpen(false)
-        setDrawerOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', onDocClick)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDocClick)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [])
+    narrowScreen.addEventListener('change', closeOnDesktop)
+    return () => narrowScreen.removeEventListener('change', closeOnDesktop)
+  }, [drawerOpen])
 
   async function handleLogout() {
     setUserMenuOpen(false)
@@ -92,13 +79,13 @@ export default function Layout({ user, onLogout, children }: Props) {
   const reserved = new Set(['login', 'register', 'forgot', 'reset', 'verify-email', 'repos', 'search', 'discover', 'packages', 'import', 'settings', 'account', 'users', 'catalog', 'orgs', 'api', 'assets'])
   const isRepoPath = !isAdminPath && pathParts.length >= 2 && !reserved.has(pathParts[0])
 
-  const navItems: NavEntry[] = [
+  const navItems: NavEntry[] = user ? [
     { to: '/repos', label: t('nav.repos'), icon: 'repos', active: loc.pathname === '/repos' || loc.pathname === '/repos/new' || loc.pathname === '/' || isRepoPath },
     { to: '/orgs', label: t('nav.orgs'), icon: 'orgs', active: loc.pathname.startsWith('/orgs') },
     { to: '/discover', label: t('nav.discover'), icon: 'discover' },
     { to: '/packages', label: t('packages.title'), icon: 'packages' },
-    ...(user ? [{ to: '/catalog', label: t('nav.catalog'), icon: 'catalog' as IconName }] : []),
-  ]
+    { to: '/catalog', label: t('nav.catalog'), icon: 'catalog' },
+  ] : [{ to: '/discover', label: t('nav.discover'), icon: 'discover' }]
 
   function isActive(item: NavEntry) {
     return item.active ?? (item.to === '/repos'
@@ -123,261 +110,244 @@ export default function Layout({ user, onLogout, children }: Props) {
     return t('nav.repos')
   })()
 
-  return (
-    <div className={styles.shell}>
-      <aside className={`${styles.sidebar} ${drawerOpen ? styles.sidebarOpen : ''}`} aria-label="Primary navigation">
-        <div className={styles.sidebarHeader}>
-          <Link to="/repos" className={styles.brand} aria-label="forged home">
-            <ForgeMark size={24} />
-            <span className={styles.brandWord}>forged<span className={styles.brandDot}>.</span></span>
+  const sidebar = (
+    <>
+      <div className={styles.sidebarHeader}>
+        <Link to={user ? '/repos' : '/'} className={styles.brand} aria-label="forged home">
+          <ForgeMark size={24} />
+          <span className={styles.brandWord}>forged<span className={styles.brandDot}>.</span></span>
+        </Link>
+      </div>
+
+      <div className={styles.sidebarBody}>
+        <div className={styles.navSection}>
+          <div className={styles.sectionLabel}>{t('nav.workspace')}</div>
+          <nav className={styles.navList}>
+            {navItems.map((item) => (
+              <Link
+                key={item.to}
+                to={item.to}
+                aria-current={isActive(item) ? 'page' : undefined}
+                className={`${styles.navLink} ${isActive(item) ? styles.navLinkActive : ''}`}
+              >
+                <Icon name={item.icon} size={16} className={styles.navIcon} />
+                <span>{item.label}</span>
+              </Link>
+            ))}
+          </nav>
+        </div>
+
+        {user && (
+          <div className={styles.navSection}>
+            <div className={styles.sectionHeader}>
+              <span className={styles.sectionLabel}>{t('nav.myOrgs')}</span>
+              <Link to="/orgs/new" className={styles.sectionAction} title={t('nav.newOrg')} aria-label={t('nav.newOrg')}>
+                <Icon name="plus" size={13} />
+              </Link>
+            </div>
+            {myOrgs.length === 0 ? (
+              <Link to="/orgs/new" className={styles.orgEmpty}>
+                <Icon name="plus" size={13} />
+                <span>{t('nav.newOrg')}</span>
+              </Link>
+            ) : (
+              <div className={styles.orgList}>
+                {myOrgs.slice(0, 6).map((org) => {
+                  const orgPath = `/orgs/${encodeURIComponent(org.name)}`
+                  const activeOrg = loc.pathname === orgPath
+                  return (
+                    <Link
+                      key={org.id}
+                      to={orgPath}
+                      className={`${styles.orgLink} ${activeOrg ? styles.navLinkActive : ''}`}
+                      title={org.name}
+                    >
+                      <span className={styles.orgBadge}>{org.name.slice(0, 1).toUpperCase()}</span>
+                      <span className={styles.orgName}>{org.name}</span>
+                    </Link>
+                  )
+                })}
+                {myOrgs.length > 6 && (
+                  <Link to="/orgs" className={styles.orgMore}>
+                    {t('orgs.title')} ({myOrgs.length})
+                  </Link>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {user && (
+        <div className={styles.sidebarFooter}>
+          <Link to={`/users/${user.username}`} className={styles.sidebarUser}>
+            <Avatar name={user.username} size="small" shape="rounded" />
+            <div className={styles.sidebarUserMeta}>
+              <span className={styles.sidebarUsername}>{user.username}</span>
+              <span className={styles.sidebarRole}>
+                {user.is_admin ? t('nav.superAdminBadge') : t('nav.profile')}
+              </span>
+            </div>
           </Link>
           <IconButton
-            icon={<Icon name="close" size={16} />}
-            label="close"
+            icon={<Icon name="settings" size={15} />}
+            label={t('nav.settings')}
             showTooltip={false}
             variant="ghost"
             color="neutral"
             size="small"
-            className={styles.mobileClose}
-            onClick={() => setDrawerOpen(false)}
+            className={styles.iconAction}
+            onClick={() => navigate('/settings/keys')}
           />
         </div>
+      )}
+    </>
+  )
 
-        <div className={styles.sidebarBody}>
-          <div className={styles.navSection}>
-            <div className={styles.sectionLabel}>{t('nav.workspace')}</div>
-            <nav className={styles.navList}>
-              {navItems.map((item) => (
-                <Link
-                  key={item.to}
-                  to={item.to}
-                  className={`${styles.navLink} ${isActive(item) ? styles.navLinkActive : ''}`}
-                >
-                  <Icon name={item.icon} size={16} className={styles.navIcon} />
-                  <span>{item.label}</span>
-                </Link>
-              ))}
-            </nav>
-          </div>
+  return (
+    <DrawerRoot open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <div className={styles.shell}>
+        <aside className={styles.sidebar} aria-label={t('nav.workspace')}>{sidebar}</aside>
+        <DrawerContent
+          side="left" size="small"
+          aria-label={t('nav.workspace')} closeLabel={t('common.close')}
+          className={styles.sidebarDrawer}
+          onClick={(event) => {
+            if (event.target instanceof Element && event.target.closest('a[href]')) setDrawerOpen(false)
+          }}
+        >
+          {sidebar}
+        </DrawerContent>
 
-          {user && (
-            <div className={styles.navSection}>
-              <div className={styles.sectionHeader}>
-                <span className={styles.sectionLabel}>{t('nav.myOrgs')}</span>
-                <Link to="/orgs/new" className={styles.sectionAction} title={t('nav.newOrg')} aria-label={t('nav.newOrg')}>
-                  <Icon name="plus" size={13} />
-                </Link>
+        <div className={styles.workspace}>
+          <header className={styles.topbar}>
+            <div className={styles.topbarInner}>
+              <div className={styles.topbarLeft}>
+                <DrawerTrigger asChild>
+                  <IconButton
+                    icon={<Icon name="menu" size={18} />}
+                    label={t('nav.workspace')}
+                    showTooltip={false}
+                    variant="ghost"
+                    color="neutral"
+                    size="small"
+                    className={styles.menuButton}
+                  />
+                </DrawerTrigger>
+                <span className={styles.breadcrumb}>{breadcrumb}</span>
               </div>
-              {myOrgs.length === 0 ? (
-                <Link to="/orgs/new" className={styles.orgEmpty}>
-                  <Icon name="plus" size={13} />
-                  <span>{t('nav.newOrg')}</span>
-                </Link>
-              ) : (
-                <div className={styles.orgList}>
-                  {myOrgs.slice(0, 6).map((org) => {
-                    const orgPath = `/orgs/${encodeURIComponent(org.name)}`
-                    const activeOrg = loc.pathname === orgPath
-                    return (
-                      <Link
-                        key={org.id}
-                        to={orgPath}
-                        className={`${styles.orgLink} ${activeOrg ? styles.navLinkActive : ''}`}
-                        title={org.name}
-                      >
-                        <span className={styles.orgBadge}>{org.name.slice(0, 1).toUpperCase()}</span>
-                        <span className={styles.orgName}>{org.name}</span>
-                      </Link>
-                    )
-                  })}
-                  {myOrgs.length > 6 && (
-                    <Link to="/orgs" className={styles.orgMore}>
-                      {t('orgs.title')} ({myOrgs.length})
-                    </Link>
+
+              <div className={styles.topbarRight}>
+                {user && <form onSubmit={handleSearch} className={styles.search}>
+                  <Input
+                    ref={searchRef}
+                    size="small"
+                    value={q}
+                    onChange={(e) => setQ(e.target.value)}
+                    placeholder={t('nav.search.placeholder')}
+                    aria-label={t('nav.search.label')}
+                    prefix={<Icon name="search" size={14} />}
+                    suffix={<kbd className={styles.searchKbd}>/</kbd>}
+                    className={styles.searchField}
+                  />
+                </form>}
+
+                <div className={styles.actions}>
+                  {user && (
+                    <Popover open={createOpen} onOpenChange={setCreateOpen}>
+                      <PopoverTrigger asChild>
+                        <IconButton icon={<Icon name="plus" size={16} />} label={t('nav.createMenu')} showTooltip={false} variant="outline" color="neutral" size="small" />
+                      </PopoverTrigger>
+                      <PopoverContent align="end" aria-label={t('nav.createMenu')} className={styles.dropdownMenu}>
+                        <Link to="/repos/new" className={styles.dropdownItem} onClick={() => setCreateOpen(false)}>
+                          <Icon name="repos" size={15} />{t('repos.new')}
+                        </Link>
+                        <Link to="/import" className={styles.dropdownItem} onClick={() => setCreateOpen(false)}>
+                          <Icon name="import" size={15} />{t('nav.importRepo')}
+                        </Link>
+                        <Link to="/orgs/new" className={styles.dropdownItem} onClick={() => setCreateOpen(false)}>
+                          <Icon name="orgs" size={15} />{t('nav.newOrg')}
+                        </Link>
+                      </PopoverContent>
+                    </Popover>
                   )}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
 
-        {user && (
-          <div className={styles.sidebarFooter}>
-            <Link to={`/users/${user.username}`} className={styles.sidebarUser}>
-              <Avatar name={user.username} size="small" shape="rounded" />
-              <div className={styles.sidebarUserMeta}>
-                <span className={styles.sidebarUsername}>{user.username}</span>
-                <span className={styles.sidebarRole}>
-                  {user.is_admin ? t('nav.superAdminBadge') : t('nav.profile')}
-                </span>
-              </div>
-            </Link>
-            <IconButton
-              icon={<Icon name="settings" size={15} />}
-              label={t('nav.settings')}
-              showTooltip={false}
-              variant="ghost"
-              color="neutral"
-              size="small"
-              className={styles.iconAction}
-              onClick={() => navigate('/settings/keys')}
-            />
-          </div>
-        )}
-      </aside>
+                  <IconButton
+                    icon={<Icon name={theme === 'dark' ? 'sun' : 'moon'} size={15} />}
+                    label={theme === 'dark' ? t('theme.light') : t('theme.dark')}
+                    showTooltip={false}
+                    variant="ghost"
+                    color="neutral"
+                    size="small"
+                    className={styles.iconAction}
+                    onClick={toggleTheme}
+                  />
 
-      {drawerOpen && <div className={styles.backdrop} onClick={() => setDrawerOpen(false)} aria-hidden="true" />}
+                  <Button
+                    variant="ghost"
+                    color="neutral"
+                    size="small"
+                    onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}
+                    className={styles.langAction}
+                    title="Language"
+                  >
+                    {t('lang.toggle')}
+                  </Button>
 
-      <div className={styles.workspace}>
-        <header className={styles.topbar}>
-          <div className={styles.topbarInner}>
-            <div className={styles.topbarLeft}>
-              <IconButton
-                icon={<Icon name="menu" size={18} />}
-                label="menu"
-                showTooltip={false}
-                variant="ghost"
-                color="neutral"
-                size="small"
-                className={styles.menuButton}
-                aria-expanded={drawerOpen}
-                onClick={() => setDrawerOpen((v) => !v)}
-              />
-              <span className={styles.breadcrumb}>{breadcrumb}</span>
-            </div>
+                  {user && <NotificationsBell />}
 
-            <div className={styles.topbarRight}>
-              <form onSubmit={handleSearch} className={styles.search}>
-                <Input
-                  ref={searchRef}
-                  size="small"
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  placeholder={t('nav.search.placeholder')}
-                  aria-label={t('nav.search.label')}
-                  prefix={<Icon name="search" size={14} />}
-                  suffix={<kbd className={styles.searchKbd}>/</kbd>}
-                  className={styles.searchField}
-                />
-              </form>
-
-              <div className={styles.actions}>
-                {user && (
-                  <div className={styles.dropdownWrap} ref={createRef}>
-                    <button
-                      type="button"
-                      className={styles.createTrigger}
-                      aria-label={t('nav.createMenu')}
-                      aria-expanded={createOpen}
-                      onClick={() => { setCreateOpen((v) => !v); setUserMenuOpen(false) }}
-                    >
-                      <Icon name="plus" size={15} />
-                      <Icon name="chevronDown" size={12} />
-                    </button>
-                    {createOpen && (
-                      <div className={styles.dropdownMenu} role="menu">
-                        <Link to="/repos/new" className={styles.dropdownItem} role="menuitem" onClick={() => setCreateOpen(false)}>
-                          <Icon name="repos" size={15} />
-                          <span>{t('repos.new')}</span>
-                        </Link>
-                        <Link to="/import" className={styles.dropdownItem} role="menuitem" onClick={() => setCreateOpen(false)}>
-                          <Icon name="import" size={15} />
-                          <span>{t('nav.importRepo')}</span>
-                        </Link>
-                        <Link to="/orgs/new" className={styles.dropdownItem} role="menuitem" onClick={() => setCreateOpen(false)}>
-                          <Icon name="orgs" size={15} />
-                          <span>{t('nav.newOrg')}</span>
-                        </Link>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <IconButton
-                  icon={<Icon name={theme === 'dark' ? 'sun' : 'moon'} size={15} />}
-                  label={theme === 'dark' ? t('theme.light') : t('theme.dark')}
-                  showTooltip={false}
-                  variant="ghost"
-                  color="neutral"
-                  size="small"
-                  className={styles.iconAction}
-                  onClick={toggleTheme}
-                />
-
-                <Button
-                  variant="ghost"
-                  color="neutral"
-                  size="small"
-                  onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}
-                  className={styles.langAction}
-                  title="Language"
-                >
-                  {t('lang.toggle')}
-                </Button>
-
-                {user && <NotificationsBell />}
-
-                {user ? (
-                  <div className={styles.dropdownWrap} ref={userMenuRef}>
-                    <button
-                      type="button"
-                      className={styles.userTrigger}
-                      aria-expanded={userMenuOpen}
-                      onClick={() => { setUserMenuOpen((v) => !v); setCreateOpen(false) }}
-                    >
-                      <Avatar name={user.username} size="small" shape="rounded" />
-                      <span className={styles.userTriggerName}>{user.username}</span>
-                      <Icon name="chevronDown" size={12} />
-                    </button>
-                    {userMenuOpen && (
-                      <div className={`${styles.dropdownMenu} ${styles.userDropdown}`} role="menu">
+                  {user ? (
+                    <Popover open={userMenuOpen} onOpenChange={setUserMenuOpen}>
+                      <PopoverTrigger asChild>
+                        <Button
+                          variant="ghost" color="neutral" size="small"
+                          aria-label={user.username}
+                          startIcon={<Avatar name={user.username} size="small" shape="rounded" />}
+                          endIcon={<Icon name="chevronDown" size={12} />}
+                          className={styles.userTrigger}
+                        >
+                          <span className={styles.userTriggerName}>{user.username}</span>
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent align="end" aria-label={user.username} className={styles.dropdownMenu}>
                         <div className={styles.dropdownHeader}>
                           <span className={styles.dropdownUser}>{user.username}</span>
-                          {user.is_admin && <span className={styles.superBadge}>{t('nav.superAdminBadge')}</span>}
+                          {user.is_admin && <Badge color="primary" size="small" content={t('nav.superAdminBadge')} />}
                         </div>
-                        <Link to={`/users/${user.username}`} className={styles.dropdownItem} role="menuitem" onClick={() => setUserMenuOpen(false)}>
-                          <Icon name="user" size={15} />
-                          <span>{t('nav.profile')}</span>
+                        <Link to={`/users/${user.username}`} className={styles.dropdownItem} onClick={() => setUserMenuOpen(false)}>
+                          <Icon name="user" size={15} />{t('nav.profile')}
                         </Link>
-                        <Link to="/account" className={styles.dropdownItem} role="menuitem" onClick={() => setUserMenuOpen(false)}>
-                          <Icon name="settings" size={15} />
-                          <span>{t('nav.account')}</span>
+                        <Link to="/account" className={styles.dropdownItem} onClick={() => setUserMenuOpen(false)}>
+                          <Icon name="settings" size={15} />{t('nav.account')}
                         </Link>
-                        <Link to="/settings/keys" className={styles.dropdownItem} role="menuitem" onClick={() => setUserMenuOpen(false)}>
-                          <Icon name="key" size={15} />
-                          <span>{t('nav.keys')}</span>
+                        <Link to="/settings/keys" className={styles.dropdownItem} onClick={() => setUserMenuOpen(false)}>
+                          <Icon name="key" size={15} />{t('nav.keys')}
                         </Link>
                         {user.is_admin && (
-                          <div className={styles.dropdownSection}>
-                            <Link to="/admin" className={styles.dropdownItem} role="menuitem" onClick={() => setUserMenuOpen(false)}>
-                              <Icon name="admin" size={15} />
-                              <span>{t('nav.siteAdmin')}</span>
-                            </Link>
-                          </div>
+                          <Link to="/admin" className={styles.dropdownItem} onClick={() => setUserMenuOpen(false)}>
+                            <Icon name="admin" size={15} />{t('nav.siteAdmin')}
+                          </Link>
                         )}
-                        <div className={styles.dropdownSection}>
-                          <button type="button" className={`${styles.dropdownItem} ${styles.dropdownDanger}`} role="menuitem" onClick={handleLogout}>
-                            <Icon name="logout" size={15} />
-                            <span>{t('nav.signout')}</span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <Button variant="solid" color="primary" size="small" onClick={() => navigate('/login')}>
-                    {t('nav.signin')}
-                  </Button>
-                )}
+                        <Button variant="ghost" color="danger" size="small" startIcon={<Icon name="logout" size={15} />} className={styles.logout} onClick={handleLogout}>
+                          {t('nav.signout')}
+                        </Button>
+                      </PopoverContent>
+                    </Popover>
+                  ) : (
+                    <Button variant="solid" color="primary" size="small" onClick={() => navigate('/login')}>
+                      {t('nav.signin')}
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        </header>
+          </header>
 
-        <main className={styles.main}>
-          <div className={styles.content}>{children}</div>
-        </main>
+          <main className={styles.main}>
+            <div className={styles.content}>{children}</div>
+          </main>
+        </div>
       </div>
-    </div>
+    </DrawerRoot>
   )
 }

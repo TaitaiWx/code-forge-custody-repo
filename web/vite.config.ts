@@ -35,8 +35,8 @@ export default defineConfig({
     chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
-        // Keep React and the component library in the same cacheable chunk.
-        manualChunks: (id) => id.includes('/node_modules/') ? 'vendor' : undefined,
+        onlyExplicitManualChunks: true,
+        manualChunks: (id) => id.includes('/node_modules/highlight.js/') ? 'syntax-highlighting' : undefined,
       },
     },
   },

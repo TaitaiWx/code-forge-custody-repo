@@ -1,4 +1,5 @@
-import { Alert, Button, Card, Empty, Input, SegmentedControl, Tab as MinervaTab, TabList, Tabs } from 'minerva-design'
+import { Alert, Badge, Button, Card, Empty, Input, LoadingState, SegmentedControl, Tab as MinervaTab, TabList, TabPanel, Tabs } from 'minerva-design'
+import { confirm } from '../components/Confirm'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
@@ -124,7 +125,7 @@ export default function Packages() {
   }
 
   async function deleteToken(id: number) {
-    if (!confirm(t('packages.token.confirmDelete'))) return
+    if (!(await confirm(t('packages.token.confirmDelete')))) return
     try {
       await RegistryTokens.delete(id)
       setTokens((prev) => prev.filter((item) => item.id !== id))
@@ -133,9 +134,13 @@ export default function Packages() {
     }
   }
 
-  function copy(value: string) {
-    navigator.clipboard.writeText(value)
-    toast.success(t('common.copied'))
+  async function copy(value: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      toast.success(t('common.copied'))
+    } catch {
+      toast.error(t('common.failed'))
+    }
   }
 
   function pullCommand(p: Package, version?: string): string {
@@ -189,7 +194,7 @@ twine upload \\
         <div className={styles.titleBlock}>
           <div className={styles.titleRow}>
             <h1>{owner ? t('packages.list.owner', { owner }) : t('packages.title')}</h1>
-            <span className={styles.count}>{pkgs?.length ?? 0}</span>
+            {pkgs && <Badge color="neutral" size="small" content={pkgs.length} />}
           </div>
           <p className={styles.subtitle}>{t('packages.subtitle')}</p>
         </div>
@@ -222,233 +227,241 @@ twine upload \\
       {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
 
       <Tabs value={tab} onChange={(value) => setTab(value as MainTab)} variant="soft" color="primary">
-        <TabList>
+        <TabList aria-label={t('packages.title')}>
           <MinervaTab value="artifacts">{t('packages.tab.artifacts')} ({counts.all})</MinervaTab>
           <MinervaTab value="tokens">{t('packages.tab.tokens')} ({tokens.length})</MinervaTab>
           <MinervaTab value="guide">{t('packages.tab.guide')}</MinervaTab>
         </TabList>
-      </Tabs>
-
-      {tab === 'artifacts' && (
-        <div className={styles.stack}>
-          <div className={styles.toolbar}>
-            <Input
-              size="small"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t('packages.search')}
-              prefix={<Icon name="search" size={14} />}
-              className={styles.searchInput}
-            />
-            <SegmentedControl<RegistryFilter>
-              size="small"
-              value={registryFilter}
-              onChange={setRegistryFilter}
-              options={[
-                { value: 'all', label: `${t('packages.filter.all')} (${counts.all})` },
-                { value: 'oci', label: `OCI / Docker (${counts.oci})` },
-                { value: 'npm', label: `npm (${counts.npm})` },
-                { value: 'maven', label: `Maven (${counts.maven})` },
-                { value: 'pypi', label: `PyPI (${counts.pypi})` },
-              ]}
-            />
-          </div>
-
-          <Card padding="none" className={styles.listCard}>
-            {pkgs === null ? (
-              <div className={styles.emptyPad}><span className="quiet-copy">{t('common.loading')}</span></div>
-            ) : pkgs.length === 0 ? (
-              <div className={styles.emptyPad}>
-                <Empty
-                  size="small"
-                  icon={<Icon name="packages" size={26} />}
-                  description={t('packages.list.empty')}
-                  action={
-                    <Button variant="solid" size="small" onClick={() => setTab('guide')}>
-                      {t('packages.empty.cta')}
-                    </Button>
-                  }
-                />
-              </div>
-            ) : filteredPkgs.length === 0 ? (
-              <div className={styles.emptyPad}>
-                <Empty
-                  size="small"
-                  icon={<Icon name="search" size={22} />}
-                  description={t('dashboard.noResults')}
-                  action={
-                    <Button variant="link" color="primary" size="small" onClick={() => { setQuery(''); setRegistryFilter('all') }}>
-                      {t('dashboard.reset')}
-                    </Button>
-                  }
-                />
-              </div>
-            ) : (
-              filteredPkgs.map((p) => {
-                const kind = normalizeRegistry(p.registry)
-                const isOpen = expandedId === p.id
-                const versions = versionsByPkg[p.id]
-                const fullName = `${p.scope ? `${p.scope}/` : ''}${p.name}`
-                const latestVersion = Array.isArray(versions) && versions[0] ? versions[0].version : undefined
-                return (
-                  <div key={p.id} className={styles.pkgBlock}>
-                    <button
-                      type="button"
-                      className={styles.pkgRow}
-                      onClick={() => void togglePackage(p)}
-                      aria-expanded={isOpen}
-                    >
-                      <span className={`${styles.protoBadge} ${styles[`proto_${kind}`]}`}>
-                        {kind === 'oci' ? 'OCI' : p.registry}
-                      </span>
-                      <span className={styles.pkgName}>{fullName}</span>
-                      <span className={styles.pkgMeta}>
-                        {p.version_count} {t('packages.versions')} · {new Date(p.updated_at).toLocaleDateString()}
-                      </span>
-                      <Icon name={isOpen ? 'chevronDown' : 'chevron'} size={15} className={styles.chevron} />
-                    </button>
-
-                    {isOpen && (
-                      <div className={styles.pkgDetail}>
-                        <div className={styles.pullBar}>
-                          <span className={styles.pullLabel}>{t('packages.versions.pullCmd')}</span>
-                          <code className={styles.pullCode}>{pullCommand(p, latestVersion)}</code>
-                          <Button variant="ghost" color="neutral" size="small" onClick={() => copy(pullCommand(p, latestVersion))} startIcon={<Icon name="copy" size={13} />}>
-                            {t('common.copy')}
-                          </Button>
-                        </div>
-
-                        {versions === 'loading' ? (
-                          <div className="quiet-caption">{t('packages.versions.loading')}</div>
-                        ) : !versions || versions.length === 0 ? (
-                          <div className="quiet-caption">{t('packages.versions.empty')}</div>
-                        ) : (
-                          <div className={styles.versionTable}>
-                            <div className={styles.versionHead}>
-                              <span>{t('packages.versions.tag')}</span>
-                              <span>{t('packages.versions.digest')}</span>
-                              <span>{t('packages.versions.size')}</span>
-                              <span>{t('packages.versions.uploaded')}</span>
-                            </div>
-                            {versions.map((v) => (
-                              <div key={v.id} className={styles.versionRow}>
-                                <code className={styles.versionTag}>{v.version}</code>
-                                <code className={styles.versionDigest}>{v.digest ? v.digest.slice(0, 19) : '—'}</code>
-                                <span className={styles.versionSize}>{formatBytes(v.size)}</span>
-                                <span className={styles.versionDate}>{new Date(v.uploaded_at).toLocaleDateString()}</span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )
-              })
-            )}
-          </Card>
-        </div>
-      )}
-
-      {tab === 'tokens' && (
-        <Card padding="none" className={styles.panelCard}>
-          <div className={styles.panelHead}>
-            <div>
-              <h2 className={styles.panelTitle}>{t('packages.token.section')}</h2>
-              <p className={styles.panelDesc}>{t('packages.token.help')}</p>
-            </div>
-            <Button variant="solid" size="small" onClick={() => setShowCreateToken((v) => !v)} startIcon={<Icon name="plus" size={14} />}>
-              {t('packages.token.new')}
-            </Button>
-          </div>
-
-          {showCreateToken && (
-            <form onSubmit={createToken} className={styles.tokenForm} autoComplete="off">
+        <TabPanel value="artifacts">
+          <div className={styles.stack}>
+            <div className={styles.toolbar}>
               <Input
                 size="small"
-                autoFocus
-                required
-                name="registry-token-label"
-                autoComplete="off"
-                placeholder="ci-runner / my-laptop"
-                value={newTokenName}
-                onChange={(e) => setNewTokenName(e.target.value)}
-                className={styles.tokenInput}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('packages.search')}
+                aria-label={t('packages.search')}
+                prefix={<Icon name="search" size={14} />}
+                className={styles.searchInput}
               />
-              <Button type="submit" variant="solid" size="small" disabled={!newTokenName.trim()}>
-                {t('common.create')}
-              </Button>
-              <Button type="button" variant="ghost" color="neutral" size="small" onClick={() => setShowCreateToken(false)}>
-                {t('common.cancel')}
-              </Button>
-            </form>
-          )}
-
-          {createdToken && (
-            <div className={styles.createdBox}>
-              <div className={styles.createdNotice}>{t('packages.token.saveNow')}</div>
-              <div className={styles.createdRow}>
-                <code className={styles.createdCode}>{createdToken.token}</code>
-                <Button variant="outline" color="neutral" size="small" onClick={() => copy(createdToken.token)} startIcon={<Icon name="copy" size={13} />}>
-                  {t('common.copy')}
-                </Button>
-                <Button variant="ghost" color="neutral" size="small" onClick={() => setCreatedToken(null)}>
-                  {t('common.dismiss')}
-                </Button>
-              </div>
+              <SegmentedControl<RegistryFilter>
+                size="small"
+                aria-label={t('packages.filter.all')}
+                value={registryFilter}
+                onChange={setRegistryFilter}
+                options={[
+                  { value: 'all', label: `${t('packages.filter.all')} (${counts.all})` },
+                  { value: 'oci', label: `OCI / Docker (${counts.oci})` },
+                  { value: 'npm', label: `npm (${counts.npm})` },
+                  { value: 'maven', label: `Maven (${counts.maven})` },
+                  { value: 'pypi', label: `PyPI (${counts.pypi})` },
+                ]}
+              />
             </div>
-          )}
 
-          <div className={styles.tokenList}>
-            {tokens.length === 0 ? (
-              <div className={styles.mutedRow}>{t('packages.token.none')}</div>
-            ) : (
-              tokens.map((tk) => (
-                <div key={tk.id} className={styles.tokenRow}>
-                  <div>
-                    <div className={styles.tokenName}>{tk.name}</div>
-                    <div className={styles.tokenMeta}>
-                      {t('packages.token.created')}: {new Date(tk.created_at).toLocaleString()}
-                      {tk.last_used_at && ` · ${t('packages.token.lastUsed')}: ${new Date(tk.last_used_at).toLocaleString()}`}
+            {(!error || pkgs) && <Card padding="none" className={styles.listCard}>
+              {pkgs === null ? (
+                <div className={styles.emptyPad}><LoadingState size="small" label={t('common.loading')} /></div>
+              ) : pkgs.length === 0 ? (
+                <div className={styles.emptyPad}>
+                  <Empty
+                    size="small"
+                    icon={<Icon name="packages" size={26} />}
+                    description={t('packages.list.empty')}
+                    action={
+                      <Button variant="solid" size="small" onClick={() => setTab('guide')}>
+                        {t('packages.empty.cta')}
+                      </Button>
+                    }
+                  />
+                </div>
+              ) : filteredPkgs.length === 0 ? (
+                <div className={styles.emptyPad}>
+                  <Empty
+                    size="small"
+                    icon={<Icon name="search" size={22} />}
+                    description={t('dashboard.noResults')}
+                    action={
+                      <Button variant="link" color="primary" size="small" onClick={() => { setQuery(''); setRegistryFilter('all') }}>
+                        {t('dashboard.reset')}
+                      </Button>
+                    }
+                  />
+                </div>
+              ) : (
+                filteredPkgs.map((p) => {
+                  const kind = normalizeRegistry(p.registry)
+                  const isOpen = expandedId === p.id
+                  const versions = versionsByPkg[p.id]
+                  const fullName = `${p.scope ? `${p.scope}/` : ''}${p.name}`
+                  const latestVersion = Array.isArray(versions) && versions[0] ? versions[0].version : undefined
+                  return (
+                    <div key={p.id} className={styles.pkgBlock}>
+                      <Button
+                        variant="ghost" color="neutral" fullWidth
+                        className={styles.pkgRow}
+                        onClick={() => void togglePackage(p)}
+                        aria-expanded={isOpen}
+                        aria-controls={isOpen ? `package-versions-${p.id}` : undefined}
+                        startIcon={<Badge variant="outline" color="neutral" size="small" content={kind === 'oci' ? 'OCI' : p.registry} />}
+                        endIcon={<Icon name={isOpen ? 'chevronDown' : 'chevron'} size={15} />}
+                      >
+                        <span className={styles.pkgName}>{fullName}</span>
+                        <span className={styles.pkgMeta}>
+                          {p.version_count} {t('packages.versions')} · {new Date(p.updated_at).toLocaleDateString()}
+                        </span>
+                      </Button>
+
+                      {isOpen && (
+                        <div id={`package-versions-${p.id}`} className={styles.pkgDetail}>
+                          <div className={styles.pullBar}>
+                            <span className={styles.pullLabel}>{t('packages.versions.pullCmd')}</span>
+                            <code className={styles.pullCode}>{pullCommand(p, latestVersion)}</code>
+                            <Button variant="ghost" color="neutral" size="small" onClick={() => copy(pullCommand(p, latestVersion))} startIcon={<Icon name="copy" size={13} />}>
+                              {t('common.copy')}
+                            </Button>
+                          </div>
+
+                          {versions === 'loading' ? (
+                            <div className="quiet-caption">{t('packages.versions.loading')}</div>
+                          ) : !versions || versions.length === 0 ? (
+                            <div className="quiet-caption">{t('packages.versions.empty')}</div>
+                          ) : (
+                            <div className={styles.versionTable}>
+                              <table aria-label={`${fullName} · ${t('packages.versions')}`}>
+                                <thead>
+                                  <tr>
+                                    <th>{t('packages.versions.tag')}</th>
+                                    <th>{t('packages.versions.digest')}</th>
+                                    <th>{t('packages.versions.size')}</th>
+                                    <th>{t('packages.versions.uploaded')}</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {versions.map((v) => (
+                                    <tr key={v.id}>
+                                      <td><code className={styles.versionTag}>{v.version}</code></td>
+                                      <td><code>{v.digest ? v.digest.slice(0, 19) : '—'}</code></td>
+                                      <td>{formatBytes(v.size)}</td>
+                                      <td>{new Date(v.uploaded_at).toLocaleDateString()}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                  <Button variant="ghost" color="neutral" size="small" className="validation-caption" onClick={() => deleteToken(tk.id)}>
-                    {t('common.delete')}
+                  )
+                })
+              )}
+            </Card>}
+          </div>
+        </TabPanel>
+
+        <TabPanel value="tokens">
+          <Card padding="none" className={styles.panelCard}>
+            <div className={styles.panelHead}>
+              <div>
+                <h2 className={styles.panelTitle}>{t('packages.token.section')}</h2>
+                <p className={styles.panelDesc}>{t('packages.token.help')}</p>
+              </div>
+              <Button variant="solid" size="small" onClick={() => setShowCreateToken((v) => !v)} startIcon={<Icon name="plus" size={14} />}>
+                {t('packages.token.new')}
+              </Button>
+            </div>
+
+            {showCreateToken && (
+              <form onSubmit={createToken} className={styles.tokenForm} autoComplete="off">
+                <Input
+                  size="small"
+                  autoFocus
+                  required
+                  name="registry-token-label"
+                  aria-label={t('repos.field.name')}
+                  autoComplete="off"
+                  placeholder="ci-runner / my-laptop"
+                  value={newTokenName}
+                  onChange={(e) => setNewTokenName(e.target.value)}
+                  className={styles.tokenInput}
+                />
+                <Button type="submit" variant="solid" size="small" disabled={!newTokenName.trim()}>
+                  {t('common.create')}
+                </Button>
+                <Button type="button" variant="ghost" color="neutral" size="small" onClick={() => setShowCreateToken(false)}>
+                  {t('common.cancel')}
+                </Button>
+              </form>
+            )}
+
+            {createdToken && (
+              <div className={styles.createdBox}>
+                <div className={styles.createdNotice}>{t('packages.token.saveNow')}</div>
+                <div className={styles.createdRow}>
+                  <code className={styles.createdCode}>{createdToken.token}</code>
+                  <Button variant="outline" color="neutral" size="small" onClick={() => copy(createdToken.token)} startIcon={<Icon name="copy" size={13} />}>
+                    {t('common.copy')}
+                  </Button>
+                  <Button variant="ghost" color="neutral" size="small" onClick={() => setCreatedToken(null)}>
+                    {t('common.dismiss')}
                   </Button>
                 </div>
-              ))
+              </div>
             )}
-          </div>
-        </Card>
-      )}
 
-      {tab === 'guide' && (
-        <Card padding="none" className={styles.panelCard}>
-          <div className={styles.panelHead}>
-            <SegmentedControl<GuideKind>
-              size="small"
-              value={guideKind}
-              onChange={setGuideKind}
-              options={[
-                { value: 'oci', label: 'Docker / OCI' },
-                { value: 'npm', label: 'npm' },
-                { value: 'maven', label: 'Maven' },
-                { value: 'pypi', label: 'PyPI' },
-              ]}
-            />
-            <Button
-              variant="outline"
-              color="neutral"
-              size="small"
-              onClick={() => copy(guideSnippets[guideKind])}
-              startIcon={<Icon name="copy" size={13} />}
-            >
-              {t('common.copy')}
-            </Button>
-          </div>
-          <pre className={styles.guidePre}>{guideSnippets[guideKind]}</pre>
-        </Card>
-      )}
+            <div className={styles.tokenList}>
+              {tokens.length === 0 ? (
+                <div className={styles.mutedRow}>{t('packages.token.none')}</div>
+              ) : (
+                tokens.map((tk) => (
+                  <div key={tk.id} className={styles.tokenRow}>
+                    <div>
+                      <div className={styles.tokenName}>{tk.name}</div>
+                      <div className={styles.tokenMeta}>
+                        {t('packages.token.created')}: {new Date(tk.created_at).toLocaleString()}
+                        {tk.last_used_at && ` · ${t('packages.token.lastUsed')}: ${new Date(tk.last_used_at).toLocaleString()}`}
+                      </div>
+                    </div>
+                    <Button variant="ghost" color="neutral" size="small" className="validation-caption" onClick={() => deleteToken(tk.id)}>
+                      {t('common.delete')}
+                    </Button>
+                  </div>
+                ))
+              )}
+            </div>
+          </Card>
+        </TabPanel>
+
+        <TabPanel value="guide">
+          <Card padding="none" className={styles.panelCard}>
+            <div className={styles.panelHead}>
+              <SegmentedControl<GuideKind>
+                size="small"
+                aria-label={t('packages.tab.guide')}
+                value={guideKind}
+                onChange={setGuideKind}
+                options={[
+                  { value: 'oci', label: 'Docker / OCI' },
+                  { value: 'npm', label: 'npm' },
+                  { value: 'maven', label: 'Maven' },
+                  { value: 'pypi', label: 'PyPI' },
+                ]}
+              />
+              <Button
+                variant="outline"
+                color="neutral"
+                size="small"
+                onClick={() => copy(guideSnippets[guideKind])}
+                startIcon={<Icon name="copy" size={13} />}
+              >
+                {t('common.copy')}
+              </Button>
+            </div>
+            <pre className={styles.guidePre}>{guideSnippets[guideKind]}</pre>
+          </Card>
+        </TabPanel>
+      </Tabs>
     </div>
   )
 }

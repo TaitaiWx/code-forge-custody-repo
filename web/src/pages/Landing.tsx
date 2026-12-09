@@ -1,128 +1,97 @@
-import { Button, IconButton } from 'minerva-design'
-import { Link, useNavigate } from 'react-router-dom'
+import { Button, IconButton, Tab, TabList, TabPanel, Tabs, TextLink } from 'minerva-design'
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import ForgeScene from '../components/ForgeScene'
 import { ForgeMark, Icon, type IconName } from '../components/Icon'
+import { useDocumentTitle } from '../hooks'
 import { useLang, useT } from '../i18n'
 import { useTheme } from '../theme'
 import styles from './Landing.module.css'
 
-type Capability = {
-  icon: IconName
-  title: string
-  body: string
-}
+const stages = [
+  { key: 'code', icon: 'branch' },
+  { key: 'review', icon: 'pr' },
+  { key: 'verify', icon: 'pipeline' },
+  { key: 'ship', icon: 'packages' },
+] as const satisfies ReadonlyArray<{ key: string; icon: IconName }>
 
 export default function Landing() {
   const t = useT()
-  const navigate = useNavigate()
   const [lang, setLang] = useLang()
   const { theme, toggle } = useTheme()
-
-  const capabilities: Capability[] = [
-    { icon: 'branch', title: t('landing.simple.c1.title'), body: t('landing.simple.c1.body') },
-    { icon: 'pr', title: t('landing.simple.c2.title'), body: t('landing.simple.c2.body') },
-    { icon: 'pipeline', title: t('landing.simple.c3.title'), body: t('landing.simple.c3.body') },
-    { icon: 'packages', title: t('landing.simple.c4.title'), body: t('landing.simple.c4.body') },
-  ]
+  const [active, setActive] = useState('code')
+  useDocumentTitle(t('landing.category'))
 
   return (
-    <div
-      className={styles.page}
-      onPointerMove={(e) => {
-        e.currentTarget.style.setProperty('--mx', `${e.clientX}px`)
-        e.currentTarget.style.setProperty('--my', `${e.clientY}px`)
-      }}
-    >
-      <div className={styles.atmosphere} aria-hidden="true" />
-      <div className={styles.gridLines} aria-hidden="true" />
-
-      <header className={styles.headerWrap}>
-        <div className={styles.header}>
-          <Link to="/" className={styles.brand} aria-label="forged home">
-            <ForgeMark size={28} />
-            <span>forged<i>.</i></span>
+    <div className={styles.page}>
+      <header className={styles.header}>
+        <div className={styles.headerInner}>
+          <Link to="/" className={styles.brand} aria-label="forged">
+            <ForgeMark size={32} />
+            <span>forged</span>
           </Link>
-          <nav className={styles.nav} aria-label="Main navigation">
-            <Link to="/discover">{t('nav.discover')}</Link>
-            <a href="/api/docs" target="_blank" rel="noopener">API</a>
+          <nav className={styles.nav} aria-label={t('landing.navigation')}>
+            <TextLink href="#workflow">{t('landing.workflow')}</TextLink>
+            <TextLink href="/api/docs">{t('landing.api')}</TextLink>
           </nav>
-          <div className={styles.headerActions}>
-            <Button
-              variant="ghost"
-              color="neutral"
-              size="small"
-              onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}
-            >
+          <div className={styles.tools}>
+            <Button variant="ghost" color="neutral" size="small" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>
               {t('lang.toggle')}
             </Button>
-            <IconButton
+            <IconButton label={t(theme === 'dark' ? 'theme.light' : 'theme.dark')} showTooltip={false}
               icon={<Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} />}
-              label={theme === 'dark' ? t('theme.light') : t('theme.dark')}
-              showTooltip={false}
-              variant="ghost"
-              color="neutral"
-              size="small"
-              onClick={toggle}
-            />
-            <Button variant="ghost" color="neutral" size="small" onClick={() => navigate('/login')}>
-              {t('landing.signin')}
-            </Button>
-            <Button variant="solid" color="primary" size="small" onClick={() => navigate('/register')}>
-              {t('landing.register')}
-            </Button>
+              variant="ghost" color="neutral" size="small" onClick={toggle} />
+            <TextLink asChild className={styles.signIn}><Link to="/login">{t('nav.signin')}</Link></TextLink>
           </div>
         </div>
       </header>
 
-      <main className={styles.main}>
-        <section className={styles.hero}>
+      <main>
+        <section className={styles.hero} aria-labelledby="landing-title">
           <div className={styles.intro}>
-            <h1 className={styles.headline}>
-              {t('landing.onepage.title1')}
-              <span>{t('landing.onepage.title2')}</span>
+            <p className={styles.category}><Icon name="branch" size={17} />{t('landing.category')}</p>
+            <h1 id="landing-title" className={styles.title}>
+              <span>{t('landing.title.first')}</span>{' '}
+              <em>{t('landing.title.second')}</em>
             </h1>
-            <p className={styles.subtitle}>{t('landing.simple.subtitle')}</p>
-
+            <p className={styles.summary}>{t('landing.summary')}</p>
             <div className={styles.actions}>
-              <Button
-                variant="solid"
-                color="primary"
-                size="large"
-                onClick={() => navigate('/register')}
-                endIcon={<Icon name="arrow" size={16} />}
-              >
-                {t('landing.cta.try')}
-              </Button>
-              <Button
-                variant="outline"
-                color="neutral"
-                size="large"
-                onClick={() => navigate('/discover')}
-              >
-                {t('landing.cta.explore')}
-              </Button>
+              <TextLink asChild className={styles.enter}>
+                <Link to="/login">{t('landing.workspace')}<Icon name="arrow" size={18} /></Link>
+              </TextLink>
+              <TextLink asChild className={styles.browse}>
+                <Link to="/discover">{t('landing.browse')}</Link>
+              </TextLink>
             </div>
           </div>
-
-          <ForgeScene />
+          <ForgeScene stage={stages.findIndex((stage) => stage.key === active)} />
         </section>
 
-        <section className={styles.capabilities} aria-label="Capabilities">
-          {capabilities.map((item) => (
-            <div key={item.title} className={styles.capability}>
-              <Icon name={item.icon} size={18} className={styles.capabilityIcon} />
-              <h2>{item.title}</h2>
-              <p>{item.body}</p>
+        <section id="workflow" className={styles.workflow} aria-labelledby="workflow-title">
+          <Tabs value={active} onChange={setActive} variant="soft" color="neutral" className={styles.workflowInner}>
+            <div className={styles.workflowHeader}>
+              <h2 id="workflow-title">{t('landing.workflow')}</h2>
+              <TabList aria-labelledby="workflow-title" className={styles.tabList}>
+                {stages.map(({ key, icon }) => (
+                  <Tab key={key} value={key}><Icon name={icon} size={16} />{t(`scene.tab.${key}`)}</Tab>
+                ))}
+              </TabList>
             </div>
-          ))}
+            {stages.map(({ key }) => (
+              <TabPanel key={key} value={key} className={styles.panel}>
+                <h3>{t(`scene.${key}.title`)}</h3>
+                <p>{t(`scene.${key}.body`)}</p>
+              </TabPanel>
+            ))}
+          </Tabs>
         </section>
       </main>
 
       <footer className={styles.footer}>
         <span>forged</span>
         <div>
-          <a href="/api/docs" target="_blank" rel="noopener">API</a>
-          <a href="/api/health" target="_blank" rel="noopener">{t('app.status')}</a>
+          <TextLink href="/api/docs">{t('landing.api')}</TextLink>
+          <TextLink href="/api/health">{t('app.status')}</TextLink>
         </div>
       </footer>
     </div>

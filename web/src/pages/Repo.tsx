@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Card, LoadingState, Select, SelectItem } from 'minerva-design'
+import { Alert, Badge, Button, Card, LoadingState, Select, SelectItem, TextLink } from 'minerva-design'
 import { useEffect, useMemo, useState } from 'react'
 import viewStyles from './Repo.module.css'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
@@ -401,10 +401,10 @@ export function BlobView() {
           <span className={viewStyles['repo-layout-detail']}>{path}</span>
         </div>
         <div className={viewStyles['blob-view-row']}>
-          <Link to={repositoryFilePage(owner, name, 'history', ref, path)} className="btn-ghost">History</Link>
-          {!isImage && <Link to={repositoryFilePage(owner, name, 'blame', ref, path)} className="btn-ghost">Blame</Link>}
-          {!isImage && <Link to={repositoryFilePage(owner, name, 'edit', ref, path)} className="btn-ghost">Edit</Link>}
-          <a href={RepoApi.blobURL(owner, name, ref, path)} className="btn-ghost" download>Raw</a>
+          <TextLink asChild><Link to={repositoryFilePage(owner, name, 'history', ref, path)}>History</Link></TextLink>
+          {!isImage && <TextLink asChild><Link to={repositoryFilePage(owner, name, 'blame', ref, path)}>Blame</Link></TextLink>}
+          {!isImage && <TextLink asChild><Link to={repositoryFilePage(owner, name, 'edit', ref, path)}>Edit</Link></TextLink>}
+          <TextLink href={RepoApi.blobURL(owner, name, ref, path)} download>Raw</TextLink>
         </div>
       </div>
       {isImage ? (

@@ -157,7 +157,7 @@ forged --data-dir /var/lib/forged migrate-objects --to=s3
 
 ## 升级与回退
 
-首发安装使用独立数据目录。选择 PostgreSQL 时还需准备空数据库的默认 schema 或独立空 schema。首发版本会拒绝直接打开记录了开发期迁移的数据库，原数据可留在开发环境中。
+全新安装使用独立的数据目录和空的 SQLite 数据库或 PostgreSQL schema。升级前可运行 `forged schema status` 查看已应用的迁移。迁移记录必须从 `0081` 开始，并与目标版本的迁移顺序一致。
 
 1. 记录原版本、镜像摘要、服务配置、卷路径和容器 UID/GID。排空或取消在途 CI，在维护窗口停止所有 Forge 副本、Runner、镜像同步及外部写入。
 2. 保留原二进制或镜像，备份数据库、完整数据目录和对象桶。PostgreSQL 使用目标一致的数据库转储或 PITR 恢复点。将快照保存到独立存储。 [备份与恢复](operate-02.md#备份与恢复)
@@ -166,7 +166,7 @@ forged --data-dir /var/lib/forged migrate-objects --to=s3
 
 Compose 保留原 `-p`、`-f`、`--env-file` 参数，先 `stop forged`，用原镜像执行备份，再用目标镜像 `run --rm forged schema migrate`。启用 PostgreSQL 的项目保留数据库进程供转储及迁移连接。旧容器的 UID/GID 可由 `docker compose exec -T forged id` 获得，在新环境以 `FORGED_CONTAINER_USER=UID:GID` 沿用原非 root 身份。
 
-**回退会丢失升级快照之后的写入。** 先停写并隔离升级后的数据库、文件和对象数据，再恢复同一快照的数据库、Git 卷、对象和密钥，用原配置与原版本启动。旧版本的附件路径可能要求恢复到原目录。
+**回退会丢失升级快照之后的写入。** 先停写并隔离升级后的数据库、文件和对象数据，再恢复同一快照的数据库、Git 卷、对象和密钥，用原配置与原版本启动。使用绝对路径保存的附件需恢复到原目录。
 
 有上一稳定发行版后，用其二进制和候选版本做隔离升级演练。
 

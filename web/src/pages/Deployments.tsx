@@ -1,4 +1,5 @@
 import { Button, Card, Checkbox, Input } from 'minerva-design'
+import { confirm } from '../components/Confirm'
 import { FormEvent, useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import {
@@ -49,7 +50,7 @@ export default function DeploymentsView() {
     catch (e) { toast.error(e instanceof ApiError ? e.message : 'reject failed') }
   }
   async function rmEnv(envName: string) {
-    if (!confirm(t('deploy.deleteConfirm').replace('{environment}', envName))) return
+    if (!(await confirm(t('deploy.deleteConfirm').replace('{environment}', envName)))) return
     try { await EnvAPI.remove(owner, name, envName); refresh() }
     catch (e) { toast.error(e instanceof ApiError ? e.message : 'delete failed') }
   }

@@ -51,6 +51,9 @@ test('initialize a private service, register it, and open its catalog entry', as
 
   await page.getByRole('link', { name: /^服务目录$|^Service catalog$/ }).first().click()
   await assertVisible(page.getByRole('heading', { name: /^服务目录$|^Service catalog$/ }))
-  await assertVisible(page.getByRole('link', { name: 'catalog-orders', exact: true }))
   await assertVisible(page.getByText('group:default/commerce', { exact: true }))
+  const services = page.getByRole('list', { name: /^服务目录$|^Service catalog$/ })
+  await services.getByRole('link', { name: 'catalog-orders', exact: true }).first().click()
+  await eventually(() => assert.equal(new URL(page.url()).pathname, '/admin/catalog-orders/catalog'))
+  await assertVisible(page.getByRole('button', { name: /从目录移除|Remove from catalog/ }))
 })

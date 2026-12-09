@@ -1,4 +1,4 @@
-import { Alert, Button, Divider, Input } from 'minerva-design'
+import { Alert, Button, Card, Divider, FormField, Input, TextLink } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Auth, ApiError, OIDC, Passkeys, SAML, SiteInfo, type LoginResult, type OIDCProvider, type SAMLProvider, type User } from '../api'
@@ -89,8 +89,7 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
       <section className={viewStyles['story']}>
         <Link to="/" className={viewStyles['storyBrand']}><ForgeMark size={37} /><span>forged<i>.</i></span></Link>
         <div className={viewStyles['storyCopy']}>
-          <span>YOUR INFRASTRUCTURE. YOUR RULES.</span>
-          <h1>{t('login.welcome.title')}</h1>
+          <div className={viewStyles.storyTitle}>{t('login.welcome.title')}</div>
           <p>{t('login.welcome.body')}</p>
         </div>
         <div className={viewStyles['storyMeta']}>
@@ -98,42 +97,40 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
           <span>CI & Deployments</span>
           <span>Packages & AI</span>
         </div>
-        <div className={viewStyles['storyFoot']}><span><i />{t('login.secure')}</span><code>SELF-HOSTED / FOREVER</code></div>
+        <div className={viewStyles['storyFoot']}><span><i />{t('login.secure')}</span></div>
       </section>
-      <form
+      <Card
+        as="form"
+        padding="none"
         onSubmit={step === 'creds' ? submitCreds : submitTOTP}
-        className={`panel ${viewStyles['form']}`}
+        className={viewStyles.form}
       >
         <div>
           <Link to="/" className={viewStyles['formBrand']}><ForgeMark size={29} /><span>forged<i>.</i></span></Link>
-          <span className={viewStyles['formKicker']}>SECURE ACCESS / 01</span>
-          <div className={viewStyles['detail']}>{t('login.title')}</div>
+          <h1 className={viewStyles.detail}>{t('login.title')}</h1>
         </div>
 
         {step === 'creds' ? (
           <>
-            <div>
-              <label className="label">{t('login.username')}</label>
+            <FormField label={t('login.username')}>
               <Input
                 autoFocus
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 autoComplete="username"
               />
-            </div>
-            <div>
-              <label className="label">{t('login.password')}</label>
+            </FormField>
+            <FormField label={t('login.password')}>
               <Input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
               />
-            </div>
+            </FormField>
           </>
         ) : (
-          <div>
-            <label className="label">{t('account.totp.code')}</label>
+          <FormField label={t('account.totp.code')} helperText={t('account.totp.recovery.help')}>
             <Input
               autoFocus
               value={code}
@@ -143,10 +140,7 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
               autoComplete="one-time-code"
               maxLength={20}
             />
-            <div className={viewStyles['detail-muted']}>
-              {t('account.totp.recovery.help')}
-            </div>
-          </div>
+          </FormField>
         )}
 
         {error && (
@@ -167,9 +161,9 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
               </Button>
             )}
             <div className={viewStyles['toolbar']}>
-              <Link to="/forgot" className={viewStyles['link']}>{t('login.forgot')}</Link>
+              <TextLink asChild><Link to="/forgot">{t('login.forgot')}</Link></TextLink>
               {allowRegister && (
-                <Link to="/register" className={viewStyles['link']}>{t('login.register')}</Link>
+                <TextLink asChild><Link to="/register">{t('login.register')}</Link></TextLink>
               )}
             </div>
             {(ssoProviders.length > 0 || samlProviders.length > 0) && (
@@ -216,7 +210,7 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
             </Button>
           </div>
         )}
-      </form>
+      </Card>
     </div>
   )
 }

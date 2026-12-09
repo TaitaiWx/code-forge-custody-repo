@@ -100,7 +100,7 @@ async fn sqlite_fresh_install_and_repeated_migration_keep_canary_data() -> Resul
 }
 
 #[tokio::test]
-async fn sqlite_refuses_development_history_and_preserves_data() -> Result<()> {
+async fn sqlite_refuses_versions_below_the_baseline_and_preserves_data() -> Result<()> {
     let dir = TempDir::new()?;
     let store = open_sqlite(&dir).await?;
     let pool = sqlite_pool(&store);
@@ -113,9 +113,9 @@ async fn sqlite_refuses_development_history_and_preserves_data() -> Result<()> {
     .execute(pool)
     .await?;
 
-    let error = store.migrate().await.expect_err("development database");
+    let error = store.migrate().await.expect_err("schema below baseline");
     assert!(
-        format!("{error:#}").contains("pre-release Forge database"),
+        format!("{error:#}").contains("older than the supported baseline"),
         "{error:#}"
     );
     assert_eq!(store.schema_status().await?.applied, [1]);

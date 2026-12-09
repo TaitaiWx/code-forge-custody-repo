@@ -1,14 +1,10 @@
 import { Button, Card, Checkbox, Input, Select, SelectItem } from 'minerva-design'
+import { confirm } from '../components/Confirm'
 import { useEffect, useState } from 'react'
 import { ApiError, Alerts, type Alert } from '../api'
 import { useToast } from '../components/Toast'
 import viewStyles from './AlertsAdmin.module.css'
 
-// Threshold-based alerts. Each rule fires a webhook on state transition
-// (ok→firing) and again on recovery (firing→ok). Backed by a 30s evaluator
-// goroutine on the server; admin only writes the rule.
-//
-// Available metrics (closed set, must match store.ValidAlertMetrics):
 const METRICS = [
   { key: 'ci_queue_depth', label: 'CI queue depth' },
   { key: 'ci_active_jobs', label: 'CI active jobs' },
@@ -54,7 +50,7 @@ export default function AlertsAdminPage() {
   }
 
   async function remove(id: number) {
-    if (!confirm('Delete this alert? Future threshold breaches will not notify.')) return
+    if (!(await confirm('Delete this alert? Future threshold breaches will not notify.'))) return
     try {
       await Alerts.remove(id)
       toast.success('removed')

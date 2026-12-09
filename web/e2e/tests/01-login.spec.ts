@@ -26,14 +26,11 @@ test('login flow: bad password rejects, good password lands on /repos', async (c
   context.after(() => close('passed' in context && context.passed === false ? context.name : undefined))
   await page.goto(`${webURL}/login`)
 
-  // Bad password
   await page.getByRole('textbox').first().fill('admin')
   await page.locator('input[type="password"]').fill('wrongpassword')
   await page.getByRole('button', { name: /^登录$|^Sign in$/i }).click()
-  // Stays on /login
   await eventually(() => assert.match(page.url(), /\/login/))
 
-  // Good password
   await page.locator('input[type="password"]').fill(adminPassword)
   await page.getByRole('button', { name: /^登录$|^Sign in$/i }).click()
   await eventually(() => assert.match(page.url(), /\/repos/))

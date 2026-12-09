@@ -12,10 +12,6 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 2
 
-# Go uses tabs (mandated by gofmt; unrelated to editor preference).
-[*.go]
-indent_style = tab
-
 # Makefiles MUST use tabs (make spec, not preference).
 [Makefile]
 indent_style = tab

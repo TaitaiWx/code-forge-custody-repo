@@ -1,4 +1,5 @@
 import { Button, Card, Input, Select, SelectItem, Textarea } from 'minerva-design'
+import { confirm } from '../components/Confirm'
 import { useEffect, useState } from 'react'
 import { ApiError, SSOAdmin, type SSOProviderRow } from '../api'
 import { useToast } from '../components/Toast'
@@ -69,7 +70,7 @@ export default function SSOAdminPage() {
   }
 
   async function remove(kind: string, name: string) {
-    if (!confirm(`Delete ${kind} provider "${name}"? Users currently mid-login via this IdP will be kicked.`)) {
+    if (!(await confirm(`Delete ${kind} provider "${name}"? Users currently mid-login via this IdP will be kicked.`))) {
       return
     }
     try {

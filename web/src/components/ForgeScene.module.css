@@ -1,96 +1,31 @@
-.stage {
+.figure { width: 100%; max-width: 620px; min-width: 0; justify-self: end; }
+.field {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+  isolation: isolate;
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--quiet) 25%, transparent) .7px, transparent .9px);
+  background-size: 19px 19px;
+  background-position: center;
 }
-
-.canvasShell {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border: 1px solid rgb(var(--c-line) / .52);
-  border-radius: 20px;
-  background:
-    radial-gradient(560px circle at var(--flow-x, 58%) var(--flow-y, 34%), rgb(var(--c-accent) / .13), transparent 64%),
-    radial-gradient(480px circle at 18% 82%, rgb(var(--c-cyan) / .08), transparent 62%),
-    linear-gradient(165deg, rgb(var(--c-bg-panel) / .94), rgb(var(--c-bg-subtle) / .9));
-  box-shadow:
-    0 28px 80px rgb(0 0 0 / .32),
-    inset 0 1px 0 rgb(255 255 255 / .06);
-}
-
-:global(:root.light) .canvasShell {
-  box-shadow:
-    0 20px 54px rgb(24 25 22 / .07),
-    inset 0 1px 0 rgb(255 255 255 / .9);
-}
-
-.resetBtn {
+.field::before { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse closest-side, transparent 58%, var(--paper)); pointer-events: none; }
+.field::after {
+  content: '';
   position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 3;
+  z-index: -1;
+  left: 22%;
+  right: 16%;
+  bottom: 7%;
+  height: 10%;
+  border-radius: 50%;
+  background: rgb(13 19 16 / .29);
+  filter: blur(17px);
 }
-
-.canvas {
-  display: block;
-  width: 100%;
-  height: clamp(320px, 42vh, 410px);
-  cursor: grab;
-  touch-action: none;
-}
-
-.stage[data-dragging="true"] .canvas {
-  cursor: grabbing;
-}
-
-.canvas[data-hovering="true"] {
-  cursor: pointer;
-}
-
-.hud {
-  position: relative;
-  z-index: 2;
-  margin: 0 12px 12px;
-}
-
-.tabs {
-  width: 100%;
-}
-
-.tabs [role="tablist"] {
-  display: grid;
-  width: 100%;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-  padding: 4px;
-  border-radius: 12px;
-  background: rgb(var(--c-bg) / .78);
-  backdrop-filter: blur(16px);
-}
-
-.tabs [role="tab"] {
-  min-height: 36px;
-  justify-content: center;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 560;
-}
-
-.tabLabel {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-@media (max-width: 640px) {
-  .canvas {
-    height: 270px;
-  }
-
-  .tabs [role="tablist"] {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.canvas { display: block; position: relative; width: 100%; aspect-ratio: 1.32; max-height: 438px; cursor: grab; touch-action: pan-y; }
+.staticMark { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1.5; color: var(--ember); }
+.canvas:active { cursor: grabbing; }
+.caption { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--quiet); font: 500 12px/1.4 var(--font-mono); }
+.caption button { color: var(--quiet); }
+@media (max-width: 690px) {
+  .figure { max-width: 440px; justify-self: center; }
+  .canvas { aspect-ratio: 1.65; }
+  .caption { justify-content: flex-end; }
 }

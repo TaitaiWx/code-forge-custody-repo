@@ -51,8 +51,6 @@ test('PR auto-merge API', async (scenario) => {
     })
     assert.equal(r.status, 200)
     const body = r.body as Record<string, unknown>
-    // Before arming, the field is absent (omitempty). After arming, it's
-    // populated with the armed config.
     assert.ok(!body.auto_merge)
   })
 
@@ -89,16 +87,10 @@ test('PR auto-merge API', async (scenario) => {
 
 test('trigger endpoint refuses a non-existent job with 4xx (no crash)', async () => {
   const { baseURL, csrf, cookieJar } = await signIn(webURL, 'admin', adminPassword)
-  // Verify the endpoint doesn't panic on a bogus path — the literal
-  // failure mode this guards against: future code change introduces a
-  // `u.ID` reference without a nil check (Phase 7 bug pattern), curl gets
-  // empty reply, we never know until a customer reports it.
   const r = await request.post(
     `${baseURL}/api/repos/admin/no-such-repo/pipelines/999999/jobs/999999/trigger`,
     { headers: { Cookie: cookieJar, 'X-CSRF-Token': csrf } },
   )
-  // Either 404 (repo gone) or 4xx generally — what we MUST NOT see is
-  // 500 or an empty reply (the panic+recover failure mode).
   assert.ok(r.status >= 400)
   assert.ok(r.status < 500)
 })

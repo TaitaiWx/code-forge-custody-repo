@@ -1,4 +1,4 @@
-import { Button, Card, Input } from 'minerva-design'
+import { Button, Card, Input, TextLink } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, Recovery } from '../api'
@@ -121,7 +121,7 @@ export function VerifyEmailPage() {
           {state === 'ok' && <span className={viewStyles['verify-email-page-status']}>{t('verify.ok')}</span>}
           {state === 'fail' && <span className={viewStyles['verify-email-page-status-error']}>{t('verify.fail')}</span>}
         </div>
-        <Link to="/login" className={`btn-secondary ${viewStyles['verify-email-page-link']}`}>{t('forgot.back')}</Link>
+        <TextLink asChild className={viewStyles['verify-email-page-link']}><Link to="/login">{t('forgot.back')}</Link></TextLink>
       </Card>
     </div>
   )

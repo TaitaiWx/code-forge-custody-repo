@@ -1,4 +1,5 @@
 import { Badge, Button, Card, Select, SelectItem, Tab as MinervaTab, TabList, Tabs, Textarea } from 'minerva-design'
+import { confirm } from '../components/Confirm'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AI, ApiError, type AIPRNudge, AutoMerge, csrfHeader, Labels, PRDrafts, PRs as PRApi, Reviewers, Reviews as ReviewApi, type BatchReview, type Comment, type CompareDetail, type FileDiff, type Label, type MergeStyle, type PR, type Reviewer, type ReviewComment } from '../api'
@@ -57,8 +58,7 @@ export default function PullRequest() {
         PRApi.comments(owner, name, num),
         ReviewApi.list(owner, name, num),
         Reviewers.list(owner, name, num),
-        // For now fetch via the labels list (per-repo) and filter client-side later;
-        // a `/prs/{n}/labels` GET would be cleaner.
+        // Label reads are repository-scoped. The PR labels endpoint accepts writes only.
         Labels.list(owner, name).catch(() => [] as Label[]),
         Labels.list(owner, name).catch(() => [] as Label[]),
         AI.status().catch(() => ({ enabled: false, model: '' })),
@@ -86,7 +86,7 @@ export default function PullRequest() {
     setTab('diff') // jump to the diff so the user knows where to leave comments
   }
   async function cancelBatchReview() {
-    if (pending.length > 0 && !confirm(`Discard ${pending.length} pending comment(s)?`)) return
+    if (pending.length > 0 && !(await confirm(`Discard ${pending.length} pending comment(s)?`))) return
     setBatchOpen(false)
     setPending([])
     setBatchBody('')
@@ -919,8 +919,6 @@ function LabelsPanel({ owner, name, num, kind, labels, all, onChange }: {
   owner: string; name: string; num: number; kind: 'pr' | 'issue'; labels: Label[]; all: Label[]; onChange: () => void
 }) {
   const [picking, setPicking] = useState(false)
-  // For now we treat labels as if the API attached them to PR/issue when picking;
-  // the reads-back filter is applied by the backend in a future iteration.
   const setIds = async (ids: number[]) => {
     if (kind === 'pr') await Labels.setPR(owner, name, num, ids)
     else await Labels.setIssue(owner, name, num, ids)
@@ -970,8 +968,7 @@ type PendingReviewComment = {
 }
 
 function cryptoRandomID(): string {
-  // crypto.randomUUID is available in every modern browser + Node 19+. The
-  // typeof guard is for older Node environments only used by tests.
+  // The fallback also supports self-hosted HTTP origins without randomUUID.
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
     return (crypto as Crypto & { randomUUID: () => string }).randomUUID()
   }

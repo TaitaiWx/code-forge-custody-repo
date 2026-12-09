@@ -53,7 +53,7 @@ async fn postgres_concurrent_startup_applies_schema_once() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database"]
-async fn postgres_refuses_pre_release_and_unversioned_schemas() -> Result<()> {
+async fn postgres_refuses_unsupported_and_unversioned_schemas() -> Result<()> {
     with_schema(async |dsn| {
         let store = Store::open(&dsn, Access::ReadWrite).await?;
         let Pool::Postgres(pool) = &store.pool else {
@@ -88,9 +88,9 @@ async fn postgres_refuses_pre_release_and_unversioned_schemas() -> Result<()> {
             .migrate()
             .await
             .err()
-            .context("migration accepted a pre-release schema")?;
+            .context("migration accepted a schema older than the baseline")?;
         ensure!(
-            format!("{error:#}").contains("pre-release Forge database"),
+            format!("{error:#}").contains("older than the supported baseline"),
             "{error:#}"
         );
         ensure!(

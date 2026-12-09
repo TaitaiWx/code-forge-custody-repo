@@ -18,14 +18,12 @@ export default function NotificationsBell() {
   async function refresh() {
     try {
       const c = await Notifications.unreadCount()
-      setCount((prev) => {
-        if (c.unread > prev) {
-          setBumped(true)
-          window.setTimeout(() => setBumped(false), 1500)
-        }
-        prevCount.current = c.unread
-        return c.unread
-      })
+      if (c.unread > prevCount.current) {
+        setBumped(true)
+        window.setTimeout(() => setBumped(false), 1500)
+      }
+      prevCount.current = c.unread
+      setCount(c.unread)
       if (open) {
         const list = await Notifications.list(false, 30)
         setItems(list ?? [])
@@ -52,29 +50,29 @@ export default function NotificationsBell() {
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <span className={viewStyles['notifications-bell-content']}>
+      <span className={viewStyles['notifications-bell-content']}>
+        <PopoverTrigger asChild>
           <IconButton
             icon={<Icon name="bell" size={17} />}
-            label={t('notif.title')}
+            label={count ? `${t('notif.title')} (${count})` : t('notif.title')}
             showTooltip={false}
             variant="ghost"
             color="neutral"
             size="small"
             className={viewStyles['notifications-bell-action']}
           />
-          {count > 0 && (
-            <Badge
-              variant="solid"
-              color="primary"
-              size="small"
-              content={count > 99 ? '99+' : count}
-              className={`${viewStyles['notifications-bell-detail']} ${bumped ? viewStyles['notifications-bell-variant'] : ''}`}
-            />
-          )}
-        </span>
-      </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={8} className={viewStyles['notifications-bell-viewport']}>
+        </PopoverTrigger>
+        {count > 0 && (
+          <Badge
+            variant="solid"
+            color="primary"
+            size="small"
+            content={count > 99 ? '99+' : count}
+            className={`${viewStyles['notifications-bell-detail']} ${bumped ? viewStyles['notifications-bell-variant'] : ''}`}
+          />
+        )}
+      </span>
+      <PopoverContent aria-label={t('notif.title')} align="end" sideOffset={8} className={viewStyles['notifications-bell-viewport']}>
         <div className={viewStyles['notifications-bell-toolbar']}>
           <span className="muted-copy">{t('notif.title')}</span>
           {count > 0 && (

@@ -33,21 +33,6 @@
   color: rgb(var(--c-fg));
 }
 
-.count {
-  min-width: 22px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 6px;
-  border: 1px solid rgb(var(--c-line-subtle));
-  background: rgb(var(--c-bg-subtle));
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: rgb(var(--c-fg-subtle));
-}
-
 .subtitle {
   margin: 0;
   font-size: 13.5px;
@@ -137,68 +122,24 @@
   padding: 28px 20px;
 }
 
-.pkgBlock {
-  box-shadow: inset 0 -1px 0 rgb(var(--c-line-subtle));
-}
-
-.pkgBlock:last-child {
-  box-shadow: none;
+.pkgBlock:nth-child(even), .tokenRow:nth-child(even) {
+  background: rgb(var(--c-bg-subtle) / .55);
 }
 
 .pkgRow {
-  width: 100%;
-  padding: 13px 18px;
-  border: 0;
-  background: transparent;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: background .15s ease;
+  min-height: 48px;
+  padding: 10px 16px;
+  text-align: start;
 }
 
-.pkgRow:hover {
-  background: rgb(var(--c-bg-subtle));
+.pkgRow [data-minerva="button"][data-part="label"] {
+  flex: 1;
+  justify-content: space-between;
+  gap: 10px;
 }
 
-.protoBadge {
-  min-width: 54px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  border: 1px solid rgb(var(--c-line-subtle));
-  background: rgb(var(--c-bg-subtle));
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  text-align: center;
-  color: rgb(var(--c-fg-muted));
-  flex-shrink: 0;
-}
-
-.proto_oci {
-  background: color-mix(in srgb, #2563eb 10%, rgb(var(--c-bg-panel)));
-  border-color: color-mix(in srgb, #2563eb 26%, transparent);
-  color: #1d4ed8;
-}
-
-.proto_npm {
-  background: color-mix(in srgb, #dc2626 10%, rgb(var(--c-bg-panel)));
-  border-color: color-mix(in srgb, #dc2626 24%, transparent);
-  color: #b91c1c;
-}
-
-.proto_maven {
-  background: color-mix(in srgb, #d97706 11%, rgb(var(--c-bg-panel)));
-  border-color: color-mix(in srgb, #d97706 26%, transparent);
-  color: #b45309;
-}
-
-.proto_pypi {
-  background: color-mix(in srgb, #059669 10%, rgb(var(--c-bg-panel)));
-  border-color: color-mix(in srgb, #059669 24%, transparent);
-  color: #047857;
+.pkgRow:focus-visible {
+  outline-offset: -3px;
 }
 
 .pkgName {
@@ -215,11 +156,6 @@
 
 .pkgMeta {
   font-size: 12px;
-  color: rgb(var(--c-fg-subtle));
-  flex-shrink: 0;
-}
-
-.chevron {
   color: rgb(var(--c-fg-subtle));
   flex-shrink: 0;
 }
@@ -263,46 +199,29 @@
   border-radius: 9px;
   border: 1px solid rgb(var(--c-line-subtle));
   background: rgb(var(--c-bg-panel));
-  overflow: hidden;
+  overflow-x: auto;
 }
 
-.versionHead,
-.versionRow {
-  display: grid;
-  grid-template-columns: minmax(110px, 1.2fr) minmax(140px, 1.2fr) 90px 110px;
-  gap: 12px;
+.versionTable table {
+  width: 100%;
+  text-align: start;
+  color: rgb(var(--c-fg-muted));
+  font-size: 12px;
+}
+
+.versionTable th, .versionTable td {
   padding: 9px 14px;
-  align-items: center;
+  text-align: start;
+  white-space: nowrap;
 }
 
-.versionHead {
+.versionTable thead, .versionTable tbody tr:nth-child(even) {
   background: rgb(var(--c-bg-subtle));
-  font-size: 11.5px;
-  font-weight: 600;
-  color: rgb(var(--c-fg-subtle));
-}
-
-.versionRow {
-  font-size: 12.5px;
-  box-shadow: inset 0 1px 0 rgb(var(--c-line-subtle));
 }
 
 .versionTag {
-  font-family: var(--font-mono);
   font-weight: 600;
   color: rgb(var(--c-fg));
-}
-
-.versionDigest {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: rgb(var(--c-fg-subtle));
-}
-
-.versionSize,
-.versionDate {
-  font-size: 12px;
-  color: rgb(var(--c-fg-subtle));
 }
 
 .tokenForm {
@@ -371,11 +290,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  box-shadow: inset 0 -1px 0 rgb(var(--c-line-subtle));
-}
-
-.tokenRow:last-child {
-  box-shadow: none;
 }
 
 .tokenName {
@@ -404,8 +318,13 @@
 }
 
 @media (max-width: 720px) {
-  .versionHead,
-  .versionRow {
-    grid-template-columns: 1fr 1fr;
+  .pkgRow [data-minerva="button"][data-part="label"] {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .pkgName {
+    max-width: 100%;
   }
 }

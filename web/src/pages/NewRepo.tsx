@@ -1,8 +1,8 @@
-import { Alert, Button, Card, Input, Select, SelectItem } from 'minerva-design'
+import { Alert, Button, Card, FormField, Input, Radio, RadioGroup, Select, SelectItem } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, csrfHeader, Orgs as OrgsApi, type Org, type User } from '../api'
-import { Icon } from '../components/Icon'
+import RepoCreationNav from '../components/RepoCreationNav'
 import { useDocumentTitle } from '../hooks'
 import { useT } from '../i18n'
 import styles from './NewRepo.module.css'
@@ -69,16 +69,7 @@ export default function NewRepoPage({ user }: { user: User }) {
   return (
     <div className={styles.page}>
       <header className={styles.header}>
-        <div className={styles.modeTabs} role="tablist">
-          <Link to="/repos/new" className={`${styles.modeTab} ${styles.modeTabActive}`} role="tab" aria-selected="true">
-            <Icon name="repos" size={14} />
-            <span>{t('repo.new.tab.create')}</span>
-          </Link>
-          <Link to="/import" className={styles.modeTab} role="tab" aria-selected="false">
-            <Icon name="import" size={14} />
-            <span>{t('repo.new.tab.import')}</span>
-          </Link>
-        </div>
+        <RepoCreationNav />
         <h1 className={styles.title}>{t('repo.new.title')}</h1>
         <p className={styles.subtitle}>{t('repo.new.subtitle')}</p>
       </header>
@@ -86,34 +77,32 @@ export default function NewRepoPage({ user }: { user: User }) {
       <Card padding="none" className={styles.card}>
         <form onSubmit={handleSubmit} className={styles.form} autoComplete="off">
           <div className={styles.namespaceRow}>
-            <div className={styles.ownerCol}>
-              <label className="label">{t('repos.field.owner')}</label>
+            <FormField className={styles.ownerCol} label={t('repos.field.owner')}>
               <Select size="small" value={owner} onChange={setOwner}>
                 {ownerOptions.map((item) => (
                   <SelectItem key={item} value={item}>{item}</SelectItem>
                 ))}
               </Select>
-            </div>
+            </FormField>
             <span className={styles.slash} aria-hidden="true">/</span>
-            <div className={styles.nameCol}>
-              <label className="label">{t('repos.field.name')}</label>
+            <FormField className={styles.nameCol} label={t('repos.field.name')} required>
               <Input
                 size="small"
                 name="repository-name"
+                required
                 autoComplete="off"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="my-service"
                 pattern="[A-Za-z0-9._\-]+"
-                required
+                aria-describedby="repository-name-help"
                 autoFocus
               />
-            </div>
+            </FormField>
           </div>
-          <p className={styles.hint}>{t('repo.new.nameHint')}</p>
+          <p id="repository-name-help" className={styles.hint}>{t('repo.new.nameHint')}</p>
 
-          <div className={styles.field}>
-            <label className="label">{t('repos.field.description')}</label>
+          <FormField label={t('repos.field.description')}>
             <Input
               size="small"
               name="repository-description"
@@ -122,37 +111,23 @@ export default function NewRepoPage({ user }: { user: User }) {
               onChange={(e) => setDescription(e.target.value)}
               placeholder={t('dashboard.form.description')}
             />
-          </div>
+          </FormField>
 
-          <div className={styles.field}>
-            <span className="label">{t('repos.field.visibility')}</span>
-            <div className={styles.visibilityGrid}>
-              <button
-                type="button"
-                className={`${styles.visibilityCard} ${isPrivate ? styles.visibilityCardActive : ''}`}
-                onClick={() => setIsPrivate(true)}
-                aria-pressed={isPrivate}
-              >
-                <span className={styles.visibilityIcon}><Icon name="lock" size={16} /></span>
-                <span className={styles.visibilityCopy}>
-                  <span className={styles.visibilityTitle}>{t('repos.visibility.private')}</span>
-                  <span className={styles.visibilityDesc}>{t('repo.new.visibility.privateDesc')}</span>
-                </span>
-              </button>
-              <button
-                type="button"
-                className={`${styles.visibilityCard} ${!isPrivate ? styles.visibilityCardActive : ''}`}
-                onClick={() => setIsPrivate(false)}
-                aria-pressed={!isPrivate}
-              >
-                <span className={styles.visibilityIcon}><Icon name="globe" size={16} /></span>
-                <span className={styles.visibilityCopy}>
-                  <span className={styles.visibilityTitle}>{t('repos.visibility.public')}</span>
-                  <span className={styles.visibilityDesc}>{t('repo.new.visibility.publicDesc')}</span>
-                </span>
-              </button>
-            </div>
-          </div>
+          <RadioGroup
+            label={t('repos.field.visibility')}
+            name="repository-visibility"
+            value={isPrivate ? 'private' : 'public'}
+            onChange={(value) => setIsPrivate(value === 'private')}
+            className={styles.visibility}
+            size="small"
+          >
+            {(['private', 'public'] as const).map((choice) => (
+              <Radio key={choice} value={choice} aria-labelledby={`visibility-${choice}`} aria-describedby={`visibility-${choice}-help`}>
+                <span id={`visibility-${choice}`}>{t(`repos.visibility.${choice}`)}</span>
+                <span id={`visibility-${choice}-help`} className={styles.visibilityHint}>{t(`repo.new.visibility.${choice}Desc`)}</span>
+              </Radio>
+            ))}
+          </RadioGroup>
 
           {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
 

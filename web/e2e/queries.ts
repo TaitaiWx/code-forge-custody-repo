@@ -160,7 +160,7 @@ export class BrowserTarget extends BrowserQueries {
     this.description = description
   }
 
-  #at(index: number): BrowserTarget {
+  nth(index: number): BrowserTarget {
     return new BrowserTarget(this.#page, async () => {
       const elements = await this.#resolve()
       const selected = elements.at(index)
@@ -169,8 +169,8 @@ export class BrowserTarget extends BrowserQueries {
     }, `${this.description} [${index}]`)
   }
 
-  first(): BrowserTarget { return this.#at(0) }
-  last(): BrowserTarget { return this.#at(-1) }
+  first(): BrowserTarget { return this.nth(0) }
+  last(): BrowserTarget { return this.nth(-1) }
 
   async #one(): Promise<ElementRef | null> {
     const elements = await this.#resolve()
@@ -208,6 +208,10 @@ export class BrowserTarget extends BrowserQueries {
   async click({ position, timeout }: Timeout & { position?: { x: number; y: number } } = {}): Promise<void> {
     await this.#act((element, remaining) =>
       element.asLocator().setTimeout(remaining).click({ offset: position }), timeout)
+  }
+
+  async tap(): Promise<void> {
+    await this.#act((element) => element.tap())
   }
 
   async fill(value: string): Promise<void> {
