@@ -1148,6 +1148,8 @@ export const Orgs = {
   create: (name: string, description: string) => api.post<Org>('/api/orgs', { name, description }),
   get: (name: string) => api.get<{ org: Org; members: OrgMember[]; repos: Repo[] }>(`/api/orgs/${encodeURIComponent(name)}`),
   subgroups: (name: string) => api.get<Org[]>(`/api/groups/subgroups?${new URLSearchParams({ parent_path: name })}`),
+  createSubgroup: (parentPath: string, name: string, description: string) =>
+    api.post<Org>('/api/groups/subgroups', { parent_path: parentPath, name, description }),
   secretProtection: (name: string) =>
     api.get<SecretProtectionPolicy & { editable: boolean }>(`/api/groups/secret-protection?${new URLSearchParams({ path: name })}`),
   setSecretProtection: (name: string, mode: SecretProtectionMode) =>

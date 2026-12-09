@@ -1,11 +1,11 @@
 import type { SVGProps } from 'react'
 
 export type IconName =
-  | 'admin' | 'arrow' | 'bell' | 'branch' | 'catalog' | 'check' | 'chevron' | 'clock'
+  | 'admin' | 'arrow' | 'bell' | 'branch' | 'catalog' | 'check' | 'chevron' | 'chevronDown' | 'clock'
   | 'close' | 'code' | 'commit' | 'copy' | 'deploy' | 'discover' | 'file'
-  | 'folder' | 'fork' | 'import' | 'insights' | 'issue' | 'lock' | 'menu'
+  | 'folder' | 'fork' | 'globe' | 'import' | 'insights' | 'issue' | 'key' | 'lock' | 'logout' | 'menu'
   | 'moon' | 'orgs' | 'packages' | 'pipeline' | 'plus' | 'pr' | 'refresh' | 'release'
-  | 'repos' | 'search' | 'settings' | 'sparkles' | 'star' | 'sun' | 'terminal' | 'wiki'
+  | 'repos' | 'search' | 'settings' | 'sparkles' | 'star' | 'sun' | 'terminal' | 'user' | 'wiki'
 
 export function Icon({ name, size = 18, ...props }: SVGProps<SVGSVGElement> & { name: IconName; size?: number }) {
   const paths: Record<IconName, React.ReactNode> = {
@@ -16,6 +16,7 @@ export function Icon({ name, size = 18, ...props }: SVGProps<SVGSVGElement> & { 
     catalog: <><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></>,
     check: <path d="m5 12 4 4L19 6"/>,
     chevron: <path d="m9 6 6 6-6 6"/>,
+    chevronDown: <path d="m6 9 6 6 6-6"/>,
     clock: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
     close: <path d="m6 6 12 12M18 6 6 18"/>,
     code: <><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-15-2 18"/></>,
@@ -26,10 +27,13 @@ export function Icon({ name, size = 18, ...props }: SVGProps<SVGSVGElement> & { 
     file: <><path d="M6 3h8l4 4v14H6V3Z"/><path d="M14 3v5h4M9 13h6m-6 4h4"/></>,
     folder: <path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z"/>,
     fork: <><circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="12" cy="19" r="2"/><path d="M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7m-6 5v5"/></>,
+    globe: <><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14.5 14.5 0 0 0 0 18 14.5 14.5 0 0 0 0-18Z"/></>,
     import: <><path d="M12 3v12m-4-4 4 4 4-4"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></>,
     insights: <><path d="M4 20V10m6 10V4m6 16v-7m5 7H3"/></>,
     issue: <><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></>,
+    key: <><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L21 8l-3-3"/></>,
     lock: <><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></>,
+    logout: <><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></>,
     menu: <path d="M4 7h16M4 12h16M4 17h16"/>,
     moon: <path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5Z"/>,
     orgs: <><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2m1-15a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 4v2"/></>,
@@ -46,6 +50,7 @@ export function Icon({ name, size = 18, ...props }: SVGProps<SVGSVGElement> & { 
     star: <path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3Z"/>,
     sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></>,
     terminal: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m5 0h5"/></>,
+    user: <><circle cx="12" cy="8" r="4"/><path d="M4 20v-1a7 7 0 0 1 14 0v1"/></>,
     wiki: <><path d="M4 4h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H4V4Z"/><path d="M20 4h-4a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h4V4Z"/></>,
   }
   return (

@@ -1,0 +1,203 @@
+.page {
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.modeTabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgb(var(--c-bg-subtle));
+  border: 1px solid rgb(var(--c-line-subtle));
+  align-self: flex-start;
+  margin-bottom: 6px;
+}
+
+.modeTab {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgb(var(--c-fg-subtle));
+  text-decoration: none;
+  transition: background .15s ease, color .15s ease, box-shadow .15s ease;
+}
+
+.modeTab:hover {
+  color: rgb(var(--c-fg));
+}
+
+.modeTabActive {
+  background: rgb(var(--c-bg-panel));
+  color: rgb(var(--c-fg));
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(24, 21, 18, .08);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -.02em;
+  color: rgb(var(--c-fg));
+}
+
+.subtitle {
+  margin: 0;
+  font-size: 13.5px;
+  color: rgb(var(--c-fg-subtle));
+}
+
+.card {
+  padding: 24px !important;
+  border-radius: 12px !important;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.namespaceRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.ownerCol {
+  width: 210px;
+  flex-shrink: 0;
+}
+
+.slash {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 18px;
+  color: rgb(var(--c-fg-subtle));
+  user-select: none;
+}
+
+.nameCol {
+  flex: 1;
+  min-width: 0;
+}
+
+.hint {
+  margin: -10px 0 0;
+  font-size: 12px;
+  color: rgb(var(--c-fg-subtle));
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.visibilityGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.visibilityCard {
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid rgb(var(--c-line-subtle));
+  background: rgb(var(--c-bg-subtle));
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+
+.visibilityCard:hover {
+  border-color: rgb(var(--c-line));
+  background: rgb(var(--c-bg-panel));
+}
+
+.visibilityCardActive {
+  border-color: rgb(var(--c-accent));
+  background: rgb(var(--c-bg-panel));
+  box-shadow: 0 0 0 2px rgb(var(--c-accent) / .12);
+}
+
+.visibilityIcon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: rgb(var(--c-bg-panel));
+  border: 1px solid rgb(var(--c-line-subtle));
+  color: rgb(var(--c-fg-muted));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.visibilityCardActive .visibilityIcon {
+  color: rgb(var(--c-accent));
+  border-color: color-mix(in srgb, rgb(var(--c-accent)) 40%, transparent);
+  background: rgb(var(--c-accent) / .12);
+}
+
+.visibilityCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.visibilityTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: rgb(var(--c-fg));
+}
+
+.visibilityDesc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgb(var(--c-fg-subtle));
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+@media (max-width: 640px) {
+  .namespaceRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ownerCol {
+    width: 100%;
+  }
+  .slash {
+    display: none;
+  }
+  .visibilityGrid {
+    grid-template-columns: 1fr;
+  }
+}

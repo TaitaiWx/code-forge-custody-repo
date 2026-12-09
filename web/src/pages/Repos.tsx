@@ -1,7 +1,7 @@
 import { Alert, Button, Card, Empty, Input, SegmentedControl, Select, SelectItem } from 'minerva-design'
-import { FormEvent, useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { ApiError, csrfHeader, Orgs as OrgsApi, Profile as ProfileApi, Repos as RepoApi, type ActivityEntry, type Org, type Repo, type User } from '../api'
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { ApiError, Profile as ProfileApi, Repos as RepoApi, type ActivityEntry, type Repo, type User } from '../api'
 import CommitActivity from '../components/CommitActivity'
 import RepoCard from '../components/RepoCard'
 import { Icon } from '../components/Icon'
@@ -13,72 +13,39 @@ type Visibility = 'all' | 'public' | 'private'
 
 export default function Repos({ user }: { user: User }) {
   const t = useT()
+  const navigate = useNavigate()
   useDocumentTitle(t('repos.title'))
-  const [searchParams, setSearchParams] = useSearchParams()
+  const [searchParams] = useSearchParams()
   const [repos, setRepos] = useState<Repo[] | null>(null)
   const [userActivity, setUserActivity] = useState<ActivityEntry[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [creating, setCreating] = useState(false)
-  const [showForm, setShowForm] = useState(searchParams.get('create') === '1')
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
-  const [isPrivate, setIsPrivate] = useState(true)
-  const [owner, setOwner] = useState(user.username)
-  const [orgs, setOrgs] = useState<Org[]>([])
   const [query, setQuery] = useState('')
   const [visibility, setVisibility] = useState<Visibility>('all')
   const [sort, setSort] = useState('updated')
 
-  useEffect(() => { OrgsApi.mine().then(setOrgs).catch(() => setOrgs([])) }, [])
+  useEffect(() => {
+    if (searchParams.get('create') === '1') {
+      navigate('/repos/new', { replace: true })
+    }
+  }, [searchParams, navigate])
+
   useEffect(() => {
     ProfileApi.get(user.username)
       .then((res) => setUserActivity(res.activity ?? []))
       .catch(() => setUserActivity([]))
   }, [user.username])
-  useEffect(() => { if (searchParams.get('create') === '1') setShowForm(true) }, [searchParams])
 
-  async function refresh() {
-    try {
-      const list = await RepoApi.list()
-      setRepos(list ?? [])
-      setError(null)
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Failed to load repos')
-    }
-  }
-
-  useEffect(() => { refresh() }, [])
-
-  function closeForm() {
-    setShowForm(false)
-    if (searchParams.has('create')) setSearchParams({}, { replace: true })
-  }
-
-  async function handleCreate(e: FormEvent) {
-    e.preventDefault()
-    setCreating(true)
-    setError(null)
-    try {
-      const r = await fetch('/api/repos', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json', ...(await csrfHeader()) },
-        body: JSON.stringify({
-          name: name.trim(), description: description.trim(), is_private: isPrivate,
-          owner: owner !== user.username ? owner : '',
-        }),
+  useEffect(() => {
+    let active = true
+    RepoApi.list()
+      .then((list) => {
+        if (active) { setRepos(list ?? []); setError(null) }
       })
-      if (!r.ok) throw new ApiError(r.status, (await r.json()).error || 'Create failed')
-      setName('')
-      setDescription('')
-      closeForm()
-      await refresh()
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Create failed')
-    } finally {
-      setCreating(false)
-    }
-  }
+      .catch((e) => {
+        if (active) setError(e instanceof ApiError ? e.message : 'Failed to load repos')
+      })
+    return () => { active = false }
+  }, [])
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase()
@@ -98,54 +65,27 @@ export default function Repos({ user }: { user: User }) {
           <h1>{t('repos.title')}</h1>
           <span className={styles.count}>{repos?.length ?? 0}</span>
         </div>
-        <Button
-          variant="solid"
-          size="small"
-          className={styles.newButton}
-          onClick={() => showForm ? closeForm() : setShowForm(true)}
-          startIcon={<Icon name={showForm ? 'close' : 'plus'} size={15} />}
-        >
-          {showForm ? t('common.cancel') : t('repos.new')}
-        </Button>
+        <div className={styles.headerActions}>
+          <Button
+            variant="outline"
+            color="neutral"
+            size="small"
+            onClick={() => navigate('/import')}
+            startIcon={<Icon name="import" size={14} />}
+          >
+            {t('nav.importRepo')}
+          </Button>
+          <Button
+            variant="solid"
+            size="small"
+            className={styles.newButton}
+            onClick={() => navigate('/repos/new')}
+            startIcon={<Icon name="plus" size={14} />}
+          >
+            {t('repos.new')}
+          </Button>
+        </div>
       </header>
-
-      {showForm && (
-        <form onSubmit={handleCreate} className={`panel ${styles.form}`}>
-          <div className={styles.formHeading}>
-            <h2>{t('repos.new')}</h2>
-          </div>
-          <div className={styles.grid}>
-            <div>
-              <label className="label">{t('repos.field.owner')}</label>
-              <Select size="small" value={owner} onChange={setOwner}>
-                <SelectItem value={user.username}>{user.username}</SelectItem>
-                {orgs.map((o) => <SelectItem key={o.id} value={o.name}>{o.name}</SelectItem>)}
-              </Select>
-            </div>
-            <div>
-              <label className="label">{t('repos.field.name')}</label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="my-project" pattern="[A-Za-z0-9._\-]+" required autoFocus />
-            </div>
-            <div>
-              <label className="label">{t('repos.field.visibility')}</label>
-              <Select size="small" value={isPrivate ? 'private' : 'public'} onChange={(value) => setIsPrivate(value === 'private')}>
-                <SelectItem value="private">{t('repos.visibility.private')}</SelectItem>
-                <SelectItem value="public">{t('repos.visibility.public')}</SelectItem>
-              </Select>
-            </div>
-          </div>
-          <div>
-            <label className="label">{t('repos.field.description')}</label>
-            <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t('dashboard.form.description')} />
-          </div>
-          <div className={styles.formActions}>
-            <Button variant="ghost" color="neutral" size="small" type="button" onClick={closeForm}>{t('common.cancel')}</Button>
-            <Button variant="solid" size="small" type="submit" disabled={creating || !name.trim()}>
-              {creating ? t('repos.creating') : t('repos.create')}
-            </Button>
-          </div>
-        </form>
-      )}
 
       {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
 
@@ -158,7 +98,7 @@ export default function Repos({ user }: { user: User }) {
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t('dashboard.filter')}
               aria-label={t('dashboard.filter')}
-              prefix={<Icon name="search" size={15} />}
+              prefix={<Icon name="search" size={14} />}
               className={styles.filterSearch}
             />
             <SegmentedControl<Visibility>
@@ -177,6 +117,7 @@ export default function Repos({ user }: { user: User }) {
               <SelectItem value="name">{t('dashboard.sort.name')}</SelectItem>
             </Select>
           </div>
+
           <Card padding="none" className={styles.repoList}>
             {repos === null ? (
               <div className={styles.loading}><span /><span /><span /></div>
@@ -186,7 +127,7 @@ export default function Repos({ user }: { user: User }) {
                 icon={<Icon name="repos" size={24} />}
                 description={t('empty.repos.title')}
                 action={
-                  <Button variant="solid" size="small" onClick={() => setShowForm(true)} startIcon={<Icon name="plus" size={14} />}>
+                  <Button variant="solid" size="small" onClick={() => navigate('/repos/new')} startIcon={<Icon name="plus" size={14} />}>
                     {t('repos.new')}
                   </Button>
                 }
@@ -207,7 +148,7 @@ export default function Repos({ user }: { user: User }) {
         </section>
 
         <aside className={styles.aside}>
-          <CommitActivity repos={repos ?? []} activity={userActivity} weeks={16} limit={8} compact />
+          <CommitActivity repos={repos ?? []} activity={userActivity} weeks={22} limit={7} compact />
         </aside>
       </div>
     </div>

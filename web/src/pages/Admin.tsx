@@ -1,4 +1,4 @@
-import { Button, Card, Checkbox, Input, Select, SelectItem, Tab as MinervaTab, TabList, Tabs } from 'minerva-design'
+import { Alert, Button, Card, Checkbox, Input, Select, SelectItem, Tab as MinervaTab, TabList, Tabs } from 'minerva-design'
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -37,7 +37,10 @@ export default function AdminPanel() {
   return (
     <div className={viewStyles['admin-panel-section']}>
       <header className={viewStyles['admin-panel-split']}>
-        <h1 className={viewStyles['admin-panel-heading']}>{t('admin.title')}</h1>
+        <div>
+          <h1 className={viewStyles['admin-panel-heading']}>{t('admin.title')}</h1>
+          <p className="quiet-caption">{t('admin.scopeNotice')}</p>
+        </div>
         <div className={viewStyles['admin-panel-row']}>
           <Link to="/admin/storage" className={viewStyles['admin-panel-link']}>{t('storage.title')}</Link>
           <Link to="/admin/audit" className={viewStyles['admin-panel-link']}>{t('audit.title')}</Link>
@@ -47,7 +50,7 @@ export default function AdminPanel() {
       </header>
       <Tabs value={tab} onChange={(value) => setTab(value as Tab)} variant="soft" color="primary" className={viewStyles['admin-panel-nav']}>
         <TabList>
-          {(['overview', 'system', 'users', 'repos', 'activity'] as const).map((k) => (
+          {(['overview', 'users', 'repos', 'activity', 'system'] as const).map((k) => (
             <MinervaTab key={k} value={k}>
               {tabLabel(k)}
             </MinervaTab>
@@ -418,8 +421,10 @@ function Pager({ total, limit, offset, onChange }: { total: number; limit: numbe
 }
 
 function SystemConsole() {
+  const t = useT()
   return (
     <div className={viewStyles['system-console-section']}>
+      <Alert color="warning" variant="subtle" size="small">{t('admin.ops.notice')}</Alert>
       <SystemStatsPanel />
       <div className={viewStyles['system-console-grid']}>
         <ServicesPanel />
@@ -693,12 +698,15 @@ function BackupsPanel() {
 }
 
 function LogsPanel() {
+  const t = useT()
+  const [revealed, setRevealed] = useState(false)
   const [lines, setLines] = useState<SystemLog[]>([])
   const [paused, setPaused] = useState(false)
   const lastSeq = useRef(0)
   const boxRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
+    if (!revealed) return
     let alive = true
     async function bootstrap() {
       try {
@@ -720,23 +728,31 @@ function LogsPanel() {
     bootstrap()
     const id = setInterval(tick, 2000)
     return () => { alive = false; clearInterval(id) }
-  }, [paused])
+  }, [paused, revealed])
 
   useEffect(() => {
-    if (!paused && boxRef.current) {
+    if (revealed && !paused && boxRef.current) {
       boxRef.current.scrollTop = boxRef.current.scrollHeight
     }
-  }, [lines, paused])
+  }, [lines, paused, revealed])
 
   return (
     <section className={viewStyles['services-panel-section']}>
       <div className={viewStyles['admin-panel-split']}>
         <h2 className={viewStyles['system-stats-panel-subheading']}>Recent logs (live tail)</h2>
         <div className={viewStyles['logs-panel-row']}>
-          <Button variant="ghost" color="neutral" size="small" onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</Button>
-          <Button variant="ghost" color="neutral" size="small" onClick={() => setLines([])}>Clear</Button>
+          <Button variant="outline" color="neutral" size="small" onClick={() => setRevealed((r) => !r)}>
+            {revealed ? t('admin.ops.hideLogs') : t('admin.ops.revealLogs')}
+          </Button>
+          {revealed && (
+            <>
+              <Button variant="ghost" color="neutral" size="small" onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</Button>
+              <Button variant="ghost" color="neutral" size="small" onClick={() => setLines([])}>Clear</Button>
+            </>
+          )}
         </div>
       </div>
+      {revealed && (
       <Card padding="none" ref={boxRef} className={viewStyles['logs-panel-viewport']}>
         {lines.length === 0 ? (
           <div className="secondary-copy">No log lines yet.</div>
@@ -755,6 +771,7 @@ function LogsPanel() {
           ))
         )}
       </Card>
+      )}
     </section>
   )
 }

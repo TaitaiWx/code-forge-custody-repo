@@ -18,147 +18,114 @@
 }
 
 .titleGroup h1 {
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -.03em;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -.02em;
   color: rgb(var(--c-fg));
 }
 
 .count {
-  display: inline-grid;
   min-width: 24px;
   height: 22px;
   padding: 0 7px;
-  place-items: center;
-  border: 1px solid rgb(var(--c-line-subtle));
   border-radius: 6px;
+  border: 1px solid rgb(var(--c-line-subtle));
   background: rgb(var(--c-bg-subtle));
-  color: rgb(var(--c-fg-muted));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-family: var(--font-mono);
   font-size: 12px;
-  font-weight: 500;
+  color: rgb(var(--c-fg-subtle));
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .newButton {
-  white-space: nowrap;
-}
-
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 20px 22px;
-  animation: form-in .24s cubic-bezier(.22, 1, .36, 1);
-}
-
-@keyframes form-in {
-  from { opacity: 0; transform: translateY(-6px); }
-}
-
-.formHeading h2 {
-  font-size: 16px;
-  font-weight: 580;
-  letter-spacing: -.02em;
-}
-
-.grid {
-  display: grid;
-  grid-template-columns: 1fr 1.4fr 1fr;
-  gap: 14px;
-}
-
-.formActions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+  font-weight: 600;
 }
 
 .workspaceGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-columns: minmax(0, 1.35fr) minmax(360px, .9fr);
+  gap: 24px;
   align-items: start;
-  gap: 22px;
 }
 
 .repositories {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.aside {
   min-width: 0;
 }
 
 .toolbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 10px;
+  flex-wrap: nowrap;
 }
 
 .filterSearch {
-  min-width: 180px;
   flex: 1;
+  min-width: 140px;
 }
 
 .visibility {
-  flex: none;
+  flex-shrink: 0;
 }
 
 .sort {
-  width: 132px;
+  width: 124px !important;
+  flex: 0 0 124px !important;
 }
 
 .repoList {
-  display: flex;
   overflow: hidden;
-  flex-direction: column;
-  gap: 2px;
-  padding: 4px;
+  border-radius: 12px !important;
 }
 
 .loading {
+  padding: 18px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 18px;
 }
 
 .loading span {
-  height: 56px;
+  height: 44px;
   border-radius: 8px;
-  background: linear-gradient(100deg, rgb(var(--c-bg-subtle)), rgb(var(--c-bg-hover)), rgb(var(--c-bg-subtle)));
-  background-size: 200% 100%;
-  animation: skeleton 1.5s infinite;
+  background: rgb(var(--c-bg-subtle));
 }
 
-@keyframes skeleton {
-  to { background-position: -200% 0; }
-}
-
-.aside {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-@media (max-width: 1120px) {
+@media (max-width: 1060px) {
   .workspaceGrid {
     grid-template-columns: 1fr;
   }
 }
 
 @media (max-width: 640px) {
-  .grid {
-    grid-template-columns: 1fr;
+  .pageHeader {
+    flex-wrap: wrap;
   }
   .toolbar {
+    flex-wrap: wrap;
     align-items: stretch;
   }
-  .filterSearch {
-    flex-basis: 100%;
-  }
-  .visibility {
-    flex: 1;
-  }
+  .filterSearch,
   .sort {
-    width: 120px;
+    width: 100% !important;
+    flex: 1 1 100% !important;
+    min-width: 0;
   }
 }

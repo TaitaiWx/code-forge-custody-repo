@@ -14,7 +14,13 @@ export default function ProfilePage() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    Profile.get(username).then(setData).catch((e) => setError(e instanceof ApiError ? e.message : 'Failed'))
+    let cancelled = false
+    setError(null)
+    setData(null)
+    Profile.get(username)
+      .then((res) => { if (!cancelled) setData(res) })
+      .catch((e) => { if (!cancelled) setError(e instanceof ApiError ? e.message : 'Failed') })
+    return () => { cancelled = true }
   }, [username])
 
   if (error) return <Alert color="danger" variant="subtle" size="small">{error}</Alert>
@@ -38,7 +44,7 @@ export default function ProfilePage() {
       </aside>
 
       <main className={viewStyles['profile-page-main']}>
-        <CommitActivity repos={data.repos} activity={data.activity} weeks={26} limit={10} />
+        <CommitActivity repos={data.repos} activity={data.activity} weeks={30} limit={10} />
 
         <Section title={t('nav.repos')} count={data.repos.length}>
           {data.repos.length === 0 ? (

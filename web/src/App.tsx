@@ -5,6 +5,7 @@ import { Auth, type User } from './api'
 import Layout from './components/Layout'
 import Login from './pages/Login'
 import Repos from './pages/Repos'
+import NewRepoPage from './pages/NewRepo'
 import Settings from './pages/Settings'
 import RepoLayout, { TreeView, BlobView, CommitsView } from './pages/Repo'
 import CommitView from './pages/Commit'
@@ -25,7 +26,7 @@ import Branches from './pages/Branches'
 import DiscoverPage from './pages/Discover'
 import ImportRepoPage from './pages/ImportRepo'
 import FileEdit from './pages/FileEdit'
-import { NewOrgPage, OrgPage } from './pages/Orgs'
+import { NewOrgPage, OrgPage, OrgsListPage } from './pages/Orgs'
 import { ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from './pages/Recovery'
 import SetupPage, { useNeedsSetup } from './pages/Setup'
 import RegisterPage from './pages/Register'
@@ -103,6 +104,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Navigate to="/repos" replace />} />
         <Route path="/repos" element={<Repos user={user} />} />
+        <Route path="/repos/new" element={<NewRepoPage user={user} />} />
         <Route path="/settings/keys" element={<Settings />} />
         <Route path="/account" element={<AccountPage />} />
         <Route path="/admin" element={<AdminGuard user={user}><AdminPanel /></AdminGuard>} />
@@ -116,6 +118,7 @@ export default function App() {
         <Route path="/admin/sso" element={<AdminGuard user={user}><SSOAdminPage /></AdminGuard>} />
         <Route path="/admin/alerts" element={<AdminGuard user={user}><AlertsAdminPage /></AdminGuard>} />
         <Route path="/import" element={<ImportRepoPage />} />
+        <Route path="/orgs" element={<OrgsListPage />} />
         <Route path="/orgs/new" element={<NewOrgPage />} />
         <Route path="/orgs/:name" element={<OrgPage user={user} />} />
         <Route path="/verify-email" element={<VerifyEmailPage />} />
@@ -171,7 +174,7 @@ function isAnonRepoPath(path: string): boolean {
   const reserved = new Set([
     'login', 'register', 'forgot', 'reset', 'verify-email',
     'repos', 'search', 'discover', 'packages', 'import',
-    'settings', 'account', 'api', 'assets',
+    'settings', 'account', 'orgs', 'catalog', 'api', 'assets',
   ])
   return !reserved.has(parts[0])
 }
