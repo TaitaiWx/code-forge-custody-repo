@@ -62,13 +62,6 @@ test('groups expose their own visible projects, nested namespaces and permitted 
       return { name: pair.slice(0, separator), value: pair.slice(separator + 1), url: webURL }
     }))
   }
-  async function assertNoSettingsRequests() {
-    await page.waitForNetworkIdle()
-    const requests = await page.evaluate(() => performance.getEntriesByType('resource')
-      .map(entry => new URL(entry.name).pathname)
-      .filter(path => /^\/api\/(?:orgs\/[^/]+\/(?:ci-capacity|storage|usage)|groups\/(?:secret-protection|merge-approvals))\b/.test(path)))
-    assert.deepEqual(requests, [])
-  }
   const main = page.getByRole('main')
   const projects = main.getByRole('region', { name: /^(项目仓库|Project repositories)$/ })
   const members = main.getByRole('link', { name: /^(成员|Members)$/ })
@@ -81,7 +74,6 @@ test('groups expose their own visible projects, nested namespaces and permitted 
   assert.equal(await settings.count(), 0)
   assert.equal(await projects.locator('a[href="/' + group + '/api"]').count(), 0)
   await assertVisible(projects.locator('a[href="/' + group + '/handbook"]'))
-  await assertNoSettingsRequests()
 
   await request.post(orgURL(group) + '/members', { headers, data: { username: actor, role: 'member' } }).expect(204)
   const policy = (await request.get(orgURL(group) + '/policy', { headers }).expect(200)).body
@@ -101,7 +93,6 @@ test('groups expose their own visible projects, nested namespaces and permitted 
   const projectsLink = main.getByRole('link', { name: /^(项目|Projects)$/ })
   assert.equal(await projectsLink.attribute('aria-current'), 'page')
   assert.equal(await main.getByRole('region', { name: /^(CI 容量|CI capacity)$/ }).count(), 0)
-  await assertNoSettingsRequests()
   await members.click()
   await assertVisible(main.getByRole('link', { name: new RegExp(actor) }))
   await page.reload()

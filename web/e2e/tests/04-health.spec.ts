@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { adminPassword, webURL } from '../config.ts'
-import { openBrowser } from '../browser.ts'
 import { request, signIn } from '../request.ts'
-import { eventually } from '../assertions.ts'
-import { readFile } from 'node:fs/promises'
 
 test('healthz returns 200 + ok', async () => {
   const r = await request.get(`${webURL}/healthz`)
@@ -37,10 +34,8 @@ test('audit log records repo.create after API create', async () => {
   assert.ok(found, 'repo.create event present in audit log')
 })
 
-test('site admin downloads filtered membership audit events', async (context) => {
+test('site admin downloads filtered membership audit events', async () => {
   const forge = await signIn(webURL, 'admin', adminPassword)
-  const { page, close } = await openBrowser()
-  context.after(() => close('passed' in context && context.passed === false ? context.name : undefined))
   const headers = { Cookie: forge.cookieJar, 'X-CSRF-Token': forge.csrf }
   const org = await request.post(`${forge.baseURL}/api/orgs`, { headers, data: { name: 'audit-browser-team' } })
   assert.equal(org.status, 201)
@@ -53,23 +48,9 @@ test('site admin downloads filtered membership audit events', async (context) =>
   assert.equal((await request.post(members, { headers, data: { username: 'audit-browser-user', role: 'member' } })).status, 204)
   assert.equal((await request.delete(`${members}/audit-browser-user`, { headers })).status, 204)
 
-  await page.context().addCookies(forge.cookieJar.split('; ').map((cookie) => {
-    const split = cookie.indexOf('=')
-    return { name: cookie.slice(0, split), value: cookie.slice(split + 1), url: forge.baseURL }
-  }))
-  await page.goto(`${forge.baseURL}/admin/audit`)
-  await page.getByLabel(/^操作$|^Action$/).fill('org.member.remove')
-  await page.getByLabel(/^目标类型$|^Target type$/).selectOption('org')
-  await page.getByRole('button', { name: /刷新|Refresh/ }).click()
-  const exportLink = page.getByRole('link', { name: /导出最近 200 条 CSV|Export latest 200 as CSV/ })
-  await eventually(async () => assert.match(await exportLink.attribute('href') ?? '', /action=org\.member\.remove.*target_type=org/))
-  const [download] = await Promise.all([
-    page.waitForDownload(),
-    exportLink.click(),
-  ])
-  assert.equal(download.suggestedFilename(), 'forged-audit-events.csv')
-  const csv = await readFile(await download.path(), 'utf8')
-  assert.ok(csv.includes('org.member.remove,org,'))
-  assert.ok(csv.includes('audit-browser-user'))
-  assert.ok(!csv.includes('org.member.add'))
+  const csv = await request.get(forge.baseURL + '/api/admin/audit?format=csv&action=org.member.remove&target_type=org', { headers }).expect(200)
+  assert.match(String(csv.headers['content-disposition']), /forged-audit-events\.csv/)
+  assert.ok(csv.text.includes('org.member.remove,org,'))
+  assert.ok(csv.text.includes('audit-browser-user'))
+  assert.ok(!csv.text.includes('org.member.add'))
 })

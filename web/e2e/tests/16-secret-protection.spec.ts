@@ -1,86 +1,59 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { adminPassword, webURL } from '../config.ts'
-import { openBrowser } from '../browser.ts'
 import { request, signIn } from '../request.ts'
-import { assertVisible, eventually } from '../assertions.ts'
+import { eventually } from '../assertions.ts'
 
-test('configure secret protection and scan history with redacted results', async (context) => {
-  const forge = await signIn(webURL, 'admin', adminPassword)
-  const { page, close } = await openBrowser()
-  context.after(() => close('passed' in context && context.passed === false ? context.name : undefined))
-  const headers = { Cookie: forge.cookieJar, 'X-CSRF-Token': forge.csrf }
-  const repo = forge.baseURL + '/admin/secret-protection-ui'
-  const api = forge.baseURL + '/api/repos/admin/secret-protection-ui'
+test('secret protection redacts history scans and rejects a new secret', async () => {
+  const { cookieJar, csrf } = await signIn(webURL, 'admin', adminPassword)
+  const headers = { Cookie: cookieJar, 'X-CSRF-Token': csrf }
+  const name = 'secret-protection-check'
+  const repo = webURL + '/api/repos/admin/' + name
   const marker = '-----BEGIN OPENSSH ' + 'PRIVATE KEY-----'
-  const secretSample = 'X'.repeat(48)
-  assert.equal((await request.post(forge.baseURL + '/api/repos', {
-    headers, data: { name: 'secret-protection-ui', is_private: true },
-  })).status, 201)
-  assert.equal((await request.post(api + '/init', {
-    headers, data: { content: `${marker}\n${secretSample}\n` },
-  })).status, 201)
+  const sample = 'X'.repeat(48)
+  await request.post(webURL + '/api/repos', { headers, data: { name, is_private: true } }).expect(201)
+  await request.post(repo + '/init', { headers, data: { content: `${marker}\n${sample}\n` } }).expect(201)
 
-  await page.goto(forge.baseURL + '/login')
-  await page.getByRole('textbox').first().fill('admin')
-  await page.locator('input[type="password"]').fill(adminPassword)
-  await page.getByRole('button', { name: /^登录$|^Sign in$/i }).click()
-  await eventually(() => assert.match(page.url(), /\/repos/))
-  await page.goto(repo + '/settings')
-  const protection = page.getByRole('region', { name: /^密钥推送保护$|^Secret push protection$/ })
-  const mode = protection.getByLabel(/保护模式|Protection mode/)
-  await mode.selectOption('block')
-  await protection.getByRole('button', { name: /^保存$|^Save$/ }).click()
-  await eventually(async () => assert.equal(await protection.getByRole('button', { name: /^保存$|^Save$/ }).disabled(), true))
-
-  await protection.getByRole('button', { name: /扫描历史|Scan history/ }).click()
-  await eventually(async () => assert.match(await protection.getByRole('status').text() ?? '', /扫描完成，发现 1 个匹配对象|Scan complete. Found 1 matching objects/))
-  await assertVisible(protection.getByText('private-key', { exact: true }).first())
-  await eventually(async () => assert.equal(await protection.getByText(secretSample).count(), 0))
-  await page.reload()
-  await eventually(async () => assert.match(await protection.getByRole('status').text() ?? '', /扫描完成，发现 1 个匹配对象|Scan complete. Found 1 matching objects/))
-  const blocked = await request.put(api + '/files', {
-    headers, data: { path: 'another.txt', content: `${marker}\n${'Y'.repeat(48)}\n`, message: 'Synthetic secret sample' },
+  const protection = repo + '/secret-protection'
+  const saved = await request.put(protection, { headers, data: { mode: 'block' } }).expect(200)
+  assert.partialDeepStrictEqual(saved.body, { mode: 'block', effective_mode: 'block' })
+  const scan = protection + '/scan'
+  await request.post(scan + '?background=1', { headers }).expect(202)
+  await eventually(async () => {
+    const result = await request.get(scan, { headers }).expect(200)
+    assert.partialDeepStrictEqual(result.body, {
+      status: 'complete', finding_count: 1, findings: [{ rule: 'private-key' }],
+    })
+    assert.ok(!result.text.includes(sample))
+    assert.ok(!result.text.includes(marker))
   })
-  assert.equal(blocked.status, 422)
+
+  const replacement = 'Y'.repeat(48)
+  const blocked = await request.put(repo + '/files', {
+    headers, data: { path: 'another.txt', content: `${marker}\n${replacement}\n`, message: 'Synthetic secret sample' },
+  }).expect(422)
   assert.ok(!blocked.text.includes(marker))
+  assert.ok(!blocked.text.includes(replacement))
 })
 
-test('group protection is inherited by subgroup repositories', async (context) => {
-  const forge = await signIn(webURL, 'admin', adminPassword)
-  const { page, close } = await openBrowser()
-  context.after(() => close('passed' in context && context.passed === false ? context.name : undefined))
-  const headers = { Cookie: forge.cookieJar, 'X-CSRF-Token': forge.csrf }
-  const parent = 'protected-group-ui'
-  const subgroup = `${parent}/engineering`
-  const namespace = encodeURIComponent(subgroup)
-  assert.equal((await request.post(forge.baseURL + '/api/orgs', { headers, data: { name: parent } })).status, 201)
-  assert.equal((await request.post(forge.baseURL + '/api/groups/subgroups', {
+test('group secret protection is inherited by subgroup repositories', async () => {
+  const { cookieJar, csrf } = await signIn(webURL, 'admin', adminPassword)
+  const headers = { Cookie: cookieJar, 'X-CSRF-Token': csrf }
+  const parent = 'protected-group'
+  const child = parent + '/engineering'
+  await request.post(webURL + '/api/orgs', { headers, data: { name: parent } }).expect(201)
+  await request.post(webURL + '/api/groups/subgroups', {
     headers, data: { parent_path: parent, name: 'engineering' },
-  })).status, 201)
-  assert.equal((await request.post(forge.baseURL + '/api/repos', {
-    headers, data: { owner: subgroup, name: 'project', is_private: true },
-  })).status, 201)
+  }).expect(201)
+  await request.post(webURL + '/api/repos', {
+    headers, data: { owner: child, name: 'project', is_private: true },
+  }).expect(201)
 
-  await page.goto(forge.baseURL + '/login')
-  await page.getByRole('textbox').first().fill('admin')
-  await page.locator('input[type="password"]').fill(adminPassword)
-  await page.getByRole('button', { name: /^登录$|^Sign in$/i }).click()
-  await eventually(() => assert.match(page.url(), /\/repos/))
-  await page.goto(forge.baseURL + '/orgs/' + parent)
-  const main = page.getByRole('main')
-  await main.getByRole('link', { name: /^(设置|Settings)$/ }).click()
-  await main.getByRole('link', { name: /^(密钥保护|Secret protection)$/ }).click()
-  const group = page.getByRole('region', { name: /组织密钥推送保护|Group secret push protection/ })
-  await group.getByLabel(/本组最低级别|Group minimum/).selectOption('block')
-  await group.getByRole('button', { name: /^保存$|^Save$/ }).click()
-  await assertVisible(group.getByText(/当前生效：阻止|Effective mode: Block/))
-  await group.getByRole('link', { name: subgroup }).click()
-  await eventually(() => assert.equal(new URL(page.url()).searchParams.get('section'), 'secrets'))
-  await assertVisible(group.getByText(/继承的最低级别：阻止|Inherited minimum: Block/))
-
-  await page.goto(forge.baseURL + '/' + namespace + '/project/settings')
-  const protection = page.getByRole('region', { name: /^密钥推送保护$|^Secret push protection$/ })
-  await eventually(async () => assert.match(await protection.getByLabel(/保护模式|Protection mode/).text() ?? '', /停用|Disabled/))
-  await assertVisible(protection.getByText(/当前生效：阻止|Effective mode: Block/))
+  const groups = webURL + '/api/groups/secret-protection?path='
+  await request.put(groups + parent, { headers, data: { mode: 'block' } }).expect(200)
+  const subgroup = await request.get(groups + encodeURIComponent(child), { headers }).expect(200)
+  const expected = { mode: 'disabled', inherited_minimum: 'block', effective_mode: 'block' }
+  assert.partialDeepStrictEqual(subgroup.body, expected)
+  const repository = await request.get(webURL + '/api/repos/' + encodeURIComponent(child) + '/project/secret-protection', { headers }).expect(200)
+  assert.partialDeepStrictEqual(repository.body, expected)
 })

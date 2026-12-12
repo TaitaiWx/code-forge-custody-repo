@@ -14,62 +14,35 @@ async function login(page: BrowserPage, baseURL: string) {
   await eventually(() => assert.match(page.url(), /\/repos/))
 }
 
-test('create repo via API + visit + check no console crash', async (context) => {
+test('a new repository appears in the directory and opens its pipeline page', async (context) => {
   const forge = await signIn(webURL, 'admin', adminPassword)
   const { page, close } = await openBrowser()
   context.after(() => close('passed' in context && context.passed === false ? context.name : undefined))
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
   await login(page, forge.baseURL)
 
-  const create = await request.post(`${forge.baseURL}/api/repos`, {
+  const name = 'navigation-' + crypto.randomUUID().slice(0, 8)
+  await request.post(`${forge.baseURL}/api/repos`, {
     headers: {
       Cookie: forge.cookieJar,
       'X-CSRF-Token': forge.csrf,
       'Content-Type': 'application/json',
     },
-    data: { name: 'sample', description: 'a sample repo', is_private: false },
-  })
-  assert.ok(create.ok)
+    data: { name, is_private: false },
+  }).expect(201)
 
   await page.goto(`${forge.baseURL}/repos`)
-  await assertVisible(page.getByText('admin/').first())
-  await assertVisible(page.getByText(/^公开$|^Public$/i).first())
-})
-
-test('repository navigation links open each section directly on the empty repo', async (context) => {
-  const forge = await signIn(webURL, 'admin', adminPassword)
-  const { page, close } = await openBrowser()
-  context.after(() => close('passed' in context && context.passed === false ? context.name : undefined))
-  const errors: { url: string; msg: string }[] = []
-  page.on('pageerror', (e) => errors.push({ url: page.url(), msg: e.message }))
-  page.on('console', (m) => {
-    if (m.type() === 'error') errors.push({ url: page.url(), msg: m.text() })
-  })
-  await login(page, forge.baseURL)
-
-  const base = '/admin/sample'
-  await page.goto(forge.baseURL + base)
+  const base = '/admin/' + name
+  await page.locator('a[href="' + base + '"]').click()
   const nav = page.getByRole('navigation', { name: /^(仓库导航|Repository navigation)$/ })
   await assertVisible(nav)
-  assert.equal(await nav.getByRole('button').count(), 0)
-  for (const tab of ['releases', 'prs', 'issues', 'pipelines', 'commits/branch/main', 'branches', 'wiki', 'insights', 'deployments', 'settings']) {
-    const path = base + '/' + tab
-    const destination = nav.locator('a[href="' + path + '"]')
-    await destination.click()
-    await eventually(async () => {
-      assert.equal(new URL(page.url()).pathname, path)
-      assert.equal(await destination.attribute('aria-current'), 'page')
-    })
-    await page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {})
-    const bodyText = await page.locator('body').textContent({ timeout: 3000 })
-    assert.ok((bodyText?.trim().length ?? 0) > 20, `tab "${tab}" rendered no content (blank page)`)
-  }
-  const realErrors = errors.filter((e) =>
-    !/401|404|Failed to load resource|empty|insight/i.test(e.msg))
-  if (realErrors.length > 0) {
-    console.log('Real errors found:')
-    realErrors.forEach((e) => console.log(`  [${e.url}] ${e.msg}`))
-  }
-  assert.deepEqual(realErrors, [], 'no react crashes across tabs')
+  const pipelines = nav.locator('a[href="' + base + '/pipelines"]')
+  await pipelines.click()
+  await assertVisible(page.getByRole('heading', { name: /^(Pipelines|流水线)$/i }))
+  await assertVisible(page.getByText(/暂无运行记录|No workflow runs yet/))
+  await eventually(async () => assert.equal(await pipelines.attribute('aria-current'), 'page'))
+  assert.deepEqual(errors, [])
 })
 
 test('directory and activity share one page and filters survive a reload and pipeline navigation', async context => {

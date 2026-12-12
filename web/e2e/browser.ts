@@ -1,17 +1,13 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import puppeteer, {
   type Browser,
   type BrowserContext,
-  type CDPSession,
-  type ConsoleMessage,
   type CookieData,
   type GoToOptions,
   type HTTPRequest,
   type HTTPResponse,
   type Page,
-  type Protocol,
   type Viewport,
 } from 'puppeteer-core'
 import { BrowserQueries } from './queries.ts'
@@ -60,11 +56,6 @@ type BrowserRoute = {
   continue(): Promise<void>
 }
 
-type Download = {
-  suggestedFilename(): string
-  path(): string
-}
-
 export class BrowserPage extends BrowserQueries {
   readonly request = {
     get: (url: string, options?: RequestOptions) => this.requestFromPage('GET', url, options),
@@ -72,23 +63,14 @@ export class BrowserPage extends BrowserQueries {
   }
   private readonly chrome: Page
   private readonly chromeContext: BrowserContext
-  private readonly downloadSession: CDPSession
-  private readonly downloadDirectory: string
   private readonly routes = new Map<string, { handler: RouteHandler; remaining: number }>()
   private readonly lifetime = new AbortController()
   private routeError?: unknown
 
-  constructor(
-    chrome: Page,
-    chromeContext: BrowserContext,
-    downloadSession: CDPSession,
-    downloadDirectory: string,
-  ) {
+  constructor(chrome: Page, chromeContext: BrowserContext) {
     super(chrome)
     this.chrome = chrome
     this.chromeContext = chromeContext
-    this.downloadSession = downloadSession
-    this.downloadDirectory = downloadDirectory
   }
 
   get keyboard() {
@@ -103,16 +85,8 @@ export class BrowserPage extends BrowserQueries {
     await this.chrome.reload({ waitUntil: 'domcontentloaded' })
   }
 
-  async waitForNetworkIdle(options?: { timeout?: number }): Promise<void> {
-    await this.chrome.waitForNetworkIdle({ timeout: options?.timeout ?? timeout })
-  }
-
   url(): string {
     return this.chrome.url()
-  }
-
-  content(): Promise<string> {
-    return this.chrome.content()
   }
 
   evaluate<T>(read: () => T): Promise<Awaited<T>> {
@@ -123,14 +97,10 @@ export class BrowserPage extends BrowserQueries {
     await writeFile(path, await this.chrome.screenshot({ type: 'png' }))
   }
 
-  on(event: 'pageerror', listener: (error: Error) => void): void
-  on(event: 'console', listener: (message: ConsoleMessage) => void): void
-  on(event: 'pageerror' | 'console', listener: ((error: Error) => void) | ((message: ConsoleMessage) => void)): void {
-    if (event === 'pageerror') {
-      this.chrome.on(event, (error) => {
-        (listener as (error: Error) => void)(error instanceof Error ? error : new Error(String(error)))
-      })
-    } else this.chrome.on(event, listener as (message: ConsoleMessage) => void)
+  on(event: 'pageerror', listener: (error: Error) => void): void {
+    this.chrome.on(event, (error) => {
+      listener(error instanceof Error ? error : new Error(String(error)))
+    })
   }
 
   context() {
@@ -194,50 +164,6 @@ export class BrowserPage extends BrowserQueries {
     return new BrowserRequest(request.url(), data)
   }
 
-  waitForDownload(): Promise<Download> {
-    return observeWait(new Promise<Download>((resolve, reject) => {
-      let download: Protocol.Browser.DownloadWillBeginEvent | undefined
-      const session = this.downloadSession
-      const signal = this.lifetime.signal
-      const cleanup = () => {
-        clearTimeout(timer)
-        signal.removeEventListener('abort', onClose)
-        session.off('Browser.downloadWillBegin', onBegin)
-        session.off('Browser.downloadProgress', onProgress)
-      }
-      const onClose = () => {
-        cleanup()
-        reject(signal.reason)
-      }
-      const onBegin = (event: Protocol.Browser.DownloadWillBeginEvent) => {
-        download ??= event
-      }
-      const onProgress = (event: Protocol.Browser.DownloadProgressEvent) => {
-        if (!download || download.guid !== event.guid || event.state === 'inProgress') return
-        cleanup()
-        if (event.state === 'canceled') {
-          reject(new Error('Browser download was cancelled'))
-          return
-        }
-        const { guid, suggestedFilename } = download
-        resolve({
-          suggestedFilename: () => suggestedFilename,
-          path: () => event.filePath ?? join(this.downloadDirectory, guid),
-        })
-      }
-      const timer = setTimeout(() => {
-        cleanup()
-        reject(new Error('Browser download did not complete'))
-      }, timeout)
-      if (signal.aborted) onClose()
-      else {
-        signal.addEventListener('abort', onClose, { once: true })
-        session.on('Browser.downloadWillBegin', onBegin)
-        session.on('Browser.downloadProgress', onProgress)
-      }
-    }))
-  }
-
   cancelWaits(): void {
     this.lifetime.abort(new Error('Browser page closed'))
   }
@@ -275,29 +201,16 @@ export class BrowserPage extends BrowserQueries {
 }
 
 async function openPage(browser: Browser): Promise<{ page: BrowserPage; close(): Promise<void> }> {
-  const directory = await mkdtemp(join(tmpdir(), 'forge-e2e-download-'))
   let context: BrowserContext | undefined
-  let downloadSession: CDPSession | undefined
   const close = async () => {
-    try { await downloadSession?.detach() }
-    finally {
-      try { await context?.close() }
-      finally { await rm(directory, { recursive: true, force: true }) }
-    }
+    await context?.close()
   }
 
   try {
     context = await browser.createBrowserContext()
     const chrome = await context.newPage()
     chrome.setDefaultTimeout(timeout)
-    downloadSession = await browser.target().createCDPSession()
-    await downloadSession.send('Browser.setDownloadBehavior', {
-      behavior: 'allowAndName',
-      browserContextId: context.id,
-      downloadPath: directory,
-      eventsEnabled: true,
-    })
-    const page = new BrowserPage(chrome, context, downloadSession, directory)
+    const page = new BrowserPage(chrome, context)
     return { page, close: async () => {
       page.cancelWaits()
       await close()

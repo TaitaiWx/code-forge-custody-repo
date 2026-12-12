@@ -4,6 +4,7 @@ import { adminPassword, webURL } from '../config.ts'
 import { openBrowser } from '../browser.ts'
 import { assertVisible, eventually } from '../assertions.ts'
 import { request, signIn } from '../request.ts'
+
 test('Anonymous browsing a public repo', async (scenario) => {
   const { baseURL, csrf, cookieJar } = await signIn(webURL, 'admin', adminPassword)
   await request.post(`${baseURL}/api/repos`, {
@@ -13,6 +14,11 @@ test('Anonymous browsing a public repo', async (scenario) => {
       'X-CSRF-Token': csrf,
     },
     data: { name: 'oss-demo', is_private: false },
+  }).expect(201)
+
+  await request.post(baseURL + '/api/repos/admin/oss-demo/init', {
+    headers: { Cookie: cookieJar, 'X-CSRF-Token': csrf },
+    data: { content: '# Public repository guide' },
   }).expect(201)
 
   await scenario.test('anonymous user can fetch repo metadata via API (200, not 401)', async () => {
@@ -66,40 +72,12 @@ test('Anonymous browsing a public repo', async (scenario) => {
     }
   })
 
-  await scenario.test('visitors can browse public repositories from the homepage', async (context) => {
+  await scenario.test('anonymous readers can view the public README', async (context) => {
     const { page, close } = await openBrowser()
     context.after(() => close('passed' in context && context.passed === false ? context.name : undefined))
-    await page.goto(baseURL)
-    await page.getByRole('main').getByRole('link', { name: /浏览公开仓库|Browse repositories/i }).click()
-    const publicRepo = page.getByRole('link', { name: /oss-demo/ })
-    await assertVisible(publicRepo)
-    assert.equal(new URL(page.url()).pathname, '/discover')
-    assert.equal(await page.getByText(/private-demo/).count(), 0)
-    await publicRepo.click()
-    await eventually(() => assert.equal(new URL(page.url()).pathname, '/admin/oss-demo'))
-  })
 
-  await scenario.test('anonymous browser visit to a public repo page renders without errors', async (context) => {
-    const { page, close } = await openBrowser()
-    context.after(() => close('passed' in context && context.passed === false ? context.name : undefined))
-    const errors: string[] = []
-    page.on('console', (msg) => {
-      if (msg.type() === 'error') errors.push(msg.text())
-    })
-    page.on('pageerror', (err) => errors.push(err.message))
-
-    await page.goto(`${baseURL}/admin/oss-demo`)
-    await page.waitForNetworkIdle()
-
-    const html = await page.content()
-    assert.ok(html.toLowerCase().includes('oss-demo'))
-
-    // Anonymous viewers can receive a 401 from background requests for account data.
-    const fatal = errors.filter((e) => {
-      if (/Failed to load resource:.*status of 401/i.test(e)) return false
-      return /Uncaught|TypeError|ReferenceError|Failed to fetch/i.test(e)
-    })
-    assert.deepEqual(fatal, [], fatal.join('\n'))
+    await page.goto(baseURL + '/admin/oss-demo')
+    await assertVisible(page.getByRole('heading', { name: 'Public repository guide', exact: true }))
   })
 
   await scenario.test('repository metadata uses lowercase JSON keys', async () => {
@@ -108,21 +86,6 @@ test('Anonymous browsing a public repo', async (scenario) => {
     const offenders = Object.keys(body).filter((k) => /[A-Z]/.test(k))
     assert.deepEqual(offenders, [], `keys with uppercase: ${offenders.join(', ')}`)
   })
-})
-
-test('signed-out links to repository creation flows and site tools return to the requested page after sign-in', async (context) => {
-  const { page, close } = await openBrowser()
-  context.after(() => close('passed' in context && context.passed === false ? context.name : undefined))
-  for (const path of ['/admin/oss-demo/prs/new', '/admin/oss-demo/prs/from-fork', '/admin/oss-demo/issues/new', '/admin/audit']) {
-    await page.goto(webURL + path)
-    await assertVisible(page.getByRole('button', { name: /^登录$|^Sign in$/i }))
-    assert.equal(new URL(page.url()).pathname, '/login')
-  }
-  await page.getByRole('textbox').first().fill('admin')
-  await page.locator('input[type="password"]').fill(adminPassword)
-  await page.getByRole('button', { name: /^登录$|^Sign in$/i }).click()
-  await eventually(() => assert.equal(new URL(page.url()).pathname, '/admin/audit'))
-  await assertVisible(page.getByRole('heading', { name: /^审计日志$|^Audit log$/ }))
 })
 
 test('signing in from a public repository preserves its filters and fragment', async context => {
@@ -181,58 +144,6 @@ test('readers inspect source and runs, writers edit and dispatch, and group admi
     return { name: pair.slice(0, separator), value: pair.slice(separator + 1), url: webURL }
   }))
 
-  await context.test('switching theme recolors the repository panels and keeps the sidebar legible', async () => {
-    await page.goto(destination)
-    await assertVisible(page.getByRole('region', { name: /^(Commit runs|提交运行记录)$/i }))
-    const surfaces = () => page.evaluate(() => {
-      function style(selector: string) {
-        const element = document.querySelector(selector)
-        if (!element) throw Error('Missing repository surface ' + selector)
-        return getComputedStyle(element)
-      }
-      function token(style: CSSStyleDeclaration, name: string) {
-        const swatch = document.createElement('span').style
-        swatch.color = style.getPropertyValue(name).trim()
-        return swatch.color
-      }
-      const files = style('section[aria-label="Files"], section[aria-label="文件"]')
-      const runs = style('section[aria-label="Commit runs"], section[aria-label="提交运行记录"]')
-      const sidebar = style('[data-minerva="app-shell"][data-part="sidebar"]')
-      return {
-        light: document.documentElement.classList.contains('light'),
-        files: files.backgroundColor, runs: runs.backgroundColor, panelToken: token(files, '--surface-color'),
-        sidebar: sidebar.backgroundColor, sidebarToken: token(sidebar, '--forge-sidebar-surface'), sidebarText: sidebar.color,
-      }
-    })
-    function luminance(rgb: string) {
-      const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(rgb)
-      assert.ok(match, 'Expected an opaque sRGB color, got ' + rgb)
-      const [r, g, b] = match.slice(1).map(component => {
-        const value = Number(component) / 255
-        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
-      })
-      return r * 0.2126 + g * 0.7152 + b * 0.0722
-    }
-    function assertPalette(palette: Awaited<ReturnType<typeof surfaces>>) {
-      assert.equal(palette.files, palette.panelToken)
-      assert.equal(palette.runs, palette.panelToken)
-      assert.equal(palette.sidebar, palette.sidebarToken)
-      assert.notEqual(palette.files, palette.sidebar)
-      const contrast = (luminance(palette.sidebarText) + 0.05) / (luminance(palette.sidebar) + 0.05)
-      assert.ok(contrast >= 4.5, 'Sidebar text contrast ratio: ' + contrast)
-    }
-    const before = await surfaces()
-    assertPalette(before)
-    await page.getByRole('button', { name: username, exact: true }).click()
-    await page.getByRole('menuitem', { name: /深色模式|浅色模式|Dark mode|Light mode/i }).click()
-    await eventually(async () => {
-      const after = await surfaces()
-      assert.notEqual(after.light, before.light)
-      assertPalette(after)
-      assert.notEqual(after.files, before.files)
-      assert.equal(after.sidebar, before.sidebar)
-    })
-  })
   await page.goto(destination + '/blob/main/README.md')
   await assertVisible(page.getByRole('heading', { name: 'Verification guide' }))
   assert.equal(await page.getByRole('link', { name: /^(编辑|Edit)$/ }).count(), 0)

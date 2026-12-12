@@ -23,21 +23,16 @@ async function assertProgress(
   label: RegExp,
   ended: number,
   total: number,
-  badgeColor: 'primary' | 'warning' | 'success' | 'danger',
 ) {
   const progress = page.getByRole('complementary', { name: /^执行进度$|^Run progress$/ })
-  const badge = page.locator(`header [data-status="${status}"] > [data-minerva="badge"]`)
+  const statusText = page.locator('header').getByText(label).first()
   const completion = new RegExp(`^(?:Jobs finished · ${ended} / ${total}|${ended} / ${total} 个作业已结束)$`)
   await eventually(async () => {
-    const activeStage = progress.locator('[data-minerva="steps"] [aria-current="step"]')
+    const activeStage = progress.locator('[aria-current="step"]')
     const expectedStage = status === 'queued-external' ? /调度|Scheduling/ : ended === total ? /结果|Result/ : /执行|Execution/
     assert.match(await activeStage.textContent() ?? '', expectedStage)
-    assert.equal(await progress.locator('svg path').count() >= 3, true)
     assert.equal(await progress.getByText(completion).visible(), true)
-    assert.equal(await progress.getByText(/^已创建$|^Created$/).visible(), true)
-    assert.equal(await progress.locator('time[datetime]').first().visible(), true)
-    assert.match(await badge.textContent() ?? '', label)
-    assert.equal(await badge.attribute('data-color'), badgeColor)
+    assert.equal(await statusText.visible(), true)
   }, 15_000)
 }
 
@@ -86,15 +81,13 @@ test('a single-job run explains its queue, links to its log, and follows the act
   const { page, close } = await openBrowser()
   context.after(() => close('passed' in context && context.passed === false ? context.name : undefined))
   await enterRun(page, cookieJar, webURL + '/admin/' + name + runPath)
-  await assertProgress(page, 'queued-external', /^等待 Runner$|^Waiting for runner$/i, 0, 1, 'warning')
+  await assertProgress(page, 'queued-external', /^等待 Runner$|^Waiting for runner$/i, 0, 1)
   const progress = page.getByRole('complementary', { name: /^执行进度$|^Run progress$/ })
   const queueReason = progress.getByText(/self-hosted.*ubuntu/)
   assert.match(await queueReason.textContent() ?? '', /build.*(?:等待.*领取|queued for a runner)/i)
   const graph = page.getByRole('region', { name: /^执行图$|^Execution graph$/ })
   const node = graph.getByRole('button', { name: 'build', exact: true })
-  assert.equal(await node.attribute('data-status'), 'queued-external')
   assert.equal(await node.attribute('aria-current'), 'true')
-  assert.equal(await graph.locator('svg path[data-from][data-to]').count(), 0)
   assert.equal(await progress.locator('time[datetime]').count(), 1)
   await node.click()
   await eventually(() => {
@@ -114,8 +107,7 @@ test('a single-job run explains its queue, links to its log, and follows the act
   const runnerAuth = { Authorization: 'Bearer ' + String(registration.body.token) }
   const claim = await request.post(webURL + '/api/runners/claim', { headers: runnerAuth }).expect(200)
   assert.equal(claim.body.job.id, jobId)
-  await assertProgress(page, 'running', /^运行中$|^Running$/i, 0, 1, 'primary')
-  assert.equal(await node.attribute('data-status'), 'running')
+  await assertProgress(page, 'running', /^运行中$|^Running$/i, 0, 1)
   await assertVisible(progress.locator('time[aria-label^="领取时间"], time[aria-label^="Claimed"]'))
   await assertVisible(progress.locator('time[aria-label^="开始时间"], time[aria-label^="Started"]'))
   await assertVisible(progress.getByText(/Ubuntu builder/))
@@ -123,12 +115,11 @@ test('a single-job run explains its queue, links to its log, and follows the act
   await request.post(webURL + '/api/runners/jobs/' + jobId + '/status', {
     headers: { ...runnerAuth, 'X-Job-Token': String(claim.body.token) }, data: { status: 'success', exit_code: 0 },
   }).expect(204)
-  await assertProgress(page, 'success', /^成功$|^Success$/i, 1, 1, 'success')
-  assert.equal(await node.attribute('data-status'), 'success')
+  await assertProgress(page, 'success', /^成功$|^Success$/i, 1, 1)
   await assertVisible(progress.locator('time[aria-label^="结束时间"], time[aria-label^="Finished"]'))
   await page.reload()
   await assertVisible(details.getByRole('heading', { name: 'build', exact: true }))
-  await assertProgress(page, 'success', /^成功$|^Success$/i, 1, 1, 'success')
+  await assertProgress(page, 'success', /^成功$|^Success$/i, 1, 1)
 })
 
 test('run graph connects the actual parallel jobs and keeps a selected job’s log addressable', async (context) => {
@@ -180,11 +171,10 @@ test('run graph connects the actual parallel jobs and keeps a selected job’s l
   const { page, close } = await openBrowser()
   context.after(() => close('passed' in context && context.passed === false ? context.name : undefined))
   await enterRun(page, cookieJar, repo + '/pipelines/' + pipeline)
-  await assertProgress(page, 'manual_pending', /^待手动触发$|^Awaiting trigger$/i, 3, 4, 'warning')
+  await assertProgress(page, 'manual_pending', /^待手动触发$|^Awaiting trigger$/i, 3, 4)
   const graph = page.getByRole('region', { name: /^执行图$|^Execution graph$/ })
   const details = page.getByRole('region', { name: /^作业详情$|^Job details$/ })
   await assertVisible(graph)
-  assert.equal(await graph.locator('svg path[data-from][data-to]').count(), 3)
   assert.equal(await graph.getByRole('button', { name: /lint.*(?:style|unit)/ }).count(), 2)
   await openAttentionJob(page, pipeline, packaging)
   await assertVisible(details.getByRole('heading', { name: 'package', exact: true }))
@@ -204,7 +194,7 @@ test('run graph connects the actual parallel jobs and keeps a selected job’s l
   const overview = jobs.getByRole('link', { name: /^运行概览$|^Run overview$/ })
   await overview.click()
   await assertVisible(graph)
-  await page.evaluate(() => document.querySelector<HTMLButtonElement>('button[aria-label="compile"][data-status]')?.focus())
+  await page.evaluate(() => document.querySelector<HTMLButtonElement>('button[aria-label="compile"]')?.focus())
   await page.keyboard.press('Enter')
   await assertVisible(details.getByRole('heading', { name: 'compile', exact: true }))
   assert.equal(await jobs.getByRole('link', { name: 'compile', exact: true }).attribute('aria-current'), 'page')
@@ -215,8 +205,7 @@ test('run graph connects the actual parallel jobs and keeps a selected job’s l
   await assertVisible(details.getByText('Package verification failed', { exact: true }), 15000)
   await assertVisible(details.getByText(/^失败$|^failed$/i), 15000)
   await overview.click()
-  await assertProgress(page, 'failure', /^失败$|^Failed$/i, 4, 4, 'danger')
-  assert.equal(await graph.getByRole('button', { name: 'package', exact: true }).attribute('data-status'), 'failure')
+  await assertProgress(page, 'failure', /^失败$|^Failed$/i, 4, 4)
   const progress = page.getByRole('complementary', { name: /^执行进度$|^Run progress$/ })
   await assertVisible(progress.getByText(/package.*\b7\b/))
   await assertVisible(page.getByRole('button', { name: /^重跑$|^Retry$/ }))

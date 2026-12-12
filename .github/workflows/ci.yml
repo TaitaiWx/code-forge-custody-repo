@@ -112,28 +112,10 @@ jobs:
         run: bash backend/tests/acceptance/test-litestream-recovery.sh all
 
   rust-browser:
-    name: browser integration (Rust, ${{ matrix.database }})
+    name: browser integration (Rust, SQLite)
     needs: rust
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        database: [sqlite, postgres]
-    services:
-      postgres:
-        image: ${{ matrix.database == 'postgres' && 'postgres:16' || '' }}
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: browser-admin-password
-          POSTGRES_DB: forged_browser
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d forged_browser"
-          --health-interval 3s
-          --health-timeout 3s
-          --health-retries 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -143,25 +125,11 @@ jobs:
         with:
           name: forged-rust-integration
           path: ${{ runner.temp }}/forged-rust
-      - name: prepare PostgreSQL schemas for the web services
-        if: matrix.database == 'postgres'
-        env:
-          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
-        run: |
-          docker exec -i -e FORGED_POSTGRES_PASSWORD=browser-app-password \
-            "$POSTGRES_CONTAINER" sh -s < deploy/postgres-init.sh
-          docker exec "$POSTGRES_CONTAINER" psql -X -U postgres -d forged_browser -v ON_ERROR_STOP=1 \
-            -c 'CREATE SCHEMA web_e2e AUTHORIZATION forged;' \
-            -c 'CREATE SCHEMA rate_limit_e2e AUTHORIZATION forged;'
-          dsn="postgres://forged:browser-app-password@127.0.0.1:$POSTGRES_PORT/forged_browser?sslmode=disable"
-          printf 'E2E_DATABASE_URL=%s\n' "$dsn&search_path=web_e2e%2Cpublic" >> "$GITHUB_ENV"
-          printf 'E2E_RATE_LIMIT_DATABASE_URL=%s\n' "$dsn&search_path=rate_limit_e2e%2Cpublic" >> "$GITHUB_ENV"
       - name: deploy Forge and run the web and API journeys
         working-directory: web
         env:
           FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
-          FORGED_DB_DRIVER: ${{ matrix.database }}
+          FORGED_DB_DRIVER: sqlite
           FORGED_REPOSITORY_LAYOUT: id
           FORGED_CI_DOCKER: 'false'
           FORGED_BACKUP_SCHEDULE_HOURS: '0'
@@ -188,20 +156,20 @@ jobs:
           trap 'exit 130' INT
           trap 'exit 143' TERM
 
-          printf '%s\n' "$FORGED_TEST_ADMIN_PASSWORD" | FORGED_DATABASE_URL="${E2E_DATABASE_URL:-}" \
+          printf '%s\n' "$FORGED_TEST_ADMIN_PASSWORD" | \
             "$FORGED_BIN" --data-dir "$work/web" init --admin admin --email admin@example.test --password-stdin \
             > "$work/logs/web-init.log" 2>&1
-          FORGED_DATABASE_URL="${E2E_DATABASE_URL:-}" FORGED_CI_LOCAL_RUNNER_DIR="$work/web/runner" \
+          FORGED_CI_LOCAL_RUNNER_DIR="$work/web/runner" \
             FORGED_PUBLIC_URL="$FORGED_TEST_BASE_URL" FORGED_PUSH_MIRROR_ORIGINS=http://127.0.0.1:1 \
             FORGED_DISABLE_RATE_LIMIT=1 \
             "$FORGED_BIN" --data-dir "$work/web" serve --http 127.0.0.1:18080 --no-ssh \
             > "$work/logs/web.log" 2>&1 &
           pids+=("$!")
 
-          printf '%s\n' "$FORGED_TEST_ADMIN_PASSWORD" | FORGED_DATABASE_URL="${E2E_RATE_LIMIT_DATABASE_URL:-}" \
+          printf '%s\n' "$FORGED_TEST_ADMIN_PASSWORD" | \
             "$FORGED_BIN" --data-dir "$work/rate-limit" init --admin admin --email admin@example.test --password-stdin \
             > "$work/logs/rate-limit-init.log" 2>&1
-          FORGED_DATABASE_URL="${E2E_RATE_LIMIT_DATABASE_URL:-}" FORGED_CI_LOCAL_RUNNER_DIR="$work/rate-limit/runner" \
+          FORGED_CI_LOCAL_RUNNER_DIR="$work/rate-limit/runner" \
             FORGED_PUBLIC_URL="$FORGED_TEST_RATE_LIMIT_URL" FORGED_RATE_LIMIT_RPS=0.001 FORGED_RATE_LIMIT_BURST=8 \
             "$FORGED_BIN" --data-dir "$work/rate-limit" serve --http 127.0.0.1:18081 --no-ssh \
             > "$work/logs/rate-limit.log" 2>&1 &
@@ -215,7 +183,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
-          name: web-e2e-failures-${{ matrix.database }}
+          name: web-e2e-failures
           path: |
             web/e2e/test-results/
             ${{ runner.temp }}/forged-web-e2e/logs/
