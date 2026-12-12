@@ -177,6 +177,12 @@ FORGED_TEST_PREVIOUS_BINARY=/path/to/previous/forged \
 
 PostgreSQL 演练设置 `FORGED_DB_DRIVER=postgres`，为 `FORGED_DATABASE_URL` 和 `FORGED_TEST_RESTORE_DATABASE_URL` 准备两个独立空库。
 
+### 内网 CI 机更新
+
+GitHub Actions 在 `main` 的整套 CI 通过后推进 `ci-ready` 标签。内网 CI 机用仓库级只读部署密钥检查标签，从对应提交构建镜像并运行自检。部署复用现有 PostgreSQL、Git 数据卷和 Runner。有作业执行时，下次检查再更新。迁移变更按上面的维护窗口流程执行。
+
+现有 `fwx-ci` 主机使用 [更新程序](../deploy/update-ci-host.py) 和 [systemd 定时任务](../resources/systemd/forged-ci-update.timer)。运行 `systemctl status forged-ci-update.timer` 查看调度，运行 `journalctl -u forged-ci-update.service` 查看实际部署的提交和就绪结果。
+
 ## SQLite 持续复制
 
 单机 SQLite 可用 Litestream 0.5+ 持续复制数据库。仍需为 `repos/`、`registry/`、对象与密钥保留同恢复点的备份。
