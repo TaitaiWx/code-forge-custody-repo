@@ -1,0 +1,83 @@
+.progress {
+  --stage-channels: var(--c-accent);
+  --signal: rgb(var(--stage-channels));
+  --plot-height: clamp(3.6rem, 5vw, 4.65rem);
+  display: grid; gap: .6rem; min-width: 0; container-type: inline-size;
+}
+.progress[data-tone="success"] { --stage-channels: var(--c-success); }
+.progress[data-tone="warning"] { --stage-channels: var(--c-warning); }
+.progress[data-tone="danger"] { --stage-channels: var(--c-danger); }
+.progress[data-tone="neutral"] { --stage-channels: var(--c-fg-subtle); }
+.heading, .metrics, .metrics > span, .footer { display: flex; align-items: center; flex-wrap: wrap; }
+.heading, .footer { justify-content: space-between; gap: .35rem var(--space-4); }
+.heading h3 { margin: 0; font: 650 .95rem/1.45 var(--font-sans); }
+.metrics { gap: .3rem var(--space-4); color: var(--text-secondary-color); font-size: .8rem; }
+.metrics > span { gap: .4rem; }
+.plot {
+  isolation: isolate; position: relative; overflow: hidden; padding-bottom: var(--space-3);
+  border-radius: var(--radius-md);
+  background: radial-gradient(ellipse 24% 85% at var(--source-x) 33%, rgb(var(--stage-channels) / .12), transparent), var(--surface-muted-color);
+}
+.footer p { margin: 0; color: var(--text-secondary-color); font-size: .85rem; line-height: 1.5; overflow-wrap: anywhere; }
+.footer .logLink { display: inline-flex; align-items: center; gap: .35rem; font-size: .81rem; text-decoration: none; }
+.field, .trace { position: absolute; inset: 0; width: 100%; height: var(--plot-height); pointer-events: none; }
+.field { overflow: hidden; background: radial-gradient(circle, rgb(var(--c-line) / .4) .0438rem, transparent .0594rem) center / .75rem .75rem; }
+.trace path { vector-effect: non-scaling-stroke; fill: none; }
+.future { stroke: var(--text-muted-color); stroke-dasharray: 2 5; }
+.connected { stroke: var(--success-color-text); stroke-width: 1.7; }
+.connected[data-current] { stroke: var(--signal); }
+.fibers { stroke: var(--signal); }
+.strand { stroke-width: 1; opacity: var(--strand-opacity); }
+.bloom { stroke-width: 6; filter: blur(.25rem); opacity: .5; }
+.traveler { stroke: var(--signal); stroke-width: 2.4; stroke-dasharray: 7 94; stroke-linecap: round; opacity: 0; }
+.steps { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; }
+.steps [data-part="item"] { display: block; position: relative; min-width: 0; }
+.steps [data-part="item"]::after { display: none; }
+.steps [data-part="button"] { display: block; width: 100%; padding: calc(var(--plot-height) / 2 + 1.6rem) .24rem 0; text-align: center; }
+.steps [data-part="indicator"], .currentGlyph {
+  position: absolute; inset-inline-start: 50%; top: calc(var(--plot-height) / 2); transform: translate(-50%, -50%);
+}
+.steps [data-part="indicator"] {
+  width: .78rem; height: .78rem; font-size: 0; color: transparent; background: var(--surface-color); border: 1.5px solid var(--text-muted-color);
+}
+.steps [data-status="complete"] [data-part="indicator"] { width: 1.28rem; height: 1.28rem; background: var(--surface-color); border-color: var(--success-color-text); }
+.steps [data-status="complete"] [data-part="indicator"]::before { background: var(--success-color-text); }
+.steps [data-part="item"]:has([data-missed]) [data-part="indicator"] { width: .78rem; height: .78rem; background: var(--surface-color); border-color: var(--text-muted-color); }
+.steps [data-part="item"]:has([data-missed]) [data-part="indicator"]::before { content: none; }
+.steps [aria-current="step"] [data-part="indicator"] {
+  width: 2.2rem; height: 2.2rem; border: 2px solid var(--signal); background: var(--signal);
+  box-shadow: 0 0 0 5px rgb(var(--stage-channels) / .14), 0 0 24px rgb(var(--stage-channels) / .38);
+}
+.steps [aria-current="step"] [data-part="indicator"]::after {
+  content: ''; position: absolute; inset: -.4375rem; border: 1px solid var(--signal); border-radius: 50%; opacity: .35;
+}
+.currentGlyph { display: grid; place-items: center; color: rgb(var(--c-bg)); pointer-events: none; }
+.caption { display: grid; gap: .21rem; overflow-wrap: anywhere; }
+.caption strong { color: var(--text-color); font: 600 .875rem/1.4 var(--font-sans); }
+.steps [aria-current="step"] strong { color: var(--signal); font-weight: 680; }
+.detail { color: var(--text-secondary-color); font: .79rem/1.45 var(--font-sans); }
+.detail time { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: no-preference) {
+  .progress[data-motion="live"] .steps [aria-current="step"] [data-part="indicator"]::after { animation: halo 3.6s ease-out infinite; }
+  .progress[data-motion="live"] .traveler { animation: travel 4.1s linear infinite; }
+}
+@keyframes halo {
+  from { opacity: .6; transform: scale(.84); }
+  80%, to { opacity: 0; transform: scale(1.45); }
+}
+@keyframes travel {
+  0% { stroke-dashoffset: 8; opacity: 0; }
+  12%, 76% { opacity: .95; }
+  91%, 100% { stroke-dashoffset: -94; opacity: 0; }
+}
+@container (max-width: 32rem) {
+  .steps [data-part="button"] { padding-inline: 0; }
+  .caption strong { font-size: .81rem; }
+  .detail { font-size: .72rem; }
+}
+@media (forced-colors: active) {
+  .field { display: none; }
+  .steps [data-part="indicator"] { border-color: CanvasText; }
+  .steps [aria-current="step"] [data-part="indicator"] { forced-color-adjust: auto; outline: 2px solid Highlight; }
+  .steps [aria-current="step"] [data-part="indicator"]::after { animation: none; }
+}

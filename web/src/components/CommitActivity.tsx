@@ -1,7 +1,7 @@
-import { Card } from 'minerva-design'
+import { Alert, Button, Card } from 'minerva-design'
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
-import { Repos, type ActivityEntry, type Commit, type Repo } from '../api'
+import { Repos, type ActivityEntry, type Repo } from '../api'
 import { useLang, useT } from '../i18n'
 import { Icon } from './Icon'
 import RelativeTime from './RelativeTime'
@@ -20,6 +20,7 @@ type CommitRecord = {
 type Props = {
   repos: Repo[]
   activity?: ActivityEntry[]
+  loadActivity?: () => Promise<ActivityEntry[]>
   weeks?: number
   limit?: number
   compact?: boolean
@@ -50,6 +51,7 @@ function intensity(count: number, max: number): 0 | 1 | 2 | 3 | 4 {
 export default function CommitActivity({
   repos,
   activity = [],
+  loadActivity,
   weeks = 16,
   limit = 8,
   compact = false,
@@ -57,71 +59,58 @@ export default function CommitActivity({
   const t = useT()
   const [lang] = useLang()
   const [commits, setCommits] = useState<CommitRecord[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [notice, setNotice] = useState('')
+  const [profileActivity, setProfileActivity] = useState<ActivityEntry[]>([])
+  const [attempt, setAttempt] = useState(0)
+  const [hoveredTip, setHoveredTip] = useState<string>('')
 
-  const repoSignature = useMemo(
-    () => repos
-      .slice()
-      .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
-      .slice(0, 8)
-      .map((r) => `${r.owner}/${r.name}@${r.default_branch}:${r.updated_at}`)
-      .join('|'),
-    [repos],
-  )
+  const targets = useMemo(() => repos.slice()
+    .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
+    .slice(0, 8), [repos])
 
   useEffect(() => {
-    const targets = repos
-      .slice()
-      .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
-      .slice(0, 8)
-
-    if (targets.length === 0) {
-      setCommits([])
-      setLoading(false)
-      return
-    }
-
-    let cancelled = false
+    let current = true
     setLoading(true)
-
-    Promise.all(
-      targets.map(async (repo) => {
+    setNotice('')
+    setProfileActivity([])
+    Promise.allSettled(targets.map(async repo => {
+      const list = await Repos.commits(repo.owner, repo.name, repo.default_branch, 30)
+      return (list ?? []).map(c => ({
+        hash: c.Hash,
+        short: c.Hash.slice(0, 7),
+        subject: c.Subject,
+        author: c.Author,
+        date: c.Timestamp,
+        owner: repo.owner,
+        repo: repo.name,
+      }))
+    })).then(async results => {
+      if (!current) return
+      const seen = new Set<string>()
+      const merged = results.flatMap(result => result.status === 'fulfilled' ? result.value : [])
+        .filter(item => {
+          const key = `${item.owner}/${item.repo}:${item.hash}`
+          if (seen.has(key)) return false
+          seen.add(key)
+          return true
+        })
+        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+      setCommits(merged)
+      const incomplete = results.some(result => result.status === 'rejected')
+      if (incomplete) setNotice('activity.commits.incomplete')
+      if (merged.length === 0 && loadActivity) {
         try {
-          const list: Commit[] = await Repos.commits(repo.owner, repo.name, repo.default_branch, 30)
-          return (list ?? []).map((c) => ({
-            hash: c.Hash,
-            short: c.Hash.slice(0, 7),
-            subject: c.Subject,
-            author: c.Author,
-            date: c.Timestamp,
-            owner: repo.owner,
-            repo: repo.name,
-          }))
+          const entries = await loadActivity()
+          if (current) setProfileActivity(entries)
         } catch {
-          return [] as CommitRecord[]
+          if (current && !incomplete) setNotice('activity.other.incomplete')
         }
-      }),
-    )
-      .then((groups) => {
-        if (cancelled) return
-        const seen = new Set<string>()
-        const merged = groups
-          .flat()
-          .filter((item) => {
-            const key = `${item.owner}/${item.repo}:${item.hash}`
-            if (seen.has(key)) return false
-            seen.add(key)
-            return true
-          })
-          .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-        setCommits(merged)
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-
-    return () => { cancelled = true }
-  }, [repoSignature])
+      }
+      if (current) setLoading(false)
+    })
+    return () => { current = false }
+  }, [targets, attempt, loadActivity])
 
   const calendar = useMemo(() => {
     const counts = new Map<string, number>()
@@ -131,15 +120,6 @@ export default function CommitActivity({
       if (!dt) continue
       const k = dayKey(dt)
       counts.set(k, (counts.get(k) ?? 0) + 1)
-    }
-
-    if (commits.length === 0) {
-      for (const a of activity) {
-        const dt = parseDate(a.created_at)
-        if (!dt) continue
-        const k = dayKey(dt)
-        counts.set(k, (counts.get(k) ?? 0) + 1)
-      }
     }
 
     const today = new Date()
@@ -182,10 +162,10 @@ export default function CommitActivity({
     })
 
     return { columns, maxCount, totalCount, months }
-  }, [commits, activity, weeks, lang])
+  }, [commits, weeks, lang])
 
   const visibleCommits = commits.slice(0, limit)
-  const fallbackActivity = commits.length === 0 ? activity.slice(0, limit) : []
+  const fallbackActivity = commits.length === 0 ? (loadActivity ? profileActivity : activity).slice(0, limit) : []
 
   return (
     <Card as="section" padding="none" className={`${styles.card} ${compact ? styles.compact : ''}`}>
@@ -194,12 +174,12 @@ export default function CommitActivity({
           <Icon name="commit" size={16} />
           <h2>{t('activity.commits.title')}</h2>
         </div>
-        <span className={styles.summary}>
+        {!loading && !notice && <span className={styles.summary}>
           {lang === 'zh' ? `${calendar.totalCount} 次提交` : `${calendar.totalCount} commits`}
-        </span>
+        </span>}
       </div>
 
-      <div className={styles.heatmapWrap}>
+      <div className={styles.heatmapWrap} onMouseLeave={() => setHoveredTip('')}>
         <div className={styles.months} style={{ '--weeks': weeks } as CSSProperties}>
           {calendar.months.map((m) => (
             <span
@@ -229,29 +209,39 @@ export default function CommitActivity({
                     data-level={lvl}
                     data-future={cell.future ? 'true' : undefined}
                     title={tip}
+                    onMouseEnter={() => { if (tip) setHoveredTip(tip) }}
                   />
                 )
               })}
             </div>
           ))}
         </div>
-        <div className={styles.legend}>
-          <span>{lang === 'zh' ? '少' : 'Less'}</span>
-          <i className={styles.cell} data-level={0} />
-          <i className={styles.cell} data-level={1} />
-          <i className={styles.cell} data-level={2} />
-          <i className={styles.cell} data-level={3} />
-          <i className={styles.cell} data-level={4} />
-          <span>{lang === 'zh' ? '多' : 'More'}</span>
+        <div className={styles.legendRow}>
+          <span className={styles.readout}>{hoveredTip}</span>
+          <div className={styles.legend}>
+            <span>{lang === 'zh' ? '少' : 'Less'}</span>
+            <i className={styles.cell} data-level={0} />
+            <i className={styles.cell} data-level={1} />
+            <i className={styles.cell} data-level={2} />
+            <i className={styles.cell} data-level={3} />
+            <i className={styles.cell} data-level={4} />
+            <span>{lang === 'zh' ? '多' : 'More'}</span>
+          </div>
         </div>
       </div>
 
+      <div className={styles.sectionDivider} aria-hidden="true" />
+
+      {notice && <Alert color="warning" action={<Button variant="link" size="small" onClick={() => setAttempt(n => n + 1)}>{t('common.refresh')}</Button>}>
+        {t(notice)}
+      </Alert>}
       <div className={styles.feed}>
         {loading && commits.length === 0 ? (
           <div className={styles.empty}>{t('common.loading')}</div>
         ) : visibleCommits.length > 0 ? (
           visibleCommits.map((c) => (
             <div key={`${c.owner}/${c.repo}:${c.hash}`} className={styles.item}>
+              <span className={styles.railNode} aria-hidden="true" />
               <Link to={`/${c.owner}/${c.repo}/commits/${c.hash}`} className={styles.sha}>
                 {c.short}
               </Link>
@@ -270,7 +260,7 @@ export default function CommitActivity({
             </div>
           ))
         ) : fallbackActivity.length > 0 ? (
-          fallbackActivity.map((a) => (
+          <><h3 className={styles.feedTitle}>{t('activity.other')}</h3>{fallbackActivity.map((a) => (
             <div key={a.id} className={styles.item}>
               <span className={styles.dot} />
               <div className={styles.itemBody}>
@@ -280,9 +270,9 @@ export default function CommitActivity({
                 </div>
               </div>
             </div>
-          ))
+          ))}</>
         ) : (
-          <div className={styles.empty}>{t('activity.commits.empty')}</div>
+          !notice && <div className={styles.empty}>{t('activity.commits.empty')}</div>
         )}
       </div>
     </Card>

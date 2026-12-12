@@ -103,6 +103,7 @@ pub enum ReviewChange<'a> {
     SetThread {
         file: &'a str,
         line: i64,
+        side: Option<&'a str>,
         resolved: bool,
     },
     RequestReviewer(&'a str),
@@ -412,10 +413,11 @@ impl Store {
             ReviewChange::SetThread {
                 file,
                 line,
+                side,
                 resolved,
             } => {
-                let affected =
-                    set_thread(&mut tx, pr.id, actor.id, file, line, resolved, &timestamp).await?;
+                let resolution = resolved.then_some((timestamp.as_str(), actor.id));
+                let affected = set_thread(&mut tx, pr.id, file, line, side, resolution).await?;
                 ReviewChangeResult::Thread { affected, resolved }
             }
             ReviewChange::Decide { verdict, head } => {
@@ -567,29 +569,26 @@ async fn submit_review(
 async fn set_thread(
     tx: &mut UploadTransaction,
     pr: i64,
-    actor: i64,
     file: &str,
     line: i64,
-    resolved: bool,
-    timestamp: &str,
+    side: Option<&str>,
+    resolution: Option<(&str, i64)>,
 ) -> Result<i64> {
-    let (time, actor) = if resolved {
-        (Some(timestamp), Some(actor))
-    } else {
-        (None, None)
-    };
+    let (time, actor) = resolution.unzip();
     let affected: Vec<i64> = storage_query!(
         tx,
         sqlx::query_scalar(
             "UPDATE pr_review_comments SET resolved_at = $4, resolved_by = $5
                             WHERE pr_id = $1 AND file = $2 AND line = $3
+                                AND (CAST($6 AS TEXT) IS NULL OR side = $6)
                                 AND (($4 IS NULL) <> (resolved_at IS NULL)) RETURNING id"
         )
         .bind(pr)
         .bind(file)
         .bind(line)
         .bind(time)
-        .bind(actor),
+        .bind(actor)
+        .bind(side),
         fetch_all
     )?;
     Ok(i64::try_from(affected.len())?)

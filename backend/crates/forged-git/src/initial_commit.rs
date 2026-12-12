@@ -114,34 +114,6 @@ impl ReadRepository {
         .context("initial commit preparation timed out")?
     }
 
-    /// Publish after admission, with the exclusive repository queue lock held.
-    pub async fn publish_initial_branch(
-        &self,
-        executable: &Path,
-        pusher: &str,
-        branch: &str,
-        revision: &str,
-        advertised_default: bool,
-    ) -> Result<()> {
-        self.require_live_objects()?;
-        ensure!(valid_branch_name(branch), "invalid initial branch");
-        ensure!(
-            valid_object_id(revision) && !zero_oid(revision),
-            "invalid initial commit"
-        );
-        if !self.has_no_branches().await? {
-            return Err(PublicationError::RefChanged.into());
-        }
-        let reference = format!("refs/heads/{branch}");
-        let zero = "0".repeat(revision.len());
-        self.publish_single_ref(executable, pusher, &reference, &zero, revision)
-            .await?;
-        if !advertised_default {
-            self.advertise_initialized_branch(branch).await?;
-        }
-        Ok(())
-    }
-
     /// Record the initial branch and the old default in the same journal entry.
     /// The caller holds the exclusive repository queue lock.
     pub async fn publish_repository_initialization(

@@ -108,7 +108,7 @@ test('passkey enrollment, login, TOTP and revocation through a virtual authentic
     headers: otherBrowser, data: { totp_token, code: currentTOTP(secret) },
   })).status, 401)
   await code.fill('wrong-code')
-  const submitCode = page.getByRole('button', { name: /验证并启用|Verify & enable/ })
+  const submitCode = page.getByRole('button', { name: /验证并登录|Verify and sign in/ })
   await submitCode.click()
   await assertVisible(page.getByText(/验证码有误|Incorrect verification code/))
   await code.fill(currentTOTP(secret))

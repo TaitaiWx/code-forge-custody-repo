@@ -1,4 +1,4 @@
-import { Button, Modal, ModalBody, ModalFooter } from 'minerva-design'
+import { Button, Modal, ModalBody, ModalFooter, TableRoot, TableBody, TableRow, TableCell } from 'minerva-design'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useGlobalShortcuts } from '../hooks/keyboard'
@@ -23,12 +23,9 @@ export default function ShortcutCheatsheet() {
   useGlobalShortcuts({
     '?': () => setOpen(true),
     Esc: () => setOpen(false),
-    '/': () => {
-      const el = document.querySelector<HTMLInputElement>('input[type="search"], input[placeholder*="搜索"], input[placeholder*="Search"]')
-      el?.focus()
-    },
     g: () => setPendingBoth('g'),
     r: () => { if (pendingRef.current === 'g') { navigate('/repos'); setPendingBoth(null) } },
+    b: () => { if (pendingRef.current === 'g') { navigate('/pipelines'); setPendingBoth(null) } },
     d: () => { if (pendingRef.current === 'g') { navigate('/discover'); setPendingBoth(null) } },
     p: () => { if (pendingRef.current === 'g') { navigate('/packages'); setPendingBoth(null) } },
     s: () => { if (pendingRef.current === 'g') { navigate('/settings/keys'); setPendingBoth(null) } },
@@ -40,6 +37,7 @@ export default function ShortcutCheatsheet() {
     ['?',   t('keys.cheatsheet')],
     ['/',   t('keys.search')],
     ['g r', t('keys.gotoRepos')],
+    ['g b', t('history.workspace')],
     ['g d', t('keys.gotoDiscover')],
     ['g p', t('keys.gotoPackages')],
     ['g a', t('keys.gotoAccount')],
@@ -56,20 +54,20 @@ export default function ShortcutCheatsheet() {
       closeLabel={t('common.close')}
     >
       <ModalBody>
-        <table className={viewStyles['table']}>
-          <tbody className="rows-table">
+        <TableRoot size="small" aria-label={t('keys.title')} className={viewStyles['table']}>
+          <TableBody className="rows-table">
             {rows.map(([k, label]) => (
-              <tr key={k}>
-                <td className={viewStyles['cell']}>
+              <TableRow key={k}>
+                <TableCell className={viewStyles['cell']}>
                   {k.split(' ').map((part, i) => (
                     <kbd key={i} className={viewStyles['kbd']}>{part}</kbd>
                   ))}
-                </td>
-                <td className={viewStyles['cell-muted']}>{label}</td>
-              </tr>
+                </TableCell>
+                <TableCell className={viewStyles['cell-muted']}>{label}</TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </TableRoot>
       </ModalBody>
       <ModalFooter>
         <Button variant="outline" color="neutral" size="small" onClick={() => setOpen(false)}>

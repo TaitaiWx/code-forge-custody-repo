@@ -36,7 +36,6 @@ mod repository_insights;
 mod repository_topics;
 pub(crate) mod runner;
 mod search;
-mod service_catalog;
 mod ssh_keys;
 mod stars;
 mod templates;
@@ -103,7 +102,6 @@ pub(crate) fn router(
         .merge(repository_insights::router(account_writes))
         .merge(repository_topics::router(account_writes))
         .merge(stars::router(account_writes))
-        .merge(service_catalog::router(account_writes))
         .merge(templates::router())
         .merge(releases::router(account_writes))
         .merge(registry::router(account_writes))

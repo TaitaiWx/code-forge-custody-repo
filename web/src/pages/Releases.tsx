@@ -4,14 +4,15 @@ import { useParams } from 'react-router-dom'
 import { ApiError, Releases as RelApi, Tags as TagApi, type Release, type Tag as GitTag } from '../api'
 import RelativeTime from '../components/RelativeTime'
 import Markdown from '../components/Markdown'
-import StatusBadge from '../components/StatusBadge'
 import { toast } from '../components/Toast'
 import { useT } from '../i18n'
+import { useRepositoryAccess } from '../repoAccess'
 import { confirm } from '../components/Confirm'
 import viewStyles from './Releases.module.css'
 
 export default function ReleasesPage() {
   const t = useT()
+  const { canWrite } = useRepositoryAccess()
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   const [releases, setReleases] = useState<Release[] | null>(null)
   const [tags, setTags] = useState<GitTag[]>([])
@@ -37,15 +38,15 @@ export default function ReleasesPage() {
         <div>
           <h2 className={viewStyles['releases-page-subheading']}>{t('releases.title')}</h2>
           <p className={viewStyles['releases-page-description']}>
-            {tags.length} tag{tags.length === 1 ? '' : 's'}
+            {t(tags.length === 1 ? 'releases.singleTag' : 'releases.tagCount', { count: tags.length })}
           </p>
         </div>
-        <Button variant="outline" color="neutral" size="small" onClick={() => setShowForm((v) => !v)}>
+        {canWrite && <Button variant="outline" color="neutral" size="small" onClick={() => setShowForm((v) => !v)}>
           {showForm ? t('common.cancel') : t('releases.new')}
-        </Button>
+        </Button>}
       </header>
 
-      {showForm && (
+      {canWrite && showForm && (
         <NewReleaseForm
           tags={tags}
           onCancel={() => setShowForm(false)}
@@ -60,7 +61,7 @@ export default function ReleasesPage() {
 
       {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
 
-      <div className={viewStyles['releases-page-section-2']}>
+      <div className={viewStyles['releases-page-list']}>
         {releases === null ? (
           <LoadingState size="small" label={t('common.loading')} />
         ) : releases.length === 0 ? (
@@ -80,6 +81,7 @@ export default function ReleasesPage() {
 
 function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: string; rel: Release; onChange: () => void }) {
   const t = useT()
+  const { canWrite } = useRepositoryAccess()
   const [uploading, setUploading] = useState<File | null>(null)
   const [editing, setEditing] = useState(false)
   const onChanged = (_updated: Release) => onChange()
@@ -114,23 +116,23 @@ function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: stri
             {showSeparateTag && (
               <Tag variant="subtle" color="neutral" size="small">{rel.tag}</Tag>
             )}
-            {rel.is_draft && <StatusBadge status="pending" />}
-            {rel.is_prerelease && <Badge variant="subtle" color="warning" size="small" content="prerelease" />}
+            {rel.is_draft && <Badge variant="subtle" color="neutral" size="small" content={t('releases.field.draft')} />}
+            {rel.is_prerelease && <Badge variant="subtle" color="warning" size="small" content={t('releases.field.prerelease')} />}
           </div>
           <div className={viewStyles['release-card-detail']}>
-            by {rel.author} · <RelativeTime date={rel.created_at} />
+            {rel.author} · <RelativeTime date={rel.created_at} />
           </div>
         </div>
-        <div className="inline-controls">
+        {canWrite && <div className="inline-controls">
           <Button variant="ghost" color="neutral" size="small" onClick={() => setEditing((v) => !v)} className={viewStyles['release-card-action']}>
-            {editing ? t('common.cancel') : t('common.edit') || 'Edit'}
+            {editing ? t('common.cancel') : t('common.edit')}
           </Button>
           <Button variant="ghost" color="danger" size="small" onClick={handleDelete}>
             {t('common.delete')}
           </Button>
-        </div>
+        </div>}
       </div>
-      {editing && (
+      {canWrite && editing && (
         <ReleaseEditForm rel={rel} onSaved={(updated) => { setEditing(false); onChanged(updated) }} owner={owner} name={name} />
       )}
       {rel.body && (
@@ -138,27 +140,27 @@ function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: stri
           <Markdown>{rel.body}</Markdown>
         </div>
       )}
-      <div className={viewStyles['release-card-section-2']}>
-        <Upload
+      <div className={viewStyles['release-card-assets']}>
+        {canWrite && <Upload
           label={t('releases.assets')}
           labels={{ select: t('releases.upload') }}
           value={uploading ? [{ id: uploading.name, name: uploading.name, status: 'uploading' }] : []}
           loading={uploading !== null}
           onFilesSelected={([file]) => { if (file) void handleUpload(file) }}
-        />
+        />}
         {rel.assets && rel.assets.length > 0 ? (
           <div className={`rows ${viewStyles['release-card-content']}`}>
             {rel.assets.map((a) => (
               <div key={a.id} className={viewStyles['release-card-toolbar']}>
                 <a href={a.url} className={viewStyles['release-card-link']}>{a.name}</a>
                 <span className={viewStyles['release-card-identifier-muted']}>
-                  {formatBytes(a.size)} · {a.download_count} dl
+                  {formatBytes(a.size)} · {t(a.download_count === 1 ? 'releases.singleDownload' : 'releases.downloadCount', { count: a.download_count })}
                 </span>
               </div>
             ))}
           </div>
         ) : (
-          <div className="quiet-caption">No assets attached.</div>
+          <div className="quiet-caption">{t('releases.emptyAssets')}</div>
         )}
       </div>
     </Card>

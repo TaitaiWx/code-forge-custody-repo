@@ -1,0 +1,37 @@
+.panel {
+  display: grid; align-content: start; min-width: 0; gap: var(--space-3); padding: var(--space-4) 1.12rem;
+  border: 1px solid rgb(var(--c-line-subtle)); border-radius: .625rem;
+  background: rgb(var(--c-bg-panel)); color: rgb(var(--c-fg));
+}
+.header, .header h3, .ref, .runLink, .all { display: flex; align-items: center; }
+.header { justify-content: space-between; gap: .65rem; }
+.header h3 { gap: var(--space-2); font-weight: 690; font-size: 1rem; line-height: 1.3; }
+.header h3 svg, .ref svg { flex: none; color: var(--forge-signal-ink); }
+.ref { gap: .4rem; width: fit-content; padding: .2rem .45rem; border-radius: .3rem; background: var(--forge-signal-wash); color: var(--forge-signal-ink); font: 550 .79rem/1.45 var(--font-mono); }
+.panel .ref a, .panel .all { color: var(--forge-signal-ink); }
+.panel .ref a:hover, .panel .all:hover { color: color-mix(in srgb, var(--forge-signal-ink) 75%, rgb(var(--c-fg))); }
+.panel a:focus-visible, .panel button:focus-visible { outline: 2px solid var(--forge-signal-ink); outline-offset: .125rem; }
+
+.list { min-width: 0; }
+.panel .list li { position: relative; padding: .48rem 0 .48rem 1.47rem; gap: .45rem; }
+.list li::before, .list li::after { position: absolute; content: ''; pointer-events: none; }
+.list li::before { opacity: 1; border: none; inset-inline-end: auto; inset-inline-start: .375rem; top: -.8rem; bottom: 0; width: .0625rem; background: var(--border-color); }
+.list li:last-child::before { bottom: calc(100% - 1.03rem); }
+.list li::after {
+  inset-inline-start: .125rem; top: .8rem; width: .5625rem; height: .5625rem; border-radius: 50%;
+  background: var(--node-color, var(--forge-signal-ink)); box-shadow: 0 0 0 3px rgb(var(--c-bg-panel));
+}
+.list li[data-tone="success"] { --node-color: var(--success-color-text); }
+.list li[data-tone="danger"] { --node-color: var(--danger-color-text); }
+.list li[data-tone="warning"] { --node-color: var(--warning-color-text); }
+.list li[data-tone="neutral"] { --node-color: rgb(var(--c-fg-subtle)); }
+.panel .runLink { flex-wrap: wrap; gap: .18rem .45rem; color: rgb(var(--c-fg)); overflow-wrap: anywhere; font-weight: 600; }
+.panel .runLink:hover { color: var(--forge-signal-ink); }
+.number { color: rgb(var(--c-fg-subtle)); font-family: var(--font-mono); font-size: .79rem; font-weight: 450; }
+.runInfo, .empty { color: rgb(var(--c-fg-muted)); font-size: .8rem; overflow-wrap: anywhere; }
+.all { gap: .45rem; width: fit-content; margin-top: .15rem; font-size: .82rem; }
+
+@media (forced-colors: active) {
+  .list li::before { background: CanvasText; forced-color-adjust: none; }
+  .list li::after { background: Highlight; forced-color-adjust: none; }
+}

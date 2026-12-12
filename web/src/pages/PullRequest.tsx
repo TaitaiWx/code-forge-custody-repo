@@ -1,15 +1,20 @@
-import { Badge, Button, Card, Select, SelectItem, Tab as MinervaTab, TabList, Tabs, Textarea } from 'minerva-design'
+import { Alert, Badge, Button, Card, Empty, LoadingState, Popover, PopoverContent, PopoverTrigger, SegmentedControl, Tab as MinervaTab, TabList, TabPanel, Tabs, Textarea, TextLink } from 'minerva-design'
 import { confirm } from '../components/Confirm'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { AI, ApiError, type AIPRNudge, AutoMerge, csrfHeader, Labels, PRDrafts, PRs as PRApi, Reviewers, Reviews as ReviewApi, type BatchReview, type Comment, type CompareDetail, type FileDiff, type Label, type MergeStyle, type PR, type Reviewer, type ReviewComment } from '../api'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { AI, ApiError, type AIPRNudge, AutoMerge, csrfHeader, Labels, PRDrafts, PRs as PRApi, Reviewers, Reviews as ReviewApi, type BatchReview, type Comment, type CompareDetail, type FileDiff, type Label, type MergeStyle, type PR, type PullRequestDetail, type Reviewer, type ReviewComment } from '../api'
+import { DiffFile, DiffToolbar, useDiffMode, type DiffMode, type DiffSide } from '../components/Diff'
+import RevisionRuns from '../components/RevisionRuns'
+import { repositoryPage } from '../repoPaths'
 import StatusBadge from '../components/StatusBadge'
+import { ThreadEntry, ThreadMilestone, ThreadStream } from '../components/ThreadTimeline'
+import ReplyComposer from '../components/ReplyComposer'
 import SASTReports from '../components/SASTReports'
 import RelativeTime from '../components/RelativeTime'
 import Markdown from '../components/Markdown'
-import Diff from '../components/Diff'
+import { useRepositoryAccess } from '../repoAccess'
+import { Icon } from '../components/Icon'
 import ReactionsPicker from '../components/ReactionsPicker'
-import SavedReplyMenu from '../components/SavedReplyMenu'
 import { toast } from '../components/Toast'
 import UserPicker from '../components/UserPicker'
 import { useLang } from '../i18n'
@@ -19,14 +24,16 @@ import viewStyles from './PullRequest.module.css'
 
 export default function PullRequest() {
   const { owner = '', name = '', number = '' } = useParams<{ owner: string; name: string; number: string }>()
-  const num = parseInt(number, 10)
-  const navigate = useNavigate()
-  const [pr, setPr] = useState<PR | null>(null)
+  return <ReviewWorkspace key={`${owner}/${name}/${number}`} owner={owner} name={name} num={Number(number)} />
+}
+
+function ReviewWorkspace({ owner, name, num }: { owner: string; name: string; num: number }) {
+  const { canWrite, canContribute, viewer } = useRepositoryAccess()
+  const [pr, setPr] = useState<PullRequestDetail | null>(null)
   const [diff, setDiff] = useState<CompareDetail | null>(null)
   const [comments, setComments] = useState<Comment[] | null>(null)
   const [reviews, setReviews] = useState<ReviewComment[]>([])
   const [reviewers, setReviewers] = useState<Reviewer[]>([])
-  const [labels, setLabels] = useState<Label[]>([])
   const [allLabels, setAllLabels] = useState<Label[]>([])
   const [aiBusy, setAIBusy] = useState(false)
   const [aiEnabled, setAIEnabled] = useState(false)
@@ -35,47 +42,52 @@ export default function PullRequest() {
   const [lang] = useLang()
   const t = useT()
   const [error, setError] = useState<string | null>(null)
-  const [tab, setTab] = useState<'conversation' | 'commits' | 'diff'>('conversation')
+  const [search, setSearch] = useSearchParams()
+  const tab = ['diff', 'commits', ...(viewer ? ['checks'] : [])].find(value => value === search.get('view')) ?? 'conversation'
+  function setTab(value: string) {
+    setSearch(current => {
+      const next = new URLSearchParams(current)
+      if (value === 'conversation') next.delete('view')
+      else next.set('view', value)
+      return next
+    })
+  }
+  const [posting, setPosting] = useState(false)
   const [body, setBody] = useState('')
   const [actionInProgress, setAction] = useState(false)
 
-  // Batch review: when batchOpen is true, inline diff comments stay in
-  // `pending` until "Submit review" submits the verdict, summary, and comments atomically.
   const [batchOpen, setBatchOpen] = useState(false)
   const [batchHeadSHA, setBatchHeadSHA] = useState<string>()
   const [batchBody, setBatchBody] = useState('')
   const [batchVerdict, setBatchVerdict] = useState<'approve' | 'request_changes' | 'comment'>('comment')
   const [pending, setPending] = useState<PendingReviewComment[]>([])
   const [submitting, setSubmitting] = useState(false)
-  // Chronological log of past batch submissions for the history section.
   const [submittedReviews, setSubmittedReviews] = useState<BatchReview[]>([])
 
   async function refresh() {
     try {
-      const [p, d, c, r, rev, lab, all, ai, sub] = await Promise.all([
+      const [p, d, c, r, rev, all, ai, sub] = await Promise.all([
         PRApi.get(owner, name, num),
         PRApi.diff(owner, name, num),
         PRApi.comments(owner, name, num),
         ReviewApi.list(owner, name, num),
         Reviewers.list(owner, name, num),
-        // Label reads are repository-scoped. The PR labels endpoint accepts writes only.
-        Labels.list(owner, name).catch(() => [] as Label[]),
-        Labels.list(owner, name).catch(() => [] as Label[]),
+        canWrite ? Labels.list(owner, name) : Promise.resolve([]),
         AI.status().catch(() => ({ enabled: false, model: '' })),
-        // Submitted batch review history.
         ReviewApi.listSubmitted(owner, name, num).catch(() => [] as BatchReview[]),
       ])
+      setError(null)
       setPr(p); setDiff(d); setComments(c ?? []); setReviews(r ?? []); setReviewers(rev ?? [])
-      setLabels(lab ?? []); setAllLabels(all ?? [])
+      setAllLabels(all ?? [])
       setAIEnabled(ai.enabled)
       setSubmittedReviews(sub ?? [])
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Failed to load PR')
+      setError(e instanceof ApiError ? e.message : t('common.failed'))
     }
   }
 
-  function addPending(file: string, line: number, body: string) {
-    setPending((p) => [...p, { file, line, side: 'new', body, tempId: cryptoRandomID() }])
+  function addPending(file: string, line: number, side: DiffSide, body: string) {
+    setPending((p) => [...p, { file, line, side, body, tempId: cryptoRandomID() }])
   }
   function removePending(tempId: string) {
     setPending((p) => p.filter((c) => c.tempId !== tempId))
@@ -83,10 +95,10 @@ export default function PullRequest() {
   function startBatchReview() {
     setBatchHeadSHA(diff?.head_sha)
     setBatchOpen(true)
-    setTab('diff') // jump to the diff so the user knows where to leave comments
+    setTab('diff')
   }
   async function cancelBatchReview() {
-    if (pending.length > 0 && !(await confirm(`Discard ${pending.length} pending comment(s)?`))) return
+    if (pending.length > 0 && !(await confirm(t('work.discardConfirm', { count: pending.length })))) return
     setBatchOpen(false)
     setPending([])
     setBatchBody('')
@@ -95,7 +107,7 @@ export default function PullRequest() {
   async function submitBatchReview() {
     if (submitting) return
     if (pending.length === 0 && !batchBody.trim() && batchVerdict === 'comment') {
-      toast.error('Empty review — pick a verdict, write a body, or leave inline comments')
+      toast.error(t('work.emptyReview'))
       return
     }
     setSubmitting(true)
@@ -106,35 +118,33 @@ export default function PullRequest() {
         body: batchBody,
         comments: pending.map((c) => ({ file: c.file, line: c.line, side: c.side, body: c.body })),
       })
-      // Reset and reload.
       setBatchOpen(false)
       setPending([])
       setBatchBody('')
       setBatchVerdict('comment')
       await refresh()
-      toast.success('Review submitted')
+      toast.success(t('work.reviewSubmitted'))
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Failed to submit review')
+      toast.error(e instanceof ApiError ? e.message : t('common.failed'))
     } finally {
       setSubmitting(false)
     }
   }
 
-  // Thread resolve / unresolve handlers. (file, line) identifies the thread.
-  async function resolveThread(file: string, line: number) {
+  async function resolveThread(file: string, line: number, side: DiffSide) {
     try {
-      await ReviewApi.resolveThread(owner, name, num, { file, line })
+      await ReviewApi.resolveThread(owner, name, num, { file, line, side })
       await refresh()
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Failed to resolve thread')
+      toast.error(e instanceof ApiError ? e.message : t('common.failed'))
     }
   }
-  async function unresolveThread(file: string, line: number) {
+  async function unresolveThread(file: string, line: number, side: DiffSide) {
     try {
-      await ReviewApi.unresolveThread(owner, name, num, { file, line })
+      await ReviewApi.unresolveThread(owner, name, num, { file, line, side })
       await refresh()
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Failed to unresolve thread')
+      toast.error(e instanceof ApiError ? e.message : t('common.failed'))
     }
   }
 
@@ -144,7 +154,7 @@ export default function PullRequest() {
       await AI.reviewPR(owner, name, num)
       await refresh()
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'AI review failed')
+      toast.error(e instanceof ApiError ? e.message : t('common.failed'))
     } finally {
       setAIBusy(false)
     }
@@ -155,7 +165,7 @@ export default function PullRequest() {
     try {
       setNudge(await AI.nudgePR(owner, name, num, lang))
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'AI nudge failed')
+      toast.error(e instanceof ApiError ? e.message : t('common.failed'))
     } finally {
       setNudgeBusy(false)
     }
@@ -166,13 +176,14 @@ export default function PullRequest() {
       await PRApi.addComment(owner, name, num, text)
       setNudge(null)
       await refresh()
-      toast.success('Comment posted')
+      toast.success(t('work.commentPosted'))
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Comment failed')
+      toast.error(e instanceof ApiError ? e.message : t('common.failed'))
     }
   }
   useEffect(() => {
-    if (!isNaN(num)) refresh()
+    if (Number.isFinite(num)) void refresh()
+    else setError(t('common.failed'))
   }, [owner, name, num])
 
   const queueActive = pr?.merge_queue_entry?.status === 'queued' || pr?.merge_queue_entry?.status === 'checking'
@@ -192,14 +203,15 @@ export default function PullRequest() {
 
   async function postComment(e: FormEvent) {
     e.preventDefault()
-    if (!body.trim()) return
+    if (!body.trim() || posting) return
+    setPosting(true)
     try {
       await PRApi.addComment(owner, name, num, body.trim())
       setBody('')
       refresh()
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Comment failed')
-    }
+      toast.error(err instanceof ApiError ? err.message : t('common.failed'))
+    } finally { setPosting(false) }
   }
 
   const [mergeStyle, setMergeStyle] = useState<MergeStyle>('ff')
@@ -247,85 +259,101 @@ export default function PullRequest() {
       }
       refresh()
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Action failed')
+      toast.error(e instanceof ApiError ? e.message : t('common.failed'))
     } finally {
       setAction(false)
     }
   }
 
-  if (error) return <div className="validation-message">{error}</div>
-  if (!pr) return <div className="quiet-copy">Loading…</div>
+  if (error) return <Alert color="danger" variant="subtle" size="small">{error} <Button size="small" variant="ghost" onClick={refresh}>{t('common.refresh')}</Button></Alert>
+  if (!pr) return <LoadingState size="small" label={t('common.loading')} />
 
+  const canUpdate = canContribute && (canWrite || viewer?.username === pr.author)
   return (
     <div className={viewStyles['section']}>
-      <div className={viewStyles['section-2']}>
+      <div className={viewStyles['section-header']}>
         <div className={viewStyles['row']}>
           <h2 className={viewStyles['subheading']}>{pr.title}</h2>
-          <span className="secondary-copy">#{pr.number}</span>
+          <span className={viewStyles.prNumber}>#{pr.number}</span>
         </div>
         <div className={viewStyles['row-small']}>
           <StatusBadge status={pr.state} />
-          {pr.is_draft && <span className={viewStyles['status']}>draft</span>}
+          {pr.is_draft && <Badge color="neutral" variant="outline" size="small">{t('work.draft')}</Badge>}
           <span className="muted-copy">
-            <strong className={viewStyles['emphasis']}>{pr.author}</strong> wants to merge{' '}
-            <span className={viewStyles['identifier']}>{pr.source_branch_name ?? pr.source_branch}</span> into{' '}
-            <span className={viewStyles['identifier-2']}>{pr.target_branch}</span>
+            {t('work.startedBy', { author: pr.author })} ·{' '}
+            <span className={viewStyles['identifier']}>{pr.source_branch_name ?? pr.source_branch}</span> →{' '}
+            <span className={viewStyles['identifier-mono']}>{pr.target_branch}</span>
           </span>
           <span className="secondary-copy">·</span>
           <RelativeTime date={pr.created_at} />
-          {pr.state === 'open' && (
+          {canUpdate && pr.state === 'open' && (
             <Button variant="ghost" color="neutral" size="small"
-              onClick={async () => { await PRDrafts.setDraft(owner, name, num, !pr.is_draft); refresh() }}
+              disabled={actionInProgress}
+              onClick={async () => {
+                setAction(true)
+                try { await PRDrafts.setDraft(owner, name, num, !pr.is_draft); await refresh() }
+                catch (e) { toast.error(e instanceof ApiError ? e.message : t('common.failed')) }
+                finally { setAction(false) }
+              }}
               className={viewStyles['action']}
             >
-              {pr.is_draft ? 'Mark ready for review' : 'Convert to draft'}
+              {t(pr.is_draft ? 'pr.draft.mark_ready' : 'pr.draft.convert')}
             </Button>
           )}
         </div>
       </div>
 
-      <nav className={viewStyles['nav']}>
-        <Tabs value={tab} onChange={(value) => setTab(value as 'conversation' | 'commits' | 'diff')} variant="soft" color="primary">
-          <TabList>
+      <div className={viewStyles.reviewMeta}>
+      <ReviewersPanel owner={owner} name={name} num={num} reviewers={reviewers} onChange={refresh} />
+      {pr.organization_approvals && (
+        <p className="supporting-copy" role="status">
+          {t('group_approvals.progress', pr.organization_approvals)}
+        </p>
+      )}
+      <LabelsPanel owner={owner} name={name} num={num} labels={pr.labels} all={allLabels} onChange={refresh} />
+      </div>
+
+      <Tabs value={tab} activationMode="manual" onChange={setTab} variant="line" color="primary">
+        <div className={viewStyles.nav}>
+          <TabList aria-label={t('revision.reviewNav')}>
             <MinervaTab value="conversation">
-              Conversation {comments && comments.length > 0 && <Badge variant="subtle" color="neutral" size="small" content={comments.length} />}
+              {t('pr.tab.conversation')} {comments && comments.length > 0 && <Badge variant="subtle" color="neutral" size="small" content={comments.length} />}
             </MinervaTab>
             <MinervaTab value="commits">
-              Commits {diff && <Badge variant="subtle" color="neutral" size="small" content={diff.ahead} />}
+              {t('pr.tab.commits')} {diff && <Badge variant="subtle" color="neutral" size="small" content={diff.ahead} />}
             </MinervaTab>
             <MinervaTab value="diff">
-              Files {diff && <Badge variant="subtle" color="neutral" size="small" content={diff.files.length} />}
+              {t('pr.tab.diff')} {diff && <Badge variant="subtle" color="neutral" size="small" content={diff.files.length} />}
             </MinervaTab>
+            {viewer && <MinervaTab value="checks"><Icon name="pipeline" size={15} />{t('revision.checks')}</MinervaTab>}
           </TabList>
-        </Tabs>
         <div className={viewStyles['row-spaced']}>
-          {pr.state === 'open' && !batchOpen && (
-            <Button variant="outline" color="neutral" size="small" onClick={startBatchReview} className={viewStyles['action-compact']}>
-              Start review
+          {canContribute && pr.state === 'open' && !batchOpen && (
+            <Button variant="solid" size="small" onClick={startBatchReview} className={viewStyles['action-compact']}>
+              {t('work.startReview')}
             </Button>
           )}
           {batchOpen && (
             <span className={viewStyles['status-compact']}>
-              Review in progress · {pending.length} pending comment{pending.length === 1 ? '' : 's'}
+              {t('work.pendingComments', { count: pending.length })}
             </span>
           )}
-          {aiEnabled && pr.state === 'open' && (
+          {canContribute && aiEnabled && pr.state === 'open' && (
             <Button variant="outline" color="neutral" size="small" onClick={runAIReview} disabled={aiBusy} className={viewStyles['action-compact']}>
-              {aiBusy ? 'Reviewing…' : '✨ AI review'}
+              {t(aiBusy ? 'work.aiReviewing' : 'work.aiReview')}
             </Button>
           )}
-          {aiEnabled && pr.state === 'open' && (
+          {canContribute && aiEnabled && pr.state === 'open' && (
             <Button variant="outline" color="neutral" size="small"
               onClick={runAINudge}
               disabled={nudgeBusy}
               className={viewStyles['action-compact']}
-              title="Ask AI why this PR is stuck and draft a nudge for the blocker"
             >
-              {nudgeBusy ? 'Analyzing…' : '✨ Unblock'}
+              {t(nudgeBusy ? 'work.analyzing' : 'work.unblock')}
             </Button>
           )}
         </div>
-      </nav>
+      </div>
 
       {nudge && (
         <NudgePanel
@@ -335,112 +363,144 @@ export default function PullRequest() {
         />
       )}
 
-      <ReviewersPanel owner={owner} name={name} num={num} reviewers={reviewers} onChange={refresh} />
-      {pr.organization_approvals && (
-        <p className="supporting-copy" role="status">
-          {t('group_approvals.progress', pr.organization_approvals)}
-        </p>
-      )}
-      <LabelsPanel owner={owner} name={name} num={num} kind="pr" labels={labels} all={allLabels} onChange={refresh} />
+      <TabPanel value="conversation" className={viewStyles['conversation-panel']}>
+          <ThreadStream>
+            <ThreadEntry
+              author={pr.author}
+              tone="opening"
+              roleLabel={lang === 'zh' ? '作者' : 'Author'}
+              roleTone="accent"
+              meta={<RelativeTime date={pr.created_at} />}
+              indexLabel="#0"
+              footer={<ReactionsPicker body="pr" owner={owner} repo={name} num={num} />}
+            >
+              <h3 className={viewStyles.conversationHeading}>{t('issues.field.description')}</h3>
+              {pr.description ? <Markdown>{pr.description}</Markdown> : <p className="muted-copy">{t('issues.no_description')}</p>}
+            </ThreadEntry>
 
-      {tab === 'conversation' && (
-        <div className={viewStyles['section-3']}>
-          {pr.description && (
-            <Card padding="none" className={viewStyles['content']}>
-              <div className={viewStyles['detail']}>{pr.author} opened this PR</div>
-              <Markdown>{pr.description}</Markdown>
-              <ReactionsPicker body="pr" owner={owner} repo={name} num={num} />
-            </Card>
-          )}
-          {!pr.description && (
-            <Card padding="none" className={viewStyles['content']}>
-              <div className={viewStyles['detail-compact']}>{pr.author} opened this PR (no description)</div>
-              <ReactionsPicker body="pr" owner={owner} repo={name} num={num} />
-            </Card>
-          )}
-          {comments && comments.map((c) => (
-            <Card padding="none" key={c.id} className={viewStyles['content']}>
-              <div className={viewStyles['detail']}>
-                <strong className={viewStyles['emphasis']}>{c.author}</strong> commented{' '}
-                <RelativeTime date={c.created_at} />
-              </div>
-              <Markdown>{c.body}</Markdown>
-              <ReactionsPicker kind="pr" id={c.id} />
-            </Card>
-          ))}
+            {comments && comments.map((c, idx) => (
+              <ThreadEntry
+                key={c.id}
+                author={c.author}
+                tone="reply"
+                roleLabel={c.author === pr.author ? (lang === 'zh' ? '作者' : 'Author') : undefined}
+                roleTone={c.author === pr.author ? 'accent' : undefined}
+                meta={<RelativeTime date={c.created_at} />}
+                indexLabel={`#${idx + 1}`}
+                footer={<ReactionsPicker kind="pr" id={c.id} />}
+              >
+                <Markdown>{c.body}</Markdown>
+              </ThreadEntry>
+            ))}
 
-          {submittedReviews.length > 0 && (
-            <Card padding="none" className={viewStyles['content']}>
-              <div className={viewStyles['detail-muted']}>Review history</div>
-              <ul className={viewStyles['list']}>
-                {submittedReviews.map((r) => (
-                  <li key={r.id} className={viewStyles['item']} style={{ borderColor: verdictColor(r.verdict) }}>
-                    <div className={viewStyles['detail-compact']}>
-                      <strong className={viewStyles['emphasis']}>{r.author}</strong>{' '}
-                      <span style={{ color: verdictColor(r.verdict) }}>{verdictLabel(r.verdict)}</span>{' '}
-                      <RelativeTime date={r.submitted_at} />
-                      {r.head_sha && <span className={viewStyles['identifier-muted']}>@{r.head_sha.slice(0, 7)}</span>}
-                    </div>
-                    {r.body && <Markdown>{r.body}</Markdown>}
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
+            {submittedReviews.map((r) => (
+              <ThreadEntry
+                key={`review-${r.id}`}
+                author={r.author}
+                tone={r.verdict}
+                roleLabel={t(r.verdict === 'approve' ? 'work.approved' : r.verdict === 'request_changes' ? 'work.changes_requested' : 'work.commented')}
+                roleTone={r.verdict === 'approve' ? 'success' : r.verdict === 'request_changes' ? 'danger' : undefined}
+                avatarIcon={r.verdict === 'approve' ? 'check' : r.verdict === 'request_changes' ? 'close' : 'pr'}
+                meta={
+                  <>
+                    <RelativeTime date={r.submitted_at} />
+                    {r.head_sha && <span className={viewStyles['identifier-muted']}>@{r.head_sha.slice(0, 7)}</span>}
+                  </>
+                }
+              >
+                {r.body ? <Markdown>{r.body}</Markdown> : (
+                  <p className="quiet-copy">
+                    {t(r.verdict === 'approve' ? 'work.approved' : r.verdict === 'request_changes' ? 'work.changes_requested' : 'work.commented')}
+                  </p>
+                )}
+              </ThreadEntry>
+            ))}
 
-          {pr.state === 'open' && (
-            <Card padding="none" className={viewStyles['section-4']}>
-              <form onSubmit={postComment} className={viewStyles['list']}>
-                <Textarea
+            {pr.state !== 'open' && (
+              <ThreadMilestone icon={pr.state === 'merged' ? 'pr' : 'close'} tone={pr.state === 'merged' ? 'success' : 'warning'}>
+                {pr.state === 'merged' ? (
+                  <div>
+                    {t('work.mergeCommit')} {pr.merge_commit && <TextLink asChild>
+                      <Link to={repositoryPage(owner, name) + '/commits/' + pr.merge_commit}><code>{pr.merge_commit.slice(0, 8)}</code></Link>
+                    </TextLink>}
+                    {pr.closed_at && <> · <RelativeTime date={pr.closed_at} /></>}
+                  </div>
+                ) : (
+                  <div>
+                    {t('prs.closed')}{pr.closed_at && <> · <RelativeTime date={pr.closed_at} /></>}
+                    {canUpdate && <Button variant="ghost" color="neutral" size="small" className={viewStyles['action-reopen']} onClick={() => doAction('reopen')}>
+                      {t('pr.action.reopen')}
+                    </Button>}
+                  </div>
+                )}
+              </ThreadMilestone>
+            )}
+
+            {canContribute && pr.state === 'open' && (
+              <ThreadEntry
+                author={viewer?.username ?? pr.author}
+                tone="composer"
+                roleLabel={t('issues.comment.submit')}
+                flushBody
+              >
+                <ReplyComposer
+                  id="pr-comment"
                   value={body}
-                  onChange={(e) => setBody(e.target.value)}
-                  className={viewStyles['editor']}
-                  placeholder="Add a comment (Markdown supported)"
+                  onChange={setBody}
+                  onSubmit={postComment}
+                  label={t('issues.comment.submit')}
+                  placeholder={t('issues.comment.placeholder')}
+                  submitLabel={posting ? t('work.submitting') : t('issues.comment.submit')}
+                  submitting={posting}
                 />
-                <div className={viewStyles['content-2']}>
-                  <SavedReplyMenu onInsert={(t) => setBody((prev) => (prev ? prev + '\n\n' + t : t))} />
-                </div>
-                <div className={viewStyles['toolbar']}>
-                  <div className={viewStyles['nav']}>
-                    <Button variant="outline" color="neutral" size="small"
-                      type="button"
-                      className={viewStyles['action-2']}
-                      disabled={actionInProgress}
-                      onClick={() => doAction('close')}
-                    >
-                      Close PR
+              </ThreadEntry>
+            )}
+          </ThreadStream>
+
+          {canContribute && pr.state === 'open' && (canUpdate || pr.can_refresh_fork) && (
+            <section className={`panel ${viewStyles.mergeActions}`} aria-label={t('work.mergeSection')}>
+              <div className={viewStyles.mergeHead}>
+                <Icon name="pr" size={16} />
+                <h3>{t('work.mergeSection')}</h3>
+              </div>
+              <div className={viewStyles.mergeDivider} aria-hidden="true" />
+              <div className={viewStyles.mergeControls}>
+                {canUpdate && <Button variant="outline" color="neutral" size="small"
+                  type="button"
+                  className={viewStyles['action-close']}
+                  disabled={actionInProgress}
+                  onClick={() => doAction('close')}
+                >
+                  {t('pr.action.close')}
+                </Button>}
+                {pr.can_refresh_fork && (
+                  <Button variant="outline" color="neutral" size="small" type="button"
+                    disabled={actionInProgress} onClick={refreshFork}>
+                    {t('pull_request.refresh_fork')}
+                  </Button>
+                )}
+                {pr.merge_queue_required ? (
+                  pr.can_manage_merge_queue && !pr.is_draft && (
+                    <Button variant={queueActive ? 'outline' : 'solid'} color={queueActive ? 'neutral' : 'primary'} size="small" type="button"
+                      disabled={actionInProgress} onClick={updateMergeQueue}>
+                      {t(queueActive ? 'merge_queue.remove' : 'merge_queue.add')}
                     </Button>
-                    {pr.can_refresh_fork && (
-                      <Button variant="outline" color="neutral" size="small"  type="button"
-                        disabled={actionInProgress} onClick={refreshFork}>
-                        {t('pull_request.refresh_fork')}
-                      </Button>
-                    )}
-                    {pr.merge_queue_required ? (
-                      pr.can_manage_merge_queue && !pr.is_draft && (
-                        <Button variant={queueActive ? 'outline' : 'solid'} color={queueActive ? 'neutral' : 'primary'} size="small" type="button"
-                          disabled={actionInProgress} onClick={updateMergeQueue}>
-                          {t(queueActive ? 'merge_queue.remove' : 'merge_queue.add')}
-                        </Button>
-                      )
-                    ) : (
-                    <>
-                    <Select size="small"
-                      value={mergeStyle}
-                      onChange={(value) => setMergeStyle(value as MergeStyle)}
-                      className={viewStyles['choice']}
-                    >
-                      <SelectItem value="ff">Fast-forward</SelectItem>
-                      <SelectItem value="squash">Squash + merge</SelectItem>
-                      <SelectItem value="rebase">Rebase + merge</SelectItem>
-                    </Select>
+                  )
+                ) : canWrite && (
+                  <>
+                    <SegmentedControl<MergeStyle> size="small" aria-label={t('work.mergeMethod')}
+                      value={mergeStyle} onChange={setMergeStyle} className={viewStyles.choice}
+                      options={[
+                        { value: 'ff', label: t('pr.merge.ff') },
+                        { value: 'squash', label: t('pr.merge.squash') },
+                        { value: 'rebase', label: t('pr.merge.rebase') },
+                      ]} />
                     <Button variant="solid" size="small"
                       type="button"
-
                       disabled={actionInProgress}
                       onClick={() => doAction('merge')}
                     >
-                      {actionInProgress ? 'Working…' : 'Merge'}
+                      {t(actionInProgress ? 'pr.action.working' : 'pr.action.merge')}
                     </Button>
                     {!pr.is_draft && (
                       <AutoMergeButton
@@ -453,15 +513,10 @@ export default function PullRequest() {
                         onChange={refresh}
                       />
                     )}
-                    </>
-                    )}
-                  </div>
-                  <Button variant="outline" color="neutral" size="small" type="submit" className={viewStyles['action-3']} disabled={!body.trim()}>
-                    Comment
-                  </Button>
-                </div>
-              </form>
-            </Card>
+                  </>
+                )}
+              </div>
+            </section>
           )}
 
           {(pr.merge_queue_required || pr.merge_queue_entry) && (
@@ -471,49 +526,28 @@ export default function PullRequest() {
           {pr.state === 'open' && pr.auto_merge && !pr.merge_queue_required && (
             <Card padding="none" className={viewStyles['toolbar-small']}>
               <span>
-                <strong className={viewStyles['emphasis-2']}>
-                  {pr.auto_merge.requires_confirmation ? 'Auto-merge awaiting confirmation' : 'Auto-merge armed'}
+                <strong className={viewStyles['emphasis-warning']}>
+                  {t(pr.auto_merge.requires_confirmation ? 'work.autoAwaiting' : 'work.autoArmed')}
                 </strong>{' '}
                 <span className="secondary-copy">
-                  · style <span className={viewStyles['identifier-2']}>{pr.auto_merge.style}</span>
-                  {pr.auto_merge.armed_by && <> · by <strong className={viewStyles['emphasis']}>{pr.auto_merge.armed_by}</strong></>}
+                  · <span className={viewStyles['identifier-mono']}>{pr.auto_merge.style}</span>
+                  {pr.auto_merge.armed_by && <> · <strong className={viewStyles['emphasis']}>{pr.auto_merge.armed_by}</strong></>}
                   {pr.auto_merge.head_sha && (
-                    <> · at <span className={viewStyles['identifier-2']}>{pr.auto_merge.head_sha.slice(0, 7)}</span></>
+                    <> · <span className={viewStyles['identifier-mono']}>{pr.auto_merge.head_sha.slice(0, 7)}</span></>
                   )}
                 </span>
               </span>
               <span className="quiet-caption">
-                {pr.auto_merge.requires_confirmation
-                  ? 'Review the current changes before confirming the source commit.'
-                  : 'Will merge automatically when CI and merge requirements pass.'}
+                {t(pr.auto_merge.requires_confirmation ? 'work.autoConfirmHelp' : 'work.autoArmedHelp')}
               </span>
             </Card>
           )}
+      </TabPanel>
 
-          {pr.state !== 'open' && (
-            <Card padding="none" className={viewStyles['detail-small']}>
-              {pr.state === 'merged' ? (
-                <div>
-                  Merged at <span className={viewStyles['identifier']}>{pr.merge_commit?.slice(0, 7)}</span>
-                  {pr.closed_at && <> · <RelativeTime date={pr.closed_at} /></>}
-                </div>
-              ) : (
-                <div>
-                  Closed{pr.closed_at && <> · <RelativeTime date={pr.closed_at} /></>}
-                  <Button variant="ghost" color="neutral" size="small" className={viewStyles['action-4']} onClick={() => doAction('reopen')}>
-                    Reopen
-                  </Button>
-                </div>
-              )}
-            </Card>
-          )}
-        </div>
-      )}
-
-      {tab === 'commits' && diff && (
-        <Card padding="none" className="rows">
+      <TabPanel value="commits">
+        {diff && <Card padding="none" className="rows">
           {diff.commits.length === 0 ? (
-            <div className={viewStyles['detail-2']}>No commits to compare.</div>
+            <div className={viewStyles['commits-empty']}>{t('work.noCommits')}</div>
           ) : (
             diff.commits.map((c) => (
               <Link
@@ -521,7 +555,7 @@ export default function PullRequest() {
                 to={`/${owner}/${name}/commits/${c.Hash}`}
                 className={`row-hover ${viewStyles['link']}`}
               >
-                <div className={viewStyles['detail-3']}>{c.Subject}</div>
+                <div className={viewStyles['commit-subject']}>{c.Subject}</div>
                 <div className={viewStyles['row-compact']}>
                   <span>{c.Hash.slice(0, 7)}</span>
                   <span>{c.Author}</span>
@@ -530,11 +564,11 @@ export default function PullRequest() {
               </Link>
             ))
           )}
-        </Card>
-      )}
+        </Card>}
+      </TabPanel>
 
-      {tab === 'diff' && diff && (
-        <div className={viewStyles['list']}>
+      <TabPanel value="diff">
+        {diff && <div className={viewStyles['list']}>
           {batchOpen && (
             <BatchSubmitBar
               pending={pending}
@@ -549,25 +583,30 @@ export default function PullRequest() {
           )}
           <ReviewableDiff
             files={diff.files}
+            canComment={canContribute}
             reviews={reviews}
             pending={pending}
             batchOpen={batchOpen}
-            onAddReview={async (file, line, body) => {
-              try {
-                await ReviewApi.add(owner, name, num, { file, line, side: 'new', body })
-                const r = await ReviewApi.list(owner, name, num)
-                setReviews(r ?? [])
-              } catch (e) {
-                toast.error(e instanceof ApiError ? e.message : 'Failed')
-              }
+            onAddReview={async (file, line, side, body) => {
+              await ReviewApi.add(owner, name, num, { file, line, side, body, head_sha: diff.head_sha })
+              const r = await ReviewApi.list(owner, name, num)
+              setReviews(r ?? [])
             }}
             onAddPending={addPending}
             onRemovePending={removePending}
             onResolveThread={resolveThread}
             onUnresolveThread={unresolveThread}
           />
+        </div>}
+      </TabPanel>
+      {viewer && <TabPanel value="checks">
+        <div className={viewStyles.checks}>
+          {diff?.head_sha && <RevisionRuns owner={owner} name={name} sha={diff.head_sha} context="review" />}
+          {(pr.merge_queue_entry || pr.merge_queue_required) && <MergeQueuePanel owner={owner} name={name}
+            branch={pr.target_branch} entry={pr.merge_queue_entry} />}
         </div>
-      )}
+      </TabPanel>}
+      </Tabs>
     </div>
   )
 }
@@ -595,11 +634,12 @@ function MergeQueuePanel({ owner, name, branch, entry }: {
       <div className={viewStyles['merge-queue-panel-row']}>
         <h2 className={viewStyles['merge-queue-panel-subheading']}>{t('merge_queue.title')}</h2>
         <span className={viewStyles['merge-queue-panel-identifier']}>{branch}</span>
-        {entry && <span role="status">{t(`merge_queue.status.${entry.status}`)}</span>}
-        {entry?.pipeline_id && (
-          <Link className="link" to={`${path}/pipelines/${entry.pipeline_id}`}>{t('merge_queue.pipeline')}</Link>
-        )}
+        {entry && <span role="status" aria-label={t('work.queueStatus')}>{t(`merge_queue.status.${entry.status}`)}</span>}
+        {entry?.pipeline_id && <TextLink asChild>
+          <Link to={`${path}/pipelines/${entry.pipeline_id}`}>{t('merge_queue.pipeline')} #{entry.pipeline_id}</Link>
+        </TextLink>}
       </div>
+      {entry?.candidate_sha && <p className="supporting-caption">{t('revision.candidate')} · <code>{entry.candidate_sha.slice(0, 8)}</code></p>}
       {entry?.reason && <p className="muted-copy">{entry.reason}</p>}
       {!!entry?.pipeline_id && (
         <SASTReports key={entry.pipeline_id} owner={owner} name={name} pipelineID={entry.pipeline_id} status={entry.status} />
@@ -612,7 +652,7 @@ function MergeQueuePanel({ owner, name, branch, entry }: {
           <ul className={viewStyles['merge-queue-panel-list']}>
             {rows.map((row) => (
               <li key={row.id} className={viewStyles['row']}>
-                <Link className={`link ${viewStyles['identifier-2']}`} to={`${path}/prs/${row.pr_number}`}>#{row.pr_number}</Link>
+                <Link className={`link ${viewStyles['identifier-mono']}`} to={`${path}/prs/${row.pr_number}`}>#{row.pr_number}</Link>
                 <span>{t(`merge_queue.status.${row.status}`)}</span>
               </li>
             ))}
@@ -624,7 +664,7 @@ function MergeQueuePanel({ owner, name, branch, entry }: {
 }
 
 function ReviewableDiff({
-  files,
+  files, canComment,
   reviews,
   pending,
   batchOpen,
@@ -635,15 +675,18 @@ function ReviewableDiff({
   onUnresolveThread,
 }: {
   files: FileDiff[]
+  canComment: boolean
   reviews: ReviewComment[]
   pending: PendingReviewComment[]
   batchOpen: boolean
-  onAddReview: (file: string, line: number, body: string) => Promise<void>
-  onAddPending: (file: string, line: number, body: string) => void
+  onAddReview: (file: string, line: number, side: DiffSide, body: string) => Promise<void>
+  onAddPending: (file: string, line: number, side: DiffSide, body: string) => void
   onRemovePending: (tempId: string) => void
-  onResolveThread: (file: string, line: number) => Promise<void>
-  onUnresolveThread: (file: string, line: number) => Promise<void>
+  onResolveThread: (file: string, line: number, side: DiffSide) => Promise<void>
+  onUnresolveThread: (file: string, line: number, side: DiffSide) => Promise<void>
 }) {
+  const t = useT()
+  const [mode, choose] = useDiffMode()
   const byFile = useMemo(() => {
     const m = new Map<string, ReviewComment[]>()
     for (const r of reviews) {
@@ -664,20 +707,19 @@ function ReviewableDiff({
   }, [pending])
 
   if (!files || files.length === 0) {
-    return <div className="quiet-copy">No file changes.</div>
+    return <Empty size="small" title={t('work.noChanges')} description={null} icon={<Icon name="file" />} />
   }
   return (
     <div className={viewStyles['list']}>
-      <div className="supporting-caption">
-        {files.length} file{files.length === 1 ? '' : 's'} changed · click any line to{' '}
-        {batchOpen ? 'add a pending review comment' : 'add a review comment'}
-      </div>
-      {files.map((f, i) => {
+      <DiffToolbar count={files.length} mode={mode} onChange={choose} reviewable={canComment} />
+      {files.map((f) => {
         const path = f.to || f.from
         return (
           <ReviewableFile
-            key={i}
+            key={path}
             file={f}
+            mode={mode}
+            canComment={canComment}
             comments={byFile.get(path) || []}
             pending={pendingByFile.get(path) || []}
             batchOpen={batchOpen}
@@ -694,207 +736,129 @@ function ReviewableDiff({
 }
 
 function ReviewableFile({
-  file, comments, pending, batchOpen,
+  file, mode, canComment, comments, pending, batchOpen,
   onAddReview, onAddPending, onRemovePending,
   onResolveThread, onUnresolveThread,
 }: {
   file: FileDiff
+  mode: DiffMode
+  canComment: boolean
   comments: ReviewComment[]
   pending: PendingReviewComment[]
   batchOpen: boolean
-  onAddReview: (file: string, line: number, body: string) => Promise<void>
-  onAddPending: (file: string, line: number, body: string) => void
+  onAddReview: (file: string, line: number, side: DiffSide, body: string) => Promise<void>
+  onAddPending: (file: string, line: number, side: DiffSide, body: string) => void
   onRemovePending: (tempId: string) => void
-  onResolveThread: (file: string, line: number) => Promise<void>
-  onUnresolveThread: (file: string, line: number) => Promise<void>
+  onResolveThread: (file: string, line: number, side: DiffSide) => Promise<void>
+  onUnresolveThread: (file: string, line: number, side: DiffSide) => Promise<void>
 }) {
-  const [open, setOpen] = useState(true)
-  const [composing, setComposing] = useState<number | null>(null)
+  const t = useT()
+  const [composing, setComposing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
+  const [posting, setPosting] = useState(false)
   const path = file.to || file.from
+  const byLine = useMemo(() => groupByAnchor(comments), [comments])
+  const pendingByLine = useMemo(() => groupByAnchor(pending), [pending])
 
-  const lines = useMemo(() => parsePatchLines(file.patch), [file.patch])
-  const byLine = useMemo(() => {
-    const m = new Map<number, ReviewComment[]>()
-    for (const c of comments) {
-      if (c.side !== 'new') continue
-      const arr = m.get(c.line) || []
-      arr.push(c)
-      m.set(c.line, arr)
-    }
-    return m
-  }, [comments])
-  const pendingByLine = useMemo(() => {
-    const m = new Map<number, PendingReviewComment[]>()
-    for (const c of pending) {
-      const arr = m.get(c.line) || []
-      arr.push(c)
-      m.set(c.line, arr)
-    }
-    return m
-  }, [pending])
+  function select(side: DiffSide, line: number) {
+    const key = side + line
+    if (composing === key || posting) return
+    setDraft('')
+    setComposing(key)
+  }
 
-  return (
-    <div className={viewStyles['reviewable-file-viewport']}>
-      <Button variant="ghost" color="neutral" size="small" onClick={() => setOpen((v) => !v)} className={`row-hover ${viewStyles['reviewable-file-action']}`}>
-        <span className="quiet-caption">{open ? '▾' : '▸'}</span>
-        <span className={viewStyles['reviewable-file-identifier']}>{path}</span>
-        {comments.length > 0 && (
-          <span className={viewStyles['reviewable-file-status']}>
-            {comments.length} comment{comments.length === 1 ? '' : 's'}
-          </span>
-        )}
-      </Button>
-      {open && (
-        <div>
-          <pre className={viewStyles['reviewable-file-code']}>
-            {lines.map((l, i) => (
-              <div key={i}>
-                <div
-                  onClick={() => l.newLineNo && setComposing(l.newLineNo)}
-                  className={
-                    `${viewStyles['reviewable-file-content']} ` +
-                    (l.kind === 'add' ? viewStyles['reviewable-file-success'] :
-                     l.kind === 'del' ? viewStyles['reviewable-file-error'] :
-                     l.kind === 'hunk' ? viewStyles['reviewable-file-selected'] :
-                     l.kind === 'meta' ? viewStyles['reviewable-file-muted'] : viewStyles['emphasis'])
-                  }
-                >
-                  <span className={viewStyles['reviewable-file-caption']}>{l.newLineNo || ''}</span>
-                  <span className={viewStyles['reviewable-file-caption-muted']}>
-                    {l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '}
-                  </span>
-                  <span className={viewStyles['reviewable-file-detail']}>{l.text}</span>
-                </div>
-                {!!l.newLineNo && byLine.has(l.newLineNo) && (
-                  <ThreadCluster
-                    comments={byLine.get(l.newLineNo)!}
-                    onResolve={() => onResolveThread(path, l.newLineNo!)}
-                    onUnresolve={() => onUnresolveThread(path, l.newLineNo!)}
-                  />
-                )}
-                {!!l.newLineNo && pendingByLine.has(l.newLineNo) && (
-                  <div className={viewStyles['reviewable-file-section']}>
-                    {pendingByLine.get(l.newLineNo)!.map((p) => (
-                      <div key={p.tempId} className={viewStyles['reviewable-file-detail-compact']}>
-                        <div className={viewStyles['reviewable-file-split']}>
-                          <span>Pending · will be sent on Submit review</span>
-                          <Button variant="ghost" color="neutral" size="small"
-                            className={viewStyles['reviewable-file-action-2']}
-                            onClick={() => onRemovePending(p.tempId)}
-                          >
-                            Discard
-                          </Button>
-                        </div>
-                        <div className={viewStyles['reviewable-file-content-flow']}>{p.body}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {l.newLineNo === composing && (
-                  <div className={`${viewStyles['reviewable-file-section-2']} ` + (batchOpen ? viewStyles['reviewable-file-warning'] : viewStyles['reviewable-file-variant'])}>
-                    <Textarea
-                      value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
-                      autoFocus
-                      placeholder={batchOpen ? `Add pending comment on line ${l.newLineNo}…` : `Add a comment on line ${l.newLineNo}…`}
-                      className={viewStyles['reviewable-file-editor']}
-                    />
-                    <div className={viewStyles['reviewable-file-row']}>
-                      <Button variant="ghost" color="neutral" size="small" className={viewStyles['action-compact']} onClick={() => { setComposing(null); setDraft('') }}>Cancel</Button>
-                      <Button variant="solid" size="small"
-                        className={viewStyles['action-compact']}
-                        disabled={!draft.trim()}
-                        onClick={async () => {
-                          if (batchOpen) {
-                            onAddPending(path, l.newLineNo!, draft.trim())
-                          } else {
-                            await onAddReview(path, l.newLineNo!, draft.trim())
-                          }
-                          setComposing(null)
-                          setDraft('')
-                        }}
-                      >
-                        {batchOpen ? 'Add to review' : 'Submit'}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ))}
-          </pre>
+  async function post(side: DiffSide, line: number) {
+    if (!draft.trim() || posting) return
+    if (batchOpen) {
+      onAddPending(path, line, side, draft.trim())
+    } else {
+      setPosting(true)
+      try { await onAddReview(path, line, side, draft.trim()) }
+      catch (error) { toast.error(error instanceof ApiError ? error.message : t('common.failed')); return }
+      finally { setPosting(false) }
+    }
+    setComposing(null)
+    setDraft('')
+  }
+
+  function renderAnnotation(side: DiffSide, line: number) {
+    const key = side + line
+    const thread = byLine.get(key), queued = pendingByLine.get(key)
+    const editing = canComment && composing === key
+    if (!thread && !queued && !editing) return null
+    return <>
+      {thread && <ThreadCluster comments={thread} canResolve={canComment}
+        onResolve={() => onResolveThread(path, line, side)} onUnresolve={() => onUnresolveThread(path, line, side)} />}
+      {queued && <div className={viewStyles['reviewable-file-section']}>
+        {queued.map(comment => <div key={comment.tempId} className={viewStyles['reviewable-file-detail-compact']}>
+          <div className={viewStyles['reviewable-file-split']}>
+            <span>{t('work.pendingComment')}</span>
+            <Button variant="ghost" color="neutral" size="small" onClick={() => onRemovePending(comment.tempId)}>{t('work.discard')}</Button>
+          </div>
+          <div className={viewStyles['reviewable-file-content-flow']}>{comment.body}</div>
+        </div>)}
+      </div>}
+      {editing && <form className={viewStyles['reviewable-file-comment-form']} onSubmit={event => { event.preventDefault(); void post(side, line) }}>
+        <Textarea value={draft} onChange={event => setDraft(event.target.value)} autoFocus
+          aria-label={t('work.lineComment', { line })} placeholder={t('work.lineComment', { line })}
+          className={viewStyles['reviewable-file-editor']} />
+        <div className={viewStyles['reviewable-file-row']}>
+          <Button type="button" variant="ghost" color="neutral" size="small" disabled={posting} onClick={() => setComposing(null)}>{t('common.cancel')}</Button>
+          <Button type="submit" variant="solid" size="small" disabled={posting || !draft.trim()}>
+            {t(batchOpen ? 'work.addToReview' : 'issues.submit')}
+          </Button>
         </div>
-      )}
-    </div>
-  )
+      </form>}
+    </>
+  }
+
+  return <DiffFile file={file} mode={mode} reviewCount={comments.length} renderAnnotation={renderAnnotation} onSelect={canComment ? select : undefined} />
 }
 
-type DLine = { kind: 'add' | 'del' | 'ctx' | 'hunk' | 'meta'; text: string; newLineNo?: number; oldLineNo?: number }
-
-function parsePatchLines(patch: string): DLine[] {
-  const out: DLine[] = []
-  if (!patch) return out
-  let oldNo = 0, newNo = 0
-  let inHunk = false
-  for (const raw of patch.split('\n')) {
-    // Everything before the first @@ (diff --git, index, mode, ---/+++) is
-    // file-header metadata; the file header row already shows the path.
-    if (raw.startsWith('diff --git')) inHunk = false
-    if (!inHunk && !raw.startsWith('@@')) continue
-    // A bare empty string only appears as the trailing newline of the patch;
-    // real blank context lines carry a leading space.
-    if (raw === '') continue
-    if (raw.startsWith('\\')) {
-      out.push({ kind: 'meta', text: raw })
-      continue
-    }
-    if (raw.startsWith('@@')) {
-      const m = /@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(raw)
-      if (m) { oldNo = parseInt(m[1], 10); newNo = parseInt(m[2], 10) }
-      inHunk = true
-      out.push({ kind: 'hunk', text: raw })
-      continue
-    }
-    if (raw.startsWith('+')) {
-      out.push({ kind: 'add', text: raw.slice(1), newLineNo: newNo++ })
-      continue
-    }
-    if (raw.startsWith('-')) {
-      out.push({ kind: 'del', text: raw.slice(1), oldLineNo: oldNo++ })
-      continue
-    }
-    out.push({ kind: 'ctx', text: raw.startsWith(' ') ? raw.slice(1) : raw, newLineNo: newNo++, oldLineNo: oldNo++ })
+function groupByAnchor<T extends { side: DiffSide; line: number }>(comments: T[]) {
+  const groups = new Map<string, T[]>()
+  for (const comment of comments) {
+    const key = comment.side + comment.line
+    const group = groups.get(key)
+    if (group) group.push(comment)
+    else groups.set(key, [comment])
   }
-  return out
+  return groups
 }
 
 function ReviewersPanel({ owner, name, num, reviewers, onChange }: { owner: string; name: string; num: number; reviewers: Reviewer[]; onChange: () => void }) {
+  const t = useT()
+  const { canWrite } = useRepositoryAccess()
   const [adding, setAdding] = useState(false)
   const [username, setUsername] = useState('')
   if (reviewers.length === 0 && !adding) {
     return (
       <div className={viewStyles['reviewers-panel-row']}>
-        <span>No reviewers</span>
-        <Button variant="ghost" color="neutral" size="small" onClick={() => setAdding(true)} className={viewStyles['action-compact']}>+ Request review</Button>
+        <span>{t('work.noReviewers')}</span>
+        {canWrite && <Button variant="ghost" color="neutral" size="small" onClick={() => setAdding(true)} className={viewStyles['action-compact']}>{t('work.requestReview')}</Button>}
       </div>
     )
   }
   return (
     <div className={viewStyles['reviewers-panel-row-spaced']}>
-      <span className="muted-copy">Reviewers:</span>
+      <span className="muted-copy">{t('work.reviewers')}</span>
       {reviewers.map((r) => (
         <span key={r.user_id} className={viewStyles['reviewers-panel-detail']}>
           <strong className={viewStyles['emphasis']}>{r.username}</strong>
           <span className={
             r.state === 'approved' ? viewStyles['reviewers-panel-success'] :
             r.state === 'changes_requested' ? viewStyles['reviewers-panel-error'] : "secondary-copy"
-          }>· {r.stale ? 'review required for current commit' : r.state.replace('_', ' ')}</span>
-          <Button variant="ghost" color="neutral" size="small"
-            onClick={async () => { await Reviewers.remove(owner, name, num, r.user_id); onChange() }}
-            className={viewStyles['reviewers-panel-action']}>×</Button>
+          }>· {r.stale ? t('work.reviewRequired') : t(r.state === 'pending' ? 'work.requested' : `work.${r.state}`)}</span>
+          {canWrite && <Button variant="ghost" color="neutral" size="small"
+            aria-label={t('work.removeReviewer', { name: r.username })}
+            onClick={async () => {
+              try { await Reviewers.remove(owner, name, num, r.user_id); onChange() }
+              catch (e) { toast.error(e instanceof ApiError ? e.message : t('common.failed')) }
+            }}
+            className={viewStyles['reviewers-panel-action']}>×</Button>}
         </span>
       ))}
-      {adding ? (
+      {canWrite && (adding ? (
         <form
           className={viewStyles['reviewers-panel-form']}
           onSubmit={async (e) => {
@@ -904,61 +868,60 @@ function ReviewersPanel({ owner, name, num, reviewers, onChange }: { owner: stri
             catch (e) { toast.error((e instanceof Error ? e.message : String(e)) || 'failed') }
           }}
         >
-          <div className={viewStyles['reviewers-panel-content']}><UserPicker value={username} onChange={setUsername} placeholder="username" autoFocus /></div>
-          <Button variant="ghost" color="neutral" size="small" type="submit" className={viewStyles['action-compact']}>Add</Button>
-          <Button variant="ghost" color="neutral" size="small" type="button" onClick={() => setAdding(false)} className={viewStyles['action-compact']}>Cancel</Button>
+          <div className={viewStyles['reviewers-panel-content']}><UserPicker value={username} onChange={setUsername} placeholder={t('login.username')} autoFocus /></div>
+          <Button variant="ghost" color="neutral" size="small" type="submit" className={viewStyles['action-compact']}>{t('work.add')}</Button>
+          <Button variant="ghost" color="neutral" size="small" type="button" onClick={() => setAdding(false)} className={viewStyles['action-compact']}>{t('common.cancel')}</Button>
         </form>
       ) : (
-        <Button variant="ghost" color="neutral" size="small" onClick={() => setAdding(true)} className={viewStyles['action-compact']}>+ Request</Button>
-      )}
+        <Button variant="ghost" color="neutral" size="small" onClick={() => setAdding(true)} className={viewStyles['action-compact']}>{t('work.requestReview')}</Button>
+      ))}
     </div>
   )
 }
 
-function LabelsPanel({ owner, name, num, kind, labels, all, onChange }: {
-  owner: string; name: string; num: number; kind: 'pr' | 'issue'; labels: Label[]; all: Label[]; onChange: () => void
+function LabelsPanel({ owner, name, num, labels, all, onChange }: {
+  owner: string; name: string; num: number; labels: Label[]; all: Label[]; onChange: () => void
 }) {
-  const [picking, setPicking] = useState(false)
+  const t = useT()
+  const { canWrite } = useRepositoryAccess()
   const setIds = async (ids: number[]) => {
-    if (kind === 'pr') await Labels.setPR(owner, name, num, ids)
-    else await Labels.setIssue(owner, name, num, ids)
+    await Labels.setPR(owner, name, num, ids)
     onChange()
   }
   return (
     <div className={viewStyles['labels-panel-row']}>
-      <span className="muted-copy">Labels:</span>
-      {labels.length === 0 && <span className="secondary-copy">none</span>}
+      <span className="muted-copy">{t('work.labels')}</span>
+      {labels.length === 0 && <span className="secondary-copy">{t('work.noLabels')}</span>}
       {labels.map((l) => (
-        <span key={l.id} style={{ backgroundColor: l.color + '33', color: l.color, border: `1px solid ${l.color}66` }}
-              className={viewStyles['labels-panel-caption']}>{l.name}</span>
+        <Badge key={l.id} variant="subtle" color="neutral" size="small" role="none" content={l.name}
+          icon={<span aria-hidden="true" className={viewStyles.labelDot} style={{ backgroundColor: l.color }} />} />
       ))}
-      <Button variant="ghost" color="neutral" size="small" onClick={() => setPicking((v) => !v)} className={viewStyles['action-compact']}>+</Button>
-      {picking && (
-        <Card padding="none" className={viewStyles['labels-panel-content']}>
+      {canWrite && <Popover>
+        <PopoverTrigger asChild><Button variant="ghost" color="neutral" size="small" aria-label={t('work.editLabels')}><Icon name="plus" size={14} /></Button></PopoverTrigger>
+        <PopoverContent align="start" aria-label={t('work.editLabels')}>
           {all.length === 0 ? (
-            <div className={viewStyles['labels-panel-detail']}>No labels defined yet (create in repo Settings).</div>
+            <div className={viewStyles['labels-panel-detail']}>{t('work.defineLabels')}</div>
           ) : all.map((l) => (
             <Button variant="ghost" color="neutral" size="small"
               key={l.id}
+              aria-pressed={labels.some(label => label.id === l.id)}
               onClick={async () => {
                 const next = labels.find((x) => x.id === l.id)
                   ? labels.filter((x) => x.id !== l.id).map((x) => x.id)
                   : [...labels.map((x) => x.id), l.id]
-                await setIds(next)
+                try { await setIds(next) } catch (e) { toast.error(e instanceof ApiError ? e.message : t('common.failed')) }
               }}
               className={viewStyles['labels-panel-action']}
             >
               <span style={{ color: l.color }}>●</span> {l.name}
             </Button>
           ))}
-        </Card>
-      )}
+        </PopoverContent>
+      </Popover>}
     </div>
   )
 }
 
-// PendingReviewComment is a client-side draft that hasn't been sent to the
-// server yet. tempId is just a UUID so React can key it without persisting.
 type PendingReviewComment = {
   file: string
   line: number
@@ -975,8 +938,6 @@ function cryptoRandomID(): string {
   return 'tmp-' + Math.random().toString(36).slice(2)
 }
 
-// BatchSubmitBar is the floating panel that appears at the top of the diff
-// tab when batchOpen is true. Verdict + body + pending count + Submit/Cancel.
 function BatchSubmitBar({
   pending, verdict, setVerdict, body, setBody, onSubmit, onCancel, submitting,
 }: {
@@ -989,104 +950,94 @@ function BatchSubmitBar({
   onCancel: () => void
   submitting: boolean
 }) {
+  const t = useT()
   return (
     <Card padding="none" className={viewStyles['batch-submit-bar-section']}>
       <div className="split-header">
         <div className={viewStyles['batch-submit-bar-detail']}>
-          <strong className={viewStyles['emphasis-2']}>Review in progress</strong>
+          <strong className={viewStyles['emphasis-warning']}>{t('work.reviewInProgress')}</strong>
           <span className={viewStyles['batch-submit-bar-caption']}>
-            {pending.length} pending inline comment{pending.length === 1 ? '' : 's'}
+            {t('work.pendingComments', { count: pending.length })}
           </span>
         </div>
         <Button variant="ghost" color="neutral" size="small" className={viewStyles['action-compact']} onClick={onCancel}>
-          Discard review
+          {t('work.discardReview')}
         </Button>
       </div>
       <Textarea
         value={body}
         onChange={(e) => setBody(e.target.value)}
-        placeholder="Overall review body (Markdown supported, optional)"
+        aria-label={t('work.reviewBody')} placeholder={t('work.reviewBody')}
         className={viewStyles['batch-submit-bar-editor']}
       />
       <div className={viewStyles['batch-submit-bar-toolbar']}>
-        <label className="quiet-caption">
-          Verdict:{' '}
-          <Select size="small"
-            className={viewStyles['choice']}
-            value={verdict}
-            onChange={(value) => setVerdict(value as BatchReview['verdict'])}
-          >
-            <SelectItem value="comment">Comment</SelectItem>
-            <SelectItem value="approve">Approve</SelectItem>
-            <SelectItem value="request_changes">Request changes</SelectItem>
-          </Select>
-        </label>
+        <SegmentedControl<BatchReview['verdict']> size="small" aria-label={t('work.verdict')}
+          className={viewStyles.choice} value={verdict} onChange={setVerdict}
+          options={[
+            { value: 'comment', label: t('issues.comment.submit') },
+            { value: 'approve', label: t('work.approve') },
+            { value: 'request_changes', label: t('work.changes') },
+          ]} />
         <Button variant="solid" size="small"
           className={viewStyles['batch-submit-bar-detail']}
           onClick={onSubmit}
-          disabled={submitting}
+          disabled={submitting || (!pending.length && !body.trim() && verdict === 'comment')}
         >
-          {submitting ? 'Submitting…' : 'Submit review'}
+          {t(submitting ? 'work.submitting' : 'work.submitReview')}
         </Button>
       </div>
     </Card>
   )
 }
 
-// ThreadCluster renders one (file, line) thread — all comments on that line
-// — plus a Resolve / Unresolve toggle. A thread is resolved when ANY of its
-// comments has resolved_at set (matches GitHub's "first to resolve wins"
-// semantics; backend computes via UnresolvedThreadCount the same way).
 function ThreadCluster({
-  comments, onResolve, onUnresolve,
+  comments, canResolve, onResolve, onUnresolve,
 }: {
   comments: ReviewComment[]
+  canResolve: boolean
   onResolve: () => Promise<void>
   onUnresolve: () => Promise<void>
 }) {
+  const t = useT()
   const resolved = comments.some((c) => c.resolved_at)
   return (
     <div className={`${viewStyles['thread-cluster-section']} ` + (resolved ? viewStyles['thread-cluster-variant'] : viewStyles['reviewable-file-variant'])}>
-      {comments.map((c) => (
-        <div key={c.id} className={viewStyles['thread-cluster-detail']}>
-          <div className="secondary-copy">
-            <strong className={viewStyles['emphasis']}>{c.author}</strong> commented
-            {c.resolved_at && <span className={viewStyles['thread-cluster-status']}>· resolved</span>}
+      <div className={viewStyles['thread-cluster-list']}>
+        {comments.map((c, idx) => (
+          <div key={c.id} className={viewStyles['thread-cluster-item']}>
+            {idx > 0 && <div className={viewStyles['thread-cluster-divider']} aria-hidden="true" />}
+            <div className={viewStyles['thread-cluster-detail']}>
+              <span className={viewStyles['thread-cluster-node']} aria-hidden="true" />
+              <div className={viewStyles['thread-cluster-body']}>
+                <div className={viewStyles['thread-cluster-meta']}>
+                  <span className={viewStyles['thread-cluster-author']}>{t('issues.commented_by', { author: c.author })}</span>
+                  {c.resolved_at && <span className={viewStyles['thread-cluster-status']}>· {t('work.resolved')}</span>}
+                  <span className={viewStyles['thread-cluster-idx']}>#{idx + 1}</span>
+                </div>
+                <div className={viewStyles['thread-cluster-meta-divider']} aria-hidden="true" />
+                <div className={viewStyles['thread-cluster-detail-flow']}><Markdown>{c.body}</Markdown></div>
+              </div>
+            </div>
           </div>
-          <div className={viewStyles['thread-cluster-detail-flow']}><Markdown>{c.body}</Markdown></div>
-        </div>
-      ))}
-      <div className={viewStyles['thread-cluster-content']}>
-        <Button variant="ghost" color="neutral" size="small"
-          className={viewStyles['thread-cluster-action']}
-          onClick={resolved ? onUnresolve : onResolve}
-        >
-          {resolved ? 'Unresolve' : 'Resolve conversation'}
-        </Button>
+        ))}
       </div>
+      {canResolve && (
+        <>
+          <div className={viewStyles['thread-cluster-divider']} aria-hidden="true" />
+          <div className={viewStyles['thread-cluster-content']}>
+            <Button variant="ghost" color="neutral" size="small"
+              className={viewStyles['thread-cluster-action']}
+              onClick={resolved ? onUnresolve : onResolve}
+            >
+              {t(resolved ? 'work.unresolve' : 'work.resolve')}
+            </Button>
+          </div>
+        </>
+      )}
     </div>
   )
 }
 
-function verdictLabel(v: 'approve' | 'request_changes' | 'comment'): string {
-  switch (v) {
-    case 'approve': return 'approved'
-    case 'request_changes': return 'requested changes'
-    case 'comment': return 'commented'
-  }
-}
-
-function verdictColor(v: 'approve' | 'request_changes' | 'comment'): string {
-  switch (v) {
-    case 'approve': return '#10b981' // emerald-500
-    case 'request_changes': return '#ef4444' // red-500
-    case 'comment': return '#64748b' // slate-500
-  }
-}
-
-// AutoMergeButton arms / disarms auto-merge on a PR. When armed, the engine
-// fires the merge as soon as the next pipeline goes green AND the merge gate
-// passes — no need for someone to come back and click Merge manually.
 function AutoMergeButton({
   owner, name, num, armed, style, headSHA, onChange,
 }: {
@@ -1098,6 +1049,7 @@ function AutoMergeButton({
   headSHA?: string
   onChange: () => Promise<void> | void
 }) {
+  const t = useT()
   const [busy, setBusy] = useState(false)
   async function update(confirmLegacy: boolean) {
     if (confirmLegacy && !headSHA) return
@@ -1112,7 +1064,7 @@ function AutoMergeButton({
       }
       await onChange()
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'auto-merge update failed')
+      toast.error(e instanceof ApiError ? e.message : t('common.failed'))
     } finally {
       setBusy(false)
     }
@@ -1126,7 +1078,7 @@ function AutoMergeButton({
           disabled={busy || !headSHA}
           className={viewStyles['auto-merge-button-action']}
         >
-          {headSHA ? `Confirm auto-merge for ${headSHA.slice(0, 7)}` : 'Confirm auto-merge'}
+          {t('work.confirmAuto')}{headSHA && ` · ${headSHA.slice(0, 7)}`}
         </Button>
       )}
       <Button variant={armed ? 'ghost' : 'outline'} color="neutral" size="small"
@@ -1134,54 +1086,51 @@ function AutoMergeButton({
         onClick={() => update(false)}
         disabled={busy}
         className={viewStyles['auto-merge-button-action']}
-        title={armed ? 'Cancel auto-merge' : 'Auto-merge using the selected merge style'}
       >
-        {busy ? '…' : armed ? 'Cancel auto-merge' : '⚡ Auto-merge when ready'}
+        {busy ? t('pr.action.working') : t(armed ? 'work.cancelAuto' : 'work.enableAuto')}
       </Button>
     </>
   )
 }
 
-// NudgePanel shows the AI stale-PR analysis: why it is stuck, a review
-// comment the user can post, and a chat message to paste into IM.
 function NudgePanel({ nudge, onPost, onClose }: { nudge: AIPRNudge; onPost: () => void; onClose: () => void }) {
+  const t = useT()
   const s = nudge.stats
   function copy(text: string) {
     navigator.clipboard.writeText(text).then(
-      () => toast.success('Copied'),
-      () => toast.error('Copy failed'),
+      () => toast.success(t('common.copied')),
+      () => toast.error(t('work.copyFailed')),
     )
   }
   return (
     <Card padding="none" className={viewStyles['nudge-panel-section']}>
       <div className={viewStyles['nudge-panel-row']}>
-        <div className={viewStyles['nudge-panel-section-2']}>
+        <div className={viewStyles['nudge-panel-header']}>
           <div className={viewStyles['nudge-panel-detail']}>{nudge.headline}</div>
           <div className="quiet-caption">
-            open {s.days_open}d · idle {s.days_idle}d · blocked on <span className={viewStyles['emphasis']}>{nudge.blocked_on}</span>
-            {' '}· {s.files_changed} files (+{s.additions} −{s.deletions})
+            {t('work.blockerStats', { days: s.days_open, idle: s.days_idle, blocker: nudge.blocked_on, files: s.files_changed })} (+{s.additions} −{s.deletions})
             {s.pipeline_state && <> · CI {s.pipeline_state}</>}
             {' '}· {nudge.model}
           </div>
         </div>
-        <Button variant="ghost" color="neutral" size="small" onClick={onClose} className={viewStyles['action']}>Dismiss</Button>
+        <Button variant="ghost" color="neutral" size="small" onClick={onClose} className={viewStyles['action']}>{t('common.dismiss')}</Button>
       </div>
       {nudge.next_action && <div className="supporting-copy">→ {nudge.next_action}</div>}
       {nudge.review_comment && (
-        <div className={viewStyles['nudge-panel-section-3']}>
+        <div className={viewStyles['nudge-panel-message']}>
           <div className="inline-controls">
-            <span className={viewStyles['nudge-panel-caption']}>Suggested review comment</span>
-            <Button variant="ghost" color="neutral" size="small" onClick={() => copy(nudge.review_comment)} className={viewStyles['action']}>copy</Button>
-            <Button variant="outline" color="neutral" size="small" onClick={onPost} className={viewStyles['action-compact']}>Post as comment</Button>
+            <span className={viewStyles['nudge-panel-caption']}>{t('work.suggestedComment')}</span>
+            <Button variant="ghost" color="neutral" size="small" onClick={() => copy(nudge.review_comment)} className={viewStyles['action']}>{t('common.copy')}</Button>
+            <Button variant="outline" color="neutral" size="small" onClick={onPost} className={viewStyles['action-compact']}>{t('work.postComment')}</Button>
           </div>
           <Markdown>{nudge.review_comment}</Markdown>
         </div>
       )}
       {nudge.nudge_message && (
-        <div className={viewStyles['nudge-panel-section-3']}>
+        <div className={viewStyles['nudge-panel-message']}>
           <div className="inline-controls">
-            <span className={viewStyles['nudge-panel-caption']}>Chat nudge (DingTalk / Feishu / Slack)</span>
-            <Button variant="ghost" color="neutral" size="small" onClick={() => copy(nudge.nudge_message)} className={viewStyles['action']}>copy</Button>
+            <span className={viewStyles['nudge-panel-caption']}>{t('work.chatNudge')}</span>
+            <Button variant="ghost" color="neutral" size="small" onClick={() => copy(nudge.nudge_message)} className={viewStyles['action']}>{t('common.copy')}</Button>
           </div>
           <div className={viewStyles['nudge-panel-detail-small']}>{nudge.nudge_message}</div>
         </div>

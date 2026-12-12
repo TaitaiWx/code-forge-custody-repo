@@ -1,128 +1,122 @@
-import { Button, Card, Input, TextLink } from 'minerva-design'
-import { FormEvent, useEffect, useState } from 'react'
+import { Alert, Button, FormField, Input, LoadingState, TextLink } from 'minerva-design'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, Recovery } from '../api'
-import { useT } from '../i18n'
+import AuthLayout, { BackToLogin } from '../components/AuthLayout'
+import styles from '../components/AuthLayout.module.css'
 import PasswordStrength from '../components/PasswordStrength'
-import viewStyles from './Recovery.module.css'
+import { useT } from '../i18n'
 
 export function ForgotPasswordPage() {
   const t = useT()
   const [identifier, setIdentifier] = useState('')
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
-  async function submit(e: FormEvent) {
-    e.preventDefault()
+  const [error, setError] = useState(false)
+  async function submit(event: FormEvent) {
+    event.preventDefault()
     setBusy(true)
+    setError(false)
     try {
-      const isEmail = identifier.includes('@')
       const id = identifier.trim()
-      await Recovery.forgot(isEmail ? { email: id } : { username: id })
-    } catch {} // intentionally swallow — endpoint always 202s
-    setDone(true)
-    setBusy(false)
+      await Recovery.forgot(id.includes('@') ? { email: id } : { username: id })
+      setDone(true)
+    } catch { setError(true) }
+    finally { setBusy(false) }
   }
   return (
-    <div className={viewStyles['forgot-password-page-content']}>
-      <Card padding="none" className={viewStyles['forgot-password-page-section']}>
-        <div>
-          <div className={viewStyles['forgot-password-page-content-2']}>forged</div>
-          <div className={viewStyles['forgot-password-page-detail']}>{t('forgot.title')}</div>
-        </div>
-        {done ? (
-          <>
-            <div className={viewStyles['forgot-password-page-status']}>
-              {t('forgot.sent')}
-            </div>
-            <Link to="/login" className={viewStyles['forgot-password-page-link']}>{t('forgot.back')}</Link>
-          </>
-        ) : (
-          <form onSubmit={submit} className={viewStyles['forgot-password-page-form']}>
-            <p className="supporting-caption">{t('forgot.help')}</p>
-            <div>
-              <label className="label">{t('login.username')} / {t('account.email')}</label>
-              <Input
-                autoFocus
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-
-                required
-              />
-            </div>
-            <Button variant="solid" size="small" type="submit" disabled={busy || !identifier.trim()} className={viewStyles['forgot-password-page-action']}>
-              {t('forgot.submit')}
-            </Button>
-            <Link to="/login" className={viewStyles['forgot-password-page-link']}>{t('forgot.back')}</Link>
-          </form>
-        )}
-      </Card>
-    </div>
+    <AuthLayout title={t('forgot.title')} icon="key" description={done ? undefined : t('forgot.help')}>
+      {done ? <Alert variant="subtle" color="success" size="small">{t('forgot.sent')}</Alert> : (
+        <form onSubmit={submit} className={styles.form}>
+          <FormField label={t('auth.identifier')}>
+            <Input autoFocus required autoComplete="username" autoCapitalize="none" spellCheck={false}
+              name="identifier" value={identifier} onChange={(event) => setIdentifier(event.target.value)} />
+          </FormField>
+          {error && <Alert color="danger" variant="subtle" size="small">{t('common.failed')}</Alert>}
+          <Button fullWidth type="submit" loading={busy} disabled={!identifier.trim()}>{t('forgot.submit')}</Button>
+        </form>
+      )}
+      <BackToLogin />
+    </AuthLayout>
   )
 }
 
 export function ResetPasswordPage() {
   const t = useT()
   const [params] = useSearchParams()
-  const tok = params.get('token') || ''
+  const token = params.get('token') || ''
   const navigate = useNavigate()
-  const [pw, setPw] = useState('')
+  const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
-  const [err, setErr] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  async function submit(e: FormEvent) {
-    e.preventDefault()
-    setErr(null)
-    if (pw !== confirm) { setErr(t('reset.mismatch')); return }
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (password !== confirm) { setError(t('reset.mismatch')); return }
+    setError(null)
     setBusy(true)
     try {
-      await Recovery.reset(tok, pw)
+      await Recovery.reset(token, password)
       navigate('/login?reset=1', { replace: true })
-    } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Failed')
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t('common.failed'))
     } finally { setBusy(false) }
   }
   return (
-    <div className={viewStyles['forgot-password-page-content']}>
-      <form onSubmit={submit} className={`panel ${viewStyles['forgot-password-page-section']}`}>
-        <div>
-          <div className={viewStyles['forgot-password-page-content-2']}>forged</div>
-          <div className={viewStyles['forgot-password-page-detail']}>{t('reset.title')}</div>
-        </div>
-        <div>
-          <label className="label">{t('reset.password')}</label>
-          <Input value={pw} onChange={(e) => setPw(e.target.value)} type="password"  minLength={8} autoFocus required />
-          <PasswordStrength password={pw} />
-        </div>
-        <div>
-          <label className="label">{t('reset.confirm')}</label>
-          <Input value={confirm} onChange={(e) => setConfirm(e.target.value)} type="password"  minLength={8} required />
-        </div>
-        {err && <div className="validation-message">{err}</div>}
-        <Button variant="solid" size="small" type="submit" disabled={busy} className={viewStyles['forgot-password-page-action']}>{t('reset.submit')}</Button>
-      </form>
-    </div>
+    <AuthLayout title={t('reset.title')} icon="key">
+      {token ? (
+        <form onSubmit={submit} className={styles.form}>
+          <FormField label={t('reset.password')}>
+            <Input name="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)}
+              autoComplete="new-password" minLength={8} autoFocus required />
+            <PasswordStrength password={password} />
+          </FormField>
+          <FormField label={t('reset.confirm')}>
+            <Input name="confirm" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)}
+              autoComplete="new-password" minLength={8} required />
+          </FormField>
+          {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
+          <Button type="submit" fullWidth loading={busy}>{t('reset.submit')}</Button>
+        </form>
+      ) : (
+        <>
+          <Alert color="danger" variant="subtle" size="small">{t('verify.fail')}</Alert>
+          <TextLink asChild><Link to="/forgot">{t('forgot.submit')}</Link></TextLink>
+        </>
+      )}
+      <BackToLogin />
+    </AuthLayout>
   )
 }
 
-export function VerifyEmailPage() {
+export function VerifyEmailPage({ inWorkspace = false }: { inWorkspace?: boolean }) {
   const t = useT()
   const [params] = useSearchParams()
-  const tok = params.get('token') || ''
+  const token = params.get('token') || ''
   const [state, setState] = useState<'loading' | 'ok' | 'fail'>('loading')
+  const request = useRef<{ token: string; result: Promise<void> } | null>(null)
+
   useEffect(() => {
-    Recovery.verifyEmail(tok).then(() => setState('ok')).catch(() => setState('fail'))
-  }, [tok])
-  return (
-    <div className={viewStyles['forgot-password-page-content']}>
-      <Card padding="none" className={viewStyles['forgot-password-page-section']}>
-        <div className={viewStyles['forgot-password-page-content-2']}>forged</div>
-        <div className={viewStyles['verify-email-page-detail']}>
-          {state === 'loading' && t('common.loading')}
-          {state === 'ok' && <span className={viewStyles['verify-email-page-status']}>{t('verify.ok')}</span>}
-          {state === 'fail' && <span className={viewStyles['verify-email-page-status-error']}>{t('verify.fail')}</span>}
-        </div>
-        <TextLink asChild className={viewStyles['verify-email-page-link']}><Link to="/login">{t('forgot.back')}</Link></TextLink>
-      </Card>
-    </div>
+    if (!token) { setState('fail'); return }
+    let mounted = true
+    setState('loading')
+    // Verification redeems a single-use token. Reuse the request if the effect is replayed.
+    if (request.current?.token !== token) request.current = { token, result: Recovery.verifyEmail(token) }
+    request.current.result.then(
+      () => { if (mounted) setState('ok') },
+      () => { if (mounted) setState('fail') },
+    )
+    return () => { mounted = false }
+  }, [token])
+
+  const status = state === 'loading' ? <LoadingState size="small" label={t('common.loading')} />
+    : <Alert variant="subtle" size="small" color={state === 'ok' ? 'success' : 'danger'}>{t(state === 'ok' ? 'verify.ok' : 'verify.fail')}</Alert>
+  if (inWorkspace) return (
+    <section className={styles.embedded}>
+      <h1>{t('verify.title')}</h1>
+      {status}
+      <TextLink asChild><Link to="/account">{t('nav.account')}</Link></TextLink>
+    </section>
   )
+  return <AuthLayout title={t('verify.title')} icon="user">{status}<BackToLogin /></AuthLayout>
 }

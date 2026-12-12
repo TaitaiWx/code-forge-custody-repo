@@ -1,11 +1,5 @@
 import { useLayoutEffect, type DependencyList } from 'react'
 
-// useGlobalShortcuts wires document-level keyboard shortcuts. Skips if the user
-// is typing into an input / textarea / contenteditable so we don't hijack their
-// keystrokes mid-paragraph.
-//
-// The bindings map is captured fresh each render so callers can safely close
-// over local state. Use sparingly — too many global keys = accidental triggers.
 export function useGlobalShortcuts(bindings: Record<string, () => void>, deps: DependencyList = []) {
   useLayoutEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -15,9 +9,7 @@ export function useGlobalShortcuts(bindings: Record<string, () => void>, deps: D
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
         if (t.isContentEditable) return
       }
-      // Build the binding key. We support plain letters, "/", "?", "Esc".
       let key = e.key
-      // Normalize.
       if (key === 'Escape') key = 'Esc'
       const fn = bindings[key]
       if (fn) {

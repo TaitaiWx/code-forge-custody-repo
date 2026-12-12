@@ -32,26 +32,21 @@ use super::{RepositoryState, identify, lock_write_policy, unavailable};
 const MAX_BODY: usize = 25 << 20;
 
 const WORKFLOW_PATH: &str = ".forge/workflow.yaml";
-const WORKFLOW_STARTER: &str = r#"# .forge/workflow.yaml
-# Triggered on every push to any branch. See /api/docs for the full schema.
-
-name: ci
+const WORKFLOW_STARTER: &str = r#"name: Verify source
+on: [push, pull_request, workflow_dispatch]
 
 jobs:
-  test:
-    runs-on: ubuntu
-    image: alpine:3.20
+  verify-workflow:
+    image: alpine:3.24
     steps:
-      - name: checkout
-        run: echo "Files are auto-checked-out into the working dir."
-      - name: build
-        run: |
-          echo "==> build"
-          # Replace with your real build, e.g.:
-          # go build ./...
-          # npm ci && npm test
-      - name: smoke
-        run: echo "all good"
+      - name: Verify the checked-out workflow
+        run: test -s .forge/workflow.yaml && cksum .forge/workflow.yaml
+  verify-source-archive:
+    needs: [verify-workflow]
+    image: alpine:3.24
+    steps:
+      - name: Check that the source tree can be archived
+        run: tar --exclude=.git -cf /dev/null .
 "#;
 
 pub(super) fn router() -> Router<RepositoryState> {

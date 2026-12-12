@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <style>
+    .mark { fill: #b8431f }
+    .spark { fill: #d98a2b }
+    @media (prefers-color-scheme: dark) {
+      .mark { fill: #f08a4b }
+      .spark { fill: #f7c79b }
+    }
+  </style>
+  <path class="mark" d="M8 5h25l-4 7H15v6h11l-4 7h-7v10H8V5Z"/>
+  <path class="spark" d="m29 22 5 4-5 9-5-9 5-4Z"/>
+</svg>

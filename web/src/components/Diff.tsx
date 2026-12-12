@@ -1,241 +1,175 @@
-import { Button } from 'minerva-design'
-import { useMemo, useState } from 'react'
+import { Button, SegmentedControl } from 'minerva-design'
+import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import type { FileDiff } from '../api'
-import viewStyles from './Diff.module.css'
+import { useT } from '../i18n'
+import { Icon } from './Icon'
+import styles from './Diff.module.css'
+
+const copy = {
+  zh: {
+    'diff.mode': '差异视图', 'diff.unified': '统一视图', 'diff.split': '并排视图',
+    'diff.old': '修改前', 'diff.new': '修改后', 'diff.count': '{count} 个文件有变更',
+    'diff.emptyPatch': '此文件没有可显示的文本差异。', 'diff.line.old': '在旧版第 {line} 行添加评论',
+    'diff.line.new': '在新版第 {line} 行添加评论', 'diff.added': '新增', 'diff.deleted': '删除',
+    'diff.modified': '修改', 'diff.renamed': '重命名',
+  },
+  en: {
+    'diff.mode': 'Diff view', 'diff.unified': 'Unified', 'diff.split': 'Side-by-side',
+    'diff.old': 'Before', 'diff.new': 'After', 'diff.count': 'Changed files · {count}',
+    'diff.emptyPatch': 'No textual diff for this file.', 'diff.line.old': 'Comment on old line {line}',
+    'diff.line.new': 'Comment on new line {line}', 'diff.added': 'Added', 'diff.deleted': 'Deleted',
+    'diff.modified': 'Modified', 'diff.renamed': 'Renamed',
+  },
+}
+
+export type DiffMode = 'unified' | 'split'
+export type DiffSide = 'old' | 'new'
+
+export function useDiffMode() {
+  const [mode, setMode] = useState<DiffMode>(() => {
+    try { return localStorage.getItem('forged_diff_mode') === 'split' ? 'split' : 'unified' }
+    catch { return 'unified' }
+  })
+  function choose(value: DiffMode) {
+    setMode(value)
+    try { localStorage.setItem('forged_diff_mode', value) } catch { /* Storage is optional. */ }
+  }
+  return [mode, choose] as const
+}
+
+export function DiffToolbar({ count, mode, onChange, reviewable = false }: {
+  count: number; mode: DiffMode; onChange: (mode: DiffMode) => void; reviewable?: boolean
+}) {
+  const t = useT(copy)
+  return <div className={styles.toolbar}>
+    <span className="supporting-caption">{t(reviewable ? 'work.diffHint' : 'diff.count', { count })}</span>
+    <SegmentedControl<DiffMode> size="small" value={mode} onChange={onChange} aria-label={t('diff.mode')}
+      options={[{ value: 'unified', label: t('diff.unified') }, { value: 'split', label: t('diff.split') }]} />
+  </div>
+}
 
 export default function Diff({ files }: { files: FileDiff[] }) {
-  const [split, setSplit] = useState(false)
-  if (!files || files.length === 0) {
-    return <div className="quiet-copy">No file changes.</div>
-  }
-  return (
-    <div className={viewStyles['section']}>
-      <div className="split-header">
-        <div className="supporting-caption">
-          {files.length} file{files.length === 1 ? '' : 's'} changed
-        </div>
-        <div className={viewStyles['row']}>
-          <Button variant="ghost" color="neutral" size="small" onClick={() => setSplit(false)} className={`${viewStyles['action']} ` + (!split ? viewStyles['selected'] : viewStyles['muted'])}>Unified</Button>
-          <Button variant="ghost" color="neutral" size="small" onClick={() => setSplit(true)} className={`${viewStyles['action']} ` + (split ? viewStyles['selected'] : viewStyles['muted'])}>Split</Button>
-        </div>
-      </div>
-      {files.map((f, i) => (
-        <FileBlock key={i} file={f} split={split} />
-      ))}
-    </div>
-  )
+  const t = useT()
+  const [mode, choose] = useDiffMode()
+  if (!files?.length) return <p className="quiet-copy">{t('work.noChanges')}</p>
+  return <div className={styles.files}>
+    <DiffToolbar count={files.length} mode={mode} onChange={choose} />
+    {files.map(file => <DiffFile key={file.to || file.from} file={file} mode={mode} />)}
+  </div>
 }
 
-function FileBlock({ file, split }: { file: FileDiff; split: boolean }) {
-  const [open, setOpen] = useState(true)
-  const path = file.to || file.from
-  const badge = actionBadge(file.action)
-  return (
-    <div className={viewStyles['file-block-viewport']}>
-      <Button variant="ghost" color="neutral" size="small"
-        onClick={() => setOpen((v) => !v)}
-        className={`row-hover ${viewStyles['file-block-action']}`}
-      >
-        <span className="quiet-caption">{open ? '▾' : '▸'}</span>
-        <span className={`${viewStyles['file-block-detail']} ` + badge.className}>
-          {badge.label}
-        </span>
-        <span className={viewStyles['file-block-identifier']}>{path}</span>
-        {file.action === 'renamed' && file.from !== file.to && (
-          <span className={viewStyles['file-block-identifier-compact']}>← {file.from}</span>
-        )}
-      </Button>
-      {open && (split ? <SplitDiff patch={file.patch} /> : <UnifiedDiff patch={file.patch} />)}
-    </div>
-  )
-}
-
-function SplitDiff({ patch }: { patch: string }) {
-  const lines = useMemo(() => parsePatch(patch), [patch])
-  if (!lines.length) return <div className={viewStyles['split-diff-detail']}>No textual diff.</div>
-  // Pair up del/add lines into rows; bare ctx lines occupy both columns.
-  type Cell = { text: string; kind: DLine['kind']; num?: number }
-  const rows: { left?: Cell; right?: Cell }[] = []
-  let i = 0
-  while (i < lines.length) {
-    const l = lines[i]
-    if (l.kind === 'hunk' || l.kind === 'meta') {
-      rows.push({ left: { text: l.text, kind: l.kind }, right: { text: l.text, kind: l.kind } })
-      i++; continue
-    }
-    if (l.kind === 'ctx') {
-      rows.push({ left: { text: l.text, kind: 'ctx', num: l.oldLine }, right: { text: l.text, kind: 'ctx', num: l.newLine } })
-      i++; continue
-    }
-    if (l.kind === 'del') {
-      // Look ahead: pair up consecutive dels with following adds.
-      const dels: DLine[] = []
-      while (i < lines.length && lines[i].kind === 'del') { dels.push(lines[i]); i++ }
-      const adds: DLine[] = []
-      while (i < lines.length && lines[i].kind === 'add') { adds.push(lines[i]); i++ }
-      const max = Math.max(dels.length, adds.length)
-      for (let j = 0; j < max; j++) {
-        const d = dels[j]
-        const a = adds[j]
-        rows.push({
-          left: d ? { text: d.text, kind: 'del', num: d.oldLine } : undefined,
-          right: a ? { text: a.text, kind: 'add', num: a.newLine } : undefined,
-        })
-      }
-      continue
-    }
-    if (l.kind === 'add') {
-      rows.push({ right: { text: l.text, kind: 'add', num: l.newLine } })
-      i++; continue
-    }
-  }
-  return (
-    <div className={viewStyles['split-diff-detail-horizontal']}>
-      <table className={viewStyles['split-diff-table']}>
-        <colgroup>
-          <col className={viewStyles['split-diff-col']} />
-          <col />
-          <col className={viewStyles['split-diff-col']} />
-          <col />
-        </colgroup>
-        <tbody>
-          {rows.map((r, idx) => (
-            <tr key={idx}>
-              <td className={`${viewStyles['split-diff-cell']} ` + bgFor(r.left?.kind)}>{r.left?.num ?? ''}</td>
-              <td className={`${viewStyles['split-diff-cell-2']} ` + bgFor(r.left?.kind)}>
-                {r.left?.text || ''}
-              </td>
-              <td className={`${viewStyles['split-diff-cell']} ` + bgFor(r.right?.kind)}>{r.right?.num ?? ''}</td>
-              <td className={`${viewStyles['split-diff-cell-2']} ` + bgFor(r.right?.kind)}>
-                {r.right?.text || ''}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-function bgFor(k?: string): string {
-  switch (k) {
-    case 'add': return viewStyles['bg-for-add']
-    case 'del': return viewStyles['bg-for-del']
-    case 'hunk': return viewStyles['bg-for-hunk']
-    case 'meta': return viewStyles['bg-for-meta']
-    default: return viewStyles['bg-for-default']
-  }
-}
-
-function UnifiedDiff({ patch }: { patch: string }) {
-  const lines = useMemo(() => parsePatch(patch), [patch])
-  if (!lines.length) {
-    return <div className={viewStyles['split-diff-detail']}>No textual diff (binary or empty).</div>
-  }
-  return (
-    <div className={viewStyles['split-diff-detail-horizontal']}>
-      {lines.map((l, i) => (
-        <div
-          key={i}
-          className={
-            `${viewStyles['unified-diff-content']} ` +
-            (l.kind === 'add'
-              ? viewStyles['bg-for-add']
-              : l.kind === 'del'
-                ? viewStyles['bg-for-del']
-                : l.kind === 'hunk'
-                  ? viewStyles['bg-for-hunk']
-                  : l.kind === 'meta'
-                    ? viewStyles['bg-for-meta']
-                    : viewStyles['bg-for-default'])
-          }
-        >
-          <span className={viewStyles['unified-diff-caption']}>
-            {l.oldLine ?? ''}
-          </span>
-          <span className={viewStyles['unified-diff-caption']}>
-            {l.newLine ?? ''}
-          </span>
-          <span className={viewStyles['unified-diff-caption-muted']}>
-            {l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '}
-          </span>
-          <span className={viewStyles['unified-diff-detail']}>{l.text}</span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-type DLine = {
-  kind: 'add' | 'del' | 'ctx' | 'hunk' | 'meta'
+type PatchLine = {
+  kind: 'ctx' | 'del' | 'add' | 'hunk' | 'meta'
   text: string
-  oldLine?: number  // line number in the OLD file (del + ctx have it)
-  newLine?: number  // line number in the NEW file (add + ctx have it)
+  old?: number
+  new?: number
 }
 
-// parsePatch tracks running line numbers from each `@@ -OLD,N +NEW,M @@`
-// hunk header so the unified renderer can show 2-column line numbers.
-function parsePatch(patch: string): DLine[] {
-  const out: DLine[] = []
-  if (!patch) return out
-  let oldNum = 0
-  let newNum = 0
-  let inHunk = false
+function parsePatch(patch: string): PatchLine[] {
+  const lines: PatchLine[] = []
+  let old = 0, next = 0, inHunk = false
   for (const raw of patch.split('\n')) {
-    // File-header lines (diff --git, index, mode, ---/+++) precede the first
-    // @@; the file header row already shows the path, so drop them.
-    if (raw.startsWith('diff --git')) inHunk = false
-    if (!inHunk && !raw.startsWith('@@')) continue
-    // A bare empty string is the patch's trailing newline; blank context
-    // lines carry a leading space.
-    if (raw === '') continue
-    if (raw.startsWith('@@')) {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw)
+    if (hunk) {
+      old = Number(hunk[1])
+      next = Number(hunk[2])
       inHunk = true
-      // Parse "@@ -21,3 +21,4 @@ ..." → oldNum=21, newNum=21
-      const m = /@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw)
-      if (m) {
-        oldNum = parseInt(m[1], 10)
-        newNum = parseInt(m[2], 10)
+      lines.push({ kind: 'hunk', text: raw })
+    } else if (raw.startsWith('diff --git')) {
+      inHunk = false
+    } else if (inHunk && raw) {
+      switch (raw[0]) {
+        case '+': lines.push({ kind: 'add', text: raw.slice(1), new: next++ }); break
+        case '-': lines.push({ kind: 'del', text: raw.slice(1), old: old++ }); break
+        case ' ': lines.push({ kind: 'ctx', text: raw.slice(1), old: old++, new: next++ }); break
+        case '\\': lines.push({ kind: 'meta', text: raw }); break
       }
-      out.push({ kind: 'hunk', text: raw })
-      continue
     }
-    if (raw.startsWith('+')) {
-      out.push({ kind: 'add', text: raw.slice(1), newLine: newNum })
-      newNum++
-      continue
-    }
-    if (raw.startsWith('-')) {
-      out.push({ kind: 'del', text: raw.slice(1), oldLine: oldNum })
-      oldNum++
-      continue
-    }
-    if (raw.startsWith('\\')) {
-      // "\ No newline at end of file" — meta, no line number bump
-      out.push({ kind: 'meta', text: raw })
-      continue
-    }
-    out.push({
-      kind: 'ctx',
-      text: raw.startsWith(' ') ? raw.slice(1) : raw,
-      oldLine: oldNum,
-      newLine: newNum,
-    })
-    oldNum++
-    newNum++
   }
-  return out
+  return lines
 }
 
-function actionBadge(a: string) {
-  switch (a) {
-    case 'added':
-      return { label: 'added', className: viewStyles['action-badge-added'] }
-    case 'deleted':
-      return { label: 'deleted', className: viewStyles['action-badge-deleted'] }
-    case 'renamed':
-      return { label: 'renamed', className: viewStyles['action-badge-renamed'] }
-    default:
-      return { label: 'modified', className: viewStyles['action-badge-modified'] }
+type DiffRow = { left?: PatchLine; right?: PatchLine; note?: PatchLine }
+
+function layoutRows(lines: PatchLine[], mode: DiffMode): DiffRow[] {
+  const rows: DiffRow[] = []
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i++]
+    if (line.kind === 'hunk' || line.kind === 'meta') {
+      rows.push({ note: line })
+    } else if (mode === 'split' && line.kind === 'del') {
+      const removed = [line], added: PatchLine[] = []
+      while (lines[i]?.kind === 'del') removed.push(lines[i++])
+      while (lines[i]?.kind === 'add') added.push(lines[i++])
+      for (let j = 0; j < Math.max(removed.length, added.length); j++) {
+        rows.push({ left: removed[j], right: added[j] })
+      }
+    } else {
+      rows.push({ left: line.old === undefined ? undefined : line, right: line.new === undefined ? undefined : line })
+    }
   }
+  return rows
+}
+
+type ReviewLines = {
+  onSelect?: (side: DiffSide, line: number) => void
+  renderAnnotation?: (side: DiffSide, line: number) => ReactNode
+}
+
+export function DiffFile({ file, mode, onSelect, renderAnnotation, reviewCount }: {
+  file: FileDiff; mode: DiffMode; reviewCount?: number
+} & ReviewLines) {
+  const t = useT(copy)
+  const [open, setOpen] = useState(true)
+  const lines = useMemo(() => parsePatch(file.patch), [file.patch])
+  const rows = useMemo(() => layoutRows(lines, mode), [lines, mode])
+  const split = mode === 'split'
+  const path = file.to || file.from
+  function gutter(side: DiffSide, line?: PatchLine) {
+    const number = line?.[side]
+    const label = number !== undefined && onSelect ? t('diff.line.' + side, { line: number }) : undefined
+    return <td className={styles.number} data-kind={line?.kind}>{label && number !== undefined
+      ? <Button type="button" variant="ghost" color="neutral" size="small" className={styles.lineButton}
+        aria-label={label} title={label} onClick={() => onSelect?.(side, number)}>{number}</Button>
+      : number}</td>
+  }
+  function code(side: DiffSide, line?: PatchLine) {
+    const number = line?.[side]
+    return <td className={styles.code} data-kind={line?.kind} onClick={onSelect && number !== undefined
+      ? () => { if (!window.getSelection()?.toString()) onSelect(side, number) } : undefined}>
+      {line && <><span aria-hidden="true" className={styles.marker}>{line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' '}</span>{line.text}</>}
+    </td>
+  }
+  return <section className={styles.file} aria-label={path}>
+    <Button variant="ghost" color="neutral" size="small" aria-expanded={open} className={styles.fileHeader}
+      startIcon={<Icon name={open ? 'chevronDown' : 'chevron'} size={14} />} onClick={() => setOpen(!open)}>
+      <span className={styles.fileTitle}><code>{path}</code>
+        {file.action === 'renamed' && file.from !== file.to && <small>← {file.from}</small>}
+        <small>{t('diff.' + file.action)}</small>
+        {!!reviewCount && <small>{t('issues.comment.submit')} · {reviewCount}</small>}
+      </span>
+    </Button>
+    {open && (rows.length ? <div className={styles.scroll}>
+      <table className={styles.table} data-mode={mode} aria-label={t('diff.' + mode) + ' · ' + path}>
+        <colgroup><col className={styles.gutter} />{split && <col />}<col className={styles.gutter} /><col /></colgroup>
+        {split && <thead><tr><th colSpan={2}>{t('diff.old')}</th><th colSpan={2}>{t('diff.new')}</th></tr></thead>}
+        <tbody>{rows.map(({ left, right, note }, i) => {
+          const oldAnnotation = left?.old === undefined ? null : renderAnnotation?.('old', left.old)
+          const newAnnotation = right?.new === undefined ? null : renderAnnotation?.('new', right.new)
+          return <Fragment key={i}>
+            {note ? <tr><td colSpan={split ? 4 : 3} className={styles.note} data-kind={note.kind}>{note.text}</td></tr>
+              : <tr>
+                {gutter('old', left)}
+                {split && code('old', left)}
+                {gutter('new', right)}
+                {right || split ? code('new', right) : code('old', left)}
+              </tr>}
+            {(oldAnnotation || newAnnotation) && (split ? <tr className={styles.annotations}>
+              <td colSpan={2}>{oldAnnotation}</td><td colSpan={2}>{newAnnotation}</td>
+            </tr> : <tr className={styles.annotations}><td colSpan={3}>{oldAnnotation}{newAnnotation}</td></tr>)}
+          </Fragment>
+        })}</tbody>
+      </table>
+    </div> : <p className={styles.empty}>{t('diff.emptyPatch')}</p>)}
+  </section>
 }

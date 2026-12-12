@@ -323,12 +323,16 @@ pub(crate) async fn reserve_repository(
         "INSERT INTO repos (owner_id, org_id, name, description, is_private, default_branch,
                             parent_id, created_at, updated_at{id_column})
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8{id_value})
-         ON CONFLICT DO NOTHING RETURNING id"
+         ON CONFLICT DO NOTHING RETURNING id,
+             ($2 IS NULL
+              OR EXISTS (SELECT 1 FROM users WHERE id = $1 AND is_admin <> 0)
+              OR EXISTS (SELECT 1 FROM org_members WHERE org_id = $2 AND user_id = $1
+                         AND role IN ('owner', 'admin'))) AS can_admin"
     );
-    let id: i64 = storage_query!(
+    let (id, can_admin): (i64, bool) = storage_query!(
         &mut *tx,
         {
-            let query = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            let query = sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(actor_id)
                 .bind(entry.org_id)
                 .bind(entry.name)
@@ -351,6 +355,7 @@ pub(crate) async fn reserve_repository(
     Ok(ReadableRepository {
         id,
         namespace: entry.namespace,
+        org_id: entry.org_id,
         name: entry.name.into(),
         description: entry.description.into(),
         is_private: entry.private,
@@ -360,6 +365,7 @@ pub(crate) async fn reserve_repository(
         default_branch: entry.default_branch.into(),
         updated_at: at.to_rfc3339_opts(SecondsFormat::Secs, true),
         can_write: true,
+        can_admin,
     })
 }
 
@@ -388,14 +394,20 @@ pub(crate) async fn authorize_organization(
         fetch_optional
     )
     .context("verify organization repository creator")?;
-    let administrator = matches!(role.as_deref(), Some("owner" | "admin"));
-    if !administrator && role.as_deref() != Some("member") {
-        return Err(RepositoryCreationError::OrganizationAccess);
-    }
-    if !administrator && !organization.allows_creation {
-        return Err(RepositoryCreationError::OrganizationCreationDisabled);
-    }
+    check_organization_creator(role.as_deref(), organization.allows_creation)?;
     Ok(organization)
+}
+
+pub(crate) fn check_organization_creator(
+    role: Option<&str>,
+    allows_creation: bool,
+) -> Result<(), RepositoryCreationError> {
+    match role {
+        Some("owner" | "admin") => Ok(()),
+        Some("member") if allows_creation => Ok(()),
+        Some("member") => Err(RepositoryCreationError::OrganizationCreationDisabled),
+        _ => Err(RepositoryCreationError::OrganizationAccess),
+    }
 }
 
 pub(crate) async fn record_creation(

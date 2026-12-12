@@ -1,4 +1,4 @@
-import { Button, Card, Checkbox, FormField, Input, Select, SelectItem, TextLink } from 'minerva-design'
+import { AutoComplete, Button, Checkbox, FormField, Input, SegmentedControl, Select, SelectItem, TextLink } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import {
@@ -32,10 +32,11 @@ import SecretProtectionSettings from '../components/SecretProtectionSettings'
 import PushMirrorSettings from '../components/PushMirrorSettings'
 import { confirm } from '../components/Confirm'
 import { useT } from '../i18n'
+import { repoSettingsCopy } from './repoSettingsCopy'
 import viewStyles from './RepoSettings.module.css'
 
 export default function RepoSettings() {
-  const t = useT()
+  const t = useT(repoSettingsCopy)
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   const navigate = useNavigate()
   const { repo, setRepo } = useOutletContext<{ repo: Repo; setRepo: (repo: Repo) => void }>()
@@ -59,7 +60,7 @@ export default function RepoSettings() {
       })
       setRepo(r)
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Save failed')
+      setError(e instanceof ApiError ? e.message : t('common.failed'))
     }
   }
 
@@ -76,42 +77,29 @@ export default function RepoSettings() {
       await RepoApi.remove(owner, name)
       navigate('/repos')
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Delete failed')
+      toast.error(e instanceof ApiError ? e.message : t('common.failed'))
     }
   }
 
   return (
     <div className={viewStyles['section']}>
-      <section className={viewStyles['section-2']}>
-        <h2 className={viewStyles['subheading']}>General</h2>
-        <form onSubmit={handleSave} className={`panel ${viewStyles['form']}`}>
+      <section aria-labelledby="repository-general-heading">
+        <h2 id="repository-general-heading">{t('repoSettings.general')}</h2>
+        <form onSubmit={handleSave} className={viewStyles.generalForm}>
+          <FormField label={t('repoSettings.description')}>
+            <Input value={description} onChange={(e) => setDescription(e.target.value)} />
+          </FormField>
+          <FormField label={t('insights.defaultBranch')}>
+            <Input value={defaultBranch} onChange={(e) => setDefaultBranch(e.target.value)} className={viewStyles.field} />
+          </FormField>
           <div>
-            <label className="label">Description</label>
-            <Input value={description} onChange={(e) => setDescription(e.target.value)}  />
-          </div>
-          <div>
-            <label className="label">Default branch</label>
-            <Input value={defaultBranch} onChange={(e) => setDefaultBranch(e.target.value)} className={viewStyles['field']} />
-          </div>
-          <div>
-            <label className="label">Visibility</label>
-            <Select size="small"
-              value={isPrivate ? 'private' : 'public'}
+            <span className="label" id="repository-visibility">{t('repos.field.visibility')}</span>
+            <SegmentedControl size="small" aria-labelledby="repository-visibility" value={isPrivate ? 'private' : 'public'}
               onChange={(value) => setIsPrivate(value === 'private')}
-
-            >
-              <SelectItem value="private">Private</SelectItem>
-              <SelectItem value="public">Public</SelectItem>
-            </Select>
+              options={['private', 'public'].map(value => ({ value, label: t('repos.visibility.' + value) }))} />
           </div>
-          {error && (
-            <div className={viewStyles['status']}>{error}</div>
-          )}
-          <div className={viewStyles['content']}>
-            <Button variant="solid" size="small" type="submit" >
-              Save
-            </Button>
-          </div>
+          <Button variant="solid" size="small" type="submit">{t('common.save')}</Button>
+          {error && <p role="alert" className="validation-message">{error}</p>}
         </form>
       </section>
 
@@ -127,26 +115,26 @@ export default function RepoSettings() {
       <ArchiveSection owner={owner} name={name} repo={repo} onChange={(r) => setRepo(r)} />
       <TransferSection owner={owner} name={name} />
 
-      <section className={viewStyles['section-2']}>
-        <h2 className={viewStyles['subheading-large']}>Danger zone</h2>
-        <Card padding="none" className={viewStyles['toolbar']}>
+      <section aria-labelledby="repository-delete-heading">
+        <h2 className={viewStyles['subheading-large']} id="repository-delete-heading">{t('repoSettings.danger')}</h2>
+        <div className={viewStyles['toolbar']}>
           <div>
-            <div className={viewStyles['detail']}>Delete this repository</div>
+            <div className={viewStyles['detail']}>{t('repoSettings.deleteRepo')}</div>
             <div className={viewStyles['detail-compact']}>
-              Removes all git data, PRs, issues, pipelines, webhooks, and collaborators.
+              {t('repoSettings.delDetails')}
             </div>
           </div>
           <Button variant="outline" color="danger" size="small" onClick={handleDelete}>
             {t('common.delete')}
           </Button>
-        </Card>
+        </div>
       </section>
     </div>
   )
 }
 
 function MergeQueueSettings({ owner, name, defaultBranch }: { owner: string; name: string; defaultBranch: string }) {
-  const t = useT()
+  const t = useT(repoSettingsCopy)
   const [settings, setSettings] = useState<MergeQueueSetting[] | null>(null)
   const [branch, setBranch] = useState(defaultBranch)
   const [workflow, setWorkflow] = useState('.forge/workflow.yaml')
@@ -206,12 +194,12 @@ function MergeQueueSettings({ owner, name, defaultBranch }: { owner: string; nam
   }
 
   return (
-    <section className={viewStyles['section-2']} aria-label={t('merge_queue.title')}>
-      <h2 className={viewStyles['subheading']}>{t('merge_queue.title')}</h2>
+    <section aria-label={t('merge_queue.title')}>
+      <h2>{t('merge_queue.title')}</h2>
       <p className="supporting-copy">{t('merge_queue.requirement')}</p>
       {settings === null && !error && <p role="status" className="supporting-copy">{t('common.loading')}</p>}
       {settings && (
-        <form className={`panel ${viewStyles['merge-queue-settings-form']}`} onSubmit={(e) => {
+        <form className={viewStyles['merge-queue-settings-form']} onSubmit={(e) => {
           e.preventDefault()
           void save({
             branch: branch.trim(),
@@ -243,7 +231,7 @@ function MergeQueueSettings({ owner, name, defaultBranch }: { owner: string; nam
       )}
       {error && <p className="validation-message" role="alert">{error}</p>}
       {settings && settings.length > 0 && (
-        <Card as="ul" padding="none" className="rows">
+        <ul className={viewStyles.settingsList}>
           {settings.map((setting) => (
             <li className={viewStyles['merge-queue-settings-toolbar']} key={setting.branch}>
               <div className={viewStyles['merge-queue-settings-row']}>
@@ -257,21 +245,22 @@ function MergeQueueSettings({ owner, name, defaultBranch }: { owner: string; nam
                 )}
               </div>
               <div className="inline-controls">
-                <Button variant="ghost" color="neutral" size="small"  disabled={busy} onClick={() => edit(setting)} type="button">{t('merge_queue.edit')}</Button>
-                <Button variant="ghost" color="neutral" size="small"  disabled={busy} onClick={() => disable(setting)} type="button">{t('merge_queue.disable')}</Button>
+                <Button variant="ghost" color="neutral" size="small" disabled={busy} onClick={() => edit(setting)} type="button">{t('merge_queue.edit')}</Button>
+                <Button variant="ghost" color="neutral" size="small" disabled={busy} onClick={() => disable(setting)} type="button">{t('merge_queue.disable')}</Button>
               </div>
             </li>
           ))}
-        </Card>
+        </ul>
       )}
     </section>
   )
 }
 
 function CollabsSection({ owner, name }: { owner: string; name: string }) {
+  const t = useT(repoSettingsCopy)
   const [list, setList] = useState<Collaborator[]>([])
   const [username, setUsername] = useState('')
-  const [perm, setPerm] = useState('write')
+  const [perm, setPerm] = useState<Collaborator['perm']>('write')
   const [error, setError] = useState<string | null>(null)
 
   async function refresh() {
@@ -291,60 +280,59 @@ function CollabsSection({ owner, name }: { owner: string; name: string }) {
       setUsername('')
       refresh()
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Add failed')
+      setError(e instanceof ApiError ? e.message : t('common.failed'))
     }
   }
 
   return (
-    <section className={viewStyles['section-2']}>
-      <h2 className={viewStyles['subheading']}>Collaborators</h2>
-      <form onSubmit={handleAdd} className={`panel ${viewStyles['collabs-section-form']}`}>
+    <section aria-labelledby="repository-collaborators-heading">
+      <h2 id="repository-collaborators-heading">{t('repoSettings.collabs')}</h2>
+      <form onSubmit={handleAdd} className={viewStyles['collabs-section-form']}>
         <div className={viewStyles['collabs-section-content']}>
-          <label className="label">Username</label>
+          <span className="label">{t('account.username')}</span>
           <UserPicker value={username} onChange={setUsername} />
         </div>
         <div>
-          <label className="label">Permission</label>
-          <Select size="small" value={perm} onChange={(value) => setPerm(value)} >
-            <SelectItem value="read">Read</SelectItem>
-            <SelectItem value="write">Write</SelectItem>
-            <SelectItem value="admin">Admin</SelectItem>
-          </Select>
+          <span className="label" id="collaborator-permission">{t('repoSettings.permission')}</span>
+          <SegmentedControl<Collaborator['perm']> size="small" aria-labelledby="collaborator-permission"
+            value={perm} onChange={setPerm} options={(['read', 'write', 'admin'] as const)
+              .map(value => ({ value, label: t('repoSettings.' + value) }))} />
         </div>
-        <Button variant="solid" size="small" type="submit"  disabled={!username.trim()}>
-          Add
+        <Button variant="solid" size="small" type="submit" disabled={!username.trim()}>
+          {t('repoSettings.add')}
         </Button>
       </form>
       {error && <div className="validation-message">{error}</div>}
-      <Card padding="none" className="rows">
+      <ul className={viewStyles.settingsList}>
         {list.length === 0 ? (
-          <div className={viewStyles['collabs-section-detail']}>No collaborators (only the owner has access).</div>
+          <li className={viewStyles['collabs-section-detail']}>{t('repoSettings.emptyCollab')}</li>
         ) : (
           list.map((c) => (
-            <div key={c.user_id} className={viewStyles['collabs-section-toolbar']}>
-              <div className={viewStyles['collabs-section-detail-small']}>
+            <li key={c.user_id} className={viewStyles['collabs-section-toolbar']}>
+              <div>
                 <strong className={viewStyles['collabs-section-emphasis']}>{c.username}</strong>{' '}
-                <span className={viewStyles['collabs-section-caption']}>{c.perm}</span>
+                <span className={viewStyles['collabs-section-caption']}>{t('repoSettings.' + c.perm)}</span>
               </div>
               <Button variant="ghost" color="neutral" size="small"
                 className={viewStyles['collabs-section-action']}
                 onClick={async () => {
-                  if (!(await confirm(`Remove ${c.username}?`))) return
+                  if (!(await confirm(t('repoSettings.removeCollab', { name: c.username })))) return
                   await Collabs.remove(owner, name, c.user_id)
                   refresh()
                 }}
               >
-                Remove
+                {t('repoSettings.remove')}
               </Button>
-            </div>
+            </li>
           ))
         )}
-      </Card>
+      </ul>
     </section>
   )
 }
 
 function LabelsSection({ owner, name }: { owner: string; name: string }) {
+  const t = useT(repoSettingsCopy)
   const [list, setList] = useState<Label[]>([])
   const [n, setN] = useState('')
   const [c, setC] = useState('#7aa2ff')
@@ -352,71 +340,72 @@ function LabelsSection({ owner, name }: { owner: string; name: string }) {
   async function refresh() { setList((await Labels.list(owner, name)) ?? []) }
   useEffect(() => { refresh() }, [owner, name])
   return (
-    <section className={viewStyles['section-2']}>
-      <h2 className={viewStyles['subheading']}>Labels</h2>
-      <form onSubmit={async (e) => { e.preventDefault(); await Labels.create(owner, name, { name: n, color: c, description: d }); setN(''); setD(''); refresh() }} className={`panel ${viewStyles['labels-section-form']}`}>
-        <FormField label="Name" className={viewStyles['collabs-section-content']} required>
+    <section aria-labelledby="repository-labels-heading">
+      <h2 id="repository-labels-heading">{t('repoSettings.labels')}</h2>
+      <form onSubmit={async (e) => { e.preventDefault(); await Labels.create(owner, name, { name: n, color: c, description: d }); setN(''); setD(''); refresh() }} className={viewStyles['labels-section-form']}>
+        <FormField label={t('repos.field.name')} className={viewStyles['collabs-section-content']} required>
           <Input value={n} onChange={(e) => setN(e.target.value)} required />
         </FormField>
-        <FormField label="Color">
+        <FormField label={t('repoSettings.color')}>
           <Input type="color" value={c} onChange={(e) => setC(e.target.value)} className={viewStyles['labels-section-field']} />
         </FormField>
-        <FormField label="Description" className={viewStyles['collabs-section-content']}>
+        <FormField label={t('repoSettings.description')} className={viewStyles['collabs-section-content']}>
           <Input value={d} onChange={(e) => setD(e.target.value)} />
         </FormField>
-        <Button variant="solid" size="small" type="submit"  disabled={!n.trim()}>Create</Button>
+        <Button variant="solid" size="small" type="submit" disabled={!n.trim()}>{t('common.create')}</Button>
       </form>
-      <Card padding="none" className="rows">
-        {list.length === 0 ? <div className={viewStyles['collabs-section-detail']}>No labels.</div> : list.map((l) => (
-          <div key={l.id} className={viewStyles['collabs-section-toolbar']}>
+      <ul className={viewStyles.settingsList}>
+        {list.length === 0 ? <li className={viewStyles['collabs-section-detail']}>{t('repoSettings.emptyLabels')}</li> : list.map((l) => (
+          <li key={l.id} className={viewStyles['collabs-section-toolbar']}>
             <div className="inline-controls">
-              <span style={{ backgroundColor: l.color + '33', color: l.color, border: `1px solid ${l.color}66` }} className={viewStyles['labels-section-caption']}>{l.name}</span>
+              <span className={viewStyles['labels-section-caption']}><span aria-hidden="true" className={viewStyles.labelDot} style={{ backgroundColor: l.color }} />{l.name}</span>
               {l.description && <span className="supporting-caption">{l.description}</span>}
             </div>
-            <Button variant="ghost" color="neutral" size="small" onClick={async () => { if (await confirm(`Delete label "${l.name}"?`)) { await Labels.remove(owner, name, l.id); refresh() } }} className="validation-caption">Delete</Button>
-          </div>
+            <Button variant="ghost" color="neutral" size="small" onClick={async () => { if (await confirm(t('repoSettings.deleteLabel', { name: l.name }))) { await Labels.remove(owner, name, l.id); refresh() } }} className="validation-caption">{t('common.delete')}</Button>
+          </li>
         ))}
-      </Card>
+      </ul>
     </section>
   )
 }
 
 function SecretsSection({ owner, name }: { owner: string; name: string }) {
+  const t = useT(repoSettingsCopy)
   const [list, setList] = useState<Secret[]>([])
   const [n, setN] = useState('')
   const [v, setV] = useState('')
   const [error, setError] = useState<string | null>(null)
   async function refresh() {
-    try { setList((await Secrets.list(owner, name)) ?? []) } catch (e) { setError(e instanceof ApiError ? e.message : 'Failed') }
+    try { setList((await Secrets.list(owner, name)) ?? []) } catch (e) { setError(e instanceof ApiError ? e.message : t('common.failed')) }
   }
   useEffect(() => { refresh() }, [owner, name])
   return (
-    <section className={viewStyles['section-2']}>
-      <h2 className={viewStyles['subheading']}>CI secrets</h2>
-      <p className="supporting-copy">Encrypted at rest. Reference in <code className="inline-code">.forge/workflow.yaml</code> as <code className="inline-code">${"${{ secrets.NAME }}"}</code>.</p>
-      <form onSubmit={async (e) => { e.preventDefault(); setError(null); try { await Secrets.put(owner, name, n, v); setN(''); setV(''); refresh() } catch (e) { setError(e instanceof ApiError ? e.message : 'Failed') } }} className={`panel ${viewStyles['labels-section-form']}`}>
-        <div className={viewStyles['collabs-section-content']}><label className="label">Name (UPPER_SNAKE)</label><Input value={n} onChange={(e) => setN(e.target.value.toUpperCase())} className={viewStyles['field']} pattern="[A-Z0-9_]+" required /></div>
-        <div className={viewStyles['collabs-section-content']}><label className="label">Value</label><Input value={v} onChange={(e) => setV(e.target.value)} type="password" className={viewStyles['field']} required /></div>
-        <Button variant="solid" size="small" type="submit" >Save</Button>
+    <section aria-labelledby="repository-secrets-heading">
+      <h2 id="repository-secrets-heading">{t('repoSettings.secrets')}</h2>
+      <p className="supporting-copy">{t('repoSettings.secretHelp', { path: '.forge/workflow.yaml', expression: '${{ secrets.NAME }}' })}</p>
+      <form onSubmit={async (e) => { e.preventDefault(); setError(null); try { await Secrets.put(owner, name, n, v); setN(''); setV(''); refresh() } catch (e) { setError(e instanceof ApiError ? e.message : t('common.failed')) } }} className={viewStyles['labels-section-form']}>
+        <div className={viewStyles['collabs-section-content']}><label htmlFor="ci-secret-name" className="label">{t('repoSettings.secretName')}</label><Input id="ci-secret-name" value={n} onChange={(e) => setN(e.target.value.toUpperCase())} className={viewStyles['field']} pattern="[A-Z0-9_]+" required /></div>
+        <div className={viewStyles['collabs-section-content']}><label htmlFor="ci-secret-value" className="label">{t('repoSettings.value')}</label><Input id="ci-secret-value" value={v} onChange={(e) => setV(e.target.value)} type="password" className={viewStyles['field']} required /></div>
+        <Button variant="solid" size="small" type="submit">{t('common.save')}</Button>
       </form>
       {error && <div className="validation-message">{error}</div>}
-      <Card padding="none" className="rows">
-        {list.length === 0 ? <div className={viewStyles['collabs-section-detail']}>No secrets.</div> : list.map((s) => (
-          <div key={s.id} className={viewStyles['secrets-section-toolbar']}>
+      <ul className={viewStyles.settingsList}>
+        {list.length === 0 ? <li className={viewStyles['collabs-section-detail']}>{t('repoSettings.emptySecrets')}</li> : list.map((s) => (
+          <li key={s.id} className={viewStyles['secrets-section-toolbar']}>
             <span className={viewStyles['field']}>{s.name}</span>
             <div className="inline-controls-spaced">
-              <span className="quiet-caption">updated {new Date(s.updated_at).toLocaleDateString()}</span>
-              <Button variant="ghost" color="neutral" size="small" onClick={async () => { if (await confirm(`Delete secret ${s.name}?`)) { await Secrets.remove(owner, name, s.name); refresh() } }} className="validation-caption">Delete</Button>
+              <span className="quiet-caption">{t('repo.updated')} {new Date(s.updated_at).toLocaleDateString()}</span>
+              <Button variant="ghost" color="neutral" size="small" onClick={async () => { if (await confirm(t('repoSettings.deleteSecret', { name: s.name }))) { await Secrets.remove(owner, name, s.name); refresh() } }} className="validation-caption">{t('common.delete')}</Button>
             </div>
-          </div>
+          </li>
         ))}
-      </Card>
+      </ul>
     </section>
   )
 }
 
 function ProtectionsSection({ owner, name }: { owner: string; name: string }) {
-  const t = useT()
+  const t = useT(repoSettingsCopy)
   const [list, setList] = useState<Protection[]>([])
   const [pattern, setPattern] = useState('main')
   const [requirePR, setRequirePR] = useState(true)
@@ -472,76 +461,76 @@ function ProtectionsSection({ owner, name }: { owner: string; name: string }) {
       resetProtectionForm()
       refresh()
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Add failed')
+      setError(e instanceof ApiError ? e.message : t('common.failed'))
     }
   }
 
   return (
-    <section className={viewStyles['section-2']} aria-labelledby="branch-protection-heading">
-      <h2 className={viewStyles['subheading']} id="branch-protection-heading">Branch protection</h2>
+    <section aria-labelledby="branch-protection-heading">
+      <h2 id="branch-protection-heading">{t('repoSettings.protect')}</h2>
       <p className="supporting-copy">
-        Limit direct changes to matching branches and require approvals for paths listed in CODEOWNERS.
+        {t('repoSettings.branchHelp')}
       </p>
-      <form onSubmit={handleAdd} className={`panel ${viewStyles['protections-section-form']}`}>
+      <form onSubmit={handleAdd} className={viewStyles['protections-section-form']}>
         <div>
-          <label className="label" htmlFor="protected-branch-pattern">Branch pattern (glob)</label>
+          <label className="label" htmlFor="protected-branch-pattern">{t('repoSettings.pattern')}</label>
           <Input id="protected-branch-pattern" value={pattern} onChange={(e) => setPattern(e.target.value)} className={viewStyles['field']} placeholder="main, release/*" required disabled={editing} />
         </div>
         <div className={viewStyles['protections-section-row']}>
-          <div className="inline-controls"><Checkbox checked={requirePR || requireCodeowners || Number(requiredApprovals) > 0} disabled={requireCodeowners || Number(requiredApprovals) > 0} onChange={(checked) => setRequirePR(checked)}>Require pull request</Checkbox></div>
-          <div className="inline-controls"><Checkbox checked={blockForce} onChange={(checked) => setBlockForce(checked)}>Block force push</Checkbox></div>
-          <div className="inline-controls"><Checkbox checked={blockDel || requireCodeowners} disabled={requireCodeowners} onChange={(checked) => setBlockDel(checked)}>Block deletion</Checkbox></div>
-          <div className="inline-controls"><Checkbox checked={requireCodeowners} onChange={(checked) => setRequireCodeowners(checked)}>Require code owner approval</Checkbox></div>
+          <div className="inline-controls"><Checkbox checked={requirePR || requireCodeowners || Number(requiredApprovals) > 0} disabled={requireCodeowners || Number(requiredApprovals) > 0} onChange={(checked) => setRequirePR(checked)}>{t('repoSettings.requirePR')}</Checkbox></div>
+          <div className="inline-controls"><Checkbox checked={blockForce} onChange={(checked) => setBlockForce(checked)}>{t('repoSettings.forbidForce')}</Checkbox></div>
+          <div className="inline-controls"><Checkbox checked={blockDel || requireCodeowners} disabled={requireCodeowners} onChange={(checked) => setBlockDel(checked)}>{t('repoSettings.forbidDelete')}</Checkbox></div>
+          <div className="inline-controls"><Checkbox checked={requireCodeowners} onChange={(checked) => setRequireCodeowners(checked)}>{t('repoSettings.requireOwner')}</Checkbox></div>
         </div>
         <div>
           <label className="label" htmlFor="protected-branch-approvals">{t('branch_protection.required_approvals')}</label>
           <Input id="protected-branch-approvals" className={viewStyles['protections-section-protected-branch-approvals-field']} type="number" min={0} max={100} step={1}
             value={requiredApprovals} onChange={(e) => setRequiredApprovals(e.target.value)} required />
         </div>
-        {requireCodeowners && <p className="supporting-caption">Add a CODEOWNERS file to the target branch before enabling this rule.</p>}
+        {requireCodeowners && <p className="supporting-caption">{t('repoSettings.needOwners')}</p>}
         {error && <div className="validation-message">{error}</div>}
         <div className={viewStyles['protections-section-row-spaced']}>
-          {editing && <Button variant="outline" color="neutral" size="small" type="button"  onClick={resetProtectionForm}>Cancel</Button>}
-          <Button variant="solid" size="small" type="submit"  disabled={!pattern.trim()}>{editing ? 'Save rule' : 'Add rule'}</Button>
+          {editing && <Button variant="outline" color="neutral" size="small" type="button" onClick={resetProtectionForm}>{t('common.cancel')}</Button>}
+          <Button variant="solid" size="small" type="submit" disabled={!pattern.trim()}>{editing ? t('repoSettings.saveRule') : t('repoSettings.addRule')}</Button>
         </div>
       </form>
-      <Card padding="none" className="rows">
+      <ul className={viewStyles.settingsList}>
         {list.length === 0 ? (
-          <div className={viewStyles['collabs-section-detail']}>No protected branches.</div>
+          <li className={viewStyles['collabs-section-detail']}>{t('repoSettings.emptyBranches')}</li>
         ) : (
           list.map((p) => (
-            <div key={p.id} className={viewStyles['collabs-section-toolbar']}>
+            <li key={p.id} className={viewStyles['collabs-section-toolbar']}>
               <div className="inline-controls-spaced">
                 <span className="code-copy">{p.pattern}</span>
                 <span className="quiet-caption">
-                  {[(p.require_pr || p.require_codeowner_review) && 'PR required', p.block_force_push && 'no force-push',
-                    (p.block_deletion || p.require_codeowner_review) && 'no delete', p.require_codeowner_review && 'code owner approval',
+                  {[(p.require_pr || p.require_codeowner_review) && t('repoSettings.hasPR'), p.block_force_push && t('repoSettings.noForce'),
+                    (p.block_deletion || p.require_codeowner_review) && t('repoSettings.noDelete'), p.require_codeowner_review && t('repoSettings.hasOwner'),
                     p.required_approvals > 0 && t('branch_protection.minimum', { count: p.required_approvals })].filter(Boolean).join(' · ')}
                 </span>
               </div>
               <div className={viewStyles['protections-section-row-dense']}>
-                <Button variant="ghost" color="neutral" size="small" type="button" className={viewStyles['protections-section-action']} onClick={() => editProtection(p)}>Edit</Button>
+                <Button variant="ghost" color="neutral" size="small" type="button" onClick={() => editProtection(p)}>{t('common.edit')}</Button>
                 <Button variant="ghost" color="neutral" size="small"
                 className={viewStyles['collabs-section-action']}
                 onClick={async () => {
-                  if (!(await confirm(`Remove protection for ${p.pattern}?`))) return
+                  if (!(await confirm(t('repoSettings.removeProtection', { name: p.pattern })))) return
                   await Protections.remove(owner, name, p.id)
                   refresh()
                 }}
                 >
-                  Remove
+                  {t('repoSettings.remove')}
                 </Button>
               </div>
-            </div>
+            </li>
           ))
         )}
-      </Card>
+      </ul>
     </section>
   )
 }
 
 function TagProtectionsSection({ owner, name }: { owner: string; name: string }) {
-  const t = useT()
+  const t = useT(repoSettingsCopy)
   const [rules, setRules] = useState<TagProtection[] | null>(null)
   const [error, setError] = useState('')
   const [pattern, setPattern] = useState('')
@@ -592,16 +581,14 @@ function TagProtectionsSection({ owner, name }: { owner: string; name: string })
   }
 
   return (
-    <section aria-label={t('tags.protection')} className={viewStyles['tag-protections-section-protection-section']}>
-      <div className={viewStyles['tag-protections-section-toolbar']}>
-        <h2 className={viewStyles['subheading']}>{t('tags.protection')}</h2>
-        <TextLink asChild><Link to="../branches?tab=tags">{t('tags.view')}</Link></TextLink>
-      </div>
+    <section aria-label={t('tags.protection')}>
+      <h2>{t('tags.protection')}</h2>
       {error && <div role="alert" className="validation-message">{error}</div>}
       {rules === null && !error && <p className="supporting-copy">{t('common.loading')}</p>}
+      {error && rules === null && <TextLink asChild><Link to="../branches?tab=tags">{t('tags.view')}</Link></TextLink>}
       {rules && (
         <>
-          <form onSubmit={save} className={`panel ${viewStyles['tag-protections-section-form']}`}>
+          <form onSubmit={save} className={viewStyles['tag-protections-section-form']}>
             <label className={viewStyles['tag-protections-section-field-label']}>
               <span className="label">{t('tags.pattern')}</span>
               <Input className={viewStyles['field']} placeholder="release/*" value={pattern}
@@ -609,20 +596,21 @@ function TagProtectionsSection({ owner, name }: { owner: string; name: string })
             </label>
             <label className={viewStyles['tag-protections-section-field-label']}>
               <span className="label">{t('tags.allowed_to_create')}</span>
-              <Select size="small"  value={access} onChange={(value) => setAccess(value as TagCreateAccess)} disabled={busy}>
+              <Select size="small" value={access} onChange={(value) => setAccess(value as TagCreateAccess)} disabled={busy}>
                 <SelectItem value="administrators">{t('tags.access.administrators')}</SelectItem>
                 <SelectItem value="writers">{t('tags.access.writers')}</SelectItem>
                 <SelectItem value="nobody">{t('tags.access.nobody')}</SelectItem>
               </Select>
             </label>
-            <Button type="submit" variant="solid" size="small"  disabled={busy || !pattern.trim()}>{t('common.save')}</Button>
+            <Button type="submit" variant="solid" size="small" disabled={busy || !pattern.trim()}>{t('common.save')}</Button>
+            <TextLink asChild><Link to="../branches?tab=tags">{t('tags.view')}</Link></TextLink>
           </form>
           {rules.length > 0 && (
-            <Card as="ul" padding="none" className="rows">
+            <ul className={viewStyles.settingsList}>
               {rules.map((rule) => (
                 <li key={rule.id} className={viewStyles['tag-protections-section-toolbar-spaced']}>
                   <div className={viewStyles['tag-protections-section-row']}>
-                    <code className={viewStyles['collabs-section-detail-small']}>{rule.pattern}</code>
+                    <code>{rule.pattern}</code>
                     <span className="supporting-caption">{t(`tags.access.${rule.allowed_to_create}`)}</span>
                   </div>
                   <Button variant="ghost" color="neutral" size="small" className="validation-caption" onClick={() => void remove(rule)} disabled={busy}>
@@ -630,7 +618,7 @@ function TagProtectionsSection({ owner, name }: { owner: string; name: string })
                   </Button>
                 </li>
               ))}
-            </Card>
+            </ul>
           )}
         </>
       )}
@@ -639,6 +627,7 @@ function TagProtectionsSection({ owner, name }: { owner: string; name: string })
 }
 
 function ArchiveSection({ owner, name, repo, onChange }: { owner: string; name: string; repo: Repo; onChange: (r: Repo) => void }) {
+  const t = useT(repoSettingsCopy)
   const [busy, setBusy] = useState(false)
   async function toggle() {
     setBusy(true)
@@ -646,32 +635,33 @@ function ArchiveSection({ owner, name, repo, onChange }: { owner: string; name: 
       const r = await FileOps.archive(owner, name, !repo.is_archived)
       onChange(r)
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Failed')
+      toast.error(e instanceof ApiError ? e.message : t('common.failed'))
     } finally {
       setBusy(false)
     }
   }
   return (
-    <section className={viewStyles['section-2']}>
-      <h2 className={viewStyles['subheading']}>Archive</h2>
-      <Card padding="none" className={viewStyles['archive-section-toolbar']}>
+    <section aria-labelledby="repository-archive-heading">
+      <h2 id="repository-archive-heading">{t('repoSettings.archive')}</h2>
+      <div className={viewStyles['archive-section-toolbar']}>
         <div>
           <div className={viewStyles['detail']}>
-            {repo.is_archived ? 'This repository is archived (read-only).' : 'Archive this repository'}
+            {repo.is_archived ? t('repoSettings.archived') : t('repoSettings.archiveRepo')}
           </div>
           <div className={viewStyles['detail-compact']}>
-            Archiving makes the repository read-only: no pushes, no PR merges, no issue/PR creation.
+            {t('repoSettings.archiveDetails')}
           </div>
         </div>
-        <Button variant="outline" color="neutral" size="small" onClick={toggle}  disabled={busy}>
-          {repo.is_archived ? 'Unarchive' : 'Archive'}
+        <Button variant="outline" color="neutral" size="small" onClick={toggle} disabled={busy}>
+          {repo.is_archived ? t('repoSettings.unarchive') : t('repoSettings.archive')}
         </Button>
-      </Card>
+      </div>
     </section>
   )
 }
 
 function TransferSection({ owner, name }: { owner: string; name: string }) {
+  const t = useT(repoSettingsCopy)
   const navigate = useNavigate()
   const [orgs, setOrgs] = useState<Org[]>([])
   const [target, setTarget] = useState('')
@@ -687,11 +677,11 @@ function TransferSection({ owner, name }: { owner: string; name: string }) {
     e.preventDefault()
     setError(null)
     if (confirm !== `${owner}/${name}`) {
-      setError(`Type "${owner}/${name}" exactly to confirm`)
+      setError(t('repoSettings.confirmTransfer', { repo: `${owner}/${name}` }))
       return
     }
     if (!target.trim()) {
-      setError('Pick a destination namespace')
+      setError(t('repoSettings.pickOwner'))
       return
     }
     setBusy(true)
@@ -699,44 +689,43 @@ function TransferSection({ owner, name }: { owner: string; name: string }) {
       const r = await RepoTransfer.transfer(owner, name, target.trim())
       navigate(`/${r.owner}/${r.name}/settings`, { replace: true })
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Transfer failed')
+      setError(e instanceof ApiError ? e.message : t('common.failed'))
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <section className={viewStyles['section-2']}>
-      <h2 className={viewStyles['subheading']}>Transfer ownership</h2>
-      <form onSubmit={submit} className={`panel ${viewStyles['transfer-section-form']}`}>
+    <section aria-labelledby="repository-transfer-heading">
+      <h2 id="repository-transfer-heading">{t('repoSettings.transferTitle')}</h2>
+      <form onSubmit={submit} className={viewStyles['transfer-section-form']}>
         <p className="supporting-copy">
-          Move this repo to another user or to one of your organizations. The on-disk path
-          changes to <code className="inline-code">&lt;new-owner&gt;/{name}.git</code>;
-          existing clone URLs will need to be updated.
+          {t('repoSettings.transferHelp')}
         </p>
         <div className={viewStyles['transfer-section-grid']}>
           <div>
-            <label className="label">New owner (username or org)</label>
-            <Input
+            <label htmlFor="transfer-target" className="label">{t('repoSettings.owner')}</label>
+            <AutoComplete
               value={target}
-              onChange={(e) => setTarget(e.target.value)}
-              className={viewStyles['field']}
-              placeholder="username or org-name"
-              list="transfer-orgs"
-              required
+              onChange={setTarget}
+              options={orgs.map((o) => ({ label: o.name, value: o.name }))}
+              inputProps={{
+                id: 'transfer-target',
+                className: viewStyles['field'],
+                placeholder: t('repoSettings.ownerPlaceholder'),
+                required: true,
+              }}
             />
-            <datalist id="transfer-orgs">
-              {orgs.map((o) => <option key={o.id} value={o.name} />)}
-            </datalist>
             {orgs.length > 0 && (
               <div className={viewStyles['transfer-section-detail']}>
-                Your orgs: {orgs.map((o) => o.name).join(', ')}
+                {t('repoSettings.yourOrgs', { names: orgs.map((o) => o.name).join(', ') })}
               </div>
             )}
           </div>
           <div>
-            <label className="label">Type <span className={viewStyles['transfer-section-identifier']}>{owner}/{name}</span> to confirm</label>
+            <label htmlFor="confirm-transfer" className="label">{t('repoSettings.confirmTransfer', { repo: `${owner}/${name}` })}</label>
             <Input
+              id="confirm-transfer"
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
               className={viewStyles['field']}
@@ -747,7 +736,7 @@ function TransferSection({ owner, name }: { owner: string; name: string }) {
         {error && <div className="validation-message">{error}</div>}
         <div className={viewStyles['content']}>
           <Button variant="outline" color="neutral" size="small" type="submit" className={viewStyles['transfer-section-action']} disabled={busy}>
-            {busy ? 'Transferring…' : 'Transfer'}
+            {busy ? t('repoSettings.transferring') : t('repoSettings.transfer')}
           </Button>
         </div>
       </form>
@@ -756,7 +745,7 @@ function TransferSection({ owner, name }: { owner: string; name: string }) {
 }
 
 function WebhooksSection({ owner, name }: { owner: string; name: string }) {
-  const t = useT()
+  const t = useT(repoSettingsCopy)
   const [list, setList] = useState<Webhook[]>([])
   const [url, setUrl] = useState('')
   const [secret, setSecret] = useState('')
@@ -783,31 +772,31 @@ function WebhooksSection({ owner, name }: { owner: string; name: string }) {
       setTransformer('raw')
       refresh()
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Add failed')
+      setError(e instanceof ApiError ? e.message : t('common.failed'))
     }
   }
 
   return (
-    <section className={viewStyles['section-2']}>
-      <h2 className={viewStyles['subheading']}>Webhooks</h2>
-      <form onSubmit={handleAdd} className={`panel ${viewStyles['protections-section-form']}`}>
+    <section aria-labelledby="repository-webhook-heading">
+      <h2 id="repository-webhook-heading">{t('repoSettings.webhooks')}</h2>
+      <form onSubmit={handleAdd} className={viewStyles['protections-section-form']}>
         <div>
-          <label className="label">Payload URL</label>
-          <Input value={url} onChange={(e) => setUrl(e.target.value)}  placeholder="https://example.com/hook" required />
+          <label htmlFor="webhook-url" className="label">{t('repoSettings.webhookURL')}</label>
+          <Input id="webhook-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com/hook" required />
         </div>
         <div className={viewStyles['webhooks-section-grid']}>
           <div>
-            <label className="label">Secret (optional)</label>
-            <Input value={secret} onChange={(e) => setSecret(e.target.value)} className={viewStyles['field']} />
+            <label htmlFor="webhook-secret" className="label">{t('repoSettings.webhookSecret')}</label>
+            <Input id="webhook-secret" value={secret} onChange={(e) => setSecret(e.target.value)} className={viewStyles['field']} />
           </div>
           <div>
-            <label className="label">Events</label>
-            <Input value={events} onChange={(e) => setEvents(e.target.value)} className={viewStyles['field']} />
+            <label htmlFor="webhook-events" className="label">{t('repoSettings.events')}</label>
+            <Input id="webhook-events" value={events} onChange={(e) => setEvents(e.target.value)} className={viewStyles['field']} />
           </div>
         </div>
         <div>
-          <label className="label">{t('webhook.transformer')}</label>
-          <Select size="small" value={transformer} onChange={(value) => setTransformer(value as WebhookTransformer)} >
+          <label htmlFor="webhook-transformer" className="label">{t('webhook.transformer')}</label>
+          <Select id="webhook-transformer" size="small" value={transformer} onChange={(value) => setTransformer(value as WebhookTransformer)}>
             <SelectItem value="raw">{t('webhook.transformer.raw')}</SelectItem>
             <SelectItem value="slack">{t('webhook.transformer.slack')}</SelectItem>
             <SelectItem value="dingtalk">{t('webhook.transformer.dingtalk')}</SelectItem>
@@ -817,40 +806,40 @@ function WebhooksSection({ owner, name }: { owner: string; name: string }) {
         </div>
         {error && <div className="validation-message">{error}</div>}
         <div className={viewStyles['content']}>
-          <Button variant="solid" size="small" type="submit"  disabled={!url.trim()}>
-            Add webhook
+          <Button variant="solid" size="small" type="submit" disabled={!url.trim()}>
+            {t('repoSettings.addWebhook')}
           </Button>
         </div>
       </form>
-      <Card padding="none" className="rows">
+      <ul className={viewStyles.settingsList}>
         {list.length === 0 ? (
-          <div className={viewStyles['collabs-section-detail']}>No webhooks.</div>
+          <li className={viewStyles['collabs-section-detail']}>{t('repoSettings.emptyWebhooks')}</li>
         ) : (
           list.map((w) => (
-            <div key={w.id} className={viewStyles['webhooks-section-toolbar']}>
+            <li key={w.id} className={viewStyles['webhooks-section-toolbar']}>
               <div className="flexible-content">
                 <div className={viewStyles['webhooks-section-title']}>{w.url}</div>
                 <div className={viewStyles['transfer-section-detail']}>
                   {w.events} · {(w.transformer || 'raw') !== 'raw' && <span className={viewStyles['webhooks-section-detail']}>{w.transformer}</span>}
                   {(w.transformer || 'raw') !== 'raw' && ' · '}
-                  status {w.last_status || '—'}
+                  {t('app.status')} {w.last_status || '—'}
                   {w.last_at && <> · {new Date(w.last_at).toLocaleString()}</>}
                 </div>
               </div>
               <Button variant="ghost" color="neutral" size="small"
                 className={viewStyles['collabs-section-action']}
                 onClick={async () => {
-                  if (!(await confirm('Delete this webhook?'))) return
+                  if (!(await confirm(t('repoSettings.delWebhook')))) return
                   await Webhooks.remove(owner, name, w.id)
                   refresh()
                 }}
               >
-                Delete
+                {t('common.delete')}
               </Button>
-            </div>
+            </li>
           ))
         )}
-      </Card>
+      </ul>
     </section>
   )
 }

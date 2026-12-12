@@ -1,13 +1,16 @@
-import { Alert, Badge, Card, Empty, LoadingState, SegmentedControl } from 'minerva-design'
+import { Alert, List, ListItem, PageHeader, TextLink, Empty, LoadingState, SegmentedControl } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Discover, type DiscoverRepo } from '../api'
+import { Icon } from '../components/Icon'
+import { useDocumentTitle } from '../hooks'
 import RelativeTime from '../components/RelativeTime'
 import { useT } from '../i18n'
 import viewStyles from './Discover.module.css'
 
 export default function DiscoverPage() {
   const t = useT()
+  useDocumentTitle(t('nav.discover'))
   const [params, setParams] = useSearchParams()
   const sort = params.get('sort') === 'recent' ? 'recent' : 'stars'
   const [items, setItems] = useState<DiscoverRepo[] | null>(null)
@@ -22,9 +25,8 @@ export default function DiscoverPage() {
     return () => { current = false }
   }, [sort])
   return (
-    <div className={viewStyles['discover-page-section']}>
-      <header className={viewStyles['discover-page-header']}>
-        <h1 className={viewStyles['discover-page-heading']}>{t('nav.discover')}</h1>
+    <div className={viewStyles.page}>
+      <PageHeader title={t('nav.discover')} actions={
         <SegmentedControl
           size="small"
           aria-label={t('nav.discover')}
@@ -35,7 +37,7 @@ export default function DiscoverPage() {
             { value: 'recent', label: t('discover.sort.recent') },
           ]}
         />
-      </header>
+      } />
       {failed ? (
         <Alert color="danger" size="small">{t('common.failed')}</Alert>
       ) : items === null ? (
@@ -43,37 +45,17 @@ export default function DiscoverPage() {
       ) : items.length === 0 ? (
         <Empty size="small" description={t('discover.empty')} />
       ) : (
-        <Card padding="none" className="rows">
-          {items.map((r) => (
-            <Link key={`${r.owner}/${r.name}`} to={`/${encodeURIComponent(r.owner)}/${encodeURIComponent(r.name)}`} className={`row-hover ${viewStyles['discover-page-link']}`}>
-              <div className={viewStyles['discover-page-row']}>
-                <span className={viewStyles['discover-page-detail']}>
-                  {r.owner}/<span className={viewStyles['discover-page-detail-2']}>{r.name}</span>
-                </span>
-                <Badge variant="outline" color="neutral" size="small" content={t('repo.public')} />
-                {r.license && (
-                  <span className={viewStyles['discover-page-caption-muted']}>
-                    {r.license}
-                  </span>
-                )}
-                <span className={viewStyles['discover-page-caption-compact']}>
-                  <span className={viewStyles['discover-page-status']}>★</span> {r.stars}
-                </span>
-              </div>
-              {r.description && <div className={viewStyles['discover-page-detail-small']}>{r.description}</div>}
-              {r.topics && r.topics.length > 0 && (
-                <div className={viewStyles['discover-page-row-dense']}>
-                  {r.topics.slice(0, 6).map((topic) => (
-                    <span key={topic} className={viewStyles['discover-page-detail-3']}>{topic}</span>
-                  ))}
-                </div>
-              )}
-              <div className={viewStyles['discover-page-detail-compact']}>
-                {t('repo.updated')} <RelativeTime date={r.updated_at} />
-              </div>
-            </Link>
-          ))}
-        </Card>
+        <List bordered dividers={false} aria-label={t('nav.discover')}>
+          {items.map((repo) => <ListItem key={repo.owner + '/' + repo.name} icon={<Icon name="repos" size={20} />}
+            primary={<TextLink asChild><Link to={`/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`}>{repo.owner}/{repo.name}</Link></TextLink>}
+            secondary={<div className={viewStyles.description}>{repo.description && <p>{repo.description}</p>}
+              {(repo.topics?.length || repo.license) ? <small>{[...(repo.topics?.slice(0, 6) ?? []), repo.license].filter(Boolean).join(' · ')}</small> : null}
+            </div>}
+            actions={<div className={viewStyles.metadata}>
+              <span aria-label={t('discover.sort.stars')}><Icon name="star" size={14} /> {repo.stars}</span>
+              <RelativeTime date={repo.updated_at} />
+            </div>} />)}
+        </List>
       )}
     </div>
   )

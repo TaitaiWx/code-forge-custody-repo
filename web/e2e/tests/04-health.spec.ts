@@ -58,8 +58,8 @@ test('site admin downloads filtered membership audit events', async (context) =>
     return { name: cookie.slice(0, split), value: cookie.slice(split + 1), url: forge.baseURL }
   }))
   await page.goto(`${forge.baseURL}/admin/audit`)
-  await page.getByLabel('action', { exact: true }).fill('org.member.remove')
-  await page.getByLabel('target_type', { exact: true }).selectOption('org')
+  await page.getByLabel(/^操作$|^Action$/).fill('org.member.remove')
+  await page.getByLabel(/^目标类型$|^Target type$/).selectOption('org')
   await page.getByRole('button', { name: /刷新|Refresh/ }).click()
   const exportLink = page.getByRole('link', { name: /导出最近 200 条 CSV|Export latest 200 as CSV/ })
   await eventually(async () => assert.match(await exportLink.attribute('href') ?? '', /action=org\.member\.remove.*target_type=org/))

@@ -66,15 +66,16 @@ async fn repository(
     State(state): State<RepositoryState>,
     Path((namespace, name)): Path<(String, String)>,
     headers: HeaderMap,
-) -> Response {
-    match state.authorize(&headers, &namespace, &name, false).await {
-        Ok((repo, _)) => (
-            [(header::CACHE_CONTROL, "private, no-store")],
-            Json(RepositoryDto::from(repo)),
-        )
-            .into_response(),
-        Err(response) => response,
-    }
+) -> Result<Response, Response> {
+    let (repo, _) = state.authorize(&headers, &namespace, &name, false).await?;
+    Ok(private_response(
+        Json(RepositoryDetail {
+            can_write: repo.can_write,
+            can_admin: repo.can_admin,
+            repository: RepositoryDto::summary(repo),
+        })
+        .into_response(),
+    ))
 }
 
 async fn clone_urls(
@@ -208,8 +209,18 @@ async fn root_tree(
 }
 
 #[derive(Serialize)]
+struct RepositoryDetail {
+    #[serde(flatten)]
+    repository: RepositoryDto,
+    can_write: bool,
+    can_admin: bool,
+}
+
+#[derive(Serialize)]
 pub(super) struct RepositoryDto {
     id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    org_id: Option<i64>,
     owner: String,
     name: String,
     description: String,
@@ -219,22 +230,13 @@ pub(super) struct RepositoryDto {
     parent_id: Option<i64>,
     default_branch: String,
     updated_at: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    can_write: Option<bool>,
 }
 
 impl RepositoryDto {
     pub(super) fn summary(repo: ReadableRepository) -> Self {
-        let mut value = Self::from(repo);
-        value.can_write = None;
-        value
-    }
-}
-
-impl From<ReadableRepository> for RepositoryDto {
-    fn from(repo: ReadableRepository) -> Self {
         Self {
             id: repo.id,
+            org_id: repo.org_id,
             owner: repo.namespace,
             name: repo.name,
             description: repo.description,
@@ -244,7 +246,6 @@ impl From<ReadableRepository> for RepositoryDto {
             parent_id: repo.parent_id,
             default_branch: repo.default_branch,
             updated_at: repo.updated_at,
-            can_write: Some(repo.can_write),
         }
     }
 }

@@ -1,6 +1,6 @@
-import { Button, Card, Checkbox, Input, Select, SelectItem, Textarea } from 'minerva-design'
+import { Alert, LoadingState, PageHeader, Tab, TabList, TabPanel, Tabs, Button, Card, Checkbox, Input, Select, SelectItem, Textarea } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Account as AccountAPI,
   ApiError,
@@ -24,42 +24,55 @@ import { useT } from '../i18n'
 import { useDocumentTitle } from '../hooks'
 import { confirm } from '../components/Confirm'
 import PasskeySettings from '../components/PasskeySettings'
+import Credentials from './Settings'
 import IdentitySettings from '../components/IdentitySettings'
 import viewStyles from './Account.module.css'
 
-export default function AccountPage() {
-  const [me, setMe] = useState<User | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  useEffect(() => {
-    Auth.me().then(setMe).catch(() => setMe(null))
-  }, [])
+const accountTabs = ['security', 'profile', 'sessions', 'preferences', 'credentials'] as const
 
-  if (!me) return <div className="quiet-copy">Loading…</div>
+export default function AccountPage() {
+  const t = useT()
+  const [params, setParams] = useSearchParams()
+  const { hash } = useLocation()
+  const selected = new URLSearchParams(hash.slice(1)).has('identity-link')
+    ? 'security'
+    : accountTabs.find((value) => value === params.get('tab')) ?? 'security'
+  const [me, setMe] = useState<User | null>(null)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  useDocumentTitle(t('account.title'))
+  useEffect(() => {
+    let current = true
+    setError('')
+    Auth.me().then((user) => { if (current) setMe(user) }).catch((err: unknown) => {
+      if (current) setError(err instanceof Error ? err.message : t('common.failed'))
+    })
+    return () => { current = false }
+  }, [attempt, t])
 
   return (
-    <div className={viewStyles['account-page-section']}>
-      <AccountHeader />
-      <ProfileForm me={me} onUpdate={setMe} />
-      <PasswordForm />
-      <TOTPSection />
-      <PasskeySettings />
-      <IdentitySettings />
-      <RecoveryCodesSection />
-      <SessionsSection />
-      <NotifPrefsSection />
-      <LoginHistorySection />
-      <GPGSection />
-      <SavedRepliesSection />
-      <DeleteAccountForm me={me} />
-      {error && <div className="validation-message">{error}</div>}
-    </div>
+    <section className={viewStyles.account}>
+      <PageHeader title={t('account.title')} description={me?.email} />
+      {error ? <Alert color="danger" action={<Button size="small" onClick={() => setAttempt(attempt + 1)}>{t('workspace.retry')}</Button>}>{error}</Alert>
+        : !me ? <LoadingState label={t('common.loading')} />
+        : <Tabs activationMode="manual" value={selected} onChange={(value) => setParams(value === 'security' ? {} : { tab: value })} variant="soft">
+            <TabList aria-label={t('account.title')}>
+              {accountTabs.map((value) => <Tab key={value} value={value}>{t(`account.group.${value}`)}</Tab>)}
+            </TabList>
+            <TabPanel value="security"><div className={viewStyles.settings}>
+              <PasskeySettings /><TOTPSection /><IdentitySettings /><PasswordForm /><RecoveryCodesSection />
+            </div></TabPanel>
+            <TabPanel value="profile"><div className={viewStyles.settings}>
+              <ProfileForm me={me} onUpdate={setMe} /><DeleteAccountForm me={me} />
+            </div></TabPanel>
+            <TabPanel value="sessions"><div className={viewStyles.settings}><SessionsSection /><LoginHistorySection /></div></TabPanel>
+            <TabPanel value="preferences"><div className={viewStyles.settings}><NotifPrefsSection /><SavedRepliesSection /></div></TabPanel>
+            <TabPanel value="credentials"><div className={viewStyles.settings}>
+              <Credentials signing={<GPGSection />} />
+            </div></TabPanel>
+          </Tabs>}
+    </section>
   )
-}
-
-function AccountHeader() {
-  const t = useT()
-  useDocumentTitle(t('account.title'))
-  return <h1 className={viewStyles['account-header-heading']}>{t('account.title')}</h1>
 }
 
 function TOTPSection() {
@@ -91,7 +104,7 @@ function TOTPSection() {
   return (
     <section className={viewStyles['totp-section-section']}>
       <h2 className={viewStyles['totp-section-subheading']}>{t('account.totp.title')}</h2>
-      <Card padding="none" className={viewStyles['totp-section-section-2']}>
+      <Card padding="none" className={viewStyles['totp-section-card']}>
         {enabled === null ? <div className="quiet-copy">…</div> : enabled ? (
           <>
             <div className={viewStyles['totp-section-status']}>{t('account.totp.enabled')}</div>
@@ -189,7 +202,6 @@ function ProfileForm({ me, onUpdate }: { me: User; onUpdate: (u: User) => void }
       if (r.sent) {
         toast.success(t('account.email.send'))
       } else if (r.link) {
-        // SMTP not configured — show the link
         toast.info('Dev mode: ' + r.link)
       }
     } catch (e) {
@@ -211,7 +223,7 @@ function ProfileForm({ me, onUpdate }: { me: User; onUpdate: (u: User) => void }
             {verified ? (
               <span className={viewStyles['profile-form-status']}>{t('account.email.verified')}</span>
             ) : (
-              <span className={viewStyles['profile-form-status-2']}>{t('account.email.unverified')}</span>
+              <span className={viewStyles['profile-form-unverified']}>{t('account.email.unverified')}</span>
             )}
           </label>
           <Input value={email} onChange={(e) => setEmail(e.target.value)}  type="email" required />
@@ -480,7 +492,6 @@ function truncate(s: string, n: number): string {
   return s.length > n ? s.slice(0, n) + '…' : s
 }
 
-// Per-user notification preferences and digest cadence.
 function NotifPrefsSection() {
   const t = useT()
   const toast = useToast()
@@ -546,7 +557,6 @@ function NotifPrefsSection() {
   )
 }
 
-// Per-user login history with outcome, IP, user agent, and auth method.
 function LoginHistorySection() {
   const t = useT()
   const [rows, setRows] = useState<LoginRecord[] | null>(null)

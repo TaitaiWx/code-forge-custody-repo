@@ -6,7 +6,6 @@ import { useLang, useT } from '../i18n'
 import { repositoryFilePage } from '../repoPaths'
 import viewStyles from './Insights.module.css'
 
-// Repo insights tab — "is this repo alive?" view at a glance.
 export default function InsightsView() {
   const t = useT()
   const { owner, name } = useParams<{ owner: string; name: string }>()
@@ -19,7 +18,6 @@ export default function InsightsView() {
       setError(e instanceof ApiError ? e.message : 'load failed'))
   }, [owner, name])
 
-  // Hooks must run on every render — keep useMemo above the early-return.
   const max = useMemo(
     () => (d?.commits_per_week ?? []).reduce((m, w) => Math.max(m, w.count), 0),
     [d],
@@ -34,7 +32,7 @@ export default function InsightsView() {
 
   return (
     <div className={viewStyles['insights-view-section']}>
-      {/* Headline numbers */}
+
       <div className={viewStyles['insights-view-grid']}>
         <Stat label={t('insights.commits')} value={d.total_commits.toString()} />
         <Stat label={t('insights.contributors')} value={d.total_contributors.toString()} />
@@ -42,7 +40,6 @@ export default function InsightsView() {
         {d.license && <Stat label={t('insights.license')} value={d.license.spdx} mono />}
       </div>
 
-      {/* Commits per week sparkline */}
       <Card padding="none" className={viewStyles['insights-view-content']}>
         <div className={viewStyles['insights-view-detail']}>{t('insights.commitsPerWeek')}</div>
         {max === 0 ? (
@@ -52,7 +49,7 @@ export default function InsightsView() {
             {commitsPerWeek.map((w, i) => (
               <div
                 key={i}
-                className={viewStyles['insights-view-content-2']}
+                className={viewStyles['insights-view-commit-bar']}
                 style={{ height: max ? `${Math.max(2, (w.count / max) * 100)}%` : '2px' }}
                 title={`${w.week_start}: ${w.count} commits`}
               />
@@ -65,7 +62,6 @@ export default function InsightsView() {
         </div>
       </Card>
 
-      {/* Languages bar */}
       {languages.length > 0 && (
         <Card padding="none" className={viewStyles['insights-view-content']}>
           <div className={viewStyles['insights-view-detail']}>{t('insights.languages')}</div>
@@ -77,8 +73,8 @@ export default function InsightsView() {
           </div>
           <div className={viewStyles['insights-view-row-flow']}>
             {languages.map((l, i) => (
-              <div key={l.lang} className={viewStyles['insights-view-row-2']}>
-                <span className={viewStyles['insights-view-detail-2']} style={{ backgroundColor: langColor(i) }} />
+              <div key={l.lang} className={viewStyles['insights-view-legend-row']}>
+                <span className={viewStyles['insights-view-legend-swatch']} style={{ backgroundColor: langColor(i) }} />
                 <span className="muted-copy">{l.lang}</span>
                 <span className="secondary-copy">{l.pct}%</span>
               </div>
@@ -89,13 +85,12 @@ export default function InsightsView() {
 
       {owner && name && <RiskFilesPanel owner={owner} name={name} branch={d.default_branch} />}
 
-      {/* Top contributors */}
       {topContributors.length > 0 && (
         <Card padding="none" className={viewStyles['insights-view-content']}>
           <div className={viewStyles['insights-view-detail']}>{t('insights.topContributors')}</div>
           <div className={`rows-inset ${viewStyles['insights-view-detail-small']}`}>
             {topContributors.map((c) => (
-              <div key={c.email} className={viewStyles['insights-view-row-3']}>
+              <div key={c.email} className={viewStyles['insights-view-contributor-row']}>
                 <span className="muted-copy">
                   {c.login ? <Link to={`/users/${c.login}`} className={viewStyles['insights-view-link']}>{c.login}</Link> : c.name}
                 </span>
@@ -111,8 +106,6 @@ export default function InsightsView() {
   )
 }
 
-// AI risk files: high-churn files on the default branch, flagged by the
-// model when they lack a test counterpart. Hidden when AI is not configured.
 function RiskFilesPanel({ owner, name, branch }: { owner: string; name: string; branch: string }) {
   const t = useT()
   const [lang] = useLang()
@@ -161,12 +154,12 @@ function RiskFilesPanel({ owner, name, branch }: { owner: string; name: string; 
       {!report && !error && <div className="quiet-caption">{t('insights.riskHint')}</div>}
       {error && <div className="validation-caption">{error}</div>}
       {report && (
-        <div className={viewStyles['risk-files-panel-section-2']}>
+        <div className={viewStyles['risk-files-panel-report']}>
           <div className={viewStyles['insights-view-detail-small']}>{report.headline}</div>
           {report.picks.length > 0 && (
-            <div className={viewStyles['risk-files-panel-section-3']}>
+            <div className={viewStyles['risk-files-panel-picks']}>
               {report.picks.map((p) => (
-                <div key={p.path} className={viewStyles['risk-files-panel-section-4']}>
+                <div key={p.path} className={viewStyles['risk-files-panel-pick']}>
                   <Link to={repositoryFilePage(owner, name, 'blob', branch, p.path)} className={viewStyles['risk-files-panel-link']}>{p.path}</Link>
                   <div className="supporting-caption">{p.why_risky}</div>
                   <div className={viewStyles['risk-files-panel-action']}><span className="secondary-copy">{t('insights.riskSuggestion')}:</span> {p.refactor_suggestion}</div>
@@ -177,7 +170,7 @@ function RiskFilesPanel({ owner, name, branch }: { owner: string; name: string; 
           {report.files.length > 0 && (
             <div className={`rows-inset ${viewStyles['risk-files-panel-action']}`}>
               {report.files.map((f) => (
-                <div key={f.path} className={viewStyles['risk-files-panel-row-2']}>
+                <div key={f.path} className={viewStyles['risk-files-panel-file-row']}>
                   <span className={`${viewStyles['risk-files-panel-identifier']} ` + (picked.has(f.path) ? viewStyles['risk-files-panel-warning'] : "muted-copy")}>{f.path}</span>
                   <span className={viewStyles['risk-files-panel-caption']}>
                     {f.commits} commits · {f.authors} authors · {f.has_test_pair ? t('insights.riskHasTest') : t('insights.riskNoTest')}
@@ -202,6 +195,5 @@ function Stat({ label, value, mono }: { label: string; value: string; mono?: boo
   )
 }
 
-// 8 distinguishable language colors (GitHub-ish but our own).
 const LANG_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4', '#84cc16', '#ec4899']
 function langColor(i: number) { return LANG_COLORS[i % LANG_COLORS.length] }

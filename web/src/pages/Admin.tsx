@@ -1,6 +1,6 @@
-import { Alert, Button, Card, Checkbox, Input, Select, SelectItem, Tab as MinervaTab, TabList, Tabs, TextLink } from 'minerva-design'
+import { Alert, Button, Card, Checkbox, DescriptionList, Input, Select, SelectItem, Tab as MinervaTab, TabList, TabPanel, Menu, PageHeader, Tabs, TextLink } from 'minerva-design'
 import { FormEvent, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   Admin,
   AdminTest,
@@ -32,54 +32,40 @@ type Tab = 'overview' | 'users' | 'repos' | 'activity' | 'system'
 export default function AdminPanel() {
   const t = useT()
   useDocumentTitle(t('admin.title'))
-  const [tab, setTab] = useState<Tab>('overview')
-  const tabLabel = (k: Tab) => t(`admin.tab.${k}`)
+  const [params, setParams] = useSearchParams()
+  const tabs: Tab[] = ['overview', 'users', 'repos', 'activity', 'system']
+  const tab = tabs.find((key) => key === params.get('tab')) ?? 'overview'
   return (
-    <div className={viewStyles['admin-panel-section']}>
-      <header className={viewStyles['admin-panel-split']}>
-        <div>
-          <h1 className={viewStyles['admin-panel-heading']}>{t('admin.title')}</h1>
-          <p className="quiet-caption">{t('admin.scopeNotice')}</p>
-        </div>
-        <div className={viewStyles['admin-panel-row']}>
-          <Link to="/admin/storage" className={viewStyles['admin-panel-link']}>{t('storage.title')}</Link>
-          <Link to="/admin/audit" className={viewStyles['admin-panel-link']}>{t('audit.title')}</Link>
-          <Link to="/admin/sso" className={viewStyles['admin-panel-link']}>SSO</Link>
-          <Link to="/admin/alerts" className={viewStyles['admin-panel-link']}>{t('admin.alerts')}</Link>
-        </div>
-      </header>
-      <Tabs value={tab} onChange={(value) => setTab(value as Tab)} variant="soft" color="primary" className={viewStyles['admin-panel-nav']}>
-        <TabList>
-          {(['overview', 'users', 'repos', 'activity', 'system'] as const).map((k) => (
-            <MinervaTab key={k} value={k}>
-              {tabLabel(k)}
-            </MinervaTab>
-          ))}
+    <section className={viewStyles['admin-panel-section']}>
+      <PageHeader title={t('admin.title')} description={t('admin.scopeNotice')} />
+      <Tabs activationMode="manual" value={tab} onChange={(key) => setParams(key === 'overview' ? {} : { tab: key })} variant="soft">
+        <TabList aria-label={t('admin.title')}>
+          {tabs.map((key) => <MinervaTab key={key} value={key}>{t(`admin.tab.${key}`)}</MinervaTab>)}
         </TabList>
+        <TabPanel value="overview"><Overview /></TabPanel>
+        <TabPanel value="users"><UsersList /></TabPanel>
+        <TabPanel value="repos"><ReposList /></TabPanel>
+        <TabPanel value="activity"><ActivityFeed /></TabPanel>
+        <TabPanel value="system"><SystemConsole /></TabPanel>
       </Tabs>
-      {tab === 'overview' && <Overview />}
-      {tab === 'system' && <SystemConsole />}
-      {tab === 'users' && <UsersList />}
-      {tab === 'repos' && <ReposList />}
-      {tab === 'activity' && <ActivityFeed />}
-    </div>
+    </section>
   )
 }
 
 function Overview() {
   const t = useT()
   const [health, setHealth] = useState<Awaited<ReturnType<typeof Health>> | null>(null)
-  const [userCount, setUserCount] = useState(0)
-  const [repoCount, setRepoCount] = useState(0)
+  const [userCount, setUserCount] = useState<number | null>(null)
+  const [repoCount, setRepoCount] = useState<number | null>(null)
   useEffect(() => {
     Health().then(setHealth).catch(() => {})
     Admin.users(1, 0).then((p) => setUserCount(p.total)).catch(() => {})
     Admin.repos(1, 0).then((p) => setRepoCount(p.total)).catch(() => {})
   }, [])
   return (
-    <div className={viewStyles['overview-grid']}>
-      <Stat label={t('admin.tab.users')} value={userCount} />
-      <Stat label={t('admin.tab.repos')} value={repoCount} />
+    <dl className={viewStyles['overview-grid']}>
+      <Stat label={t('admin.tab.users')} value={userCount ?? '—'} />
+      <Stat label={t('admin.tab.repos')} value={repoCount ?? '—'} />
       {health && (
         <>
           <Stat
@@ -94,17 +80,16 @@ function Overview() {
           />
         </>
       )}
-    </div>
+    </dl>
   )
 }
 
 function Stat({ label, value, sub }: { label: string; value: string | number; sub?: string }) {
   return (
-    <Card padding="none" className={viewStyles['stat-content']}>
-      <div className={viewStyles['stat-detail']}>{label}</div>
-      <div className={viewStyles['stat-content-flow']}>{value}</div>
-      {sub && <div className={viewStyles['stat-detail-compact']}>{sub}</div>}
-    </Card>
+    <div className={viewStyles.metric}>
+      <dt>{label}</dt><dd>{value}</dd>
+      {sub && <dd className="quiet-caption">{sub}</dd>}
+    </div>
   )
 }
 
@@ -119,11 +104,6 @@ function UsersList() {
     setPage(await Admin.users(50, offset))
   }
   useEffect(() => { refresh(0) }, [])
-  async function del(username: string) {
-    if (!(await confirm(`Delete user ${username}? This removes their repos and data.`))) return
-    try { await Admin.deleteUser(username); refresh() }
-    catch (e) { toast.error(e instanceof ApiError ? e.message : 'Failed') }
-  }
   return (
     <div className={viewStyles['users-list-section']}>
       <SiteSettingsPanel />
@@ -152,7 +132,7 @@ function UsersList() {
               </div>
               <div className={viewStyles['users-list-detail']}>
                 {t('adminuser.last_login')}:{' '}
-                {u.last_login_at ? new Date(u.last_login_at).toLocaleString() : <span className={viewStyles['users-list-detail-2']}>{t('adminuser.never')}</span>}
+                {u.last_login_at ? new Date(u.last_login_at).toLocaleString() : <span className={viewStyles['users-list-never']}>{t('adminuser.never')}</span>}
               </div>
             </div>
             <UserActionsMenu user={u} onChange={() => refresh()} onResetPW={(pw) => setCreated({ id: u.id, username: u.username, email: u.email, is_admin: u.is_admin, generated_password: pw })} />
@@ -212,10 +192,8 @@ function CreateUserForm({ onCreated }: { onCreated: (r: AdminCreateUserResp) => 
 function UserActionsMenu({ user, onChange, onResetPW }: { user: AdminUser; onChange: () => void; onResetPW: (pw: string) => void }) {
   const t = useT()
   const toast = useToast()
-  const [open, setOpen] = useState(false)
 
   async function resetPW() {
-    setOpen(false)
     if (!(await confirm(t('adminuser.reset_pw.confirm', { user: user.username })))) return
     try {
       const r = await Admin.resetPassword(user.username)
@@ -223,7 +201,6 @@ function UserActionsMenu({ user, onChange, onResetPW }: { user: AdminUser; onCha
     } catch (e) { toast.error(e instanceof ApiError ? e.message : 'Failed') }
   }
   async function toggleAdmin() {
-    setOpen(false)
     try {
       await Admin.toggleAdmin(user.username, !user.is_admin)
       toast.success('updated')
@@ -231,7 +208,6 @@ function UserActionsMenu({ user, onChange, onResetPW }: { user: AdminUser; onCha
     } catch (e) { toast.error(e instanceof ApiError ? e.message : 'Failed') }
   }
   async function disableTOTP() {
-    setOpen(false)
     if (!(await confirm(t('adminuser.disable_totp.confirm', { user: user.username })))) return
     try {
       await Admin.disableTOTP(user.username)
@@ -240,7 +216,6 @@ function UserActionsMenu({ user, onChange, onResetPW }: { user: AdminUser; onCha
     } catch (e) { toast.error(e instanceof ApiError ? e.message : 'Failed') }
   }
   async function revokePasskeys() {
-    setOpen(false)
     if (!(await confirm(t('adminuser.revoke_passkeys.confirm', { user: user.username })))) return
     try {
       await Admin.revokePasskeys(user.username)
@@ -248,42 +223,21 @@ function UserActionsMenu({ user, onChange, onResetPW }: { user: AdminUser; onCha
     } catch (e) { toast.error(e instanceof ApiError ? e.message : t('common.failed')) }
   }
   async function del() {
-    setOpen(false)
     if (!(await confirm(`Delete user ${user.username}? This removes their repos and data.`))) return
     try { await Admin.deleteUser(user.username); toast.success('deleted'); onChange() }
     catch (e) { toast.error(e instanceof ApiError ? e.message : 'Failed') }
   }
 
-  return (
-    <div className={viewStyles['user-actions-menu-content']}>
-      <Button variant="ghost" color="neutral" size="small" onClick={() => setOpen((v) => !v)} className={viewStyles['user-actions-menu-action']}>
-        {t('adminuser.menu')} ▾
-      </Button>
-      {open && (
-        <>
-          <div className={viewStyles['user-actions-menu-content-2']} onClick={() => setOpen(false)} />
-          <Card padding="none" className={viewStyles['user-actions-menu-detail']}>
-            <Button variant="ghost" color="neutral" size="small" onClick={resetPW} className={viewStyles['user-actions-menu-action-wide']}>
-              {t('adminuser.reset_pw')}
-            </Button>
-            <Button variant="ghost" color="neutral" size="small" onClick={toggleAdmin} className={viewStyles['user-actions-menu-action-wide']}>
-              {user.is_admin ? t('adminuser.demote') : t('adminuser.promote')}
-            </Button>
-            <Button variant="ghost" color="neutral" size="small" onClick={disableTOTP} className={viewStyles['user-actions-menu-action-wide']}>
-              {t('adminuser.disable_totp')}
-            </Button>
-            <Button variant="ghost" color="neutral" size="small" onClick={revokePasskeys} className={viewStyles['user-actions-menu-action-wide']}>
-              {t('adminuser.revoke_passkeys')}
-            </Button>
-            <div className={viewStyles['user-actions-menu-content-3']} aria-hidden="true" />
-            <Button variant="ghost" color="neutral" size="small" onClick={del} className={viewStyles['user-actions-menu-action-error']}>
-              {t('common.delete')}
-            </Button>
-          </Card>
-        </>
-      )}
-    </div>
-  )
+  const actions = [
+    { key: 'password', label: t('adminuser.reset_pw'), run: resetPW },
+    { key: 'admin', label: t(user.is_admin ? 'adminuser.demote' : 'adminuser.promote'), run: toggleAdmin },
+    { key: 'totp', label: t('adminuser.disable_totp'), run: disableTOTP },
+    { key: 'passkeys', label: t('adminuser.revoke_passkeys'), run: revokePasskeys },
+  ]
+  return <Menu items={[...actions, { type: 'separator', key: 'divider' }, { key: 'delete', label: t('common.delete') }]}
+    onSelect={({ key }) => { if (key === 'delete') void del(); else void actions.find((action) => action.key === key)?.run() }}>
+    <Button variant="outline" color="neutral" size="small">{t('adminuser.menu')}</Button>
+  </Menu>
 }
 
 function GeneratedPasswordCard({ resp, onClose }: { resp: AdminCreateUserResp; onClose: () => void }) {
@@ -370,7 +324,7 @@ function ReposList() {
         {page.items.map((r) => (
           <Link key={r.id} to={`/${r.owner}/${r.name}`} className={`row-hover ${viewStyles['repos-list-link']}`}>
             <div className="inline-controls">
-              <span className={viewStyles['repos-list-detail']}>{r.owner}/<span className={viewStyles['repos-list-detail-2']}>{r.name}</span></span>
+              <span className={viewStyles['repos-list-detail']}>{r.owner}/<span className={viewStyles['repos-list-name']}>{r.name}</span></span>
               {r.is_private && <span className={viewStyles['repos-list-caption']}>private</span>}
               {r.is_archived && <span className={viewStyles['users-list-status']}>archived</span>}
             </div>
@@ -439,6 +393,7 @@ function SystemConsole() {
 }
 
 function SystemStatsPanel() {
+  const t = useT()
   const [s, setS] = useState<SystemStats | null>(null)
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {
@@ -467,7 +422,7 @@ function SystemStatsPanel() {
     : '—'
   return (
     <section className={viewStyles['users-list-section']}>
-      <h2 className={viewStyles['system-stats-panel-subheading']}>Live runtime</h2>
+      <h2 className={viewStyles['system-stats-panel-subheading']}>{t('system.runtime')}</h2>
       <div className={viewStyles['system-stats-panel-grid']}>
         <Stat label="Uptime" value={uptime} sub={`since ${new Date(s.started_at).toLocaleString()}`} />
         <Stat label="Threads" value={s.threads ?? '—'} sub={`${s.num_cpu} CPU`} />
@@ -507,7 +462,7 @@ function ServicesPanel() {
   }
   return (
     <section className={viewStyles['services-panel-section']}>
-      <h2 className={viewStyles['system-stats-panel-subheading']}>Services</h2>
+      <h2 className={viewStyles['system-stats-panel-subheading']}>{t('system.services')}</h2>
       <Card padding="none" className={viewStyles['services-panel-section-small']}>
         {svc ? (
           <>
@@ -550,6 +505,7 @@ function ServicesPanel() {
 }
 
 function QueuesPanel() {
+  const t = useT()
   const [q, setQ] = useState<SystemQueues | null>(null)
   useEffect(() => {
     let alive = true
@@ -560,7 +516,7 @@ function QueuesPanel() {
   }, [])
   return (
     <section className={viewStyles['services-panel-section']}>
-      <h2 className={viewStyles['system-stats-panel-subheading']}>Background workers</h2>
+      <h2 className={viewStyles['system-stats-panel-subheading']}>{t('system.workers')}</h2>
       <Card padding="none" className={viewStyles['services-panel-section-small']}>
         {q ? (
           <>
@@ -585,12 +541,13 @@ function QueuesPanel() {
 }
 
 function StoragePanel() {
+  const t = useT()
   const [data, setData] = useState<{ top_repos: RepoSize[]; refreshed_at: string } | null>(null)
   useEffect(() => { SystemAPI.storage().then(setData).catch(() => {}) }, [])
   return (
     <section className={viewStyles['services-panel-section']}>
       <div className={viewStyles['admin-panel-split']}>
-        <h2 className={viewStyles['system-stats-panel-subheading']}>Top repositories by disk size</h2>
+        <h2 className={viewStyles['system-stats-panel-subheading']}>{t('system.storage.title')}</h2>
         <Button variant="ghost" color="neutral" size="small" className={viewStyles['generated-password-card-action']} onClick={() => SystemAPI.storage().then(setData)}>Refresh</Button>
       </div>
       <Card padding="none" className="rows">
@@ -601,7 +558,7 @@ function StoragePanel() {
         ) : (
           data.top_repos.map((r) => (
             <Link to={`/${r.owner}/${r.name}`} key={`${r.owner}/${r.name}`} className={`row-hover ${viewStyles['storage-panel-toolbar']}`}>
-              <span className="code-copy">{r.owner}/<span className={viewStyles['repos-list-detail-2']}>{r.name}</span></span>
+              <span className="code-copy">{r.owner}/<span className={viewStyles['repos-list-name']}>{r.name}</span></span>
               <span className={viewStyles['storage-panel-identifier']}>{fmtBytes(r.bytes)}</span>
             </Link>
           ))
@@ -651,7 +608,7 @@ function BackupsPanel() {
   return (
     <section className={viewStyles['services-panel-section']}>
       <div className={viewStyles['admin-panel-split']}>
-        <h2 className={viewStyles['system-stats-panel-subheading']}>Backups</h2>
+        <h2 className={viewStyles['system-stats-panel-subheading']}>{t('system.backup.title')}</h2>
         <div className="inline-controls">
           <div className={viewStyles['backups-panel-field-label']}><Checkbox checked={verify} onChange={(checked) => setVerify(checked)}>Verify integrity</Checkbox></div>
           <span className="quiet-caption">Keep:</span>
@@ -684,7 +641,7 @@ function BackupsPanel() {
                   {fmtBytes(b.bytes)} · <RelativeTime date={b.created_at} />
                   {verify && b.entries !== undefined && <> · {b.entries} entries</>}
                   {verify && b.healthy === false && <span className={viewStyles['backups-panel-status']}>· corrupt: {b.error}</span>}
-                  {verify && b.healthy && <span className={viewStyles['backups-panel-status-2']}>· healthy</span>}
+                  {verify && b.healthy && <span className={viewStyles['backups-panel-healthy']}>· healthy</span>}
                 </div>
               </div>
               <TextLink className={viewStyles['generated-password-card-action']} href={SystemAPI.backupDownloadURL(b.name)} download>Download</TextLink>
@@ -739,7 +696,7 @@ function LogsPanel() {
   return (
     <section className={viewStyles['services-panel-section']}>
       <div className={viewStyles['admin-panel-split']}>
-        <h2 className={viewStyles['system-stats-panel-subheading']}>Recent logs (live tail)</h2>
+        <h2 className={viewStyles['system-stats-panel-subheading']}>{t('system.logs.title')}</h2>
         <div className={viewStyles['logs-panel-row']}>
           <Button variant="outline" color="neutral" size="small" onClick={() => setRevealed((r) => !r)}>
             {revealed ? t('admin.ops.hideLogs') : t('admin.ops.revealLogs')}
@@ -777,23 +734,15 @@ function LogsPanel() {
 }
 
 function ConfigPanel() {
+  const t = useT()
   const [cfg, setCfg] = useState<SystemConfig | null>(null)
   useEffect(() => { SystemAPI.config().then(setCfg).catch(() => {}) }, [])
   return (
     <section className={viewStyles['services-panel-section']}>
-      <h2 className={viewStyles['system-stats-panel-subheading']}>Configuration (read-only)</h2>
+      <h2 className={viewStyles['system-stats-panel-subheading']}>{t('system.config.title')}</h2>
       <Card padding="none" className={viewStyles['config-panel-detail']}>
         {!cfg ? <span className="secondary-copy">…</span> : (
-          <table className={viewStyles['config-panel-table']}>
-            <tbody className="rows-table">
-              {Object.keys(cfg).sort().map((k) => (
-                <tr key={k}>
-                  <td className={viewStyles['config-panel-cell']}>{k}</td>
-                  <td className={viewStyles['config-panel-cell-2']}>{String(cfg[k])}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <DescriptionList items={Object.keys(cfg).sort().map(key => ({ key, label: key, value: String(cfg[key]) }))} />
         )}
       </Card>
     </section>

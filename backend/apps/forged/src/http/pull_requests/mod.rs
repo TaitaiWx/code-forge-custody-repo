@@ -22,7 +22,7 @@ use axum::{
 };
 use forged_store::{
     MergeQueueEntry, OrganizationApprovals, PullRequest, PullRequestAutoMerge, PullRequestError,
-    ReadableRepository,
+    ReadableRepository, RepositoryLabel,
 };
 use serde::{Deserialize, Serialize};
 
@@ -89,6 +89,7 @@ impl<'a> From<&'a PullRequest> for Summary<'a> {
 struct Detail<'a> {
     #[serde(flatten)]
     summary: Summary<'a>,
+    labels: Vec<RepositoryLabel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     auto_merge: Option<PullRequestAutoMerge>,
     #[serde(skip_serializing_if = "is_false")]
@@ -140,6 +141,11 @@ async fn detail(
 ) -> Result<Response, Response> {
     let (repo, actor) = state.authorize(&headers, &owner, &name, false).await?;
     let request = load_from(&state, repo.id, number).await?;
+    let labels = state
+        .store
+        .pull_request_labels(repo.id, actor.as_ref().map(|user| user.id), request.id)
+        .await
+        .map_err(unavailable)?;
     let auto_merge = state
         .store
         .pull_request_auto_merge(repo.id, request.id)
@@ -192,6 +198,7 @@ async fn detail(
     Ok(private_response(
         Json(Detail {
             summary: Summary::from(&request),
+            labels,
             auto_merge,
             merge_queue_required,
             merge_queue_entry,

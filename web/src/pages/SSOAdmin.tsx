@@ -1,22 +1,16 @@
-import { Button, Card, Input, Select, SelectItem, Textarea } from 'minerva-design'
+import { useT } from '../i18n'
+import { PageHeader, Button, Card, Input, Select, SelectItem, Textarea, TableRoot, TableHead, TableBody, TableRow, TableHeader, TableCell } from 'minerva-design'
 import { confirm } from '../components/Confirm'
 import { useEffect, useState } from 'react'
 import { ApiError, SSOAdmin, type SSOProviderRow } from '../api'
 import { useToast } from '../components/Toast'
 import viewStyles from './SSOAdmin.module.css'
 
-// Admin-only SSO provider config — add/remove SAML and OIDC IdPs at runtime
-// without restarting the server. Providers added via env vars
-// (FORGED_OIDC_PROVIDERS / FORGED_SAML_PROVIDERS) show up tagged "env" and
-// can't be deleted from the UI; everything else is "db" and CRUD-able.
-//
-// On submit we POST the provider config; the backend dials the IdP's discovery
-// / metadata endpoint synchronously, so a typo'd issuer URL or unreachable
-// metadata host fails loudly here, not silently on the next user login.
 
 type Kind = 'oidc' | 'saml'
 
 export default function SSOAdminPage() {
+  const t = useT()
   const toast = useToast()
   const [rows, setRows] = useState<SSOProviderRow[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -84,15 +78,9 @@ export default function SSOAdminPage() {
 
   return (
     <div className={viewStyles['sso-admin-page-section']}>
-      <div className={viewStyles['sso-admin-page-split']}>
-        <div>
-          <h1 className={viewStyles['sso-admin-page-heading']}>SSO Providers</h1>
-          <div className={viewStyles['sso-admin-page-detail']}>
-            Add SAML / OIDC identity providers without restarting forged. Env-defined providers (FORGED_*_PROVIDERS) are read-only here.
-          </div>
-        </div>
-        <Button variant="ghost" color="neutral" size="small" onClick={load} className={viewStyles['sso-admin-page-action']}>refresh</Button>
-      </div>
+      <PageHeader title={t('admin.ssoTitle')} description={t('admin.ssoHelp')} actions={
+        <Button variant="outline" color="neutral" size="small" onClick={load}>{t('common.refresh')}</Button>
+      } />
       {error && <div className="validation-message">{error}</div>}
 
       <Card padding="none" className={viewStyles['sso-admin-page-content']}>
@@ -104,7 +92,7 @@ export default function SSOAdminPage() {
         </div>
 
         {creating && (
-          <div className={viewStyles['sso-admin-page-section-2']}>
+          <div className={viewStyles['sso-admin-page-create-form']}>
             <div className={viewStyles['sso-admin-page-row']}>
               <label className={viewStyles['sso-admin-page-action']}>
                 Kind
@@ -162,23 +150,23 @@ export default function SSOAdminPage() {
         {rows.length === 0 ? (
           <div className="quiet-copy">No providers configured.</div>
         ) : (
-          <table className={viewStyles['sso-admin-page-table']}>
-            <thead className="quiet-caption">
-              <tr>
-                <th className={viewStyles['sso-admin-page-column-heading']}>Kind</th>
-                <th className={viewStyles['sso-admin-page-column-heading']}>Name</th>
-                <th className={viewStyles['sso-admin-page-column-heading']}>Display</th>
-                <th className={viewStyles['sso-admin-page-column-heading']}>Source</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody className="rows-table">
+          <TableRoot size="small" aria-label={t('admin.ssoTitle')} className={viewStyles['sso-admin-page-table']}>
+            <TableHead className="quiet-caption">
+              <TableRow>
+                <TableHeader className={viewStyles['sso-admin-page-column-heading']}>Kind</TableHeader>
+                <TableHeader className={viewStyles['sso-admin-page-column-heading']}>Name</TableHeader>
+                <TableHeader className={viewStyles['sso-admin-page-column-heading']}>Display</TableHeader>
+                <TableHeader className={viewStyles['sso-admin-page-column-heading']}>Source</TableHeader>
+                <TableHeader />
+              </TableRow>
+            </TableHead>
+            <TableBody className="rows-table">
               {rows.map((p) => (
-                <tr key={`${p.kind}/${p.name}`}>
-                  <td className={viewStyles['sso-admin-page-cell']}>{p.kind}</td>
-                  <td className={viewStyles['sso-admin-page-cell-2']}>{p.name}</td>
-                  <td className={viewStyles['sso-admin-page-cell-3']}>{p.display_name}</td>
-                  <td className={viewStyles['sso-admin-page-cell-3']}>
+                <TableRow key={`${p.kind}/${p.name}`}>
+                  <TableCell className={viewStyles['sso-admin-page-cell']}>{p.kind}</TableCell>
+                  <TableCell className={viewStyles['sso-admin-page-name-cell']}>{p.name}</TableCell>
+                  <TableCell className={viewStyles['sso-admin-page-cell-compact']}>{p.display_name}</TableCell>
+                  <TableCell className={viewStyles['sso-admin-page-cell-compact']}>
                     <span
                       className={
                         p.source === 'env'
@@ -188,18 +176,18 @@ export default function SSOAdminPage() {
                     >
                       {p.source}
                     </span>
-                  </td>
-                  <td className={viewStyles['sso-admin-page-cell-right-aligned']}>
+                  </TableCell>
+                  <TableCell className={viewStyles['sso-admin-page-cell-right-aligned']}>
                     {p.source === 'db' && (
                       <Button variant="ghost" color="neutral" size="small" onClick={() => remove(p.kind, p.name)} className={viewStyles['sso-admin-page-action']}>
                         delete
                       </Button>
                     )}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </TableRoot>
         )}
       </Card>
     </div>

@@ -1,3 +1,4 @@
+mod history;
 mod scan_reports;
 
 use std::{io, num::IntErrorKind, time::Duration, vec::IntoIter};
@@ -28,6 +29,7 @@ const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(super) fn router(config: &crate::Config) -> Router<RepositoryState> {
     Router::new()
+        .route("/api/pipelines", get(history::list))
         .route("/api/repos/{owner}/{name}/pipelines", get(pipelines))
         .route("/api/repos/{owner}/{name}/pipelines/{id}", get(pipeline))
         .route(
@@ -442,6 +444,8 @@ struct PipelineDto {
     #[serde(rename = "ref")]
     reference: String,
     workflow: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    workflow_sha: String,
     status: String,
     trigger: String,
     created_at: String,
@@ -458,6 +462,7 @@ impl From<PipelineRun> for PipelineDto {
             commit_sha: row.commit_sha,
             reference: row.reference,
             workflow: row.workflow,
+            workflow_sha: row.workflow_sha,
             status: row.status,
             trigger: row.trigger,
             created_at: seconds(&row.created_at),
@@ -465,6 +470,13 @@ impl From<PipelineRun> for PipelineDto {
             finished_at: row.finished_at.as_deref().map(seconds),
         }
     }
+}
+
+#[derive(Serialize)]
+struct ExecutingRunner {
+    id: i64,
+    name: String,
+    executor: String,
 }
 
 #[derive(Serialize)]
@@ -476,6 +488,12 @@ struct JobDto {
     exit_code: i64,
     needs: String,
     matrix_key: String,
+    dependency_ids: Vec<i64>,
+    runs_on: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runner: Option<ExecutingRunner>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    claimed_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     started_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -492,6 +510,21 @@ impl From<PipelineRunJob> for JobDto {
             exit_code: row.exit_code,
             needs: row.needs,
             matrix_key: row.matrix_key,
+            dependency_ids: row.dependency_ids,
+            runs_on: row
+                .labels
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            runner: match (row.runner_id, row.runner_name, row.runner_executor) {
+                (Some(id), Some(name), Some(executor)) => {
+                    Some(ExecutingRunner { id, name, executor })
+                }
+                _ => None,
+            },
+            claimed_at: row.claimed_at.as_deref().map(seconds),
             started_at: row.started_at.as_deref().map(seconds),
             finished_at: row.finished_at.as_deref().map(seconds),
         }

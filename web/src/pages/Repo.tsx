@@ -1,128 +1,173 @@
-import { Alert, Badge, Button, Card, LoadingState, Select, SelectItem, TextLink } from 'minerva-design'
-import { useEffect, useMemo, useState } from 'react'
+import { Alert, Badge, Button, Card, Empty, List, ListItem, LoadingState, NavTree, Select, SelectItem, TextLink, type NavTreeItem } from 'minerva-design'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import viewStyles from './Repo.module.css'
-import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import {
+  Admin,
   ApiError,
   FileOps,
   Forks,
-  Issues as IssueApi,
-  PRs as PRApi,
   Repos as RepoApi,
+  type User,
+  type TreeEntry,
   type Branch,
   type Commit,
-  type Page,
   type Repo as RepoT,
 } from '../api'
+import { useRepositoryAccess } from '../repoAccess'
+import Markdown from '../components/Markdown'
+import Code from '../components/Code'
 import LanguageBar from '../components/LanguageBar'
 import StarButton from '../components/StarButton'
 import { useToast } from '../components/Toast'
-import { useT } from '../i18n'
+import { useLang, useT } from '../i18n'
+import RelativeTime from '../components/RelativeTime'
 import EmptyRepoOnboarding from '../components/EmptyRepoOnboarding'
 import CloneURLBox from '../components/CloneURLBox'
 import RepoMetaChips from '../components/RepoMetaChips'
 import { RepoOnboard } from '../api'
 import AskRepoAI from '../components/AskRepoAI'
 import { Icon, type IconName } from '../components/Icon'
+import RevisionRuns from '../components/RevisionRuns'
+import { usePointerGlow } from '../components/SpotlightSurface'
 import { useDocumentTitle } from '../hooks'
-import { decodeRepositorySegment, repositoryFilePage, repositoryFileParams } from '../repoPaths'
+import { decodeRepositorySegment, repositoryFilePage, repositoryFileParams, repositoryPage } from '../repoPaths'
 
-// Layout component: tabs + outlet for nested routes (code/commits/prs/issues/pipelines/settings)
-export default function RepoLayout({ showCatalog = false }: { showCatalog?: boolean }) {
+export default function RepoLayout({ viewer }: { viewer?: User }) {
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
+  const section = useLocation().pathname.split('/')[3]
+  const showSummary = !section || section === 'tree'
   useDocumentTitle(`${owner}/${name}`)
   const [repo, setRepo] = useState<RepoT | null>(null)
-  const [branches, setBranches] = useState<Branch[]>([])
-  const [openPRs, setOpenPRs] = useState(0)
-  const [openIssues, setOpenIssues] = useState(0)
+  const [branches, setBranches] = useState<Branch[] | null>(null)
+  const [branchesError, setBranchesError] = useState('')
+  const [branchAttempt, setBranchAttempt] = useState(0)
+  const refreshBranches = () => setBranchAttempt(attempt => attempt + 1)
   const [error, setError] = useState<string | null>(null)
   const t = useT()
+  const headerGlow = usePointerGlow<HTMLElement>()
 
   useEffect(() => {
+    let current = true
     setError(null)
+    setRepo(null)
     RepoApi.get(owner, name)
-      .then(setRepo)
-      .catch((e) => setError(e instanceof ApiError ? e.message : 'Repo not found'))
-    RepoApi.branches(owner, name).then(setBranches).catch(() => setBranches([]))
-    PRApi.list(owner, name, 'open').then((p) => setOpenPRs(p?.length || 0)).catch(() => {})
-    IssueApi.list(owner, name, 'open').then((i) => setOpenIssues(i?.length || 0)).catch(() => {})
-  }, [owner, name])
+      .then((data) => { if (current) setRepo(data) })
+      .catch((e) => { if (current) setError(e instanceof ApiError ? e.message : t('common.failed')) })
+    return () => { current = false }
+  }, [owner, name, viewer?.id, viewer?.is_admin])
+
+  useEffect(() => {
+    let current = true
+    setBranches(null)
+    setBranchesError('')
+    RepoApi.branches(owner, name)
+      .then(data => { if (current) setBranches(data ?? []) })
+      .catch(err => { if (current) setBranchesError(err instanceof ApiError ? err.message : t('common.failed')) })
+    return () => { current = false }
+  }, [owner, name, branchAttempt])
 
   if (error) return <Alert color="danger" variant="subtle" size="small">{error}</Alert>
-  if (!repo) return <LoadingState size="medium" />
+  if (!repo) return <LoadingState size="medium" label={t('common.loading')} />
 
-  const cloneURL = `${window.location.origin}/${owner}/${name}.git`
+  const signedIn = !!viewer
+  const canAdmin = signedIn && repo.can_admin === true
+  let content = <Outlet context={{ repo, branches, branchesError, refreshBranches, setRepo, signedIn, viewer, canAdmin }} />
+  if (section === 'settings' && !canAdmin) {
+    content = <Alert variant="subtle" color="info" size="small">{t('work.adminRequired')}</Alert>
+  }
+  if (section === 'edit' && (!repo.can_write || repo.is_archived)) {
+    content = <Alert color="info" variant="subtle" size="small">{t('work.writeRequired')}</Alert>
+  }
 
   return (
-    <div className={viewStyles['repo-layout-section']}>
-      <header className={viewStyles['repo-layout-header']}>
-        <div className={viewStyles['repo-layout-split']}>
-          <div className={viewStyles['repo-layout-row']}>
-            <span className={viewStyles['repo-layout-icon']}><Icon name="repos" size={22} /></span>
-            <h1 className={viewStyles['repo-layout-heading']}>
-              <Link to={`/users/${owner}`} className={viewStyles['repo-layout-link']}>{owner}</Link>
-              <span className="secondary-copy">/</span>
-              <span className={viewStyles['repo-layout-detail']}>{name}</span>
+    <div className={viewStyles.workspace}>
+      <header
+        ref={headerGlow.ref}
+        onPointerMove={headerGlow.onPointerMove}
+        onPointerLeave={headerGlow.onPointerLeave}
+        className={viewStyles.repoHeader}
+        data-context={showSummary ? 'source' : 'section'}
+      >
+        <div className={viewStyles.identityBar}>
+          <div className={viewStyles.identity}>
+            <span className={viewStyles.repoMark}><Icon name={repo.parent_id ? 'fork' : 'repos'} size={20} /></span>
+            <h1>
+              <Link to={`/${repo.org_id ? 'orgs' : 'users'}/${encodeURIComponent(owner)}`}>{owner}</Link>
+              <span aria-hidden="true">/</span>
+              <strong><Link to={repositoryPage(owner, name)}>{name}</Link></strong>
             </h1>
-            {repo.is_private && <Badge variant="outline" color="neutral" size="small" icon={<Icon name="lock" size={10} />} content={t('repo.private')} />}
+            <Badge variant="outline" color="neutral" size="small" content={t(repo.is_private ? 'repo.private' : 'repo.public')} />
             {repo.is_archived && <Badge variant="subtle" color="warning" size="small" content={t('repo.archived')} />}
           </div>
-          <div className="inline-controls">
-            <ForkButton owner={owner} name={name} />
+          {showSummary && <div className={viewStyles.actions}>
+            {signedIn && <ForkButton owner={owner} name={name} />}
             <StarButton owner={owner} name={name} />
-          </div>
+          </div>}
         </div>
-        {repo.parent_id && <ParentLink parentID={repo.parent_id} />}
-        {repo.description && <p className={viewStyles['repo-layout-description']}>{repo.description}</p>}
-        <RepoMetaChips owner={owner} name={name} />
-        <div className={viewStyles['repo-layout-bottom']}>
-          <CloneCommand value={cloneURL} />
-          <div className={viewStyles['repo-layout-facts']}>
-            <span><Icon name="branch" size={14} /><strong>{repo.default_branch}</strong><small>DEFAULT</small></span>
-            <Link to={`/${owner}/${name}/branches`}><Icon name="fork" size={14} /><strong>{branches.length}</strong><small>BRANCHES</small></Link>
-            <Link to={`/${owner}/${name}/prs`}><Icon name="pr" size={14} /><strong>{openPRs}</strong><small>OPEN PRS</small></Link>
-            <Link to={`/${owner}/${name}/issues`}><Icon name="issue" size={14} /><strong>{openIssues}</strong><small>ISSUES</small></Link>
-          </div>
-        </div>
+        {showSummary && !!repo.parent_id && <Upstream parentID={repo.parent_id} canInspect={!!viewer?.is_admin} />}
+        <RepoNavigation owner={owner} name={name} branch={repo.default_branch} signedIn={signedIn} canAdmin={canAdmin} />
       </header>
-
-      <nav className={`tabs ${viewStyles['repo-layout-nav']}`} aria-label="Repository sections">
-        <RepoTab icon="code" to={repositoryFilePage(owner, name, 'tree', repo.default_branch)}>Code</RepoTab>
-        <RepoTab icon="commit" to={`/${owner}/${name}/commits/branch/${repo.default_branch}`}>Commits</RepoTab>
-        <RepoTab icon="pr" to={`/${owner}/${name}/prs`} count={openPRs}>Pull requests</RepoTab>
-        <RepoTab icon="issue" to={`/${owner}/${name}/issues`} count={openIssues}>Issues</RepoTab>
-        <RepoTab icon="pipeline" to={`/${owner}/${name}/pipelines`}>Pipelines</RepoTab>
-        <RepoTab icon="release" to={`/${owner}/${name}/releases`}>Releases</RepoTab>
-        <RepoTab icon="wiki" to={`/${owner}/${name}/wiki`}>Wiki</RepoTab>
-        <RepoTab icon="deploy" to={`/${owner}/${name}/deployments`}>Deployments</RepoTab>
-        {showCatalog && <RepoTab icon="catalog" to={`/${owner}/${name}/catalog`}>{t('nav.catalog')}</RepoTab>}
-        <RepoTab icon="insights" to={`/${owner}/${name}/insights`}>Insights</RepoTab>
-        <RepoTab icon="settings" to={`/${owner}/${name}/settings`}>Settings</RepoTab>
-      </nav>
-
-      <Outlet context={{ repo, branches, setRepo }} />
+      {content}
     </div>
   )
 }
 
-function CloneCommand({ value }: { value: string }) {
-  const toast = useToast()
+function RepoNavigation({ owner, name, branch, signedIn, canAdmin }: {
+  owner: string; name: string; branch: string; signedIn: boolean; canAdmin: boolean
+}) {
   const t = useT()
-  const command = `git clone ${value}`
-  return (
-    <div className={viewStyles['repo-layout-clone']}>
-      <span>$</span><code>{command}</code>
-      <Button
-        variant="ghost"
-        color="neutral"
-        size="small"
-        onClick={() => { navigator.clipboard.writeText(command); toast.success(t('common.copied')) }}
-        startIcon={<Icon name="copy" size={14} />}
-      >
-        {t('common.copy')}
-      </Button>
-    </div>
+  const { pathname } = useLocation()
+  const base = repositoryPage(owner, name)
+  const section = pathname.split('/')[3] || 'tree'
+  const active = ['blob', 'edit', 'history', 'blame', 'compare'].includes(section) ? 'tree' : section
+  const activeLink = useRef<HTMLAnchorElement>(null)
+  let currentBranch = branch
+  if (['tree', 'blob', 'history', 'blame', 'edit'].includes(section)) {
+    currentBranch = repositoryFileParams(pathname).ref || branch
+  } else if (pathname.startsWith(base + '/commits/branch/')) {
+    currentBranch = decodeRepositorySegment(pathname.slice((base + '/commits/branch/').length)) || branch
+  }
+  useEffect(() => {
+    const link = activeLink.current
+    const group = link?.closest<HTMLElement>('[data-part="group"]')
+    if (!link || !group) return
+    const reveal = () => {
+      const target = link.getBoundingClientRect()
+      const frame = group.getBoundingClientRect()
+      if (target.left < frame.left) group.scrollLeft += target.left - frame.left
+      else if (target.right > frame.right) group.scrollLeft += target.right - frame.right
+    }
+    reveal()
+    const observer = new ResizeObserver(reveal)
+    observer.observe(group)
+    return () => observer.disconnect()
+  }, [active, canAdmin, signedIn])
+
+  const item = (id: string, label: string, icon: IconName, href = `${base}/${id}`): NavTreeItem => (
+    { id, label, icon: <Icon name={icon} size={15} />, href }
   )
+  const primary = [
+    item('tree', t('work.code'), 'code', repositoryFilePage(owner, name, 'tree', currentBranch)),
+    item('prs', t('prs.title'), 'pr'),
+    item('issues', t('issues.title'), 'issue'),
+    ...(signedIn ? [item('pipelines', t('pipelines.title'), 'pipeline')] : []),
+    item('releases', t('releases.title'), 'release'),
+  ]
+  const secondary = [
+    item('commits', t('pr.tab.commits'), 'commit', `${base}/commits/branch/${encodeURIComponent(currentBranch)}`),
+    item('branches', t('work.branches'), 'branch'),
+    item('wiki', 'Wiki', 'wiki'),
+    item('insights', t('work.insights'), 'insights'),
+    ...(signedIn ? [item('deployments', t('deploy.title'), 'deploy')] : []),
+    ...(canAdmin ? [item('settings', t('nav.settings'), 'settings')] : []),
+  ]
+  return <NavTree aria-label={t('work.sections')} activeId={active} className={viewStyles.navigation}
+    sections={[{ id: 'work', items: primary }, { id: 'tools', items: secondary }]}
+    renderLink={(entry, content, state) => (
+      <Link to={entry.href!} className={state.className} ref={state.active ? activeLink : undefined}
+        aria-current={state.active ? 'page' : undefined}>{content}</Link>
+    )} />
 }
 
 function ForkButton({ owner, name }: { owner: string; name: string }) {
@@ -136,139 +181,101 @@ function ForkButton({ owner, name }: { owner: string; name: string }) {
       const r = await Forks.fork(owner, name)
       navigate(`/${r.owner}/${r.name}`)
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Fork failed')
+      toast.error(e instanceof ApiError ? e.message : t('common.failed'))
     } finally {
       setBusy(false)
     }
   }
   return (
-    <Button variant="outline" color="neutral" size="small" onClick={fork} disabled={busy} className={viewStyles['fork-button-action']}>
+    <Button variant="outline" color="neutral" size="small" onClick={fork} disabled={busy} startIcon={<Icon name="fork" size={14} />}>
       {busy ? t('repo.forking') : t('repo.fork')}
     </Button>
   )
 }
 
-function ParentLink({ parentID }: { parentID: number }) {
+function Upstream({ parentID, canInspect }: { parentID: number; canInspect: boolean }) {
+  const t = useT()
   const [parent, setParent] = useState<{ owner: string; name: string } | null>(null)
   useEffect(() => {
-    // Resolve parent repository metadata when available.
-    fetch(`/api/admin/repos`, { credentials: 'include' })
-      .then((r) => r.ok ? r.json() : [])
-      .then((body: Page<RepoT> | RepoT[]) => {
-        const rs = Array.isArray(body) ? body : body.items ?? []
-        const m = rs.find((r) => r.id === parentID)
-        if (m) setParent({ owner: m.owner, name: m.name })
-      })
-      .catch(() => {})
-  }, [parentID])
-  return (
-    <div className="supporting-caption">
-      forked from{' '}
-      {parent ? (
-        <Link to={`/${parent.owner}/${parent.name}`} className="accent-link">{parent.owner}/{parent.name}</Link>
-      ) : (
-        <span className="secondary-copy">parent repo</span>
-      )}
-    </div>
-  )
+    let current = true
+    setParent(null)
+    if (!canInspect) return
+    Admin.repos(50, 0).then(page => {
+      const match = page.items.find(repo => repo.id === parentID)
+      if (current && match) setParent(match)
+    }).catch(() => {})
+    return () => { current = false }
+  }, [parentID, canInspect])
+  return <p className="supporting-caption">{parent
+    ? <>{t('work.from')} <TextLink asChild><Link to={repositoryPage(parent.owner, parent.name)}>{parent.owner}/{parent.name}</Link></TextLink></>
+    : t('revision.fork')}</p>
 }
-
-function RepoTab({ to, count, icon, children }: { to: string; count?: number; icon: IconName; children: React.ReactNode }) {
-  const loc = useLocation()
-  // Active when current pathname starts with the tab's "category".
-  const cat = to.split('/').slice(0, 4).join('/') // /<owner>/<name>/<section>
-  const path2 = loc.pathname.split('/').slice(0, 4).join('/')
-  // For Code tab, treat "/<owner>/<name>" without further segs as Code too.
-  const repoRoot = to.split('/').slice(0, 3).join('/') // /<owner>/<name>
-  const section = loc.pathname.split('/')[3] || ''
-  const isCodeTab = cat.endsWith('/tree')
-  const active = path2 === cat ||
-    (isCodeTab && (loc.pathname === repoRoot || loc.pathname === repoRoot + '/')) ||
-    (isCodeTab && ['blob', 'blame', 'history', 'edit'].includes(section))
-  return (
-    <NavLink
-      to={to}
-      className={
-        'tab' + (active ? ' tab-active' : '')
-      }
-    >
-      <Icon name={icon} size={14} />
-      {children}
-      {count !== undefined && count > 0 && (
-        <Badge variant="subtle" color="neutral" size="small" className={viewStyles['repo-tab-caption']} content={count} />
-      )}
-    </NavLink>
-  )
-}
-
-// --- Tree view (Code tab) ---
-
-import type { TreeEntry } from '../api'
-import Markdown from '../components/Markdown'
-import Code from '../components/Code'
 
 export function TreeView() {
+  const [lang] = useLang()
+  const { canWrite, viewer } = useRepositoryAccess()
+  const t = useT()
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   const location = useLocation()
   const navigate = useNavigate()
-  const [branches, setBranches] = useState<Branch[]>([])
-  const [defaultBranch, setDefaultBranch] = useState('main')
+  const { repo, branches, branchesError, refreshBranches } = useOutletContext<{ repo: RepoT; branches: Branch[] | null; branchesError: string; refreshBranches: () => void }>()
+  const defaultBranch = repo.default_branch
 
-  // Path: /<owner>/<name>/tree/<ref>/<...path>
   const { ref, path: subpath } = repositoryFileParams(location.pathname)
+  const needsDefaultBranch = !ref
 
-  const [entries, setEntries] = useState<TreeEntry[] | null>(null)
-  const [readme, setReadme] = useState<{ name: string; text: string } | null>(null)
+  const listingKey = location.pathname
+  const [listing, setListing] = useState<{ key: string; entries: TreeEntry[] } | null>(null)
+  const [readmeResult, setReadme] = useState<{ key: string; name: string; text: string } | null>(null)
+  const entries = listing?.key === listingKey ? listing.entries : null
+  const readme = readmeResult?.key === listingKey ? readmeResult : null
   const [error, setError] = useState<string | null>(null)
   const [isEmpty, setIsEmpty] = useState<boolean | null>(null)
 
   useEffect(() => {
-    Promise.all([
-      RepoApi.branches(owner, name),
-      RepoApi.get(owner, name),
-      RepoOnboard.emptyState(owner, name).catch(() => null),
-    ]).then(([bs, repo, empty]) => {
-      setBranches(bs)
-      setDefaultBranch(repo.default_branch)
-      setIsEmpty(empty?.empty ?? false)
-      if (!ref && bs.length > 0) {
-        navigate(repositoryFilePage(owner, name, 'tree', repo.default_branch), { replace: true })
-      }
-    })
-  }, [owner, name])
+    let current = true
+    RepoOnboard.emptyState(owner, name).then((empty) => {
+      if (!current) return
+      setIsEmpty(empty.empty)
+      if (needsDefaultBranch && !empty.empty) navigate(repositoryFilePage(owner, name, 'tree', defaultBranch), { replace: true })
+    }).catch((e) => { if (current) setError(e instanceof ApiError ? e.message : t('common.failed')) })
+    return () => { current = false }
+  }, [owner, name, defaultBranch, needsDefaultBranch])
 
   function reloadAfterInit() {
-    // After Create README, the repo is no longer empty; force a refresh.
     setIsEmpty(false)
-    setEntries(null)
+    setListing(null)
     navigate(repositoryFilePage(owner, name, 'tree', defaultBranch), { replace: true })
-    RepoApi.branches(owner, name).then(setBranches)
+    refreshBranches()
   }
 
   useEffect(() => {
-    if (!ref) return
-    setEntries(null)
+    if (!ref || isEmpty !== false) return
+    let current = true
+    setListing(null)
     setReadme(null)
     setError(null)
     RepoApi.tree(owner, name, ref, subpath)
       .then((es) => {
-        setEntries(es ?? [])
-        // README auto-render at root
+        if (!current) return
+        setListing({ key: listingKey, entries: es ?? [] })
         if (!subpath && es) {
           const r = es.find((e) => e.Type === 'blob' && /^README(\.md|\.MD|\.markdown)?$/i.test(e.Name))
           if (r) {
-            RepoApi.blobText(owner, name, ref, r.Name).then((text) => setReadme({ name: r.Name, text })).catch(() => {})
+            RepoApi.blobText(owner, name, ref, r.Name).then((text) => { if (current) setReadme({ key: listingKey, name: r.Name, text }) }).catch(() => {})
           }
         }
       })
       .catch((e) => {
+        if (!current) return
         if (e instanceof ApiError && e.status === 404) {
-          setEntries([])
+          setListing({ key: listingKey, entries: [] })
           return
         }
-        setError(e instanceof ApiError ? e.message : 'Failed')
+        setError(e instanceof ApiError ? e.message : t('common.failed'))
       })
-  }, [owner, name, ref, subpath])
+    return () => { current = false }
+  }, [owner, name, ref, subpath, isEmpty, listingKey])
 
   const breadcrumbs = useMemo(() => {
     const parts = subpath ? subpath.split('/') : []
@@ -280,71 +287,120 @@ export function TreeView() {
 
   if (error) return <Alert color="danger" variant="subtle" size="small">{error}</Alert>
   if (isEmpty) {
+    if (!canWrite) return <Empty size="medium" title={t('emptyrepo.title')} description={null}
+      icon={<Icon name="folder" size={26} />} action={<CloneURLBox owner={owner} name={name} />} />
     return <EmptyRepoOnboarding owner={owner} name={name} onCreated={reloadAfterInit} />
   }
-  if (!ref) return null
+  if (!ref) return <LoadingState size="small" label={t('common.loading')} />
 
+  const branchHead = branches?.find(branch => branch.name === ref)?.commit
+  const atRoot = !subpath
   return (
     <div className={viewStyles['tree-view-section']}>
-      <div className="split-header">
-        <div className={viewStyles['tree-view-detail']}>
-          <Link to={repositoryFilePage(owner, name, 'tree', ref)} className={viewStyles['tree-view-link']}>{name}</Link>
-          {breadcrumbs.map((b, i) => (
-            <span key={i}>
-              <span className="secondary-copy"> / </span>
-              <Link to={b.to} className={viewStyles['tree-view-link']}>{b.label}</Link>
-            </span>
-          ))}
-        </div>
-        <div className="inline-controls">
-          <Select size="small"
-            value={ref}
-            onChange={(value) => navigate(repositoryFilePage(owner, name, 'tree', value, subpath))}
-            className={viewStyles['tree-view-choice']}
-          >
-            {branches.map((b) => (
-              <SelectItem key={b.name} value={b.name}>{b.name}{b.name === defaultBranch ? ' (default)' : ''}</SelectItem>
-            ))}
-          </Select>
-          <CloneURLBox owner={owner} name={name} />
-        </div>
-      </div>
-
-      <Card padding="none" className="rows">
-        {entries === null ? (
-          <div className={viewStyles['tree-view-detail-small']}>Loading…</div>
-        ) : entries.length === 0 ? (
-          <div className={viewStyles['tree-view-detail-centered']}>
-            <div>This branch is empty.</div>
-            <div className={viewStyles['tree-view-detail-compact']}>git push origin {ref}</div>
+      <div className={atRoot ? viewStyles.sourceOverview : undefined}>
+        <div className={viewStyles.sourceColumn}>
+          <div className={viewStyles.sourceTools}>
+            <div className={viewStyles.sourceScope}>
+              {branchesError ? <Alert color="danger" size="small" action={<Button size="small" variant="ghost" onClick={refreshBranches}>{t('common.refresh')}</Button>}>{branchesError}</Alert>
+                : !branches ? <LoadingState size="small" label={t('common.loading')} />
+                : branches.length === 1 && branches[0].name === ref
+                  ? <span className={viewStyles.currentBranch}><Icon name="branch" size={15} /><code>{ref}</code>
+                    {ref === defaultBranch && <small>{t('work.default')}</small>}</span>
+                  : <Select size="small" aria-label={t('work.branch')}
+                value={ref}
+                onChange={(value) => navigate(repositoryFilePage(owner, name, 'tree', value, subpath))}
+                className={viewStyles['tree-view-choice']}
+              >
+                {ref && !branches.some(b => b.name === ref) && <SelectItem value={ref} disabled>{ref}</SelectItem>}
+                {branches.map((b) => (
+                  <SelectItem key={b.name} value={b.name}>{b.name}{b.name === defaultBranch ? ` (${t('work.default')})` : ''}</SelectItem>
+                ))}
+              </Select>}
+              {subpath && <nav className={viewStyles['tree-view-detail']} aria-label={t('work.files')}>
+                <Link to={repositoryFilePage(owner, name, 'tree', ref)}>{name}</Link>
+                {breadcrumbs.map(b => <span key={b.to}> / <Link to={b.to}>{b.label}</Link></span>)}
+              </nav>}
+            </div>
+            <div className={viewStyles.sourceCommands}>
+              <TextLink asChild className={viewStyles.historyLink}><Link to={repositoryPage(owner, name) + '/commits/branch/' + encodeURIComponent(ref)}>
+                <Icon name="clock" size={14} />{t('work.history')}
+              </Link></TextLink>
+              <CloneURLBox owner={owner} name={name} />
+            </div>
           </div>
-        ) : (
-          entries.map((e) => {
-            const child = subpath ? `${subpath}/${e.Name}` : e.Name
-            const to = repositoryFilePage(owner, name, e.Type === 'tree' ? 'tree' : 'blob', ref, child)
-            return (
-              <Link key={e.Name} to={to} className={`row-hover ${viewStyles['tree-view-link-2']}`}>
-                <span className={`${viewStyles['tree-view-caption']} ${e.Type === 'tree' ? viewStyles['tree-view-folder'] : ''}`}><Icon name={e.Type === 'tree' ? 'folder' : 'file'} size={16} /></span>
-                <span className={`${viewStyles['tree-view-caption-small']} ` + (e.Type === 'tree' ? viewStyles['repo-layout-detail'] : viewStyles['tree-view-file'])}>{e.Name}</span>
-                {e.Type === 'blob' && <span className={viewStyles['tree-view-identifier']}>{formatSize(e.Size)}</span>}
-                <Icon name="chevron" size={13} className={viewStyles['tree-view-open']} />
-              </Link>
-            )
-          })
-        )}
-      </Card>
+          <section className={viewStyles.files} aria-label={t('work.files')}>
+            {atRoot && branchHead && <HeadCommit key={branchHead} owner={owner} name={name} sha={branchHead} />}
+            <header><span>{t('work.files')}</span>
+              {entries && <small>{t('work.filesCount', { count: entries.length })}</small>}
+            </header>
+            {entries === null ? (
+              <LoadingState size="small" label={t('common.loading')} />
+            ) : entries.length === 0 ? (
+              <div className={viewStyles['tree-view-detail-centered']}>
+                <div>{t('work.emptyBranch')}</div>
+                <div className={viewStyles['tree-view-detail-compact']}>git push origin {ref}</div>
+              </div>
+            ) : (
+              <List density="compact" dividers={false} aria-label={t('work.files')} className={viewStyles.fileList}>
+                {entries.map(entry => {
+                  const folder = entry.Type === 'tree'
+                  const child = subpath ? `${subpath}/${entry.Name}` : entry.Name
+                  return <ListItem key={entry.Name}
+                    icon={<Icon name={folder ? 'folder' : 'file'} size={16} className={folder ? viewStyles.folder : undefined} />}
+                    primary={<TextLink asChild><Link to={repositoryFilePage(owner, name, folder ? 'tree' : 'blob', ref, child)}>{entry.Name}</Link></TextLink>}
+                    actions={entry.Type === 'blob' ? <small>{formatSize(entry.Size)}</small> : undefined} />
+                })}
+              </List>
+            )}
+          </section>
 
-      {!subpath && <LangBar owner={owner} name={name} />}
-      {!subpath && <AskRepoAI owner={owner} name={name} />}
-
-      {readme && (
-        <Card padding="none" className={viewStyles['tree-view-content']}>
-          <div className={viewStyles['tree-view-detail-muted']}>{readme.name}</div>
-          <Markdown>{readme.text}</Markdown>
-        </Card>
-      )}
+          {readme && (
+            <Card padding="none" className={viewStyles['tree-view-content']}>
+              <div className={viewStyles['tree-view-detail-muted']}><Icon name="file" size={15} />{readme.name}</div>
+              <Markdown>{readme.text}</Markdown>
+            </Card>
+          )}
+          {atRoot && <AskRepoAI owner={owner} name={name} />}
+        </div>
+        {atRoot && <aside className={viewStyles.sourceAside}>
+          <section className={viewStyles.about}>
+            <h2>{lang === 'zh' ? '关于仓库' : 'About this repository'}</h2>
+            {repo.description && <p>{repo.description}</p>}
+            <RepoMetaChips owner={owner} name={name} />
+            <LangBar owner={owner} name={name} />
+          </section>
+          {viewer && branchHead && <RevisionRuns owner={owner} name={name} sha={branchHead} context="branch" />}
+        </aside>}
+      </div>
     </div>
   )
+}
+
+function HeadCommit({ owner, name, sha }: { owner: string; name: string; sha: string }) {
+  const [lang] = useLang()
+  const [commit, setCommit] = useState<Commit | null>(null)
+  useEffect(() => {
+    let current = true
+    RepoApi.commits(owner, name, sha, 1)
+      .then(items => { if (current && items?.[0]?.Hash === sha) setCommit(items[0]) })
+      .catch(() => {})
+    return () => { current = false }
+  }, [owner, name, sha])
+  const href = repositoryPage(owner, name) + '/commits/' + sha
+  return <div className={viewStyles.headCommit}>
+    <Icon name="commit" size={18} />
+    <div>
+      <div className={viewStyles.commitLabel}>{lang === 'zh' ? '最新提交' : 'Latest commit'}
+        {commit && <><span aria-hidden="true">·</span><RelativeTime date={commit.Timestamp} /></>}
+      </div>
+      <TextLink asChild className={viewStyles.commitSubject}>
+        <Link to={href}>{commit?.Subject || sha.slice(0, 8)}</Link>
+      </TextLink>
+    </div>
+    {commit && <span className={viewStyles.commitBy}>
+      <span>{commit.Author}</span><TextLink asChild><Link to={href}><code>{sha.slice(0, 8)}</code></Link></TextLink>
+    </span>}
+  </div>
 }
 
 function humanBytes(n: number): string {
@@ -355,6 +411,7 @@ function humanBytes(n: number): string {
 }
 
 function LangBar({ owner, name }: { owner: string; name: string }) {
+  const t = useT()
   const [data, setData] = useState<{ languages: Record<string, number>; total: number } | null>(null)
   useEffect(() => {
     FileOps.languages(owner, name).then(setData).catch(() => setData(null))
@@ -362,13 +419,15 @@ function LangBar({ owner, name }: { owner: string; name: string }) {
   if (!data || !data.total) return null
   return (
     <div className={viewStyles['lang-bar-section']}>
-      <div className="quiet-caption">Languages ({humanBytes(data.total)} indexed)</div>
+      <div className="quiet-caption">{t('work.languages', { size: humanBytes(data.total) })}</div>
       <LanguageBar languages={data.languages} total={data.total} />
     </div>
   )
 }
 
 export function BlobView() {
+  const { canWrite } = useRepositoryAccess()
+  const t = useT()
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   const location = useLocation()
   const { ref, path } = repositoryFileParams(location.pathname)
@@ -386,7 +445,7 @@ export function BlobView() {
     setError(null)
     RepoApi.blobText(owner, name, ref, path)
       .then(setContent)
-      .catch((e) => setError(e instanceof ApiError ? e.message : 'Failed'))
+      .catch((e) => setError(e instanceof ApiError ? e.message : t('common.failed')))
   }, [owner, name, ref, path, isImage])
 
   const parent = path.split('/').slice(0, -1).join('/')
@@ -396,15 +455,15 @@ export function BlobView() {
     <div className={viewStyles['repo-layout-header']}>
       <div className="split-header">
         <div className="code-copy">
-          <Link to={repositoryFilePage(owner, name, 'tree', ref, parent)} className={viewStyles['repo-layout-link']}>← back</Link>
+          <Link to={repositoryFilePage(owner, name, 'tree', ref, parent)} className={viewStyles['repo-layout-link']}>← {t('work.back')}</Link>
           <span className="secondary-copy"> · </span>
           <span className={viewStyles['repo-layout-detail']}>{path}</span>
         </div>
         <div className={viewStyles['blob-view-row']}>
-          <TextLink asChild><Link to={repositoryFilePage(owner, name, 'history', ref, path)}>History</Link></TextLink>
-          {!isImage && <TextLink asChild><Link to={repositoryFilePage(owner, name, 'blame', ref, path)}>Blame</Link></TextLink>}
-          {!isImage && <TextLink asChild><Link to={repositoryFilePage(owner, name, 'edit', ref, path)}>Edit</Link></TextLink>}
-          <TextLink href={RepoApi.blobURL(owner, name, ref, path)} download>Raw</TextLink>
+          <TextLink asChild><Link to={repositoryFilePage(owner, name, 'history', ref, path)}>{t('work.history')}</Link></TextLink>
+          {!isImage && <TextLink asChild><Link to={repositoryFilePage(owner, name, 'blame', ref, path)}>{t('work.blame')}</Link></TextLink>}
+          {canWrite && !isImage && <TextLink asChild><Link to={repositoryFilePage(owner, name, 'edit', ref, path)}>{t('common.edit')}</Link></TextLink>}
+          <TextLink href={RepoApi.blobURL(owner, name, ref, path)} download>{t('work.raw')}</TextLink>
         </div>
       </div>
       {isImage ? (
@@ -414,7 +473,7 @@ export function BlobView() {
       ) : content === null ? (
         <LoadingState size="small" />
       ) : isMD ? (
-        <Card padding="none" className={viewStyles['blob-view-content-2']}>
+        <Card padding="none" className={viewStyles['blob-view-markdown']}>
           <Markdown>{content}</Markdown>
         </Card>
       ) : (
@@ -425,10 +484,10 @@ export function BlobView() {
 }
 
 export function CommitsView() {
+  const t = useT()
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   const location = useLocation()
   const segs = location.pathname.split('/').filter(Boolean)
-  // /<owner>/<name>/commits/branch/<ref>
   const ref = decodeRepositorySegment(segs.slice(4).join('/'))
   const [commits, setCommits] = useState<Commit[] | null>(null)
 
@@ -438,14 +497,14 @@ export function CommitsView() {
   }, [owner, name, ref])
 
   if (!ref) {
-    return <div className="quiet-copy">Pick a branch from the Code tab.</div>
+    return <div className="quiet-copy">{t('work.chooseBranch')}</div>
   }
   return (
     <Card padding="none" className="rows">
       {commits === null ? (
-        <div className={viewStyles['tree-view-detail-small']}>Loading…</div>
+        <div className={viewStyles['tree-view-detail-small']}>{t('common.loading')}</div>
       ) : commits.length === 0 ? (
-        <div className={viewStyles['commits-view-detail']}>No commits.</div>
+        <Empty size="small" title={t('work.noCommits')} description={null} icon={<Icon name="commit" />} />
       ) : (
         commits.map((c) => (
           <Link

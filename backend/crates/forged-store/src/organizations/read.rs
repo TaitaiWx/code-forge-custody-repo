@@ -5,12 +5,13 @@ use crate::{
     AccountCredential, Pool, ReadableRepository, Store,
     account_credentials::read_account_credential,
     lfs_write::{UploadTransaction, storage_query},
+    repository_creation::check_organization_creator,
     repository_read::VISIBLE_ORGANIZATION_REPOSITORY,
 };
 
 use super::{
     ORG_COLUMNS, OrganizationError, OrganizationLookup, OrganizationPermission, OrganizationRecord,
-    authorize, find_organization, organization_root, timestamp,
+    authorize, find_organization, is_manager, organization_root, role, timestamp,
 };
 
 pub struct OrganizationReader {
@@ -23,10 +24,21 @@ pub struct OrganizationDetails {
     pub org: OrganizationRecord,
     pub members: Vec<OrganizationMember>,
     pub repos: Vec<ReadableRepository>,
+    pub permissions: GroupPermissions,
+}
+
+#[derive(Serialize)]
+pub struct GroupPermissions {
+    create_repository: bool,
+    create_subgroup: bool,
+    manage_members: bool,
+    read_governance: bool,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
 pub struct OrganizationMember {
+    #[serde(skip)]
+    user_id: i64,
     username: String,
     role: String,
     #[serde(serialize_with = "serialize_joined_at")]
@@ -110,10 +122,10 @@ impl OrganizationReader {
 
     pub async fn details(mut self, name: &str) -> Result<OrganizationDetails, OrganizationError> {
         let org = find_organization(&mut self.tx, OrganizationLookup::Name(name), false).await?;
-        let members = storage_query!(
+        let members: Vec<OrganizationMember> = storage_query!(
             &mut self.tx,
             sqlx::query_as(
-                "SELECT CAST(u.username AS TEXT) AS username, m.role, m.created_at AS joined_at
+                "SELECT u.id AS user_id, CAST(u.username AS TEXT) AS username, m.role, m.created_at AS joined_at
                  FROM org_members m JOIN users u ON u.id = m.user_id
                  WHERE m.org_id = $1
                  ORDER BY CASE m.role WHEN 'owner' THEN 1 WHEN 'admin' THEN 2 ELSE 3 END, u.username"
@@ -121,7 +133,7 @@ impl OrganizationReader {
             fetch_all
         )?;
         let sql = format!(
-            "SELECT repo.id, CAST(o.name AS TEXT) AS namespace, repo.name, repo.description,
+            "SELECT repo.id, repo.org_id, CAST(o.name AS TEXT) AS namespace, repo.name, repo.description,
                     repo.is_private <> 0 AS is_private, repo.is_archived <> 0 AS is_archived,
                     repo.wiki_enabled <> 0 AS wiki_enabled, repo.parent_id, repo.default_branch,
                     repo.updated_at, FALSE AS can_write
@@ -139,11 +151,38 @@ impl OrganizationReader {
         for repo in &mut repos {
             repo.normalize_updated_at();
         }
+        let direct_role = members
+            .iter()
+            .find(|member| member.user_id == self.actor)
+            .map(|member| member.role.as_str());
+        let inherited_role = if direct_role.is_none() && org.parent_id.is_some() {
+            role(&mut self.tx, org.id, self.actor, true).await?
+        } else {
+            None
+        };
+        let effective_role = direct_role.or(inherited_role.as_deref());
+        let allows_creation = if direct_role == Some("member") {
+            storage_query!(
+                &mut self.tx,
+                sqlx::query_scalar("SELECT allow_repo_creation <> 0 FROM orgs WHERE id = $1")
+                    .bind(org.id),
+                fetch_one
+            )?
+        } else {
+            false
+        };
+        let permissions = GroupPermissions {
+            create_repository: check_organization_creator(direct_role, allows_creation).is_ok(),
+            create_subgroup: self.site_admin || is_manager(effective_role),
+            manage_members: self.site_admin || is_manager(direct_role),
+            read_governance: self.site_admin || effective_role.is_some(),
+        };
         self.tx.commit().await?;
         Ok(OrganizationDetails {
             org,
             members,
             repos,
+            permissions,
         })
     }
 

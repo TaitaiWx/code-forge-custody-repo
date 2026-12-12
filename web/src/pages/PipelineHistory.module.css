@@ -1,0 +1,33 @@
+.page { display: grid; gap: 1.15rem; min-width: 0; }
+.filters, .search, .pager { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2-5); }
+.filters { justify-content: space-between; }
+.search { flex-wrap: nowrap; max-width: 100%; }
+.desktop { min-width: 0; border-radius: .55rem; border: 1px solid rgb(var(--c-line-subtle)); overflow: hidden; }
+.desktop table { width: 100%; }
+.desktop thead { background: var(--surface-muted-color); }
+.desktop th { font-weight: 580; color: var(--text-secondary-color); }
+.desktop td, .desktop th { padding: .62rem var(--space-4); }
+.desktop tr > :first-child { width: 1%; white-space: nowrap; }
+.desktop tr > :last-child { text-align: end; white-space: nowrap; }
+.desktop tbody tr:focus-within, .desktop tbody tr:hover, .mobile > li:focus-within { background-color: var(--surface-muted-color); }
+.mobile { display: none; }
+.name, .source, .jobs, .dialog { display: grid; gap: .16rem; justify-items: start; min-width: 0; }
+.name a, .jobs a { overflow-wrap: anywhere; }
+.name strong { font-weight: 650; color: var(--text-color); }
+.name a:hover strong { color: var(--primary-color-text); }
+.name a span { margin-inline-start: .18rem; font-size: .815rem; font-family: var(--font-mono); color: var(--text-muted-color); }
+.name small, .source, .jobs span { font-size: .8125rem; color: var(--text-secondary-color); }
+.source a, .source > span { display: inline-flex; align-items: center; gap: .38rem; overflow-wrap: anywhere; }
+.source a, .jobs a { font: .78rem/1.5 var(--font-mono); }
+.jobs span { font-variant-numeric: tabular-nums; }
+.mobileFacts { display: grid; justify-items: start; gap: .45rem; margin-block-start: .3rem; font-size: .8rem; }
+.mobileFacts .source, .mobileFacts .jobs { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem var(--space-3); }
+.dialog { gap: var(--space-4); justify-items: stretch; }
+.dialog p { color: var(--text-secondary-color); line-height: 1.65; }
+.dialog code { color: var(--text-muted-color); }
+.pager { justify-content: end; }
+@media (max-width: 52rem) {
+  .desktop { display: none; }
+  .mobile { display: flex; flex-direction: column; }
+  .filters > :first-child { max-width: 100%; overflow-x: auto; }
+}

@@ -34,7 +34,7 @@ export function FileHistoryView() {
       ) : (
         <Card padding="none" className="rows">
           {commits.map((c) => (
-            <Link key={c.Hash} to={`${repositoryPage(owner, name)}/commits/${c.Hash}`} className={`row-hover ${viewStyles['file-history-view-link-2']}`}>
+            <Link key={c.Hash} to={`${repositoryPage(owner, name)}/commits/${c.Hash}`} className={`row-hover ${viewStyles['file-history-view-commit-link']}`}>
               <div className={viewStyles['file-history-view-detail']}>{c.Subject}</div>
               <div className={viewStyles['file-history-view-row']}>
                 <span>{c.Hash.slice(0, 7)}</span>
@@ -83,7 +83,7 @@ export function BlameView() {
                   </td>
                   <td className={viewStyles['blame-view-td']}>{l.author}</td>
                   <td className={viewStyles['blame-view-cell-right-aligned']}>{l.line}</td>
-                  <td className={viewStyles['blame-view-cell-2']}>{l.text}</td>
+                  <td className={viewStyles['blame-view-code-cell']}>{l.text}</td>
                 </tr>
               ))}
             </tbody>

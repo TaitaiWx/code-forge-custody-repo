@@ -2,7 +2,7 @@ import { Card } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { ApiError, Pipelines, type SASTReport, type SASTReportSummary } from '../api'
 import { useT } from '../i18n'
-import StatusBadge from './StatusBadge'
+import { PipelineStatusBadge } from './StatusBadge'
 import viewStyles from './SASTReports.module.css'
 
 type PipelineRef = { owner: string; name: string; pipelineID: number }
@@ -56,8 +56,8 @@ function SASTReportCard({ owner, name, pipelineID, report }: PipelineRef & { rep
     <details className={viewStyles['sast-report-card-details']} onToggle={(event) => { if (event.currentTarget.open) void load() }}>
       <summary className={viewStyles['sast-report-card-expander']}>
         <span className={viewStyles['sast-report-card-detail']}>
-          <span className={viewStyles['sast-report-card-detail-2']}>{report.job_name}</span>
-          <StatusBadge status={report.job_status} />
+          <span className={viewStyles['sast-report-card-job-name']}>{report.job_name}</span>
+          <PipelineStatusBadge status={report.job_status} />
           <span className="muted-copy">{report.scanner}</span>
           <span className="muted-copy">{t('sast_reports.files', { count: report.scanned_files })}</span>
           <span className={report.finding_count > 0 ? viewStyles['sast-report-card-warning'] : "muted-copy"}>

@@ -1,103 +1,36 @@
-.org-storage-panel-storage-title-section > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem; margin-bottom: 0; }
-.org-storage-panel-storage-title-section { padding: 1rem; }
-.org-storage-panel-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-.org-storage-panel-subheading {
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-  font-weight: 500;
-  color: rgb(var(--c-fg));
-}
-.org-storage-panel-action { font-size: 0.75rem; line-height: 1rem; }
-.org-storage-panel-description {
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-  color: rgb(var(--c-fg));
-}
-.org-storage-panel-dl {
+.panel {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
-  font-size: 0.875rem;
-  line-height: 1.25rem;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-4);
+  min-width: 0;
 }
-.org-storage-panel-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 0.75rem;
+.heading, .controls { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem var(--space-4); }
+.heading { justify-content: space-between; }
+.heading h2 {
+  margin: 0;
+  font: var(--heading-section-weight) var(--heading-section-size)/var(--heading-section-line) var(--font-display);
+  letter-spacing: var(--heading-section-tracking);
 }
-.org-storage-panel-field-label > :not([hidden]) ~ :not([hidden]) { margin-top: 0.25rem; margin-bottom: 0; }
-.monthly-usage-panel-usage-statement-section > :not([hidden]) ~ :not([hidden]) {
-  margin-top: 0.5rem;
-  margin-bottom: 0;
-}
-.monthly-usage-panel-usage-statement-section { padding-top: 0.5rem; }
-.monthly-usage-panel-group-heading {
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-  font-weight: 500;
-}
-.monthly-usage-panel-field-label {
-  display: flex;
-  max-width: fit-content;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.75rem;
-  line-height: 1rem;
-}
-.monthly-usage-panel-dl {
+.summary { display: grid; gap: .55rem; width: min(100%, 24rem); font-size: 1rem; }
+.metrics {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
-  font-size: 0.75rem;
-  line-height: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+  gap: .7rem var(--space-4);
+  margin: 0;
 }
-.monthly-usage-panel-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-.org-usage-history-panel-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-.org-usage-history-panel-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 0.5rem;
-}
-.org-usage-history-panel-viewport { max-height: 20rem; overflow: auto; }
-.org-usage-history-panel-table {
-  width: 100%;
-  text-align: left;
-  font-size: 0.75rem;
-  line-height: 1rem;
-}
-.org-usage-history-panel-thead {
-  position: sticky;
-  top: 0;
-  background-color: rgb(var(--c-bg-subtle));
-  color: rgb(var(--c-fg-muted));
-}
-.org-usage-history-panel-column-heading { padding: 0.5rem; }
-.org-usage-history-panel-table-row:nth-child(odd) { background-color: rgb(var(--c-bg-subtle)); }
-.org-usage-history-panel-column-heading-2 {
-  padding: 0.5rem;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.org-usage-history-panel-cell { padding: 0.5rem; font-variant-numeric: tabular-nums; }
-
-@media (min-width: 640px) {
-  .org-storage-panel-dl { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .monthly-usage-panel-dl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
+.metrics dt { font-size: .8125rem; line-height: 1.45; color: var(--text-secondary-color); }
+.metrics dd { margin: .15rem 0 0; font-family: var(--font-mono); font-size: .875rem; overflow-wrap: anywhere; }
+.controls { align-items: flex-end; }
+.controls > * { max-width: 100%; min-width: 0; }
+.controls > .field { flex: 0 1 12rem; width: min(100%, 12rem); }
+.controls a { align-self: flex-end; padding-block: .4rem; }
+.reports { display: grid; gap: var(--space-1); }
+.reportTitle { margin: 0; }
+.reportBody:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem; padding: .6rem 0 var(--space-4); }
+.reportBody > button { justify-self: start; }
+.reportBody p, .panel p { margin: 0; }
+.viewport { min-width: 0; max-height: 20rem; overflow: auto; }
+.table { width: 100%; min-width: 32rem; text-align: left; font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.table thead { position: sticky; top: 0; background: rgb(var(--c-bg-subtle)); }
+.table tbody th { font-weight: 500; white-space: nowrap; }

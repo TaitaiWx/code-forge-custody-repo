@@ -9,6 +9,19 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+type RunDetails = {
+  pipeline: { commit_sha: string; workflow_sha?: string; status: string }
+  jobs: {
+    id: number
+    status: string
+    dependency_ids: number[]
+    runs_on: string[]
+    runner?: { id: number; name: string; executor: string }
+    claimed_at?: string
+    started_at?: string
+  }[]
+}
+
 test('require dependency and static analysis reports in a merge queue and view the Runner reports', async (context) => {
   const forge = await signIn(webURL, 'admin', adminPassword)
   const { page, close } = await openBrowser()
@@ -22,6 +35,7 @@ test('require dependency and static analysis reports in a merge queue and view t
   assert.equal(created.status, 201)
   const { id: repoID } = created.body as { id: number }
   const checkout = mkdtempSync(join(tmpdir(), 'forge-merge-queue-e2e-'))
+  let workflowRevision = ''
   try {
     const git = (args: string[]) => execFileSync('git', args, { cwd: checkout })
     git(['init', '-qb', 'main'])
@@ -31,10 +45,13 @@ test('require dependency and static analysis reports in a merge queue and view t
     mkdirSync(join(checkout, '.forge'))
     writeFileSync(join(checkout, '.forge/workflow.yaml'), [
       'on: [merge_queue]', 'jobs:', '  validate:', '    runs-on: [self-hosted]',
-      '    steps:', '      - run: test -f candidate.txt', '',
+      '    steps:', '      - run: test -f candidate.txt',
+      '  validation-summary:', '    needs: [validate]', '    runs-on: [self-hosted]',
+      '    steps:', '      - run: git rev-parse HEAD', '',
     ].join('\n'))
     git(['add', '.'])
     git(['commit', '-qm', 'Seed validation workflow'])
+    workflowRevision = git(['rev-parse', 'HEAD']).toString().trim()
     git(['switch', '-qc', 'candidate'])
     writeFileSync(join(checkout, 'candidate.txt'), 'candidate\n')
     git(['add', '.'])
@@ -89,11 +106,37 @@ test('require dependency and static analysis reports in a merge queue and view t
   await page.getByRole('button', { name: /加入合并队列|Add to merge queue/ }).click()
   const pipelineLink = queue.getByRole('link', { name: /查看验证流水线|View validation pipeline/ })
   await assertVisible(pipelineLink, 15_000)
+  const runID = (await pipelineLink.attribute('href'))?.split('/').pop()
+  assert.ok(runID)
+  const runURL = api + '/pipelines/' + runID
+  const queued = await request.get(runURL, { headers }).expect(200)
+  const { jobs: [waiting, downstream], pipeline } = queued.body as RunDetails
+  assert.equal(pipeline.workflow_sha, workflowRevision)
+  assert.notEqual(pipeline.commit_sha, workflowRevision)
+  assert.deepEqual(waiting.dependency_ids, [])
+  assert.deepEqual(downstream.dependency_ids, [waiting.id])
+  assert.deepEqual(waiting.runs_on, ['self-hosted'])
+  assert.equal(waiting.runner, undefined)
+  assert.equal(waiting.claimed_at, undefined)
+  const historyURL = forge.baseURL + '/api/pipelines?' + new URLSearchParams({
+    owner: 'admin', repository: 'merge-queue-ui', commit: pipeline.commit_sha,
+  })
+  await eventually(async () => {
+    const detail = await request.get(runURL, { headers }).expect(200)
+    const [upstream, blocked] = (detail.body as RunDetails).jobs
+    assert.equal(upstream.status, 'queued-external')
+    assert.equal(blocked.status, 'pending')
+    assert.equal((detail.body as RunDetails).pipeline.status, 'pending')
+    const history = await request.get(historyURL, { headers }).expect(200)
+    assert.partialDeepStrictEqual(history.body, {
+      items: [{ id: Number(runID), status: 'pending', focus_job_id: upstream.id, jobs_total: 2, jobs_finished: 0 }],
+    })
+  }, 10_000)
   const runner = await request.post(forge.baseURL + '/api/runners', {
     headers, data: { name: 'dependency-report-runner', scope: 'repo', repo_id: repoID, labels: ['self-hosted'] },
   })
   assert.equal(runner.status, 201)
-  const { token } = runner.body as { token: string }
+  const { token, runner: registration } = runner.body as { token: string; runner: { id: number } }
   let jobToken = ''
   await eventually(async () => {
     const claim = await request.post(forge.baseURL + '/api/runners/claim', {
@@ -103,6 +146,14 @@ test('require dependency and static analysis reports in a merge queue and view t
     jobToken = (claim.body as { token: string }).token
   }, 10_000)
 
+  const assigned = await request.get(runURL, { headers }).expect(200)
+  const [running] = (assigned.body as RunDetails).jobs
+  assert.equal((assigned.body as RunDetails).pipeline.status, 'running')
+  assert.equal(running.id, waiting.id)
+  assert.deepEqual(running.runner, { id: registration.id, name: 'dependency-report-runner', executor: 'external' })
+  assert.ok(running.claimed_at && Number.isFinite(Date.parse(running.claimed_at)))
+  assert.equal(running.started_at, running.claimed_at)
+  assert.ok(!('runner_token_hash' in running))
   const report = await request.put(forge.baseURL + '/api/ci/dependency-report', {
     headers: { Authorization: 'Bearer ' + jobToken }, data: {
       results: [{
@@ -142,10 +193,15 @@ test('require dependency and static analysis reports in a merge queue and view t
   await assertVisible(staticReports.getByText('candidate.txt:1'))
   await eventually(async () => assert.equal(await staticReports.getByText('raw scanner snippet omitted from Forge').count(), 0))
 
+  await page.goto(repo + '/prs/' + number + '?view=checks')
+  const sourceRuns = page.getByRole('region', { name: /^源提交运行记录$|^Source commit runs$/ })
+  await assertVisible(sourceRuns.getByText(/当前仓库还没有此提交的运行记录|No runs for this commit in this repository/))
+  await assertVisible(queue.getByRole('link', { name: /查看验证流水线|View validation pipeline/ }))
+  assert.equal((await pipelineLink.attribute('href'))?.split('/').pop(), runID)
   await page.goto(repo + '/prs/' + number)
   await assertVisible(queue.getByRole('region', { name: /静态扫描报告|Static analysis reports/ }))
   await page.getByRole('button', { name: /移出合并队列|Remove from merge queue/ }).click()
-  await eventually(async () => assert.match(await queue.getByRole('status').text() ?? '', /已移出队列|Removed from the queue/))
+  await eventually(async () => assert.match(await queue.getByRole('status', { name: /合并队列状态|Merge queue status/ }).text() ?? '', /已移出队列|Removed from the queue/))
 })
 
 test('refresh a fork pull request and queue its current commit', async (context) => {

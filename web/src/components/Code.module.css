@@ -1,7 +1,7 @@
 .viewport {
   display: flex;
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: .5rem;
   border-width: 1px;
   border-color: rgb(var(--c-line));
   background-color: rgb(var(--c-bg-subtle));
@@ -12,10 +12,10 @@
   -moz-user-select: none;
   user-select: none;
   background-color: rgb(var(--c-bg-panel));
-  padding-top: 0.75rem;
-  padding-bottom: 0.75rem;
-  padding-left: 0.75rem;
-  padding-right: 0.5rem;
+  padding-top: var(--space-3);
+  padding-bottom: var(--space-3);
+  padding-left: var(--space-3);
+  padding-right: var(--space-2);
   text-align: right;
   font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.75rem;
@@ -26,10 +26,10 @@
 .code {
   flex: 1 1 0%;
   overflow: auto;
-  padding-left: 1rem;
-  padding-right: 1rem;
-  padding-top: 0.75rem;
-  padding-bottom: 0.75rem;
+  padding-left: var(--space-4);
+  padding-right: var(--space-4);
+  padding-top: var(--space-3);
+  padding-bottom: var(--space-3);
   font-size: 0.75rem;
   line-height: 1.625;
 }

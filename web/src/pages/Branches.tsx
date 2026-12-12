@@ -23,7 +23,7 @@ export default function Branches() {
   useEffect(() => {
     Promise.all([RepoApi.branches(owner, name), Tags.list(owner, name)])
       .then(([b, tList]) => { setBranches(b); setTags(tList ?? []) })
-      .catch((e) => setError(e instanceof ApiError ? e.message : 'Failed'))
+      .catch((e) => setError(e instanceof ApiError ? e.message : t('common.failed')))
   }, [owner, name])
 
   async function createTag(e: FormEvent<HTMLFormElement>) {
@@ -60,7 +60,7 @@ export default function Branches() {
   return (
     <div className={viewStyles['section']}>
       <header>
-        <h2 className={viewStyles['subheading']}>Branches & tags</h2>
+        <h2 className={viewStyles['subheading']}>{t('branches.title')}</h2>
       </header>
       {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
 
@@ -71,14 +71,14 @@ export default function Branches() {
         color="primary"
       >
         <TabList>
-          <Tab value="branches">Branches ({branches.length})</Tab>
-          <Tab value="tags">Tags ({tags.length})</Tab>
+          <Tab value="branches">{t('branches.tab.branches')} ({branches.length})</Tab>
+          <Tab value="tags">{t('branches.tab.tags')} ({tags.length})</Tab>
         </TabList>
 
         <TabPanel value="branches">
           <Card padding="none" className="rows">
             {branches.length === 0 ? (
-              <Empty size="small" description="No branches." />
+              <Empty size="small" description={t('branches.empty')} />
             ) : branches.map((b) => (
               <Link key={b.name} to={repositoryFilePage(owner, name, 'tree', b.name)} className={`row-hover ${viewStyles['toolbar']}`}>
                 <span className={viewStyles['identifier']}>{b.name}</span>
@@ -109,7 +109,7 @@ export default function Branches() {
             {tags.length === 0 ? (
               <Empty size="small" description={t('tags.empty')} />
             ) : tags.map((entry) => (
-              <div key={entry.name} className={viewStyles['toolbar-2']}>
+              <div key={entry.name} className={viewStyles['tag-row']}>
                 <div>
                   <span className={viewStyles['identifier']}>{entry.name}</span>
                   {entry.protected && <Badge variant="subtle" color="warning" size="small" content={t('tags.protected')} />}

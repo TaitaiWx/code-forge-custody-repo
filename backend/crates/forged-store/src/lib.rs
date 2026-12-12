@@ -42,6 +42,7 @@ mod packages;
 mod passkeys;
 mod payloads;
 mod pipeline_controls;
+mod pipeline_history;
 mod pipeline_read;
 mod postgres;
 mod profiles;
@@ -89,7 +90,6 @@ mod scan_reports;
 mod scan_retention;
 mod search;
 mod secret_history;
-mod service_catalog;
 mod site_settings;
 mod sqlite_import;
 mod ssh_keys;
@@ -178,6 +178,7 @@ pub use passkeys::{
 };
 pub use payloads::ArtifactDownload;
 pub use pipeline_controls::{PipelineControlError, PipelineRetrySource};
+pub use pipeline_history::{PipelineHistoryFilter, PipelineHistoryRow};
 pub use pipeline_read::{
     JOB_LOG_BATCH_SIZE, PipelineLogBatch, PipelineLogLine, PipelineRun, PipelineRunJob,
 };
@@ -270,7 +271,6 @@ pub use secret_history::{
     SecretHistoryError, SecretHistoryFinding, SecretHistoryJob, SecretHistoryReport,
     SecretHistoryRepository,
 };
-pub use service_catalog::{CatalogBootstrapReservation, CatalogDeployment};
 pub use site_settings::{AdminSiteSettings, SiteSettingsChange, SiteSettingsPatch};
 pub use sqlite_import::{ImportCounts, import_sqlite};
 pub use ssh_keys::AccountSshKey;

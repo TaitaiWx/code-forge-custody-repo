@@ -92,6 +92,30 @@ impl Store {
         .context("list repository labels")
     }
 
+    pub async fn pull_request_labels(
+        &self,
+        repo_id: i64,
+        actor_id: Option<i64>,
+        request_id: i64,
+    ) -> Result<Vec<RepositoryLabel>> {
+        let sql = format!(
+            "WITH visible_repo AS ({VISIBLE_REPOSITORY_BY_ID})
+             SELECT l.id, l.name, l.color, l.description FROM visible_repo r
+             JOIN pull_requests p ON p.repo_id = r.id AND p.id = $3
+             JOIN pr_labels a ON a.pr_id = p.id
+             JOIN labels l ON l.id = a.label_id AND l.repo_id = r.id
+             ORDER BY l.name"
+        );
+        fetch_all!(
+            self,
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(repo_id)
+                .bind(actor_id.unwrap_or(0))
+                .bind(request_id)
+        )
+        .context("list pull request labels")
+    }
+
     pub async fn create_repository_label(
         &self,
         repo: &ReadableRepository,

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { adminPassword, webURL } from '../config.ts'
+import { openBrowser } from '../browser.ts'
+import { assertVisible, eventually } from '../assertions.ts'
 import { request, signIn } from '../request.ts'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
@@ -40,7 +42,7 @@ test('issues: open + comment + close', async () => {
   assert.equal(closed.state, 'closed')
 })
 
-test('PR: push branch via git CLI + open PR + check diff endpoint', async () => {
+test('PR: review a real patch in unified and split views', async (context) => {
   const forge = await signIn(webURL, 'admin', adminPassword)
   const headers = {
     Cookie: forge.cookieJar, 'X-CSRF-Token': forge.csrf, 'Content-Type': 'application/json',
@@ -65,6 +67,7 @@ test('PR: push branch via git CLI + open PR + check diff endpoint', async () => 
     remote.password = adminPassword
     git(['push', '-q', remote.href, 'main'])
     git(['checkout', '-qb', 'feature/x'])
+    writeFileSync(path.join(tmp, 'README.md'), '# Proposed release notes\n')
     writeFileSync(path.join(tmp, 'feature.txt'), 'feature content\n')
     git(['add', '.'])
     git(['commit', '-qm', 'add feature'])
@@ -88,4 +91,66 @@ test('PR: push branch via git CLI + open PR + check diff endpoint', async () => 
   assert.ok(d.ok)
   const diff = d.body as { ahead: number }
   assert.ok(diff.ahead > 0)
+
+  const labelURL = repository + '/labels'
+  async function createLabel(name: string) {
+    const result = await request.post(labelURL, { headers, data: { name, color: '#396646' } }).expect(201)
+    return (result.body as { id: number }).id
+  }
+  const selected = await createLabel('review')
+  await createLabel('documentation')
+  const detailURL = repository + '/prs/' + pr.number
+  async function assignedLabels() {
+    const response = await request.get(detailURL).expect(200)
+    return (response.body as { labels: { id: number }[] }).labels.map(label => label.id)
+  }
+  assert.deepEqual(await assignedLabels(), [])
+  await request.put(detailURL + '/labels', { headers, data: { label_ids: [selected] } }).expect(204)
+  assert.deepEqual(await assignedLabels(), [selected])
+  const { page, close } = await openBrowser()
+  context.after(() => close('passed' in context && context.passed === false ? context.name : undefined))
+  await page.context().addCookies(forge.cookieJar.split('; ').map(cookie => {
+    const pos = cookie.indexOf('=')
+    return { name: cookie.slice(0, pos), value: cookie.slice(pos + 1), url: webURL }
+  }))
+  await page.goto(webURL + '/admin/pr-diff-e2e/prs/' + pr.number + '?view=diff')
+  const file = page.getByRole('region', { name: 'README.md', exact: true })
+  const oldLine = file.getByRole('button', { name: /^(在旧版第 1 行添加评论|Comment on old line 1)$/ })
+  const newLine = file.getByRole('button', { name: /^(在新版第 1 行添加评论|Comment on new line 1)$/ })
+  const editor = file.getByRole('textbox')
+  await assertVisible(oldLine)
+  await oldLine.click()
+  await editor.fill('Check previous heading')
+  const split = page.getByRole('radio', { name: /^(并排视图|Side-by-side)$/ })
+  await split.click()
+  assert.equal(await editor.value(), 'Check previous heading')
+  await assertVisible(file.getByRole('columnheader', { name: /^(修改前|Before)$/ }))
+  await file.getByRole('button', { name: /^(提交|Submit)$/ }).click()
+  await eventually(async () => assert.equal(await editor.count(), 0))
+  await assertVisible(file.getByText('Check previous heading'))
+
+  await newLine.click()
+  await editor.fill('Review replacement heading')
+  await file.getByRole('button', { name: /^(提交|Submit)$/ }).click()
+  await eventually(async () => assert.equal(await editor.count(), 0))
+  await assertVisible(file.getByText('Review replacement heading'))
+  await page.reload()
+  await eventually(async () => assert.equal(await split.attribute('aria-checked'), 'true'))
+  async function notes() {
+    const res = await request.get(detailURL + '/reviews', { headers }).expect(200)
+    return res.body as { side: string; file: string; line: number; resolved_at?: string }[]
+  }
+  assert.deepEqual((await notes()).map(c => [c.side, c.file, c.line]).sort(),
+    [['new', 'README.md', 1], ['old', 'README.md', 1]])
+  const anchor = { file: 'README.md', line: 1 }
+  await request.post(detailURL + '/threads/resolve', { headers, data: { ...anchor, side: 'old' } }).expect(200)
+  assert.deepEqual((await notes()).filter(c => c.resolved_at).map(c => c.side), ['old'])
+  await request.post(detailURL + '/threads/resolve', { headers, data: { ...anchor, side: 'typo' } }).expect(400)
+  await request.post(detailURL + '/threads/resolve', { headers, data: anchor }).expect(200)
+  assert.equal((await notes()).filter(c => c.resolved_at).length, 2)
+  await request.post(detailURL + '/threads/unresolve', { headers, data: anchor }).expect(200)
+  assert.equal((await notes()).filter(c => c.resolved_at).length, 0)
+
+  await request.put(detailURL + '/labels', { headers, data: { label_ids: [] } }).expect(204)
+  assert.deepEqual(await assignedLabels(), [])
 })

@@ -1,82 +1,59 @@
-import { Button, Card, Input, Textarea } from 'minerva-design'
+import { Alert, Button, LoadingState, SegmentedControl, Input, Textarea } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, Issues as IssueApi, type Comment, type Issue } from '../api'
 import StatusBadge from '../components/StatusBadge'
+import { ThreadEntry, ThreadStream } from '../components/ThreadTimeline'
+import ReplyComposer from '../components/ReplyComposer'
+import { WorkflowList, WorkflowRow } from '../components/WorkflowList'
+import { useRepositoryAccess } from '../repoAccess'
+import { Icon } from '../components/Icon'
 import RelativeTime from '../components/RelativeTime'
 import Markdown from '../components/Markdown'
 import ReactionsPicker from '../components/ReactionsPicker'
-import SavedReplyMenu from '../components/SavedReplyMenu'
 import { toast } from '../components/Toast'
-import { useT } from '../i18n'
+import { useLang, useT } from '../i18n'
 import viewStyles from './Issues.module.css'
 
 export default function IssueList() {
+  const { canContribute } = useRepositoryAccess()
   const t = useT()
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
-  const [search] = useSearchParams()
-  const state = search.get('state') || 'open'
-  const [issues, setIssues] = useState<Issue[] | null>(null)
+  const [search, setSearch] = useSearchParams()
+  const states = ['open', 'closed', 'all']
+  const requested = search.get('state') || 'open'
+  const state = states.includes(requested) ? requested : 'open'
+  const [items, setItems] = useState<Issue[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const navigate = useNavigate()
+  const path = `/${owner}/${name}/issues`
 
-  async function refresh() {
-    try {
-      setIssues(await IssueApi.list(owner, name, state))
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Failed to load issues')
-    }
-  }
   useEffect(() => {
-    refresh()
-  }, [owner, name, state])
+    let current = true
+    setItems(null)
+    setError(null)
+    IssueApi.list(owner, name, state)
+      .then((result) => { if (current) setItems(result ?? []) })
+      .catch((err) => { if (current) setError(err instanceof ApiError ? err.message : t('common.failed')) })
+    return () => { current = false }
+  }, [owner, name, state, attempt])
 
   return (
-    <div className={viewStyles['issue-list-section']}>
-      <header className={viewStyles['issue-list-split']}>
-        <h2 className={viewStyles['issue-list-subheading']}>{t('issues.title')}</h2>
-        <Button variant="outline" color="neutral" size="small"  onClick={() => navigate(`/${owner}/${name}/issues/new`)}>
-          {t('issues.new')}
-        </Button>
-      </header>
-
-      <div className={viewStyles['issue-list-row']}>
-        {(['open', 'closed', 'all'] as const).map((s) => (
-          <Link
-            key={s}
-            to={`/${owner}/${name}/issues?state=${s}`}
-            className={
-              `${viewStyles['issue-list-link']} ` +
-              (state === s ? viewStyles['issue-list-selected'] : viewStyles['issue-list-muted'])
-            }
-          >
-            {t('issues.tab.' + s)}
-          </Link>
-        ))}
-      </div>
-
-      {error && <div className="validation-message">{error}</div>}
-
-      <Card padding="none" className="rows">
-        {issues === null ? (
-          <div className={viewStyles['issue-list-detail']}>{t('common.loading')}</div>
-        ) : issues.length === 0 ? (
-          <div className={viewStyles['issue-list-detail-centered']}>{t('issues.empty')}</div>
-        ) : (
-          issues.map((i) => (
-            <Link key={i.id} to={`/${owner}/${name}/issues/${i.number}`} className={`row-hover ${viewStyles['issue-list-link-2']}`}>
-              <div className="inline-controls">
-                <StatusBadge status={i.state} />
-                <span className={viewStyles['issue-list-detail-2']}>{i.title}</span>
-              </div>
-              <div className={viewStyles['issue-list-detail-compact']}>
-                #{i.number} · opened by {i.author} · <RelativeTime date={i.created_at} />
-              </div>
-            </Link>
-          ))
-        )}
-      </Card>
-    </div>
+    <WorkflowList title={t('issues.title')} icon="issue" loading={items === null} empty={!items?.length}
+      error={error} onRetry={() => setAttempt((value) => value + 1)} emptyTitle={t('issues.empty')}
+      filters={<SegmentedControl size="small" aria-label={t('work.status')} value={state}
+        onChange={(value) => setSearch({ state: value })}
+        options={states.map((value) => ({ value, label: t(`issues.tab.${value}`) }))} />}
+      actions={canContribute && <>
+        <Button variant="solid" size="small" startIcon={<Icon name="plus" size={14} />}
+          onClick={() => navigate(`${path}/new`)}>{t('issues.new')}</Button>
+      </>}>
+      {items?.map((item) => (
+        <WorkflowRow key={item.id} to={`${path}/${item.number}`} number={item.number} title={item.title} state={item.state}
+          meta={<>{t('work.startedBy', { author: item.author })} · <RelativeTime date={item.created_at} /></>} />
+      ))}
+    </WorkflowList>
   )
 }
 
@@ -97,30 +74,30 @@ export function NewIssue() {
       const i = await IssueApi.create(owner, name, { title: title.trim(), description: description.trim() })
       navigate(`/${owner}/${name}/issues/${i.number}`)
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Create failed')
+      setError(e instanceof ApiError ? e.message : t('common.failed'))
       setSubmitting(false)
     }
   }
 
   return (
-    <form onSubmit={handleSubmit} className={viewStyles['new-issue-form']}>
+    <form onSubmit={handleSubmit} className={`panel ${viewStyles['new-issue-form']}`}>
       <h2 className={viewStyles['issue-list-subheading']}>{t('issues.new')}</h2>
       <div>
-        <label className="label">{t('issues.field.title')}</label>
-        <Input value={title} onChange={(e) => setTitle(e.target.value)}  required />
+        <label htmlFor="issue-title" className="label">{t('issues.field.title')}</label>
+        <Input id="issue-title" value={title} onChange={(e) => setTitle(e.target.value)} required />
       </div>
       <div>
-        <label className="label">{t('issues.field.description')}</label>
-        <Textarea value={description} onChange={(e) => setDescription(e.target.value)} className={viewStyles['new-issue-editor']} />
+        <label htmlFor="issue-description" className="label">{t('issues.field.description')}</label>
+        <Textarea id="issue-description" value={description} onChange={(e) => setDescription(e.target.value)} className={viewStyles['new-issue-editor']} />
       </div>
       {error && (
-        <div className={viewStyles['new-issue-status']}>{error}</div>
+        <Alert color="danger" variant="subtle" size="small">{error}</Alert>
       )}
       <div className={viewStyles['new-issue-row']}>
-        <Button variant="ghost" color="neutral" size="small" type="button"  onClick={() => navigate(`/${owner}/${name}/issues`)}>
+        <Button variant="ghost" color="neutral" size="small" type="button" onClick={() => navigate(`/${owner}/${name}/issues`)}>
           {t('common.cancel')}
         </Button>
-        <Button variant="solid" size="small" type="submit"  disabled={submitting || !title.trim()}>
+        <Button variant="solid" size="small" type="submit" disabled={submitting || !title.trim()}>
           {submitting ? t('issues.creating') : t('issues.submit')}
         </Button>
       </div>
@@ -129,9 +106,15 @@ export function NewIssue() {
 }
 
 export function IssueDetail() {
-  const t = useT()
   const { owner = '', name = '', number = '' } = useParams<{ owner: string; name: string; number: string }>()
-  const num = parseInt(number, 10)
+  return <IssueThread key={`${owner}/${name}/${number}`} owner={owner} name={name} num={Number(number)} />
+}
+
+function IssueThread({ owner, name, num }: { owner: string; name: string; num: number }) {
+  const t = useT()
+  const [lang] = useLang()
+  const { canContribute, canWrite, viewer } = useRepositoryAccess()
+  const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState<Issue | null>(null)
   const [comments, setComments] = useState<Comment[] | null>(null)
   const [body, setBody] = useState('')
@@ -140,97 +123,129 @@ export function IssueDetail() {
   async function refresh() {
     try {
       const [i, c] = await Promise.all([IssueApi.get(owner, name, num), IssueApi.comments(owner, name, num)])
+      setError(null)
       setIssue(i)
       setComments(c ?? [])
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Failed')
+      setError(e instanceof ApiError ? e.message : t('common.failed'))
     }
   }
   useEffect(() => {
-    if (!isNaN(num)) refresh()
+    if (Number.isFinite(num)) void refresh()
+    else setError(t('common.failed'))
   }, [owner, name, num])
 
   async function postComment(e: FormEvent) {
     e.preventDefault()
-    if (!body.trim()) return
+    if (!body.trim() || busy) return
+    setBusy(true)
     try {
       await IssueApi.addComment(owner, name, num, body.trim())
       setBody('')
-      refresh()
+      await refresh()
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Comment failed')
-    }
+      toast.error(err instanceof ApiError ? err.message : t('common.failed'))
+    } finally { setBusy(false) }
   }
 
   async function toggleState() {
+    setBusy(true)
     try {
       await IssueApi.action(owner, name, num, issue?.state === 'open' ? 'close' : 'reopen')
-      refresh()
+      await refresh()
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Action failed')
-    }
+      toast.error(e instanceof ApiError ? e.message : t('common.failed'))
+    } finally { setBusy(false) }
   }
 
-  if (error) return <div className="validation-message">{error}</div>
-  if (!issue) return <div className="quiet-copy">Loading…</div>
+  if (error) return <Alert color="danger" variant="subtle" size="small">{error}</Alert>
+  if (!issue) return <LoadingState size="small" label={t('common.loading')} />
+
+  const authorBadge = lang === 'zh' ? '作者' : 'Author'
 
   return (
     <div className={viewStyles['issue-detail-section']}>
-      <div className={viewStyles['issue-detail-section-2']}>
+      <div className={viewStyles['issue-detail-header']}>
         <div className={viewStyles['issue-detail-row']}>
           <h2 className={viewStyles['issue-detail-subheading']}>{issue.title}</h2>
-          <span className="secondary-copy">#{issue.number}</span>
+          <span className={viewStyles.issueNumber}>#{issue.number}</span>
         </div>
         <div className={viewStyles['issue-detail-row-small']}>
           <StatusBadge status={issue.state} />
           <span className="muted-copy">
-            opened by <strong className={viewStyles['issue-detail-emphasis']}>{issue.author}</strong>
+            {t('work.startedBy', { author: issue.author })}
           </span>
           <span className="secondary-copy">·</span>
           <RelativeTime date={issue.created_at} />
+          {comments && comments.length > 0 && (
+            <>
+              <span className="secondary-copy">·</span>
+              <span className="muted-copy">
+                {lang === 'zh' ? `${comments.length} 条回复` : `${comments.length} ${comments.length === 1 ? 'reply' : 'replies'}`}
+              </span>
+            </>
+          )}
         </div>
       </div>
 
-      <Card padding="none" className={viewStyles['issue-detail-content']}>
-        <div className={viewStyles['issue-detail-detail']}>{t('issues.opened_by', { author: issue.author })}</div>
-        {issue.description ? (
-          <Markdown>{issue.description}</Markdown>
-        ) : (
-          <div className={viewStyles['issue-detail-detail-small']}>{t('issues.no_description')}</div>
+      <div className={viewStyles.headerDivider} aria-hidden="true" />
+
+      <ThreadStream>
+        <ThreadEntry
+          author={issue.author}
+          tone="opening"
+          roleLabel={authorBadge}
+          roleTone="accent"
+          meta={<RelativeTime date={issue.created_at} />}
+          indexLabel="#0"
+          footer={<ReactionsPicker body="issue" owner={owner} repo={name} num={num} />}
+        >
+          {issue.description ? (
+            <Markdown>{issue.description}</Markdown>
+          ) : (
+            <div className={viewStyles['issue-detail-detail-small']}>{t('issues.no_description')}</div>
+          )}
+        </ThreadEntry>
+
+        {comments && comments.map((c, idx) => (
+          <ThreadEntry
+            key={c.id}
+            author={c.author}
+            tone="reply"
+            roleLabel={c.author === issue.author ? authorBadge : undefined}
+            roleTone={c.author === issue.author ? 'accent' : undefined}
+            meta={<RelativeTime date={c.created_at} />}
+            indexLabel={`#${idx + 1}`}
+            footer={<ReactionsPicker kind="issue" id={c.id} />}
+          >
+            <Markdown>{c.body}</Markdown>
+          </ThreadEntry>
+        ))}
+
+        {canContribute && (
+          <ThreadEntry
+            author={viewer?.username ?? issue.author}
+            tone="composer"
+            roleLabel={t('issues.comment.submit')}
+            flushBody
+          >
+            <ReplyComposer
+              value={body}
+              onChange={setBody}
+              onSubmit={postComment}
+              label={t('issues.comment.submit')}
+              placeholder={t('issues.comment.placeholder')}
+              submitLabel={t('issues.comment.submit')}
+              submitting={busy}
+              leadingActions={(canWrite || viewer?.username === issue.author) ? (
+                <Button variant="outline" color="neutral" size="small" type="button" disabled={busy} onClick={toggleState}>
+                  {issue.state === 'open' ? t('issues.close') : t('issues.reopen')}
+                </Button>
+              ) : undefined}
+            />
+          </ThreadEntry>
         )}
-        <ReactionsPicker body="issue" owner={owner} repo={name} num={num} />
-      </Card>
-
-      {comments && comments.map((c) => (
-        <Card padding="none" key={c.id} className={viewStyles['issue-detail-content']}>
-          <div className={viewStyles['issue-detail-detail']}>
-            <strong className={viewStyles['issue-detail-emphasis']}>{c.author}</strong> {t('issues.commented_by', { author: '' }).replace('  ', ' ')}{' '}
-            <RelativeTime date={c.created_at} />
-          </div>
-          <Markdown>{c.body}</Markdown>
-          <ReactionsPicker kind="issue" id={c.id} />
-        </Card>
-      ))}
-
-      <form onSubmit={postComment} className={`panel ${viewStyles['issue-detail-form']}`}>
-        <Textarea
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          className={viewStyles['issue-detail-editor']}
-          placeholder={t('issues.comment.placeholder')}
-        />
-        <div className={viewStyles['issue-detail-content-2']}>
-          <SavedReplyMenu onInsert={(s) => setBody((prev) => (prev ? prev + '\n\n' + s : s))} />
-        </div>
-        <div className={viewStyles['issue-detail-split']}>
-          <Button variant="outline" color="neutral" size="small" type="button"  onClick={toggleState}>
-            {issue.state === 'open' ? t('issues.close') : t('issues.reopen')}
-          </Button>
-          <Button variant="solid" size="small" type="submit"  disabled={!body.trim()}>
-            {t('issues.comment.submit')}
-          </Button>
-        </div>
-      </form>
+      </ThreadStream>
     </div>
   )
 }

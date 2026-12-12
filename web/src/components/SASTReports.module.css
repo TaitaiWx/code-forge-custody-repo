@@ -1,11 +1,11 @@
-.title-section > :not([hidden]) ~ :not([hidden]) { margin-top: 0.5rem; margin-bottom: 0; }
+.title-section > :not([hidden]) ~ :not([hidden]) { margin-top: var(--space-2); margin-bottom: 0; }
 .group-heading {
   font-size: 0.875rem;
   line-height: 1.25rem;
   font-weight: 500;
   color: rgb(var(--c-fg-muted));
 }
-.sast-report-card-details { padding: 1rem; }
+.sast-report-card-details { padding: var(--space-4); }
 .sast-report-card-expander {
   cursor: pointer;
   font-size: 0.875rem;
@@ -15,40 +15,39 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  -moz-column-gap: 0.75rem;
-  column-gap: 0.75rem;
-  row-gap: 0.25rem;
+  -moz-column-gap: var(--space-3);
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
 }
-.sast-report-card-detail-2 { font-weight: 600; }
+.sast-report-card-job-name { font-weight: 600; }
 .sast-report-card-description {
-  margin-top: 0.75rem;
+  margin-top: var(--space-3);
   font-size: 0.875rem;
   line-height: 1.25rem;
   color: rgb(var(--c-fg-muted));
 }
 .sast-report-card-status {
-  margin-top: 0.75rem;
+  margin-top: var(--space-3);
   font-size: 0.875rem;
   line-height: 1.25rem;
-  color: rgb(248 113 113);
+  color: rgb(var(--c-danger));
 }
-:global(:root.light) .sast-report-card-status { color: #cf222e; }
 .sast-report-card-list {
-  margin-top: 0.75rem;
+  margin-top: var(--space-3);
   font-size: 0.875rem;
   line-height: 1.25rem;
 }
-.sast-report-card-list > :not([hidden]) ~ :not([hidden]) { margin-top: 0.5rem; margin-bottom: 0; }
+.sast-report-card-list > :not([hidden]) ~ :not([hidden]) { margin-top: var(--space-2); margin-bottom: 0; }
 .sast-report-card-item {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  -moz-column-gap: 0.75rem;
-  column-gap: 0.75rem;
-  row-gap: 0.25rem;
-  border-radius: 10px;
+  -moz-column-gap: var(--space-3);
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  border-radius: .625rem;
   border-width: 1px;
-  padding: 0.5rem;
+  padding: var(--space-2);
 }
 .sast-report-card-identifier {
   word-break: break-all;
@@ -62,12 +61,10 @@
   color: rgb(var(--c-fg-muted));
 }
 .sast-report-card-description-flow {
-  margin-top: 0.5rem;
+  margin-top: var(--space-2);
   font-size: 0.75rem;
   line-height: 1rem;
   color: rgb(var(--c-fg-muted));
 }
-.sast-report-card-warning { color: rgb(251 191 36); }
-:global(:root.light) .sast-report-card-warning { color: #9a6700; }
-.sast-report-card-error { color: rgb(248 113 113); }
-:global(:root.light) .sast-report-card-error { color: #cf222e; }
+.sast-report-card-warning { color: rgb(var(--c-warning)); }
+.sast-report-card-error { color: rgb(var(--c-danger)); }

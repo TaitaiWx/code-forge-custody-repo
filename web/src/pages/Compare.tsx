@@ -7,8 +7,6 @@ import RelativeTime from '../components/RelativeTime'
 import { toast } from '../components/Toast'
 import viewStyles from './Compare.module.css'
 
-// Compare arbitrary refs and optionally open a PR.
-// Route: /<owner>/<name>/compare?base=main&head=feature
 export default function ComparePage() {
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   const [search, setSearch] = useSearchParams()

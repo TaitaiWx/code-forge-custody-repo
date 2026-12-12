@@ -414,10 +414,9 @@ impl Store {
                         if *handled {
                             continue;
                         }
-                        let needs = job.needs.split(',').map(str::trim).filter(|dep| !dep.is_empty());
                         let mut blocked = false;
                         let mut ready = true;
-                        for dep in needs {
+                        for dep in needed_jobs(&job.needs) {
                             let Some(group) = groups.get(dep) else {
                                 return Ok(false);
                             };
@@ -562,19 +561,20 @@ impl Store {
                     }
                 }
 
-                let state = if groups.values().any(|group| group.unfinished != 0) {
-                    "awaiting_approval"
-                } else if groups.values().any(|group| group.failed) {
-                    "failure"
-                } else {
-                    "success"
-                };
                 sqlx::query(
-                    "UPDATE pipelines SET status = $1, started_at = COALESCE(started_at, $2),
-                        finished_at = CASE WHEN $1 IN ('success', 'failure') THEN $2 ELSE finished_at END,
-                        dispatch_ready = 0, dispatch_token = '', dispatch_until = 0 WHERE id = $3",
+                    "UPDATE pipelines SET status = outcome.state, started_at = COALESCE(started_at, $1),
+                        finished_at = CASE WHEN outcome.state IN ('success', 'failure') THEN $1 ELSE finished_at END,
+                        dispatch_ready = 0, dispatch_token = '', dispatch_until = 0
+                     FROM (SELECT CASE
+                         WHEN COUNT(CASE WHEN status = 'running' THEN 1 END) > 0 THEN 'running'
+                         WHEN COUNT(CASE WHEN status IN ('queued-external', 'queued-local', 'queued-shell') THEN 1 END) > 0 THEN 'pending'
+                         WHEN COUNT(CASE WHEN status IN ('awaiting_approval', 'manual_pending') THEN 1 END) > 0 THEN 'awaiting_approval'
+                         WHEN COUNT(CASE WHEN status = 'pending' THEN 1 END) > 0 THEN 'pending'
+                         WHEN COUNT(CASE WHEN status IN ('failure', 'canceled') THEN 1 END) > 0 THEN 'failure'
+                         ELSE 'success' END AS state
+                         FROM jobs WHERE pipeline_id = $2) outcome
+                     WHERE id = $2",
                 )
-                .bind(state)
                 .bind(&timestamp)
                 .bind(candidate.id)
                 .execute(&mut *tx)
@@ -607,7 +607,14 @@ impl Store {
     }
 }
 
-fn base_job(name: &str) -> &str {
+pub(crate) fn needed_jobs(needs: &str) -> impl Iterator<Item = &str> {
+    needs
+        .split(',')
+        .map(str::trim)
+        .filter(|dep| !dep.is_empty())
+}
+
+pub(crate) fn base_job(name: &str) -> &str {
     name.split_once(" (")
         .filter(|(base, _)| !base.is_empty())
         .map_or(name, |(base, _)| base)

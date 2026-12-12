@@ -1,221 +1,148 @@
-import { Button, Card } from 'minerva-design'
-import { useEffect, useState } from 'react'
+import { Alert, Badge, Button, Empty, Input, List, LoadingState, Page, PageHeader, SegmentedControl, Toolbar } from 'minerva-design'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Search, SiteSearch, type EntityHit, type SearchHit } from '../api'
-import { repositoryFilePage } from '../repoPaths'
-import viewStyles from './SearchResults.module.css'
+import { Icon } from '../components/Icon'
+import { useDocumentTitle } from '../hooks'
+import { useT } from '../i18n'
+import { repositoryFilePage, repositoryPage } from '../repoPaths'
+import styles from './SearchResults.module.css'
 
-// Semantic search result row.
-type SemanticHit = { file: string; score: number; sha256: string; snippet: string }
+type SemanticResponse = Awaited<ReturnType<typeof Search.semantic>>
 
 export default function SearchResults() {
+  const t = useT()
+  useDocumentTitle(t('workbench.results'))
   const [params, setParams] = useSearchParams()
-  const q = params.get('q') || ''
-  // `repo` query param scopes the search to one repo and unlocks semantic mode.
-  // Format: "owner/name" so a single param carries both. Empty = global keyword search.
-  const repoParam = params.get('repo') || ''
-  const mode = params.get('mode') === 'semantic' && repoParam ? 'semantic' : 'keyword'
+  const query = (params.get('q') ?? '').trim()
+  const [input, setInput] = useState(query)
+  const repo = params.get('repo') ?? ''
+  const scoped = /^[^/]+\/[^/]+$/.test(repo)
+  const semantic = scoped && params.get('mode') === 'semantic'
+  useEffect(() => { setInput(query) }, [query])
 
-  const [results, setResults] = useState<SearchHit[] | null>(null)
-  const [entities, setEntities] = useState<EntityHit[]>([])
-  const [semanticHits, setSemanticHits] = useState<SemanticHit[] | null>(null)
-  const [semanticInfo, setSemanticInfo] = useState<{ indexed_count: number; model?: string; hint?: string } | null>(null)
-  const [reindexing, setReindexing] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!q) {
-      setResults([])
-      setEntities([])
-      setSemanticHits([])
-      return
-    }
-    setError(null)
-    if (mode === 'semantic') {
-      // Per-repo semantic search. Keyword + entity searches are skipped — the
-      // user already chose semantic mode explicitly via the toggle.
-      setResults([])
-      setEntities([])
-      setSemanticHits(null)
-      const [owner, name] = repoParam.split('/', 2)
-      Search.semantic(owner, name, q, 20)
-        .then((res) => {
-          setSemanticHits(res.hits ?? [])
-          setSemanticInfo({ indexed_count: res.indexed_count, model: res.model, hint: res.hint })
-        })
-        .catch((e) => setError(String(e)))
-      return
-    }
-    setResults(null)
-    setSemanticHits([])
-    setSemanticInfo(null)
-    Promise.all([Search.query(q), SiteSearch.entities(q).catch(() => [] as EntityHit[])])
-      .then(([code, ent]) => { setResults(code ?? []); setEntities(ent ?? []) })
-      .catch((e) => setError(String(e)))
-  }, [q, mode, repoParam])
-
-  async function reindex() {
-    if (!repoParam || reindexing) return
-    const [owner, name] = repoParam.split('/', 2)
-    setReindexing(true)
-    try {
-      const r = await Search.reindex(owner, name)
-      setSemanticInfo((prev) => prev ? { ...prev, hint: `Reindex queued — currently ${r.current_indexed} files indexed` } : null)
-    } catch (e) {
-      setError(String(e))
-    } finally {
-      setReindexing(false)
-    }
-  }
-
-  function toggleMode() {
+  function submit(e: FormEvent) {
+    e.preventDefault()
     const next = new URLSearchParams(params)
-    if (mode === 'semantic') {
-      next.delete('mode')
-    } else if (repoParam) {
-      next.set('mode', 'semantic')
-    }
+    next.set('q', input.trim())
     setParams(next)
   }
 
-  return (
-    <div className={viewStyles['section']}>
-      <header className={viewStyles['header']}>
-        <div className={viewStyles['content']}>
-          <h1 className={viewStyles['heading']}>Search</h1>
-          <p className={viewStyles['description']}>
-            Results for <code className={viewStyles['code']}>{q}</code>
-            {repoParam && <> in <Link to={`/${repoParam}`} className={viewStyles['link']}>{repoParam}</Link></>}
-            {mode === 'keyword' && results && <> — {results.length} hit{results.length === 1 ? '' : 's'}</>}
-            {mode === 'semantic' && semanticHits && <> — {semanticHits.length} hit{semanticHits.length === 1 ? '' : 's'}</>}
-          </p>
-        </div>
-        {repoParam && (
-          <div className="inline-controls">
-            <Button variant={mode === 'semantic' ? 'solid' : 'outline'} color={mode === 'semantic' ? 'primary' : 'neutral'} size="small"
-              onClick={toggleMode}
-              className={viewStyles['action']}
-              title="Semantic search uses embeddings: finds files by meaning, not just keyword match"
-            >
-              {mode === 'semantic' ? '✨ Semantic' : 'Switch to Semantic'}
-            </Button>
-            {mode === 'semantic' && (
-              <Button variant="ghost" color="neutral" size="small"
-                onClick={reindex}
-                disabled={reindexing}
-                className={viewStyles['action']}
-                title="Re-embed files in this repo (background job)"
-              >
-                {reindexing ? 'Indexing…' : 'Reindex'}
-              </Button>
-            )}
-          </div>
-        )}
-      </header>
-      {error && <div className="validation-message">{error}</div>}
+  return <Page className={styles.page}>
+    <PageHeader title={t('workbench.results')} />
+    <form onSubmit={submit} role="search">
+      <Toolbar className={styles.toolbar}>
+        <Input type="search" value={input} onChange={e => setInput(e.target.value)} aria-label={t('workbench.query')}
+          className={styles.query}
+          prefix={<Icon name="search" size={16} />} placeholder={t('workbench.query')} />
+        <Button type="submit" disabled={!input.trim()}>{t('workbench.find')}</Button>
+      </Toolbar>
+    </form>
+    {scoped && <SegmentedControl value={semantic ? 'semantic' : 'keyword'}
+      aria-label={t('workbench.searchMode')} className={styles.mode}
+      options={[{ value: 'keyword', label: t('workbench.workspaceSearch') }, { value: 'semantic', label: t('workbench.semantic') + ' · ' + repo }]}
+      onChange={mode => {
+        const next = new URLSearchParams(params)
+        if (mode === 'semantic') next.set('mode', 'semantic')
+        else next.delete('mode')
+        setParams(next)
+      }} />}
+    {query ? semantic
+      ? <SemanticResults key={repo + '/' + query} repo={repo} query={query} />
+      : <KeywordResults key={query} query={query} />
+      : <Empty size="medium" icon={<Icon name="search" size={24} />} description={t('workbench.searchPrompt')} />}
+  </Page>
+}
 
-      {mode === 'semantic' && (
-        <section className={viewStyles['section-2']}>
-          {semanticInfo && (
-            <div className="quiet-caption">
-              {semanticInfo.indexed_count > 0
-                ? <>Indexed: {semanticInfo.indexed_count} files{semanticInfo.model && <> · model: <span className={viewStyles['identifier']}>{semanticInfo.model}</span></>}</>
-                : <>{semanticInfo.hint || 'No files indexed yet. Click Reindex to build the embedding index.'}</>}
-            </div>
-          )}
-          {semanticHits === null ? (
-            <div className="quiet-copy">Embedding query…</div>
-          ) : semanticHits.length === 0 ? (
-            <div className="supporting-copy">No semantically similar files found.</div>
-          ) : (
-            <div className={viewStyles['section-2']}>
-              {semanticHits.map((h, i) => (
-                <Link
-                  key={i}
-                  to={`/${repoParam}/blob/HEAD/${h.file}`}
-                  className={`panel row-hover ${viewStyles['link-2']}`}
-                >
-                  <div className="split-header">
-                    <span className={viewStyles['title']}>{h.file}</span>
-                    <span className={viewStyles['caption']}>
-                      score: {h.score.toFixed(3)}
-                    </span>
-                  </div>
-                  <pre className={viewStyles['code-flow']}>
-                    {h.snippet}
-                  </pre>
-                </Link>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
+function KeywordResults({ query }: { query: string }) {
+  const t = useT()
+  const [data, setData] = useState<{ code: SearchHit[]; entities: EntityHit[]; errors: string[] } | null>(null)
+  useEffect(() => {
+    let current = true
+    Promise.allSettled([Search.query(query), SiteSearch.entities(query)]).then(([code, entities]) => {
+      if (!current) return
+      setData({
+        code: code.status === 'fulfilled' ? code.value ?? [] : [],
+        entities: entities.status === 'fulfilled' ? entities.value ?? [] : [],
+        errors: [code, entities].flatMap(result => result.status === 'rejected' ? [String(result.reason)] : []),
+      })
+    })
+    return () => { current = false }
+  }, [query])
+  if (!data) return <LoadingState label={t('common.loading')} />
+  return <>
+    {data.errors.length > 0 && <Alert color="danger" size="small">{Array.from(new Set(data.errors)).join(' · ')}</Alert>}
+    {!!data.entities.length && <section className={styles.section}>
+      <h2>{t('workbench.entities')} <span>{data.entities.length}</span></h2>
+      <List dividers={false} className={styles.list}>
+        {data.entities.map(hit => <li key={hit.kind + hit.id}>
+          <Link className={styles.result} to={hit.kind === 'user' ? '/users/' + encodeURIComponent(hit.name) : '/' + hit.name.split('/').map(encodeURIComponent).join('/')}>
+            <div className={styles.identifier}><Icon name={hit.kind === 'user' ? 'user' : 'repos'} size={16} />{hit.name}</div>
+            {hit.description && <p>{hit.description}</p>}
+          </Link>
+        </li>)}
+      </List>
+    </section>}
+    {!!data.code.length && <section className={styles.section}>
+      <h2>{t('workbench.codeFiles')} <span>{data.code.length}</span></h2>
+      <List dividers={false} className={styles.list}>
+        {data.code.map(hit => <li key={[hit.repo_id, hit.ref, hit.path].join('/')}>
+          <Link className={styles.result} to={repositoryFilePage(hit.owner, hit.repo, 'blob', hit.ref, hit.path)}>
+            <span className={styles.scope}>{hit.owner}/{hit.repo}</span>
+            <div className={styles.identifier}><Icon name="file" size={15} />{hit.path}</div>
+            <pre>{hit.snippet.split(/(<<[\s\S]*?>>)/g).map((part, i) =>
+              part.startsWith('<<') && part.endsWith('>>') ? <mark key={i}>{part.slice(2, -2)}</mark> : part)}</pre>
+          </Link>
+        </li>)}
+      </List>
+    </section>}
+    {!data.errors.length && !data.entities.length && !data.code.length && <Empty size="medium" icon={<Icon name="search" size={24} />}
+      title={t('workbench.noMatches', { query })} description={t('workbench.tryQuery')} />}
+  </>
+}
 
-      {mode === 'keyword' && entities.length > 0 && (
-        <section className={viewStyles['section-3']}>
-          <h2 className={viewStyles['subheading']}>Repositories & users</h2>
-          <Card padding="none" className="rows">
-            {entities.map((h) => (
-              <Link
-                key={`${h.kind}-${h.id}`}
-                to={h.kind === 'user' ? `/users/${h.name}` : `/${h.name}`}
-                className={`row-hover ${viewStyles['link-3']}`}
-              >
-                <div className={viewStyles['row']}>
-                  <span className={viewStyles['caption-muted']}>{h.kind}</span>
-                  <span className={viewStyles['detail']}>{h.name}</span>
-                </div>
-                {h.description && <div className={viewStyles['detail-compact']}>{h.description}</div>}
-              </Link>
-            ))}
-          </Card>
-        </section>
-      )}
+function SemanticResults({ repo, query }: { repo: string; query: string }) {
+  const t = useT()
+  const [owner, name] = repo.split('/')
+  const [data, setData] = useState<SemanticResponse | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [queued, setQueued] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    let current = true
+    setError(null)
+    Search.semantic(owner, name, query, 20).then(result => { if (current) setData(result) })
+      .catch(err => { if (current) setError(String(err)) })
+    return () => { current = false }
+  }, [owner, name, query, attempt])
 
-      {mode === 'keyword' && (
-        <>
-        <h2 className={viewStyles['subheading']}>Code</h2>
-        {results === null ? (
-        <div className="quiet-copy">Searching…</div>
-      ) : results.length === 0 ? (
-        <div className="supporting-copy">No matches.</div>
-      ) : (
-        <div className={viewStyles['section-2']}>
-          {results.map((h, i) => (
-            <Link
-              key={i}
-              to={repositoryFilePage(h.owner, h.repo, 'blob', h.ref, h.path)}
-              className={`panel row-hover ${viewStyles['link-2']}`}
-            >
-              <div className="inline-controls">
-                <span className={viewStyles['detail']}>{h.owner}/{h.repo}</span>
-                <span className="secondary-copy">·</span>
-                <span className={viewStyles['title']}>{h.path}</span>
-              </div>
-              <pre
-                className={viewStyles['code-compact']}
-                dangerouslySetInnerHTML={{ __html: highlightSnippet(h.snippet) }}
-              />
-            </Link>
-          ))}
-        </div>
-      )}
-        </>
-      )}
+  async function reindex() {
+    setSubmitting(true)
+    setError(null)
+    try { await Search.reindex(owner, name); setQueued(true) }
+    catch (err) { setError(String(err)) }
+    finally { setSubmitting(false) }
+  }
+  return <section className={styles.section}>
+    <div className={styles.indexBar}>
+      <Link to={repositoryPage(owner, name)}>{repo}</Link>
+      {data && <span>{t('workbench.indexed', { count: data.indexed_count })}{data.model && ' · ' + data.model}</span>}
+      <Button variant="outline" color="neutral" size="small" loading={submitting} disabled={queued} onClick={reindex}>{t('workbench.reindex')}</Button>
+      {queued && <Button variant="ghost" color="neutral" size="small" onClick={() => setAttempt(n => n + 1)}>{t('common.refresh')}</Button>}
     </div>
-  )
-}
-
-function highlightSnippet(s: string): string {
-  // FTS5 snippet uses <<...>> for highlights; turn into <mark>.
-  return escapeHTML(s)
-    .replaceAll('&lt;&lt;', '<mark class="bg-amber-700/40 text-amber-200 rounded px-0.5">')
-    .replaceAll('&gt;&gt;', '</mark>')
-}
-
-function escapeHTML(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
+    {queued && <Alert size="small" color="info">{t('workbench.indexQueued')}</Alert>}
+    {error && <Alert size="small" color="danger">{error}</Alert>}
+    {!data ? !error && <LoadingState label={t('common.loading')} /> :
+      !data.hits?.length ? <Empty size="medium" description={data.hint || t('workbench.noMatches', { query })} /> :
+      <List dividers={false} className={styles.list}>
+        {data.hits.map(hit => <li key={hit.file}>
+          <Link className={styles.result} to={repositoryFilePage(owner, name, 'blob', 'HEAD', hit.file)}>
+            <div className={styles.identifier}><Icon name="file" size={15} />{hit.file}
+              <Badge size="small" variant="outline" color="neutral" content={t('workbench.similarity', { score: hit.score.toFixed(3) })} /></div>
+            <pre>{hit.snippet}</pre>
+          </Link>
+        </li>)}
+      </List>}
+  </section>
 }

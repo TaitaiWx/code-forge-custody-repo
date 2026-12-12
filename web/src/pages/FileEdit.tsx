@@ -7,7 +7,6 @@ import { confirm } from '../components/Confirm'
 import { repositoryFilePage, repositoryFileParams } from '../repoPaths'
 import viewStyles from './FileEdit.module.css'
 
-// Route: /<owner>/<name>/edit/<ref>/<path...>
 export default function FileEdit() {
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   const loc = useLocation()
@@ -77,7 +76,7 @@ export default function FileEdit() {
           <Link to={repositoryFilePage(owner, name, isNew ? 'tree' : 'blob', ref, isNew ? '' : path)}>{t('common.cancel')}</Link>
         </TextLink>
       </div>
-      <div className="quiet-caption">Branch: <span className={viewStyles['identifier-2']}>{ref}</span></div>
+      <div className="quiet-caption">Branch: <span className={viewStyles['identifier-mono']}>{ref}</span></div>
       {isNew && (
         <FormField label={t('file.newPath')} required>
           <Input name="file-path" value={newPath} onChange={(event) => setNewPath(event.target.value)} autoFocus required />

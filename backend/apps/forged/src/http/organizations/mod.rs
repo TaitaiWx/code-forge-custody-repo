@@ -127,6 +127,7 @@ async fn details(
         StatusCode::OK,
         serde_json::json!({
             "org": OrganizationDto::from(result.org), "members": result.members, "repos": repos,
+            "permissions": result.permissions,
         }),
     ))
 }
@@ -140,13 +141,7 @@ async fn mine(
         .mine()
         .await
         .map_err(error)?;
-    let orgs: Vec<_> = result
-        .into_iter()
-        .map(|org| OrganizationDto {
-            parent_id: None,
-            ..org.into()
-        })
-        .collect();
+    let orgs: Vec<_> = result.into_iter().map(OrganizationDto::from).collect();
     Ok(json(StatusCode::OK, orgs))
 }
 

@@ -58,17 +58,15 @@
       "post": {"tags":["repos"], "summary": "Create repo", "responses": {"201": {"description": "repo"}}}
     },
     "/api/repos/{owner}/{name}": {
-      "get": {"tags":["repos"], "summary": "Get repo", "responses": {"200": {"description": "repo"}}},
-      "patch": {"tags":["repos"], "summary": "Update repo", "responses": {"200": {"description": "repo"}}},
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}],
+      "get": {"tags":["repos"], "summary": "Get repo", "responses": {"200": {"description":"Repository and the current viewer’s permissions","content":{"application/json":{"schema":{"$ref":"#/components/schemas/RepositoryDetail"}}}}}},
+      "patch": {"tags":["repos"], "summary": "Update repo", "responses": {"200": {"description":"Repository and the current viewer’s permissions","content":{"application/json":{"schema":{"$ref":"#/components/schemas/RepositoryDetail"}}}}}},
       "delete": {"tags":["repos"], "summary": "Delete repo", "responses": {"204": {"description": "ok"}}}
     },
-    "/api/catalog": {"get": {"tags":["repos"], "summary":"List visible registered services", "parameters":[{"name":"namespace","in":"query","schema":{"type":"string"}},{"name":"after","in":"query","schema":{"type":"integer","minimum":1},"description":"Use the next value from the previous page"}], "responses":{"200":{"description":"Catalog page"}}}},
-    "/api/repos/{owner}/{name}/catalog": {
-      "get": {"tags":["repos"], "summary":"Get repository catalog membership and delivery status", "responses":{"200":{"description":"Catalog entry"}}},
-      "put": {"tags":["repos"], "summary":"Register the default-branch service descriptor", "responses":{"200":{"description":"Registered"},"422":{"description":"Descriptor is missing or invalid"}}},
-      "delete": {"tags":["repos"], "summary":"Remove a repository from the service catalog", "responses":{"204":{"description":"Removed"}}}
+    "/api/repos/{owner}/{name}/archive": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}],
+      "post":{"tags":["repos"],"summary":"Set repository archive status","requestBody":{"content":{"application/json":{"schema":{"type":"object","properties":{"archived":{"type":"boolean","default":false}}}}}},"responses":{"200":{"description":"Repository and the current viewer’s permissions","content":{"application/json":{"schema":{"$ref":"#/components/schemas/RepositoryDetail"}}}}}}
     },
-    "/api/repos/{owner}/{name}/catalog/bootstrap": {"post": {"tags":["repos"], "summary":"Seed an empty repository with a service template", "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["owner"],"properties":{"owner":{"type":"string"}}}}}}, "responses":{"201":{"description":"Initial commit created"},"403":{"description":"Repository policy or permissions prohibit initialization"},"409":{"description":"Repository already initialized"}}}},
     "/api/repos/{owner}/{name}/branches": {"get": {"tags":["git"], "summary": "List branches", "responses": {"200": {"description":"branches"}}}},
     "/api/repos/{owner}/{name}/commits": {"get": {"tags":["git"], "summary": "List commits", "responses": {"200": {"description":"commits"}}}},
     "/api/repos/{owner}/{name}/commits/{hash}": {"get": {"tags":["git"], "summary": "Commit detail with diff", "responses": {"200": {"description":"detail"}}}},
@@ -84,6 +82,14 @@
       "post": {"tags":["prs"], "summary": "Open PR", "responses": {"201": {"description":"pr"}}}
     },
     "/api/repos/{owner}/{name}/prs/{number}/diff": {"get": {"tags":["prs"], "summary": "PR diff", "responses": {"200": {"description":"diff"}}}},
+    "/api/repos/{owner}/{name}/pulls/{number}/threads/resolve": {
+      "parameters": [{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"number","in":"path","required":true,"schema":{"type":"integer"}}],
+      "post":{"tags":["prs"],"summary":"Resolve inline review comments for a file and line","requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["file"],"properties":{"file":{"type":"string"},"line":{"type":"integer","minimum":0,"maximum":10000000,"default":0},"side":{"type":"string","enum":["old","new"],"description":"Omit to update both sides at the same line number."}}}}}},"responses":{"200":{"description":"Updated thread"},"400":{"description":"Invalid file, line or side"}}}
+    },
+    "/api/repos/{owner}/{name}/pulls/{number}/threads/unresolve": {
+      "parameters": [{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"number","in":"path","required":true,"schema":{"type":"integer"}}],
+      "post":{"tags":["prs"],"summary":"Reopen inline review comments for a file and line","requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["file"],"properties":{"file":{"type":"string"},"line":{"type":"integer","minimum":0,"maximum":10000000,"default":0},"side":{"type":"string","enum":["old","new"],"description":"Omit to update both sides at the same line number."}}}}}},"responses":{"200":{"description":"Updated thread"},"400":{"description":"Invalid file, line or side"}}}
+    },
     "/api/repos/{owner}/{name}/prs/{number}/action": {"post": {"tags":["prs"], "summary": "Merge / close / reopen (style: ff/squash/rebase)", "responses": {"200": {"description":"pr"}}}},
     "/api/repos/{owner}/{name}/prs/{number}/draft": {"post": {"tags":["prs"], "summary": "Toggle draft state", "responses": {"200": {"description":"pr"}}}},
     "/api/repos/{owner}/{name}/prs/{number}/ai-review": {"post": {"tags":["ai"], "summary": "Run AI review on PR diff", "responses": {"200": {"description":"comments"}}}},
@@ -124,6 +130,15 @@
       "get": {"tags":["issues"], "summary": "List issues", "responses": {"200": {"description":"issues"}}},
       "post": {"tags":["issues"], "summary": "Open issue", "responses": {"201": {"description":"issue"}}}
     },
+    "/api/pipelines": {
+      "get":{"tags":["ci"],"summary":"List runs in repositories readable by the signed-in user","parameters":[
+        {"name":"owner","in":"query","schema":{"type":"string"}},{"name":"repository","in":"query","schema":{"type":"string"}},
+        {"name":"commit","in":"query","description":"Full Git object ID","schema":{"type":"string","pattern":"^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$"}},
+        {"name":"status","in":"query","schema":{"type":"string","enum":["active","pending","running","awaiting_approval","success","failure","canceled","skipped"]}},
+        {"name":"before","in":"query","schema":{"type":"integer","minimum":1}},{"name":"limit","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":25}}
+      ],"responses":{"200":{"description":"Newest runs first","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PipelineHistoryPage"}}}},
+        "400":{"description":"Invalid filter or page"},"401":{"description":"Sign-in required"}}}
+    },
     "/api/repos/{owner}/{name}/pipelines": {"get": {"tags":["ci"], "summary": "List pipelines", "responses": {"200": {"description":"pipelines"}}}},
     "/api/repos/{owner}/{name}/secret-protection/scan": {
       "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}],
@@ -142,6 +157,18 @@
         "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","description":"OSV-Scanner JSON up to 8 MiB with a nonempty package inventory"}}}},
         "responses":{"200":{"description":"Same report already accepted"},"201":{"description":"Report accepted"},"401":{"description":"Invalid job token"},"409":{"description":"A different report was accepted for this job attempt"},"413":{"description":"Report exceeds 8 MiB"},"422":{"description":"Invalid report format"}}
       }
+    },
+    "/api/repos/{owner}/{name}/pipelines/{id}": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"integer","format":"int64"}}],
+      "get":{"tags":["ci"],"summary":"Read a pipeline run and its execution graph","responses":{
+        "200":{"description":"Run metadata and jobs in creation order. Each dependency ID refers to a job in this run.","content":{"application/json":{"schema":{
+          "type":"object","required":["pipeline","jobs"],"properties":{
+            "pipeline":{"$ref":"#/components/schemas/PipelineRun"},
+            "jobs":{"type":"array","items":{"$ref":"#/components/schemas/PipelineJob"}}
+          }
+        }}}},
+        "401":{"description":"Authentication required"},"404":{"description":"Repository or run not found"}
+      }}
     },
     "/api/repos/{owner}/{name}/pipelines/{id}/dependency-reports": {
       "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}],
@@ -242,7 +269,17 @@
 
     "/api/orgs": {"post": {"tags":["repos"], "summary": "Create organization", "responses": {"201": {"description":"org"}}}},
     "/api/orgs/{name}": {
-      "get": {"tags":["repos"], "summary": "Get org with members + repos", "responses": {"200": {"description":"org"}}},
+      "get": {
+        "tags": ["repos"], "summary": "Get a group, its members and its visible repositories",
+        "responses": {"200": {"description": "Group details and the actions available to the current user", "content": {"application/json": {"schema": {
+          "type": "object", "required": ["org", "members", "repos", "permissions"], "properties": {
+            "org": {"type":"object"}, "members": {"type":"array", "items":{"type":"object"}}, "repos": {"type":"array", "items":{"type":"object"}},
+            "permissions": {"type":"object", "required":["create_repository","create_subgroup","manage_members","read_governance"], "properties": {
+              "create_repository":{"type":"boolean"}, "create_subgroup":{"type":"boolean"}, "manage_members":{"type":"boolean"}, "read_governance":{"type":"boolean"}
+            }}
+          }
+        }}}}}
+      },
       "patch": {"tags":["repos"], "summary": "Update org", "responses": {"200": {"description":"org"}}}
     },
     "/api/orgs/{name}/members": {"post": {"tags":["repos"], "summary": "Add or update member role", "responses": {"204": {"description":"ok"}}}},
@@ -289,6 +326,37 @@
     "/api/users/{username}": {"get": {"summary": "Read a user profile and its visible repositories and activity", "parameters":[{"name":"username","in":"path","required":true,"schema":{"type":"string"}}], "responses": {"200": {"description":"Profile"}, "404":{"description":"User not found"}}}}
   },
   "components":{
+    "schemas":{
+      "RepositoryDetail":{
+        "type":"object","required":["id","owner","name","description","is_private","is_archived","wiki_enabled","parent_id","default_branch","updated_at","can_admin","can_write"],
+        "properties":{
+          "id":{"type":"integer","format":"int64"},"org_id":{"type":"integer","format":"int64"},"owner":{"type":"string"},"name":{"type":"string"},"description":{"type":"string"},
+          "is_private":{"type":"boolean"},"is_archived":{"type":"boolean"},"wiki_enabled":{"type":"boolean"},"parent_id":{"type":"integer","format":"int64","nullable":true},"default_branch":{"type":"string"},"updated_at":{"type":"string"},
+          "can_admin":{"type":"boolean","description":"Whether the current viewer may administer this repository. False for anonymous viewers."},
+          "can_write":{"type":"boolean","description":"Whether the current viewer may write to this repository. False for archived repositories."}
+        }
+      },
+      "PipelineRun":{"type":"object","properties":{"id":{"type":"integer"},"commit_sha":{"type":"string"},"ref":{"type":"string"},"workflow":{"type":"string"},"workflow_sha":{"type":"string","description":"Separate revision pinned for the merge queue workflow."},"trigger":{"type":"string"},"status":{"type":"string"},"created_at":{"type":"string","format":"date-time"},"started_at":{"type":"string","format":"date-time"},"finished_at":{"type":"string","format":"date-time"}},"required":["id","commit_sha","ref","workflow","status","trigger","created_at"]},
+      "PipelineHistoryPage":{"type":"object","required":["items","next"],"properties":{
+        "items":{"type":"array","items":{"allOf":[{"$ref":"#/components/schemas/PipelineRun"},{"type":"object","required":["owner","repository","jobs_total","jobs_finished","focus_job_id","focus_job_name"],"properties":{
+          "owner":{"type":"string"},"repository":{"type":"string"},"jobs_total":{"type":"integer"},"jobs_finished":{"type":"integer"},
+          "focus_job_id":{"type":"integer","nullable":true},"focus_job_name":{"type":"string","nullable":true}
+        }}]}},
+        "next":{"type":"integer","nullable":true,"description":"Pass this ID as before for the next page."}
+      }},
+      "PipelineJob":{
+        "type":"object","required":["id","name","image","status","exit_code","needs","matrix_key","dependency_ids","runs_on"],
+        "properties":{
+          "id":{"type":"integer","format":"int64"},"name":{"type":"string"},"image":{"type":"string"},"status":{"type":"string"},"exit_code":{"type":"integer"},
+          "needs":{"type":"string","description":"Comma-separated dependency groups saved when the job was created."},
+          "matrix_key":{"type":"string","description":"The recorded matrix variant. Empty for a job without a matrix."},
+          "dependency_ids":{"type":"array","items":{"type":"integer","format":"int64"},"description":"Concrete upstream jobs, including every variant of a required matrix job."},
+          "runs_on":{"type":"array","items":{"type":"string"},"description":"Requested Runner labels."},
+          "runner":{"type":"object","required":["id","name","executor"],"description":"Assigned Runner when its registration still exists.","properties":{"id":{"type":"integer","format":"int64"},"name":{"type":"string"},"executor":{"type":"string","enum":["shell","docker","external"]}}},
+          "claimed_at":{"type":"string","format":"date-time"},"started_at":{"type":"string","format":"date-time"},"finished_at":{"type":"string","format":"date-time"}
+        }
+      }
+    },
     "securitySchemes":{
       "ciJobToken":{"type":"http","scheme":"bearer","description":"Token issued to a running Forge CI job"}
     }

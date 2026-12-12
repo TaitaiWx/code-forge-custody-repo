@@ -26,8 +26,8 @@ export default function LanguageBar({ languages, total }: Props) {
       <div className={viewStyles['row']}>
         {top.slice(0, 6).map((l) => (
           <span key={l.name} className={viewStyles['detail']}>
-            <span className={viewStyles['detail-2']} style={{ backgroundColor: l.color }} />
-            <span className={viewStyles['detail-3']}>{l.name}</span>
+            <span className={viewStyles['swatch']} style={{ backgroundColor: l.color }} />
+            <span className={viewStyles['label']}>{l.name}</span>
             <span>{l.pct.toFixed(1)}%</span>
           </span>
         ))}

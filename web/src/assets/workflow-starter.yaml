@@ -1,0 +1,15 @@
+name: Verify source
+on: [push, pull_request, workflow_dispatch]
+
+jobs:
+  verify-workflow:
+    image: alpine:3.24
+    steps:
+      - name: Verify the checked-out workflow
+        run: test -s .forge/workflow.yaml && cksum .forge/workflow.yaml
+  verify-source-archive:
+    needs: [verify-workflow]
+    image: alpine:3.24
+    steps:
+      - name: Check that the source tree can be archived
+        run: tar --exclude=.git -cf /dev/null .

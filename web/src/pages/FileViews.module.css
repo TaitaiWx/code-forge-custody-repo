@@ -1,12 +1,12 @@
-.file-history-view-section > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem; margin-bottom: 0; }
+.file-history-view-section > :not([hidden]) ~ :not([hidden]) { margin-top: var(--space-3); margin-bottom: 0; }
 .file-history-view-link { color: rgb(var(--c-fg-muted)); }
 .file-history-view-link:hover { color: rgb(var(--c-fg)); }
-.file-history-view-link-2 {
+.file-history-view-commit-link {
   display: block;
-  padding-left: 1rem;
-  padding-right: 1rem;
-  padding-top: 0.75rem;
-  padding-bottom: 0.75rem;
+  padding-left: var(--space-4);
+  padding-right: var(--space-4);
+  padding-top: var(--space-3);
+  padding-bottom: var(--space-3);
 }
 .file-history-view-detail {
   font-size: 0.875rem;
@@ -14,9 +14,9 @@
   color: rgb(var(--c-fg));
 }
 .file-history-view-row {
-  margin-top: 0.25rem;
+  margin-top: var(--space-1);
   display: flex;
-  gap: 0.75rem;
+  gap: var(--space-3);
   font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.75rem;
   line-height: 1rem;
@@ -37,10 +37,10 @@
   user-select: none;
   white-space: nowrap;
   background-color: rgb(var(--c-bg-subtle) / 0.6);
-  padding-left: 0.75rem;
-  padding-right: 0.75rem;
-  padding-top: 0.25rem;
-  padding-bottom: 0.25rem;
+  padding-left: var(--space-3);
+  padding-right: var(--space-3);
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
   text-align: right;
   color: rgb(var(--c-fg-subtle));
 }
@@ -51,10 +51,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   background-color: rgb(var(--c-bg-subtle) / 0.6);
-  padding-left: 0.5rem;
-  padding-right: 0.5rem;
-  padding-top: 0.25rem;
-  padding-bottom: 0.25rem;
+  padding-left: var(--space-2);
+  padding-right: var(--space-2);
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
   text-align: right;
   color: rgb(var(--c-fg-subtle));
 }
@@ -64,18 +64,18 @@
   -moz-user-select: none;
   user-select: none;
   background-color: rgb(var(--c-bg-subtle) / 0.6);
-  padding-left: 0.5rem;
-  padding-right: 0.5rem;
-  padding-top: 0.25rem;
-  padding-bottom: 0.25rem;
+  padding-left: var(--space-2);
+  padding-right: var(--space-2);
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
   text-align: right;
   color: rgb(var(--c-fg-subtle));
 }
-.blame-view-cell-2 {
+.blame-view-code-cell {
   white-space: pre;
-  padding-left: 0.75rem;
-  padding-right: 0.75rem;
-  padding-top: 0.25rem;
-  padding-bottom: 0.25rem;
+  padding-left: var(--space-3);
+  padding-right: var(--space-3);
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
   color: rgb(var(--c-fg));
 }

@@ -1,4 +1,4 @@
-import { Button, Card, Select, SelectItem } from 'minerva-design'
+import { Button, Select, SelectItem } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { ApiError, SecretProtection, secretProtectionModes, type SecretFinding, type SecretHistoryScan, type SecretProtectionMode, type SecretProtectionPolicy, type SecretScanEvent } from '../api'
 import { useT } from '../i18n'
@@ -111,65 +111,67 @@ export default function SecretProtectionSettings({ owner, name }: { owner: strin
   }
 
   return (
-    <section className={viewStyles['title-section']} aria-label={t('secret_protection.title')}>
-      <h2 className={viewStyles['subheading']}>{t('secret_protection.title')}</h2>
-      <p className="supporting-copy">{t('secret_protection.description')}</p>
-      {error && <p className="validation-message" role="alert">{error}</p>}
-      {saved !== null && (
-        <>
-          <SecretProtectionStatus policy={saved} />
-          <form className={`panel ${viewStyles['form']}`} onSubmit={save}>
-            <label className={viewStyles['field-label']}>
-              <span className="label">{t('secret_protection.mode')}</span>
-              <Select size="small"  value={mode} onChange={(value) => setMode(value as SecretProtectionMode)}>
-                {secretProtectionModes.map((value) => <SelectItem key={value} value={value}>{t(`secret_protection.mode.${value}`)}</SelectItem>)}
-              </Select>
-            </label>
-            <Button variant="solid" size="small" type="submit"  disabled={running !== null || saved.mode === mode}>{t('common.save')}</Button>
-            <Button variant="outline" color="neutral" size="small" type="button" className={viewStyles['action']} onClick={scan} disabled={running !== null || refreshScan || loadingFindings}>
-              {t(running === 'scan' || scanActive ? 'secret_protection.scanning' : 'secret_protection.scan')}
-            </Button>
-          </form>
-          {result && (
-            <Card padding="none" className={viewStyles['section']}>
-              <p role="status">
-                {result.status === 'running'
-                  ? t('secret_protection.progress', { checked: result.checked_objects, total: result.total_objects })
-                  : t(`secret_protection.history.${result.status}`, { count: result.finding_count })}
-              </p>
-              {result.reason === 'shallow_history' && <p className="muted-copy">{t('secret_protection.reason.shallow_history')}</p>}
-              {result.skipped_objects > 0 && <p className="muted-copy">
-                {t('secret_protection.skipped', { count: result.skipped_objects })}
-              </p>}
-              <FindingList findings={result.findings} />
-              {!scanActive && result.next_after && (
-                <Button variant="ghost" color="neutral" size="small" type="button"  onClick={loadMore} disabled={loadingFindings}>
-                  {t('secret_protection.more_findings')}
-                </Button>
-              )}
-            </Card>
-          )}
-          {events.length > 0 && (
-            <Card padding="none" className={viewStyles['content']}>
-              <h3 className={viewStyles['group-heading']}>{t('secret_protection.activity')}</h3>
-              <ul className={viewStyles['list']}>
-                {events.map((event) => (
-                  <li key={event.id} className={viewStyles['item']}>
-                    <div className={viewStyles['row']}>
-                      <span className={viewStyles['detail']}>{t(`secret_protection.outcome.${event.outcome}`)}</span>
-                      <span className="muted-copy">{t(`secret_protection.origin.${event.origin}`)}</span>
-                      <span className="muted-copy">{event.actor}</span>
-                      <span className="secondary-copy"><RelativeTime date={event.at} /></span>
-                    </div>
-                    {event.reason && <p className="muted-copy">{t(`secret_protection.reason.${event.reason}`)}</p>}
-                    <FindingList findings={event.findings} />
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
-        </>
-      )}
+    <section aria-label={t('secret_protection.title')}>
+      <h2>{t('secret_protection.title')}</h2>
+      <div className={viewStyles.body}>
+        <p className="supporting-copy">{t('secret_protection.description')}</p>
+        {error && <p className="validation-message" role="alert">{error}</p>}
+        {saved !== null && (
+          <>
+            <form className={viewStyles.form} onSubmit={save}>
+              <label>
+                <span className="label">{t('secret_protection.mode')}</span>
+                <Select size="small" value={mode} onChange={(value) => setMode(value as SecretProtectionMode)}>
+                  {secretProtectionModes.map((value) => <SelectItem key={value} value={value}>{t(`secret_protection.mode.${value}`)}</SelectItem>)}
+                </Select>
+              </label>
+              <Button size="small" type="submit" disabled={running !== null || saved.mode === mode}>{t('common.save')}</Button>
+              <Button variant="outline" color="neutral" size="small" type="button" onClick={scan} disabled={running !== null || refreshScan || loadingFindings}>
+                {t(running === 'scan' || scanActive ? 'secret_protection.scanning' : 'secret_protection.scan')}
+              </Button>
+            </form>
+            <SecretProtectionStatus policy={saved} />
+            {result && (
+              <div className={viewStyles.report}>
+                <p role="status">
+                  {result.status === 'running'
+                    ? t('secret_protection.progress', { checked: result.checked_objects, total: result.total_objects })
+                    : t(`secret_protection.history.${result.status}`, { count: result.finding_count })}
+                </p>
+                {result.reason === 'shallow_history' && <p className="muted-copy">{t('secret_protection.reason.shallow_history')}</p>}
+                {result.skipped_objects > 0 && <p className="muted-copy">
+                  {t('secret_protection.skipped', { count: result.skipped_objects })}
+                </p>}
+                <FindingList findings={result.findings} />
+                {!scanActive && result.next_after && (
+                  <Button variant="ghost" color="neutral" size="small" type="button" onClick={loadMore} disabled={loadingFindings}>
+                    {t('secret_protection.more_findings')}
+                  </Button>
+                )}
+              </div>
+            )}
+            {events.length > 0 && (
+              <div className={viewStyles.report}>
+                <h3 className={viewStyles.eventsHeading}>{t('secret_protection.activity')}</h3>
+                <ul className={viewStyles.events}>
+                  {events.map((event) => (
+                    <li key={event.id}>
+                      <div className={viewStyles.eventMeta}>
+                        <strong>{t(`secret_protection.outcome.${event.outcome}`)}</strong>
+                        <span className="muted-copy">{t(`secret_protection.origin.${event.origin}`)}</span>
+                        <span className="muted-copy">{event.actor}</span>
+                        <span className="secondary-copy"><RelativeTime date={event.at} /></span>
+                      </div>
+                      {event.reason && <p className="muted-copy">{t(`secret_protection.reason.${event.reason}`)}</p>}
+                      <FindingList findings={event.findings} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </section>
   )
 }
@@ -184,7 +186,7 @@ function keepHistoryPages(current: SecretHistoryScan | null, next: SecretHistory
 export function SecretProtectionStatus({ policy }: { policy: SecretProtectionPolicy }) {
   const t = useT()
   return (
-    <div className={viewStyles['secret-protection-status-row']}>
+    <div className={viewStyles.policyStatus}>
       <p>{t('secret_protection.effective', { mode: t(`secret_protection.mode.${policy.effective_mode}`) })}</p>
       {policy.inherited_minimum !== 'disabled' &&
         <p>{t('secret_protection.inherited', { mode: t(`secret_protection.mode.${policy.inherited_minimum}`) })}</p>}
@@ -196,10 +198,10 @@ function FindingList({ findings }: { findings: SecretFinding[] | null }) {
   const t = useT()
   if (!findings?.length) return null
   return (
-    <ul className={viewStyles['finding-list-list']}>
+    <ul className={viewStyles.findings}>
       {findings.map((finding) => (
-        <li key={`${finding.rule}-${finding.object ?? finding.kind}-${finding.line}`} className={viewStyles['finding-list-item']}>
-          <span className={viewStyles['finding-list-identifier']}>{finding.rule}</span>
+        <li key={`${finding.rule}-${finding.object ?? finding.kind}-${finding.line}`} className={viewStyles.finding}>
+          <span className={viewStyles.identifier}>{finding.rule}</span>
           <span>{t(`secret_protection.object.${finding.kind}`)}</span>
           {finding.object && <code title={finding.object}>{finding.object.slice(0, 12)}</code>}
           <span>{t('secret_protection.line', { line: finding.line })}</span>

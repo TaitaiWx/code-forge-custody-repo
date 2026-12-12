@@ -1,131 +1,71 @@
-.dashboard {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
+.dashboard { --page-gap: var(--space-6); container-type: inline-size; }
+.workspace {
+  display: grid; align-items: start; gap: clamp(1.125rem, 2.2vw, var(--space-8));
+  grid-template-columns: minmax(0, 1fr) minmax(17.5rem, 26%);
+}
+.panel, .activity { min-width: 0; }
+.activity { scroll-margin-block-start: var(--space-20); border-radius: var(--radius-lg); }
+.activity:focus-visible { outline: 2px solid var(--forge-signal-ink); outline-offset: .1875rem; }
+.filters { margin-bottom: .95rem; flex-wrap: wrap; }
+.filterInput { min-width: 0; flex: 1 1 12rem; }
+.empty {
+  border: 1px solid rgb(var(--c-line-subtle) / .85);
+  border-radius: var(--radius-xl);
+  background: var(--m-surface);
+  box-shadow: var(--m-plate);
+}
+.directory { display: grid; background: transparent; }
+.directory > li { min-width: 0; box-shadow: inset 0 -1px 0 rgb(var(--c-line-subtle) / .62); }
+.directory > li:last-child { box-shadow: none; }
+@container (max-width: 58rem) {
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 38rem) {
+  .filters { gap: var(--space-2); }
+  .filterInput { flex-basis: 100%; }
 }
 
-.pageHeader {
+.directoryShell {
+  position: relative;
+  min-width: 0;
+  border: 1px solid rgb(var(--c-line-subtle) / .85);
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--m-surface);
+  box-shadow: var(--m-plate);
+}
+.directoryShell::before {
+  content: '';
+  position: absolute;
+  inset: 0 12% auto 12%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(var(--c-accent) / .6), transparent);
+  pointer-events: none;
+  z-index: 2;
+}
+/* 板材表面跟随全站光标场的熔火光斑：fixed 背景让坐标直接取视口像素 */
+.directoryShell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(28rem 22rem at var(--cursor-x, 50%) var(--cursor-y, 0%), rgb(var(--c-accent) / .085), transparent 72%);
+  background-attachment: fixed;
+}
+.directoryHead {
+  position: relative;
+  z-index: 2;
+  padding: .68rem 1.1rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-3);
+  background: linear-gradient(180deg, rgb(var(--c-bg-elevated) / .72), rgb(var(--c-bg-subtle) / .52));
+  color: var(--text-secondary-color);
+  font-size: .78rem;
+  line-height: 1.25;
+  box-shadow: inset 0 -1px 0 rgb(var(--c-line-subtle) / .9);
 }
-
-.titleGroup {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.titleGroup h1 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: -.02em;
-  color: rgb(var(--c-fg));
-}
-
-.count {
-  min-width: 24px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 6px;
-  border: 1px solid rgb(var(--c-line-subtle));
-  background: rgb(var(--c-bg-subtle));
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: rgb(var(--c-fg-subtle));
-}
-
-.headerActions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.newButton {
-  font-weight: 600;
-}
-
-.workspaceGrid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(360px, .9fr);
-  gap: 24px;
-  align-items: start;
-}
-
-.repositories {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
-.aside {
-  min-width: 0;
-}
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: nowrap;
-}
-
-.filterSearch {
-  flex: 1;
-  min-width: 140px;
-}
-
-.visibility {
-  flex-shrink: 0;
-}
-
-.sort {
-  width: 124px !important;
-  flex: 0 0 124px !important;
-}
-
-.repoList {
-  overflow: hidden;
-  border-radius: 12px !important;
-}
-
-.loading {
-  padding: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.loading span {
-  height: 44px;
-  border-radius: 8px;
-  background: rgb(var(--c-bg-subtle));
-}
-
-@media (max-width: 1060px) {
-  .workspaceGrid {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 640px) {
-  .pageHeader {
-    flex-wrap: wrap;
-  }
-  .toolbar {
-    flex-wrap: wrap;
-    align-items: stretch;
-  }
-  .filterSearch,
-  .sort {
-    width: 100% !important;
-    flex: 1 1 100% !important;
-    min-width: 0;
-  }
-}
+.directoryHead strong { font-weight: 630; color: rgb(var(--c-fg)); }

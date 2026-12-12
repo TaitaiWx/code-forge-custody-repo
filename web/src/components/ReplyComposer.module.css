@@ -1,0 +1,138 @@
+.composer {
+  display: grid;
+  min-width: 0;
+}
+
+.tabBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: 0 1.05rem;
+  background: rgb(var(--c-bg-subtle) / .46);
+  box-shadow: inset 0 -1px 0 rgb(var(--c-line-subtle));
+}
+
+.tabs {
+  display: flex;
+  align-items: stretch;
+  gap: .25rem;
+}
+
+.tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .58rem .78rem .64rem;
+  color: rgb(var(--c-fg-muted));
+  font-size: .8125rem;
+  font-weight: 540;
+  transition: color var(--transition-fast);
+}
+
+.tab::after {
+  content: '';
+  position: absolute;
+  left: .35rem;
+  right: .35rem;
+  bottom: 0;
+  height: 2px;
+  border-radius: 999px 999px 0 0;
+  background: rgb(var(--c-accent));
+  box-shadow: 0 0 8px rgb(var(--c-accent) / .45);
+  opacity: 0;
+  transform: scaleX(.35);
+  transition: opacity var(--transition-fast), transform var(--transition-fast);
+}
+
+.tab:hover {
+  color: rgb(var(--c-fg));
+}
+
+.tab[aria-selected="true"] {
+  color: rgb(var(--c-fg));
+  font-weight: 630;
+}
+
+.tab[aria-selected="true"]::after {
+  opacity: 1;
+  transform: scaleX(1);
+}
+
+.tabHint {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  font-family: var(--font-mono);
+  font-size: .6875rem;
+  letter-spacing: .04em;
+  color: rgb(var(--c-fg-subtle));
+}
+
+.editorArea {
+  padding: .9rem 1.05rem .95rem;
+  min-width: 0;
+}
+
+.textarea {
+  min-height: 7.25rem;
+  width: 100%;
+  resize: vertical;
+}
+
+.previewBox {
+  min-height: 7.25rem;
+  padding: .8rem .95rem;
+  border-radius: var(--radius-md);
+  border: 1px solid rgb(var(--c-line-subtle));
+  background: rgb(var(--c-bg-subtle) / .45);
+  overflow-wrap: anywhere;
+}
+
+.previewEmpty {
+  color: rgb(var(--c-fg-subtle));
+  font-size: .8438rem;
+  line-height: 1.5;
+}
+
+.divider {
+  height: 1px;
+  width: 100%;
+  background: rgb(var(--c-line-subtle));
+}
+
+.footerBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem;
+  padding: .68rem 1.05rem;
+  background: rgb(var(--c-bg-subtle) / .38);
+}
+
+.footerLeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+
+.footerTrailing {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin-inline-start: auto;
+}
+
+.srLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

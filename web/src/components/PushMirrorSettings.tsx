@@ -78,70 +78,76 @@ export default function PushMirrorSettings({ owner, name, archived }: { owner: s
 
   const existing = editor === 'new' ? null : editor
   return (
-    <section className={viewStyles['title-section']} aria-label={t('push_mirror.title')}>
-      <div className={viewStyles['split']}>
-        <div>
-          <h2 className={viewStyles['subheading']}>{t('push_mirror.title')}</h2>
-          <p className="supporting-copy">{t('push_mirror.description')}</p>
+    <section aria-label={t('push_mirror.title')}>
+      <h2>{t('push_mirror.title')}</h2>
+      <div className={viewStyles.body}>
+        <div className={viewStyles.toolbar}>
+          <p className="supporting-copy">
+            {t(settings?.available === false ? 'push_mirror.unavailable' : 'push_mirror.description')}
+          </p>
+          {settings?.available && editor === null && (
+            <Button variant="outline" color="neutral" size="small" type="button" disabled={busy} onClick={() => setEditor('new')}>
+              {t('push_mirror.add')}
+            </Button>
+          )}
         </div>
-        {settings?.available && <Button variant="outline" color="neutral" size="small" type="button"  disabled={busy || editor !== null} onClick={() => setEditor('new')}>
-          {t('push_mirror.add')}
-        </Button>}
-      </div>
-      {error && <p role="alert" className="validation-message">{error}</p>}
-      {settings?.available === false && <p className="supporting-copy">{t('push_mirror.unavailable')}</p>}
-      {editor !== null && (
-        <form className={`panel ${viewStyles['form']}`} onSubmit={save} key={existing?.id ?? 'new'}>
-          <fieldset className={viewStyles['fieldset']} disabled={busy}>
-            <label className={viewStyles['field-label']}>
-              <span className="label">{t('push_mirror.url')}</span>
-              <Input name="url" className={viewStyles['url-field']} type="url" required maxLength={2048} defaultValue={existing?.url} readOnly={existing !== null} />
-            </label>
-            <div className={viewStyles['grid']}>
+        {error && <p role="alert" className="validation-message">{error}</p>}
+        {editor !== null && (
+          <form onSubmit={save} key={existing?.id ?? 'new'}>
+            <fieldset className={viewStyles.fields} disabled={busy} aria-label={t('push_mirror.title')}>
+              <label className={viewStyles.destination}>
+                <span className="label">{t('push_mirror.url')}</span>
+                <Input size="small" name="url" className={viewStyles.urlField} type="url" required maxLength={2048}
+                  defaultValue={existing?.url} readOnly={existing !== null} />
+              </label>
               <label>
                 <span className="label">{t('push_mirror.username')}</span>
-                <Input name="username"  autoComplete="off" maxLength={256} defaultValue={existing?.username} />
+                <Input size="small" name="username" autoComplete="off" maxLength={256} defaultValue={existing?.username} />
               </label>
               <label>
                 <span className="label">{t('push_mirror.token')}</span>
-                <Input name="token"  type="password" maxLength={4096} autoComplete="new-password"
+                <Input size="small" name="token" type="password" maxLength={4096} autoComplete="new-password"
                   placeholder={existing?.has_credential ? t('push_mirror.keep_token') : undefined} />
               </label>
-            </div>
-            {existing?.has_credential && <div className={viewStyles['field-label-spaced']}><Checkbox name="clear_token">{t('push_mirror.clear_token')}</Checkbox></div>}
-            <div className={viewStyles['field-label-top-aligned']}><Checkbox className={viewStyles['enabled-field']} name="enabled" defaultChecked={existing?.enabled ?? true} disabled={!settings?.available}>{t('push_mirror.enabled')}</Checkbox></div>
-            <div className={viewStyles['field-label-top-aligned']}><Checkbox className={viewStyles['enabled-field']} name="prune_deleted" defaultChecked={existing?.prune_deleted}>{t('push_mirror.prune')}</Checkbox></div>
-            <div className={viewStyles['field-label-top-aligned']}><Checkbox className={viewStyles['enabled-field']} name="overwrite_diverged" defaultChecked={existing?.overwrite_diverged}>{t('push_mirror.overwrite')}</Checkbox></div>
-            <div className={viewStyles['row']}>
-              <Button variant="outline" color="neutral" size="small" type="button"  onClick={() => setEditor(null)}>{t('common.cancel')}</Button>
-              <Button variant="solid" size="small" type="submit" >{t('common.save')}</Button>
-            </div>
-          </fieldset>
-        </form>
-      )}
-      {settings?.available && settings.mirrors.length === 0 && editor === null && (
-        <p className="supporting-copy">{t('push_mirror.empty')}</p>
-      )}
-      {settings && settings.mirrors.length > 0 && (
-        <ul className={viewStyles['fieldset']}>
-          {settings.mirrors.map((mirror) => (
-            <li key={mirror.id} className={`panel ${viewStyles['split-top-aligned']}`}>
-              <div className={viewStyles['section']}>
-                <p className={viewStyles['copy']}>{mirror.url}</p>
-                <p className="muted-copy">{t(`push_mirror.status.${mirror.status}`)}</p>
-                {mirror.last_success_at && <p className="muted-copy">{t('push_mirror.success_at')} <RelativeTime date={mirror.last_success_at} /></p>}
-                {mirror.last_error && <p className="muted-copy">{mirror.last_error}</p>}
+              <div className={viewStyles.options}>
+                {existing?.has_credential && <Checkbox name="clear_token">{t('push_mirror.clear_token')}</Checkbox>}
+                <Checkbox name="enabled" defaultChecked={existing?.enabled ?? true} disabled={!settings?.available}>
+                  {t('push_mirror.enabled')}
+                </Checkbox>
+                <Checkbox name="prune_deleted" defaultChecked={existing?.prune_deleted}>{t('push_mirror.prune')}</Checkbox>
+                <Checkbox name="overwrite_diverged" defaultChecked={existing?.overwrite_diverged}>{t('push_mirror.overwrite')}</Checkbox>
               </div>
-              <div className={viewStyles['row-spaced']}>
-                <Button variant="outline" color="neutral" size="small" type="button"  disabled={busy || editor !== null || !settings.available || archived || !mirror.enabled || mirror.status === 'running'}
-                  onClick={() => mutate(() => PushMirrors.sync(owner, name, mirror.id))}>{t('push_mirror.sync')}</Button>
-                <Button variant="outline" color="neutral" size="small" type="button"  disabled={busy || editor !== null} onClick={() => setEditor(mirror)}>{t('common.edit')}</Button>
-                <Button variant="outline" color="neutral" size="small" type="button"  disabled={busy || editor !== null} onClick={() => remove(mirror)}>{t('push_mirror.remove')}</Button>
+              <div className={viewStyles.actions}>
+                <Button size="small" type="submit">{t('common.save')}</Button>
+                <Button variant="ghost" color="neutral" size="small" type="button" onClick={() => setEditor(null)}>{t('common.cancel')}</Button>
               </div>
-            </li>
-          ))}
-        </ul>
-      )}
+            </fieldset>
+          </form>
+        )}
+        {settings?.available && settings.mirrors.length === 0 && editor === null && (
+          <p className="supporting-caption">{t('push_mirror.empty')}</p>
+        )}
+        {settings && settings.mirrors.length > 0 && (
+          <ul className={viewStyles.list}>
+            {settings.mirrors.map((mirror) => (
+              <li key={mirror.id} className={viewStyles.mirror}>
+                <div className={viewStyles.metadata}>
+                  <p className={viewStyles.url}>{mirror.url}</p>
+                  <p className="muted-copy">{t(`push_mirror.status.${mirror.status}`)}</p>
+                  {mirror.last_success_at && <p className="muted-copy">{t('push_mirror.success_at')} <RelativeTime date={mirror.last_success_at} /></p>}
+                  {mirror.last_error && <p className="muted-copy">{mirror.last_error}</p>}
+                </div>
+                <div className={viewStyles.actions}>
+                  <Button variant="ghost" color="neutral" size="small" type="button" disabled={busy || editor !== null || !settings.available || archived || !mirror.enabled || mirror.status === 'running'}
+                    onClick={() => mutate(() => PushMirrors.sync(owner, name, mirror.id))}>{t('push_mirror.sync')}</Button>
+                  <Button variant="ghost" color="neutral" size="small" type="button" disabled={busy || editor !== null} onClick={() => setEditor(mirror)}>{t('common.edit')}</Button>
+                  <Button variant="ghost" color="danger" size="small" type="button" disabled={busy || editor !== null} onClick={() => remove(mirror)}>{t('push_mirror.remove')}</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </section>
   )
 }

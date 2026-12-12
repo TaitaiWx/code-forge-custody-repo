@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { RepoLicenseAPI, RepoTopics, RepoContributors } from '../api'
 import viewStyles from './RepoMetaChips.module.css'
+import { repositoryFilePage } from '../repoPaths'
+import { useT } from '../i18n'
 import { Icon } from './Icon'
 
-// Compact row of chips below the repo title: license + topic tags + contributor count.
 export default function RepoMetaChips({ owner, name }: { owner: string; name: string }) {
+  const t = useT()
   const [license, setLicense] = useState<{ spdx: string; path: string } | null>(null)
   const [topics, setTopics] = useState<string[]>([])
   const [contribCount, setContribCount] = useState<number | null>(null)
@@ -23,21 +25,21 @@ export default function RepoMetaChips({ owner, name }: { owner: string; name: st
   return (
     <div className={viewStyles['row']}>
       {license?.spdx && (
-        <Link to={`/${owner}/${name}/blob/HEAD/${license.path}`}
+        <Link to={repositoryFilePage(owner, name, 'blob', 'HEAD', license.path)}
           className={viewStyles['link']}>
           <Icon name="file" size={12} /> {license.spdx}
         </Link>
       )}
       {topics.map((t) => (
         <Link key={t} to={`/discover?topic=${encodeURIComponent(t)}`}
-          className={viewStyles['link-2']}>
+          className={viewStyles['link-topic']}>
           {t}
         </Link>
       ))}
       {contribCount !== null && contribCount > 0 && (
-        <Link to={`/${owner}/${name}/contributors`}
+        <Link to={`/${owner}/${name}/insights`}
           className={viewStyles['link-muted']}>
-          {contribCount} contributors
+          {t(contribCount === 1 ? 'work.oneContributor' : 'work.contributors', { count: contribCount })}
         </Link>
       )}
     </div>

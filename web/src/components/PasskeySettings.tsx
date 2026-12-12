@@ -93,7 +93,7 @@ export default function PasskeySettings() {
           {settings.passkeys.map((key) => (
             <li key={key.id} className={`panel ${viewStyles['toolbar']}`}>
               <div className={viewStyles['section']}>
-                <p className={viewStyles['copy-2']}>{key.name}</p>
+                <p className={viewStyles['key-name']}>{key.name}</p>
                 <p className="supporting-caption">{key.rp_id}</p>
                 {key.last_used_at && <p className="supporting-caption">{t('passkey.last_used')} <RelativeTime date={key.last_used_at} /></p>}
               </div>

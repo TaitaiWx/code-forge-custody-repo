@@ -92,7 +92,7 @@ export default function NotificationsBell() {
                 onClick={() => { markRead(n.id); setOpen(false) }}
                 className={
                   `row-hover ${viewStyles['notifications-bell-link']} ` +
-                  (n.read_at ? viewStyles['notifications-bell-variant-2'] : '')
+                  (n.read_at ? viewStyles['notifications-bell-link-read'] : '')
                 }
               >
                 <div className={viewStyles['notifications-bell-detail-small']}>{n.summary}</div>

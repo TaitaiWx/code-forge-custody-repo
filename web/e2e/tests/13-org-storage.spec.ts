@@ -36,6 +36,14 @@ test('site admin can configure organization storage and see usage', async (conte
   const forge = await signIn(webURL, 'admin', adminPassword)
   const { page, close } = await openBrowser()
   context.after(() => close('passed' in context && context.passed === false ? context.name : undefined))
+  const usageAPI = '/api/orgs/workspace-storage/usage'
+  const reportRequests = new Set<string>()
+  const network = await page.context().newCDPSession(page)
+  await network.send('Network.enable')
+  network.on('Network.requestWillBeSent', ({ request }) => {
+    const path = new URL(request.url).pathname
+    if (path === usageAPI || path.startsWith(usageAPI + '/')) reportRequests.add(path)
+  })
   const response = await request.post(`${forge.baseURL}/api/orgs`, {
     headers: { Cookie: forge.cookieJar, 'X-CSRF-Token': forge.csrf },
     data: { name: 'workspace-storage' },
@@ -48,6 +56,9 @@ test('site admin can configure organization storage and see usage', async (conte
   await page.getByRole('button', { name: /^登录$|^Sign in$/i }).click()
   await eventually(() => assert.match(page.url(), /\/repos/))
   await page.goto(`${forge.baseURL}/orgs/workspace-storage`)
+  const main = page.getByRole('main')
+  await main.getByRole('link', { name: /^(设置|Settings)$/ }).click()
+  await main.getByRole('link', { name: /^(存储|Storage)$/ }).click()
 
   const storage = page.getByRole('region', { name: /存储用量与配额|Storage usage and quota/ })
   const quota = storage.getByLabel(/存储配额|Storage quota/)
@@ -63,6 +74,9 @@ test('site admin can configure organization storage and see usage', async (conte
   await assertVisible(storage.getByText(/^包仓库$|^Package registry$/))
 
   const usage = storage.getByRole('region', { name: /^用量历史$|^Usage history$/ })
+  const statement = storage.getByRole('region', { name: /^月度用量对账$|^Monthly usage statements$/ })
+  assert.deepEqual([...reportRequests], [])
+  await storage.getByRole('button', { name: /^(用量历史|Usage history)$/ }).click()
   const today = new Date().toISOString().slice(0, 10)
   await usage.getByLabel(/^开始日期$|^Start date$/).fill(today)
   await usage.getByLabel(/^结束日期$|^End date$/).fill(today)
@@ -76,9 +90,11 @@ test('site admin can configure organization storage and see usage', async (conte
   assert.ok(csv.includes('org_id,date_utc,storage_observed_at'))
   assert.equal((csv.trimEnd().split('\n')).length, 2)
   assert.ok(csv.includes(today))
-  const statement = storage.getByRole('region', { name: /^月度用量对账$|^Monthly usage statements$/ })
+  assert.deepEqual([...reportRequests], [usageAPI])
+  await storage.getByRole('button', { name: /^(月度用量对账|Monthly usage statements)$/ }).click()
   await assertVisible(statement.getByText(/^用量预览$|^Usage preview$/))
   await assertVisible(statement.getByRole('link', { name: /^导出 JSON$|^Export JSON$/ }))
+  assert.deepEqual([...reportRequests], [usageAPI, usageAPI + '/monthly/' + today.slice(0, 7)])
 
   const artifactPath = '/api/registry/maven/workspace-storage/com/example/sample/1.0/sample.jar'
   const published = await request.put(forge.baseURL + artifactPath, {

@@ -16,7 +16,6 @@ GitLab/Gitee 的轻量替代,定位 30–200 人团队、私有化部署、首�
   矩阵、`needs`、service 容器、手动 job、部署审批、独立 Docker Runner、缓存、制品、加密 secrets、
   日志 SSE 流式、定时调度、硬超时，以及依赖和静态扫描报告与合并门槛。
 - **包仓库**:Docker(OCI)、npm、Maven、PyPI。
-- **平台工程**:仓库内服务描述、服务目录、空仓库服务模板，以及流水线和部署记录入口。
 - **系统管理**:运行时统计、磁盘 top-N、CI 队列、实时日志、备份(定时/加密/异地镜像/完整性校验)、
   回收站、配额、审计日志(CSV + file/syslog/webhook 推送)、阈值告警、维护模式、Prometheus `/metrics`、
   OpenTelemetry。

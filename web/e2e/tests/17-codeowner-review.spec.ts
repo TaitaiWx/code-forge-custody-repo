@@ -27,18 +27,18 @@ test('repository admin enables code owner approval for a protected branch', asyn
   await eventually(() => assert.match(page.url(), /\/repos/))
   await page.goto(repo + '/settings')
 
-  const section = page.getByRole('region', { name: 'Branch protection' })
-  const requirement = section.getByRole('checkbox', { name: 'Require code owner approval' })
+  const section = page.getByRole('region', { name: /^(分支保护|Branch protection)$/ })
+  const requirement = section.getByRole('checkbox', { name: /^(需要代码所有者审批|Require code owner approval)$/ })
   await requirement.check()
-  await eventually(async () => assert.equal(await section.getByRole('checkbox', { name: 'Require pull request' }).disabled(), true))
-  await section.getByRole('button', { name: 'Add rule' }).click()
-  await assertVisible(section.getByText(/· code owner approval/))
+  await eventually(async () => assert.equal(await section.getByRole('checkbox', { name: /^(必须通过合并请求|Require pull request)$/ }).disabled(), true))
+  await section.getByRole('button', { name: /^(添加规则|Add rule)$/ }).click()
+  await assertVisible(section.getByText(/· (代码所有者审批|code owner approval)/))
 
-  await section.getByRole('button', { name: 'Edit', exact: true }).click()
+  await section.getByRole('button', { name: /^(编辑|Edit)$/ }).click()
   await eventually(async () => assert.equal(await requirement.checked(), true))
-  await eventually(async () => assert.equal(await section.getByLabel('Branch pattern (glob)').disabled(), true))
+  await eventually(async () => assert.equal(await section.getByLabel(/^(分支匹配模式|Branch pattern \(glob\))$/).disabled(), true))
   await requirement.uncheck()
-  await section.getByRole('button', { name: 'Save rule' }).click()
+  await section.getByRole('button', { name: /^(保存规则|Save rule)$/ }).click()
   await eventually(async () => {
     const response = await request.get(api + '/protections', { headers })
     const rules = response.body

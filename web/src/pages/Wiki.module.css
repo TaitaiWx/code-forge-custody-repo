@@ -1,22 +1,21 @@
-.wiki-list-section > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem; margin-bottom: 0; }
+.wiki-list-section > :not([hidden]) ~ :not([hidden]) { margin-top: var(--space-4); margin-bottom: 0; }
 .wiki-list-split {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: var(--space-3);
 }
 .wiki-list-subheading {
-  font-size: 1.125rem;
-  line-height: 1.75rem;
-  font-weight: 600;
+  font: var(--heading-section-weight) var(--heading-section-size)/var(--heading-section-line) var(--font-display);
+  letter-spacing: var(--heading-section-tracking);
 }
-.wiki-list-content { padding: 2rem; text-align: center; }
-.wiki-list-action { margin-top: 0.75rem; }
-.wiki-list-link { display: block; padding: 1rem; }
-.wiki-list-content-2 { font-weight: 500; color: rgb(var(--c-fg)); }
+.wiki-list-content { padding: var(--space-8); text-align: center; }
+.wiki-list-action { margin-top: var(--space-3); }
+.wiki-list-link { display: block; padding: var(--space-4); }
+.wiki-list-name { font-weight: 500; color: rgb(var(--c-fg)); }
 .wiki-list-detail {
-  margin-top: 0.25rem;
+  margin-top: var(--space-1);
   font-size: 0.75rem;
   line-height: 1rem;
   color: rgb(var(--c-fg-subtle));
@@ -29,7 +28,7 @@
 .wiki-page-view-row {
   display: flex;
   align-items: baseline;
-  gap: 0.75rem;
+  gap: var(--space-3);
 }
 .wiki-page-view-link {
   font-size: 0.875rem;
@@ -37,7 +36,7 @@
   color: rgb(var(--c-fg-muted));
 }
 .wiki-page-view-link:hover { color: rgb(var(--c-fg)); }
-.wiki-page-view-content { padding: 1.5rem; }
+.wiki-page-view-content { padding: var(--space-6); }
 .wiki-edit-editor {
   height: 18rem;
   font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -48,8 +47,7 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
-.wiki-edit-action { color: rgb(248 113 113); }
-:global(:root.light) .wiki-edit-action { color: #cf222e; }
-.wiki-edit-row { display: flex; gap: 0.5rem; }
+.wiki-edit-action { color: rgb(var(--c-danger)); }
+.wiki-edit-row { display: flex; gap: var(--space-2); }

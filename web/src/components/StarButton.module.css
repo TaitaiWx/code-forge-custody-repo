@@ -1,15 +1,27 @@
 .action {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
+  white-space: nowrap;
   font-size: 0.75rem;
   line-height: 1rem;
 }
+.inner {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  white-space: nowrap;
+}
 .caption {
-  margin-left: 0.125rem;
-  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.2rem;
+  border-radius: 624.9375rem;
+  border: 1px solid rgb(var(--c-line-subtle));
   background-color: rgb(var(--c-bg-hover));
-  padding-left: 0.375rem;
-  padding-right: 0.375rem;
+  padding: 0.05rem 0.42rem;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
   color: rgb(var(--c-fg-subtle));
 }

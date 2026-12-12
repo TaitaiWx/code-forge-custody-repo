@@ -1,9 +1,11 @@
 import { Button, Card } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { SavedReplies, type SavedReply } from '../api'
+import { useT } from '../i18n'
 import viewStyles from './SavedReplyMenu.module.css'
 
 export default function SavedReplyMenu({ onInsert }: { onInsert: (text: string) => void }) {
+  const t = useT()
   const [list, setList] = useState<SavedReply[]>([])
   const [open, setOpen] = useState(false)
   useEffect(() => {
@@ -16,9 +18,9 @@ export default function SavedReplyMenu({ onInsert }: { onInsert: (text: string) 
         type="button"
         onClick={() => setOpen((v) => !v)}
         className={viewStyles['action']}
-        title="Insert a saved reply"
+        aria-expanded={open}
       >
-        ↳ Saved replies
+        {t('work.savedReplies')}
       </Button>
       {open && (
         <Card padding="none" className={viewStyles['viewport']}>

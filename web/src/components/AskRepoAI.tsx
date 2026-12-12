@@ -14,9 +14,6 @@ type AskAnswer = {
   streaming?: boolean
 }
 
-// Collapsible "Ask AI about this repo" widget. Only enabled when the
-// instance has an AI provider configured. Calls /repos/.../ai/ask which
-// runs RAG over the FTS5 index and streams a grounded answer.
 export default function AskRepoAI({ owner, name }: { owner: string; name: string }) {
   const t = useT()
   const toast = useToast()
@@ -36,7 +33,6 @@ export default function AskRepoAI({ owner, name }: { owner: string; name: string
     e.preventDefault()
     if (!question.trim()) return
     setBusy(true)
-    // Seed an empty streaming response so the answer area renders immediately.
     setResp({ answer: '', sources: [], model: '', streaming: true })
     try {
       let buf = ''
@@ -86,7 +82,7 @@ export default function AskRepoAI({ owner, name }: { owner: string; name: string
       </form>
       {resp && (
         <div className={viewStyles['section']}>
-          <div className={viewStyles['content-2']}>
+          <div className={viewStyles['content-answer']}>
             {resp.answer ? <Markdown>{resp.answer}</Markdown> : (
               <span className={viewStyles['caption-muted']}>{t('ai.ask.streaming')}</span>
             )}
@@ -101,13 +97,13 @@ export default function AskRepoAI({ owner, name }: { owner: string; name: string
                 {resp.sources.map((s, i) => (
                   <li key={i} className={viewStyles['item']}>
                     <Link to={`/${owner}/${name}/blob/HEAD/${s.path}`} className="accent-link">{s.path}</Link>
-                    <span className={viewStyles['caption-2']}>{s.snippet}</span>
+                    <span className={viewStyles['caption-snippet']}>{s.snippet}</span>
                   </li>
                 ))}
               </ul>
             </div>
           )}
-          {resp.model && <div className={viewStyles['detail-2']}>model: {resp.model}</div>}
+          {resp.model && <div className={viewStyles['detail-model']}>model: {resp.model}</div>}
         </div>
       )}
     </details>

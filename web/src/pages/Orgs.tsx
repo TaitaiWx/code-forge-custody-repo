@@ -1,9 +1,9 @@
-import { Alert, Avatar, Button, Card, Empty, Input, Select, SelectItem } from 'minerva-design'
+import { Alert, Avatar, Button, Card, Empty, PageHeader, List, ListItem, LoadingState, TextLink, Input, Select, SelectItem } from 'minerva-design'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ApiError, Orgs, secretProtectionModes,
-  type GroupMergeApprovals, type Org, type OrgCICapacity, type OrgMember, type Repo,
+  type GroupDetails, type GroupMergeApprovals, type Org, type OrgCICapacity,
   type SecretProtectionMode, type SecretProtectionPolicy, type User,
 } from '../api'
 import { Icon } from '../components/Icon'
@@ -41,18 +41,11 @@ export function OrgsListPage() {
 
   return (
     <div className={styles.page}>
-      <header className={styles.pageHeader}>
-        <div className={styles.titleBlock}>
-          <div className={styles.titleRow}>
-            <h1>{t('orgs.title')}</h1>
-            <span className={styles.count}>{orgs?.length ?? 0}</span>
-          </div>
-          <p className={styles.subtitle}>{t('orgs.subtitle')}</p>
-        </div>
-        <Button variant="solid" size="small" onClick={() => navigate('/orgs/new')} startIcon={<Icon name="plus" size={14} />}>
+      <PageHeader title={t('orgs.title')} description={t('orgs.subtitle')} actions={
+        <Button variant="solid" onClick={() => navigate('/orgs/new')} startIcon={<Icon name="plus" size={16} />}>
           {t('orgs.new')}
         </Button>
-      </header>
+      } />
 
       {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
 
@@ -62,15 +55,15 @@ export function OrgsListPage() {
             size="small"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={t('orgs.search')}
+            aria-label={t('orgs.search')} placeholder={t('orgs.search')}
             prefix={<Icon name="search" size={14} />}
             className={styles.searchInput}
           />
         </div>
       )}
 
-      {orgs === null ? (
-        <div className="quiet-copy">{t('common.loading')}</div>
+      {error ? null : orgs === null ? (
+        <LoadingState label={t('common.loading')} />
       ) : orgs.length === 0 ? (
         <Card padding="none" className={styles.emptyCard}>
           <Empty
@@ -78,11 +71,6 @@ export function OrgsListPage() {
             icon={<Icon name="orgs" size={26} />}
             title={t('orgs.empty.title')}
             description={t('orgs.empty.desc')}
-            action={
-              <Button variant="solid" size="small" onClick={() => navigate('/orgs/new')} startIcon={<Icon name="plus" size={14} />}>
-                {t('orgs.new')}
-              </Button>
-            }
           />
         </Card>
       ) : filtered.length === 0 ? (
@@ -99,25 +87,12 @@ export function OrgsListPage() {
           />
         </Card>
       ) : (
-        <div className={styles.orgGrid}>
-          {filtered.map((org) => (
-            <Link key={org.id} to={`/orgs/${encodeURIComponent(org.name)}`} className={styles.orgCard}>
-              <div className={styles.orgCardTop}>
-                <Avatar name={org.name} size="medium" shape="rounded" />
-                <div className={styles.orgCardInfo}>
-                  <div className={styles.orgCardName}>{org.name}</div>
-                  <div className={styles.orgCardMeta}>
-                    <span>{t('orgs.badge.org')}</span>
-                    <span>·</span>
-                    <RelativeTime date={org.created_at} />
-                  </div>
-                </div>
-                <Icon name="arrow" size={15} className={styles.orgCardArrow} />
-              </div>
-              {org.description && <p className={styles.orgCardDesc}>{org.description}</p>}
-            </Link>
-          ))}
-        </div>
+        <List dividers={false} bordered aria-label={t('orgs.title')}>
+          {filtered.map((org) => <ListItem key={org.id}
+            icon={<Avatar name={org.name} size="medium" shape="rounded" />}
+            primary={<TextLink asChild><Link to={`/orgs/${encodeURIComponent(org.name)}`}>{org.name}</Link></TextLink>}
+            secondary={org.description || undefined} actions={<RelativeTime date={org.created_at} />} />)}
+        </List>
       )}
     </div>
   )
@@ -150,25 +125,23 @@ export function NewOrgPage() {
 
   return (
     <div className={styles.formPage}>
-      <header className={styles.titleBlock}>
-        <h1>{t('orgs.new.title')}</h1>
-        <p className={styles.subtitle}>{t('orgs.new.subtitle')}</p>
-      </header>
+      <PageHeader title={t('orgs.new.title')} description={t('orgs.new.subtitle')} />
 
       <Card padding="none" className={styles.formCard}>
         <form onSubmit={submit} className={styles.form} autoComplete="off">
           <div className={styles.field}>
-            <label className="label">{t('orgs.new.name')}</label>
+            <label htmlFor="group-name" className="label">{t('orgs.new.name')}</label>
             <Input
               size="small"
-              name="org-slug"
+              name="org-slug" id="group-name"
               autoComplete="off"
               value={name}
               onChange={(e) => setName(e.target.value)}
               className={styles.mono}
               placeholder="acme"
               required
-              pattern="[A-Za-z][\w-]*"
+              maxLength={39}
+              pattern="[A-Za-z0-9]([A-Za-z0-9_]|-){0,38}"
               autoFocus
             />
             <div className={styles.hint}>{t('orgs.new.nameHint')}</div>
@@ -176,14 +149,14 @@ export function NewOrgPage() {
 
           <div className={styles.previewBox}>
             <span className={styles.previewLabel}>{t('orgs.new.preview')}</span>
-            <code className={styles.previewUrl}>{host}/{slug}</code>
+            <code className={styles.previewUrl}>{host}/orgs/{slug}</code>
           </div>
 
           <div className={styles.field}>
-            <label className="label">{t('orgs.new.desc')}</label>
+            <label htmlFor="group-description" className="label">{t('orgs.new.desc')}</label>
             <Input
               size="small"
-              name="org-description"
+              name="org-description" id="group-description"
               autoComplete="off"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -208,12 +181,17 @@ export function NewOrgPage() {
 }
 
 export function OrgPage({ user }: { user: User }) {
-  const t = useT()
-  const navigate = useNavigate()
   const { name = '' } = useParams<{ name: string }>()
+  return <GroupWorkspace key={name} name={name} user={user} />
+}
+
+function GroupWorkspace({ name, user }: { name: string; user: User }) {
+  const t = useT()
+  const [params] = useSearchParams()
+  const navigate = useNavigate()
   useDocumentTitle(name || t('orgs.title'))
 
-  const [data, setData] = useState<{ org: Org; members: OrgMember[]; repos: Repo[] } | null>(null)
+  const [data, setData] = useState<GroupDetails | null>(null)
   const [subgroups, setSubgroups] = useState<Org[]>([])
   const [error, setError] = useState<string | null>(null)
   const [showInvite, setShowInvite] = useState(false)
@@ -230,7 +208,7 @@ export function OrgPage({ user }: { user: User }) {
     try {
       const [detail, groups] = await Promise.all([
         Orgs.get(name),
-        Orgs.subgroups(name).catch(() => [] as Org[]),
+        Orgs.subgroups(name),
       ])
       setData(detail)
       setSubgroups(groups ?? [])
@@ -280,8 +258,7 @@ export function OrgPage({ user }: { user: User }) {
   if (error) return <Alert color="danger" variant="subtle" size="small">{error}</Alert>
   if (!data) return <div className="quiet-copy">{t('common.loading')}</div>
 
-  const role = data.members.find((m) => m.username === user.username)?.role
-  const canManage = user.is_admin || role === 'owner' || role === 'admin'
+  const { create_repository: canCreateRepo, create_subgroup: canCreateSubgroup, manage_members: canManage, read_governance: canReadGovernance } = data.permissions
   const showCapacity = !data.org.parent_id && canManage
   const segments = data.org.name.split('/').filter(Boolean)
   const filteredRepos = data.repos.filter((r) => {
@@ -289,260 +266,231 @@ export function OrgPage({ user }: { user: User }) {
     return !q || `${r.owner}/${r.name} ${r.description}`.toLowerCase().includes(q)
   })
 
-  return (
-    <div className={styles.page}>
-      <header className={styles.orgHeaderCard}>
-        <div className={styles.orgHeaderLeft}>
-          <Avatar name={data.org.name} size="large" shape="rounded" />
-          <div className={styles.orgHeaderMeta}>
-            {segments.length > 1 && (
-              <nav className={styles.groupBreadcrumbs} aria-label="Group hierarchy">
-                <Link to="/orgs" className={styles.crumbLink}>{t('nav.orgs')}</Link>
-                {segments.slice(0, -1).map((seg, idx) => {
-                  const full = segments.slice(0, idx + 1).join('/')
-                  return (
-                    <span key={full} className={styles.crumbGroup}>
-                      <span className={styles.crumbSep}>/</span>
-                      <Link to={`/orgs/${encodeURIComponent(full)}`} className={styles.crumbLink}>{seg}</Link>
-                    </span>
-                  )
-                })}
-              </nav>
-            )}
-            <div className={styles.titleRow}>
-              <h1>{segments[segments.length - 1] ?? data.org.name}</h1>
-              <span className={styles.orgTypeBadge}>
-                {data.org.parent_id ? t('orgs.badge.subgroup') : t('orgs.badge.org')}
-              </span>
-            </div>
-            {data.org.description && <p className={styles.subtitle}>{data.org.description}</p>}
-            <div className={styles.orgMetaLine}>
-              <span className={styles.mono}>{data.org.name}</span>
-              <span>·</span>
-              <RelativeTime date={data.org.created_at} />
-            </div>
-          </div>
-        </div>
+  const requestedView = params.get('view')
+  const view = requestedView === 'members' || requestedView === 'settings' ? requestedView : 'projects'
+  const groupPath = `/orgs/${encodeURIComponent(name)}`
+  if (view === 'settings' && !canReadGovernance) return <Navigate to={groupPath} replace />
+  const views = [
+    { id: 'projects', label: 'orgs.projects', icon: 'repos', to: groupPath },
+    { id: 'members', label: 'orgs.members', icon: 'orgs', to: '?view=members' },
+    ...(canReadGovernance ? [{ id: 'settings', label: 'nav.settings', icon: 'settings', to: '?view=settings' } as const] : []),
+  ] as const
 
-        <div className={styles.orgHeaderActions}>
-          <Link className={styles.pkgLink} to={`/packages?owner=${encodeURIComponent(data.org.name)}`}>
-            <Icon name="packages" size={14} />
-            <span>{t('packages.title')}</span>
-          </Link>
-          {canManage && (
-            <Button variant="outline" color="neutral" size="small" onClick={() => setShowNewSubgroup((v) => !v)} startIcon={<Icon name="folder" size={14} />}>
-              {t('orgs.subgroups.new')}
-            </Button>
-          )}
-          <Button
-            variant="solid"
-            size="small"
-            onClick={() => navigate(`/repos/new?owner=${encodeURIComponent(data.org.name)}`)}
-            startIcon={<Icon name="plus" size={14} />}
-          >
-            {t('repos.new')}
-          </Button>
+  return (
+    <div className={styles.workspace}>
+      <header className={styles.groupHeader}>
+        <Avatar name={name} size="large" shape="rounded" />
+        <div className={styles.orgHeaderMeta}>
+          <nav className={styles.groupBreadcrumbs} aria-label={t('orgs.title')}>
+            <Link to="/orgs">{t('nav.orgs')}</Link>
+            {segments.slice(0, -1).map((segment, index) =>
+              <span key={index} className={styles.crumbGroup}>
+                <Icon name="chevron" size={12} />
+                <Link to={`/orgs/${encodeURIComponent(segments.slice(0, index + 1).join('/'))}`}>{segment}</Link>
+              </span>)}
+          </nav>
+          <h1>{segments.at(-1)}</h1>
+          {data.org.description && <p className={styles.subtitle}>{data.org.description}</p>}
         </div>
+        <nav className={styles.resources} aria-label={t('orgs.resources')}>
+          <TextLink asChild><Link to={`/packages?owner=${encodeURIComponent(name)}`}><Icon name="packages" size={15} />{t('packages.title')}</Link></TextLink>
+        </nav>
       </header>
 
-      {showNewSubgroup && canManage && (
-        <Card padding="none" className={styles.inlineCard}>
-          <form onSubmit={createSubgroup} className={styles.subgroupForm} autoComplete="off">
-            <div className={styles.subgroupFormRow}>
-              <div className={styles.field}>
-                <label className="label">{t('orgs.subgroups.name')}</label>
-                <Input
-                  size="small"
-                  value={subgroupName}
-                  onChange={(e) => setSubgroupName(e.target.value)}
-                  className={styles.mono}
-                  placeholder="platform"
-                  pattern="[A-Za-z][\w-]*"
-                  required
-                  autoFocus
-                />
-              </div>
-              <div className={styles.field}>
-                <label className="label">{t('orgs.subgroups.desc')}</label>
-                <Input
-                  size="small"
-                  value={subgroupDesc}
-                  onChange={(e) => setSubgroupDesc(e.target.value)}
-                  placeholder={t('orgs.new.descPlaceholder')}
-                />
-              </div>
+      <nav className={styles.viewNav} aria-label={t('orgs.navigation')}>
+        {views.map(item =>
+          <Link key={item.id} to={item.to} aria-current={item.id === view ? 'page' : undefined}>
+            <Icon name={item.icon} size={16} />{t(item.label)}
+          </Link>)}
+      </nav>
+
+      {view === 'projects' && <div className={styles.projectSections}>
+        <section className={styles.sectionBlock} aria-label={t('orgs.repos')}>
+          <div className={styles.sectionHead}>
+            <div className={styles.titleRow}>
+              <h2>{t('orgs.repos')}</h2><span className={styles.count}>{data.repos.length}</span>
             </div>
-            <div className={styles.formActions}>
-              <Button variant="ghost" color="neutral" size="small" type="button" onClick={() => setShowNewSubgroup(false)}>
-                {t('common.cancel')}
+            <div className={styles.projectActions}>
+              {data.repos.length > 0 && <Input size="small" value={repoQuery} onChange={event => setRepoQuery(event.target.value)}
+                aria-label={t('orgs.searchRepos')} placeholder={t('orgs.searchRepos')}
+                prefix={<Icon name="search" size={14} />} className={styles.inlineSearch} />}
+              {canCreateRepo && <Button size="small" startIcon={<Icon name="plus" size={14} />}
+                onClick={() => navigate(`/repos/new?owner=${encodeURIComponent(name)}`)}>{t('repos.new')}</Button>}
+            </div>
+          </div>
+          {data.repos.length === 0 ? <p className={styles.emptyProjects}>
+            <Icon name="repos" size={19} />{t(canCreateRepo ? 'orgs.repos.createFirst' : 'orgs.repos.empty')}
+          </p> : filteredRepos.length ? <div className={styles.projectList}>
+            {filteredRepos.map(repo => <RepoCard key={repo.id} repo={repo} showPipelines />)}
+          </div> : <p className={styles.mutedRow}>{t('dashboard.noResults')}</p>}
+        </section>
+
+        <section className={styles.sectionBlock} aria-label={t('orgs.subgroups')}>
+          <div className={styles.sectionHead}>
+            <div className={styles.titleRow}>
+              <h2>{t('orgs.subgroups')}</h2>
+              <span className={styles.count}>{subgroups.length}</span>
+            </div>
+            {canCreateSubgroup && (
+              <Button variant="ghost" color="neutral" size="small" onClick={() => setShowNewSubgroup((v) => !v)} startIcon={<Icon name="plus" size={13} />}>
+                {t('orgs.subgroups.new')}
               </Button>
-              <Button variant="solid" size="small" type="submit" disabled={creatingSubgroup || !subgroupName.trim()}>
-                {creatingSubgroup ? t('orgs.new.creating') : t('common.create')}
-              </Button>
-            </div>
-          </form>
-        </Card>
-      )}
-
-      <div className={styles.workspaceGrid}>
-        <div className={styles.mainCol}>
-          <section className={styles.sectionBlock}>
-            <div className={styles.sectionHead}>
-              <div className={styles.titleRow}>
-                <h2>{t('orgs.subgroups')}</h2>
-                <span className={styles.count}>{subgroups.length}</span>
-              </div>
-              {canManage && (
-                <Button variant="ghost" color="neutral" size="small" onClick={() => setShowNewSubgroup((v) => !v)} startIcon={<Icon name="plus" size={13} />}>
-                  {t('orgs.subgroups.new')}
-                </Button>
-              )}
-            </div>
-            <Card padding="none" className={styles.listCard}>
-              {subgroups.length === 0 ? (
-                <div className={styles.mutedRow}>{t('orgs.subgroups.empty')}</div>
-              ) : (
-                subgroups.map((group) => (
-                  <Link key={group.id} to={`/orgs/${encodeURIComponent(group.name)}`} className={styles.subgroupRow}>
-                    <div className={styles.subgroupRowLeft}>
-                      <span className={styles.folderIcon}><Icon name="folder" size={15} /></span>
-                      <div>
-                        <div className={styles.subgroupRowName}>{group.name}</div>
-                        {group.description && <div className={styles.subgroupRowDesc}>{group.description}</div>}
-                      </div>
-                    </div>
-                    <Icon name="arrow" size={14} className={styles.orgCardArrow} />
-                  </Link>
-                ))
-              )}
-            </Card>
-          </section>
-
-          <section className={styles.sectionBlock}>
-            <div className={styles.sectionHead}>
-              <div className={styles.titleRow}>
-                <h2>{t('orgs.repos')}</h2>
-                <span className={styles.count}>{data.repos.length}</span>
-              </div>
-              {data.repos.length > 0 && (
-                <Input
-                  size="small"
-                  value={repoQuery}
-                  onChange={(e) => setRepoQuery(e.target.value)}
-                  placeholder={t('dashboard.filter')}
-                  prefix={<Icon name="search" size={14} />}
-                  className={styles.inlineSearch}
-                />
-              )}
-            </div>
-            <Card padding="none" className={styles.listCard}>
-              {data.repos.length === 0 ? (
-                <Empty
-                  size="small"
-                  icon={<Icon name="repos" size={22} />}
-                  description={t('orgs.repos.empty')}
-                  action={
-                    <Button
-                      variant="solid"
-                      size="small"
-                      onClick={() => navigate(`/repos/new?owner=${encodeURIComponent(data.org.name)}`)}
-                      startIcon={<Icon name="plus" size={14} />}
-                    >
-                      {t('repos.new')}
-                    </Button>
-                  }
-                />
-              ) : filteredRepos.length === 0 ? (
-                <div className={styles.mutedRow}>{t('dashboard.noResults')}</div>
-              ) : (
-                filteredRepos.map((repo, idx) => <RepoCard key={repo.id} repo={repo} index={idx} />)
-              )}
-            </Card>
-          </section>
-        </div>
-
-        <aside className={styles.sideCol}>
-          <section className={styles.sectionBlock}>
-            <div className={styles.sectionHead}>
-              <div className={styles.titleRow}>
-                <h2>{t('orgs.members')}</h2>
-                <span className={styles.count}>{data.members.length}</span>
-              </div>
-              {canManage && (
-                <Button variant="ghost" color="neutral" size="small" onClick={() => setShowInvite((v) => !v)}>
-                  {showInvite ? t('common.cancel') : `+ ${t('orgs.members.add')}`}
-                </Button>
-              )}
-            </div>
-
-            {showInvite && canManage && (
-              <Card padding="none" className={styles.inlineCard}>
-                <form onSubmit={invite} className={styles.inviteForm}>
-                  <div className={styles.field}>
-                    <label className="label">{t('orgs.members.username')}</label>
-                    <UserPicker value={inviteUsername} onChange={setInviteUsername} />
-                  </div>
-                  <div className={styles.inviteRow}>
-                    <div className={styles.field}>
-                      <label className="label">{t('orgs.members.role')}</label>
-                      <Select size="small" value={inviteRole} onChange={(value) => setInviteRole(value as 'owner' | 'admin' | 'member')}>
-                        <SelectItem value="member">{t('orgs.members.role.member')}</SelectItem>
-                        <SelectItem value="admin">{t('orgs.members.role.admin')}</SelectItem>
-                        <SelectItem value="owner">{t('orgs.members.role.owner')}</SelectItem>
-                      </Select>
-                    </div>
-                    <Button variant="solid" size="small" type="submit" disabled={!inviteUsername.trim()}>
-                      {t('orgs.members.add')}
-                    </Button>
-                  </div>
-                </form>
-              </Card>
             )}
-
-            <Card padding="none" className={styles.listCard}>
-              {data.members.map((m) => (
-                <div key={m.username} className={styles.memberRow}>
-                  <Link to={`/users/${m.username}`} className={styles.memberLink}>
-                    <Avatar name={m.username} size="small" shape="rounded" />
-                    <div className={styles.memberMeta}>
-                      <span className={styles.memberName}>{m.username}</span>
-                      <span className={styles.rolePill}>{t(`orgs.members.role.${m.role}`)}</span>
-                    </div>
-                  </Link>
-                  {canManage && (
-                    <Button
-                      variant="ghost"
-                      color="neutral"
-                      size="small"
-                      className="validation-caption"
-                      onClick={async () => {
-                        if (await confirm(`${t('orgs.members.remove')} ${m.username}?`)) {
-                          try { await Orgs.removeMember(name, m.username); await refresh() }
-                          catch (err) { toast.error(err instanceof Error ? err.message : String(err)) }
-                        }
-                      }}
-                    >
-                      {t('orgs.members.remove')}
-                    </Button>
-                  )}
+          </div>
+          {showNewSubgroup && canCreateSubgroup && (
+            <form onSubmit={createSubgroup} className={styles.subgroupForm} autoComplete="off">
+              <div className={styles.subgroupFormRow}>
+                <div className={styles.field}>
+                  <label htmlFor="subgroup-name" className="label">{t('orgs.subgroups.name')}</label>
+                  <Input
+                    size="small"
+                    id="subgroup-name" value={subgroupName}
+                    onChange={(e) => setSubgroupName(e.target.value)}
+                    className={styles.mono}
+                    placeholder="platform"
+                    maxLength={39}
+                    pattern="[A-Za-z0-9]([A-Za-z0-9_]|-){0,38}"
+                    required
+                    autoFocus
+                  />
                 </div>
-              ))}
-            </Card>
-          </section>
-        </aside>
-      </div>
+                <div className={styles.field}>
+                  <label htmlFor="subgroup-description" className="label">{t('orgs.subgroups.desc')}</label>
+                  <Input
+                    size="small"
+                    id="subgroup-description" value={subgroupDesc}
+                    onChange={(e) => setSubgroupDesc(e.target.value)}
+                    placeholder={t('orgs.new.descPlaceholder')}
+                  />
+                </div>
+              </div>
+              <div className={styles.formActions}>
+                <Button variant="ghost" color="neutral" size="small" type="button" onClick={() => setShowNewSubgroup(false)}>
+                  {t('common.cancel')}
+                </Button>
+                <Button variant="solid" size="small" type="submit" disabled={creatingSubgroup || !subgroupName.trim()}>
+                  {creatingSubgroup ? t('orgs.new.creating') : t('common.create')}
+                </Button>
+              </div>
+            </form>
+          )}
+          <div>
+            {subgroups.length === 0 ? (
+              <div className={styles.mutedRow}>{t('orgs.subgroups.empty')}</div>
+            ) : (
+              subgroups.map((group) => (
+                <Link key={group.id} to={`/orgs/${encodeURIComponent(group.name)}`} className={styles.subgroupRow}>
+                  <div className={styles.subgroupRowLeft}>
+                    <span className={styles.folderIcon}><Icon name="folder" size={15} /></span>
+                    <div>
+                      <div className={styles.subgroupRowName}>{group.name.split('/').at(-1)}</div>
+                      {group.description && <div className={styles.subgroupRowDesc}>{group.description}</div>}
+                    </div>
+                  </div>
+                  <Icon name="arrow" size={14} className={styles.orgCardArrow} />
+                </Link>
+              ))
+            )}
+          </div>
+        </section>
+      </div>}
 
-      <section className={styles.governanceSection}>
-        <h2 className={styles.governanceHeading}>{t('orgs.governance')}</h2>
-        <div className={styles.governanceStack}>
-          {showCapacity && <CICapacityPanel key={data.org.id} name={data.org.name} editable={user.is_admin} />}
-          {showCapacity && <OrgStoragePanel key={data.org.name} name={data.org.name} editable={user.is_admin} />}
-          <GroupSecretProtectionPanel key={data.org.id} name={data.org.name} />
-          <GroupMergeApprovalPanel key={`approvals-${data.org.id}`} name={data.org.name} />
-        </div>
-      </section>
+      {view === 'members' && (
+        <section className={styles.sectionBlock} aria-label={t('orgs.members')}>
+          <div className={styles.sectionHead}>
+            <div className={styles.titleRow}>
+              <h2>{t('orgs.members')}</h2>
+              <span className={styles.count}>{data.members.length}</span>
+            </div>
+            {canManage && (
+              <Button variant="ghost" color="neutral" size="small" startIcon={<Icon name={showInvite ? 'close' : 'plus'} size={14} />} onClick={() => setShowInvite((v) => !v)}>
+                {showInvite ? t('common.cancel') : t('orgs.members.add')}
+              </Button>
+            )}
+          </div>
+
+          {showInvite && canManage && (
+            <form onSubmit={invite} className={styles.inviteForm}>
+              <div className={styles.field}>
+                <label className="label">{t('orgs.members.username')}</label>
+                <UserPicker placeholder={t('orgs.members.username')} value={inviteUsername} onChange={setInviteUsername} />
+              </div>
+              <div className={styles.inviteRow}>
+                <div className={styles.field}>
+                  <label className="label">{t('orgs.members.role')}</label>
+                  <Select aria-label={t('orgs.members.role')} size="small" value={inviteRole} onChange={(value) => setInviteRole(value as 'owner' | 'admin' | 'member')}>
+                    <SelectItem value="member">{t('orgs.members.role.member')}</SelectItem>
+                    <SelectItem value="admin">{t('orgs.members.role.admin')}</SelectItem>
+                    <SelectItem value="owner">{t('orgs.members.role.owner')}</SelectItem>
+                  </Select>
+                </div>
+                <Button variant="solid" size="small" type="submit" disabled={!inviteUsername.trim()}>
+                  {t('orgs.members.add')}
+                </Button>
+              </div>
+            </form>
+          )}
+
+          <div>
+            {data.members.map((m) => (
+              <div key={m.username} className={styles.memberRow}>
+                <Link to={`/users/${m.username}`} className={styles.memberLink}>
+                  <Avatar name={m.username} size="small" shape="rounded" />
+                  <div className={styles.memberMeta}>
+                    <span className={styles.memberName}>{m.username}</span>
+                    <span className={styles.rolePill}>{t(`orgs.members.role.${m.role}`)}</span>
+                  </div>
+                </Link>
+                {canManage && (
+                  <Button
+                    variant="ghost"
+                    color="neutral"
+                    size="small"
+                    className="validation-caption"
+                    onClick={async () => {
+                      if (await confirm(`${t('orgs.members.remove')} ${m.username}?`)) {
+                        try { await Orgs.removeMember(name, m.username); await refresh() }
+                        catch (err) { toast.error(err instanceof Error ? err.message : String(err)) }
+                      }
+                    }}
+                  >
+                    {t('orgs.members.remove')}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {view === 'settings' && <GroupSettings name={name} capacity={showCapacity} editable={user.is_admin}
+        section={params.get('section')} subgroups={subgroups} />}
     </div>
   )
+}
+
+function GroupSettings({ name, capacity, editable, section, subgroups }: {
+  name: string; capacity: boolean; editable: boolean; section: string | null; subgroups: Org[]
+}) {
+  const t = useT()
+  const sections = [
+    ...(capacity ? [{ id: 'ci', label: 'org.ci_capacity' }, { id: 'storage', label: 'orgs.storage' }] : []),
+    { id: 'approvals', label: 'orgs.approvals' },
+    { id: 'secrets', label: 'orgs.secrets' },
+  ]
+  const current = section ?? sections[0].id
+  if (!sections.some(item => item.id === current)) return <Navigate to="?view=settings" replace />
+  return <div className={styles.settingsLayout}>
+    <nav className={styles.settingsNav} aria-label={t('orgs.settingsNav')}>
+      {sections.map(item => <Link key={item.id} to={`?view=settings&section=${item.id}`}
+        aria-current={item.id === current ? 'page' : undefined}>{t(item.label)}</Link>)}
+    </nav>
+    <div className={styles.settingContent}>
+      {current === 'ci' && <CICapacityPanel name={name} editable={editable} />}
+      {current === 'storage' && <OrgStoragePanel name={name} editable={editable} />}
+      {current === 'approvals' && <GroupMergeApprovalPanel name={name} />}
+      {current === 'secrets' && <GroupSecretProtectionPanel name={name} subgroups={subgroups} />}
+    </div>
+  </div>
 }
 
 function GroupMergeApprovalPanel({ name }: { name: string }) {
@@ -558,7 +506,7 @@ function GroupMergeApprovalPanel({ name }: { name: string }) {
     Orgs.mergeApprovals(name).then((result) => {
       if (active) setPolicy(result)
     }).catch((err: unknown) => {
-      if (active && !(err instanceof ApiError && err.status === 403)) {
+      if (active) {
         setError(err instanceof ApiError ? err.message : t('common.failed'))
       }
     })
@@ -577,9 +525,9 @@ function GroupMergeApprovalPanel({ name }: { name: string }) {
     }
   }
 
-  if (!policy && !error) return null
+  if (!policy && !error) return <LoadingState size="small" label={t('common.loading')} />
   return (
-    <Card as="section" padding="none" className={styles.policyCard} aria-label={t('group_approvals.title')}>
+    <section className={styles.policyCard} aria-label={t('group_approvals.title')}>
       <h2 className={styles.policyHeading}>{t('group_approvals.title')}</h2>
       <p className="supporting-copy">{t('group_approvals.description')}</p>
       {error && <p className="validation-message" role="alert">{error}</p>}
@@ -627,7 +575,7 @@ function GroupMergeApprovalPanel({ name }: { name: string }) {
                 <span className={styles.ruleCaption}>{t('group_approvals.floor', { count: rule.required_approvals })}</span>
               </span>
               {rule.group_id !== policy.group_id ? (
-                <Link className="link" to={`/orgs/${encodeURIComponent(rule.group)}`}>
+                <Link className="link" to={`/orgs/${encodeURIComponent(rule.group)}?view=settings&section=approvals`}>
                   {t('group_approvals.inherited', { group: rule.group })}
                 </Link>
               ) : policy.editable && (
@@ -639,15 +587,14 @@ function GroupMergeApprovalPanel({ name }: { name: string }) {
           ))}
         </ul>
       ) : <p className="supporting-copy">{t('group_approvals.empty')}</p>)}
-    </Card>
+    </section>
   )
 }
 
-function GroupSecretProtectionPanel({ name }: { name: string }) {
+function GroupSecretProtectionPanel({ name, subgroups }: { name: string; subgroups: Org[] }) {
   const t = useT()
   const [policy, setPolicy] = useState<(SecretProtectionPolicy & { editable: boolean }) | null>(null)
   const [mode, setMode] = useState<SecretProtectionMode>('disabled')
-  const [subgroups, setSubgroups] = useState<Org[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -657,11 +604,8 @@ function GroupSecretProtectionPanel({ name }: { name: string }) {
       if (!active) return
       setPolicy(next)
       setMode(next.mode)
-      return Orgs.subgroups(name).then((groups) => {
-        if (active) setSubgroups(groups)
-      })
     }).catch((err: unknown) => {
-      if (active && !(err instanceof ApiError && err.status === 403)) {
+      if (active) {
         setError(err instanceof ApiError ? err.message : t('common.failed'))
       }
     })
@@ -683,9 +627,9 @@ function GroupSecretProtectionPanel({ name }: { name: string }) {
     }
   }
 
-  if (!policy && !error) return null
+  if (!policy && !error) return <LoadingState size="small" label={t('common.loading')} />
   return (
-    <Card as="section" padding="none" className={styles.policyCard} aria-label={t('secret_protection.group_title')}>
+    <section className={styles.policyCard} aria-label={t('secret_protection.group_title')}>
       <h2 className={styles.policyHeading}>{t('secret_protection.group_title')}</h2>
       {error && <p className="validation-message" role="alert">{error}</p>}
       {policy && (
@@ -711,7 +655,7 @@ function GroupSecretProtectionPanel({ name }: { name: string }) {
               <ul className={styles.subgroupLinksList}>
                 {subgroups.map((group) => (
                   <li key={group.id}>
-                    <Link className="accent-link" to={`/orgs/${encodeURIComponent(group.name)}`}>{group.name}</Link>
+                    <Link className="accent-link" to={`/orgs/${encodeURIComponent(group.name)}?view=settings&section=secrets`}>{group.name}</Link>
                   </li>
                 ))}
               </ul>
@@ -719,7 +663,7 @@ function GroupSecretProtectionPanel({ name }: { name: string }) {
           )}
         </>
       )}
-    </Card>
+    </section>
   )
 }
 
@@ -762,7 +706,7 @@ function CICapacityPanel({ name, editable }: { name: string; editable: boolean }
   }
 
   return (
-    <Card as="section" padding="none" aria-label={t('org.ci_capacity')} className={styles.policyCard}>
+    <section aria-label={t('org.ci_capacity')} className={styles.policyCard}>
       <div className={styles.policyHeader}>
         <h2 className={styles.policyHeading}>{t('org.ci_capacity')}</h2>
         <Button variant="ghost" color="neutral" size="small" type="button" disabled={busy} onClick={() => setReload((value) => value + 1)}>
@@ -794,6 +738,6 @@ function CICapacityPanel({ name, editable }: { name: string; editable: boolean }
           )}
         </>
       )}
-    </Card>
+    </section>
   )
 }

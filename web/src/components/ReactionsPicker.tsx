@@ -1,6 +1,7 @@
 import { Button, Card } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { BodyReactions, Reactions, type Reaction } from '../api'
+import { useT } from '../i18n'
 import viewStyles from './ReactionsPicker.module.css'
 
 const EMOJIS: { code: string; char: string }[] = [
@@ -25,6 +26,7 @@ function isBody(p: Props): p is BodyMode {
 }
 
 export default function ReactionsPicker(props: Props) {
+  const t = useT()
   const [list, setList] = useState<Reaction[]>([])
   const [open, setOpen] = useState(false)
 
@@ -40,7 +42,6 @@ export default function ReactionsPicker(props: Props) {
   }
   useEffect(() => {
     refresh()
-    // re-fetch when target changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(props)])
 
@@ -76,7 +77,7 @@ export default function ReactionsPicker(props: Props) {
         </Button>
       ))}
       <div className={viewStyles['content']}>
-        <Button variant="ghost" color="neutral" size="small" onClick={() => setOpen((v) => !v)} className={viewStyles['action-compact']}>+ react</Button>
+        <Button variant="ghost" color="neutral" size="small" onClick={() => setOpen((v) => !v)} className={viewStyles['action-compact']}>{t('work.reaction')}</Button>
         {open && (
           <Card padding="none" className={viewStyles['row-flow']}>
             {EMOJIS.map((e) => {
@@ -85,7 +86,7 @@ export default function ReactionsPicker(props: Props) {
                 <Button variant="ghost" color="neutral" size="small"
                   key={e.code}
                   onClick={() => { toggle(e.code, mine); setOpen(false) }}
-                  className={viewStyles['action-2']}
+                  className={viewStyles['action-emoji']}
                   title={e.code}
                 >
                   {e.char}

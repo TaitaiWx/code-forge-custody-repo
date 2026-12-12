@@ -1,89 +1,64 @@
-import { Alert, Button, Card, Empty, Input, LoadingState, Select, SelectItem, TextLink } from 'minerva-design'
+import { Button, DataTable, FormField, Input, PageHeader, Select, SelectItem, TextLink, Toolbar } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { Audit, type AuditEvent } from '../api'
+import { useDocumentTitle } from '../hooks'
 import { useT } from '../i18n'
-import viewStyles from './AuditLog.module.css'
+import styles from './AuditLog.module.css'
 
-const ALL_TARGETS = '__all__'
+const emptyQuery = { action: '', target_type: '', limit: 200 }
 
 export default function AuditLog() {
   const t = useT()
+  useDocumentTitle(t('audit.title'))
+  const [draft, setDraft] = useState(emptyQuery)
+  const [query, setQuery] = useState(emptyQuery)
   const [rows, setRows] = useState<AuditEvent[]>([])
-  const [filter, setFilter] = useState({ action: '', target_type: '' })
-  const [appliedQuery, setAppliedQuery] = useState({ ...filter, limit: 200 })
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const query = { ...filter, limit: 200 }
-
-  async function load() {
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let current = true
     setLoading(true)
-    try {
-      const r = await Audit.list(query)
-      setRows(r)
-      setAppliedQuery(query)
-      setError(null)
-    } catch (e) {
-      setError(String(e))
-    } finally {
-      setLoading(false)
-    }
-  }
+    setError('')
+    Audit.list(query).then((events) => {
+      if (current) setRows(events)
+    }).catch((err: unknown) => {
+      if (current) setError(err instanceof Error ? err.message : t('common.failed'))
+    }).finally(() => { if (current) setLoading(false) })
+    return () => { current = false }
+  }, [query, t])
 
-  useEffect(() => { load() /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [])
-
-  return (
-    <div className={viewStyles['section']}>
-      <div>
-        <h1 className={viewStyles['heading']}>{t('audit.title')}</h1>
-        <p className={viewStyles['description']}>{t('audit.help')}</p>
-      </div>
-      {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
-
-      <div className={viewStyles['row']}>
-        <div>
-          <label className={viewStyles['field-label']} htmlFor="audit-action">action</label>
-          <Input id="audit-action" className={viewStyles['audit-action-field']} placeholder="e.g. repo.delete"
-            value={filter.action} onChange={(e) => setFilter({ ...filter, action: e.target.value })} />
-        </div>
-        <div>
-          <label id="audit-target-label" className={viewStyles['field-label']} htmlFor="audit-target">target_type</label>
-          <Select
-            id="audit-target"
-            aria-label="target_type"
-            aria-labelledby="audit-target-label"
-            size="small"
-            className={viewStyles['audit-target-choice']}
-            value={filter.target_type || ALL_TARGETS}
-            onChange={(value) => setFilter({ ...filter, target_type: value === ALL_TARGETS ? '' : value })}
-          >
-            <SelectItem value={ALL_TARGETS}>{t('audit.allTargets')}</SelectItem>
-            <SelectItem value="org">org</SelectItem>
-            <SelectItem value="repo">repo</SelectItem>
-            <SelectItem value="user">user</SelectItem>
-            <SelectItem value="secret">secret</SelectItem>
+  return <section className={styles.page}>
+    <PageHeader title={t('audit.title')} description={t('audit.help')} actions={
+      !loading && !error && <TextLink href={Audit.exportCSV(query)}>{t('audit.exportCSV')}</TextLink>
+    } />
+    <Toolbar asChild>
+      <form className={styles.filters} onSubmit={(event) => {
+        event.preventDefault()
+        setQuery({ ...draft, action: draft.action.trim() })
+      }}>
+        <FormField label={t('audit.action')}><Input value={draft.action} placeholder="repo.delete"
+          onChange={(event) => setDraft({ ...draft, action: event.target.value })} /></FormField>
+        <FormField label={t('audit.targetType')}>
+          <Select aria-label={t('audit.targetType')} value={draft.target_type || 'all'}
+            onChange={(value) => setDraft({ ...draft, target_type: value === 'all' ? '' : value })}>
+            <SelectItem value="all">{t('audit.allTargets')}</SelectItem>
+            {['org', 'repo', 'user', 'secret'].map((target) => <SelectItem key={target} value={target}>{target}</SelectItem>)}
           </Select>
-        </div>
-        <Button variant="solid" size="small" className={viewStyles['action']} disabled={loading} onClick={load}>{t('audit.refresh')}</Button>
-        <TextLink className={viewStyles['action']} href={Audit.exportCSV(appliedQuery)}>{t('audit.exportCSV')}</TextLink>
-      </div>
-
-      <Card padding="none" className={`rows ${viewStyles['detail']}`}>
-        {loading && <LoadingState size="small" label={t('common.loading')} />}
-        {rows.length === 0 && !loading && <Empty size="small" description={t('audit.empty')} />}
-        {rows.map((ev) => (
-          <div key={ev.id} className={viewStyles['grid']}>
-            <div className={viewStyles['detail-muted']}>
-              {new Date(ev.ts).toLocaleString()}
-            </div>
-            <div className={viewStyles['detail-2']}>{ev.actor_name || '(system)'}</div>
-            <div className={viewStyles['detail-3']}>{ev.action}</div>
-            <div className={viewStyles['detail-4']}>{ev.target_type}: {ev.target_name || ev.target_id}</div>
-            <div className={viewStyles['title']} title={ev.detail}>
-              {ev.detail.slice(0, 30)}
-            </div>
-          </div>
-        ))}
-      </Card>
-    </div>
-  )
+        </FormField>
+        <Button type="submit" variant="solid">{t('audit.refresh')}</Button>
+        {(query.action || query.target_type || draft.action || draft.target_type) && <Button type="button" color="neutral" variant="ghost"
+          onClick={() => { setDraft(emptyQuery); setQuery({ ...emptyQuery }) }}>{t('audit.clear')}</Button>}
+      </form>
+    </Toolbar>
+    <DataTable<AuditEvent> aria-label={t('audit.title')} variant="striped" size="small" scroll={{ x: 760 }}
+      data={rows} rowKey={(row) => row.id} loading={loading} error={error || undefined} emptyText={t('audit.empty')}
+      retryLabel={t('workspace.retry')} onRetry={() => setQuery({ ...query })}
+      columns={[
+        { key: 'ts', header: t('audit.time'), render: (event) => <time dateTime={event.ts}>{new Date(event.ts).toLocaleString()}</time> },
+        { key: 'actor_name', header: t('audit.actor'), render: (event) => event.actor_name || t('audit.system') },
+        { key: 'action', header: t('audit.action'), render: (event) => <code>{event.action}</code> },
+        { key: 'target', header: t('audit.target'), render: (event) => [event.target_type, event.target_name || event.target_id].filter(Boolean).join(' · ') },
+        { key: 'detail', header: t('audit.detail'), render: (event) => <span className={styles.detail}>{event.detail}</span> },
+      ]} />
+  </section>
 }

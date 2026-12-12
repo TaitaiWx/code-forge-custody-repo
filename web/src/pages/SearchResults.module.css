@@ -1,104 +1,21 @@
-.section > :not([hidden]) ~ :not([hidden]) { margin-top: 1.25rem; margin-bottom: 0; }
-.header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 0.75rem;
-}
-.content { flex: 1 1 0%; }
-.heading {
-  font-size: 1.125rem;
-  line-height: 1.75rem;
-  font-weight: 600;
-}
-.description {
-  margin-top: 0.25rem;
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-  color: rgb(var(--c-fg-muted));
-}
-.code {
-  border-radius: 6px;
-  background-color: rgb(var(--c-bg-hover));
-  padding-left: 0.375rem;
-  padding-right: 0.375rem;
-  padding-top: 0.125rem;
-  padding-bottom: 0.125rem;
-  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+.page { --page-gap: var(--space-5); max-width: 66.25rem; margin-inline: 0; }
+.toolbar { flex-wrap: nowrap; }
+.query { flex: 1; }
+.mode { align-self: flex-start; max-width: 100%; }
+.section { display: grid; gap: var(--space-2-5); min-width: 0; }
+.section h2 {
   color: rgb(var(--c-fg));
+  font: var(--heading-section-weight) var(--heading-section-size)/var(--heading-section-line) var(--font-display);
+  letter-spacing: var(--heading-section-tracking);
 }
-.link { color: rgb(var(--c-accent)); }
-.action { font-size: 0.75rem; line-height: 1rem; }
-.section-2 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem; margin-bottom: 0; }
-.identifier { font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-.link-2 { display: block; padding: 1rem; }
-.title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-  color: rgb(var(--c-accent));
-}
-.caption {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: rgb(var(--c-fg-subtle));
-}
-.code-flow {
-  margin-top: 0.5rem;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 6;
-  white-space: pre-wrap;
-  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.75rem;
-  line-height: 1rem;
-  color: rgb(var(--c-fg-muted));
-}
-.section-3 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.5rem; margin-bottom: 0; }
-.subheading {
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: rgb(var(--c-fg-muted));
-}
-.link-3 { display: block; padding: 0.75rem; }
-.row {
-  display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
-}
-.caption-muted {
-  border-radius: 6px;
-  border-width: 1px;
-  border-color: rgb(var(--c-line));
-  padding-left: 0.375rem;
-  padding-right: 0.375rem;
-  padding-top: 0.125rem;
-  padding-bottom: 0.125rem;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: rgb(var(--c-fg-subtle));
-}
-.detail { font-weight: 500; color: rgb(var(--c-fg)); }
-.detail-compact {
-  margin-top: 0.25rem;
-  font-size: 0.75rem;
-  line-height: 1rem;
-  color: rgb(var(--c-fg-muted));
-}
-.code-compact {
-  margin-top: 0.5rem;
-  white-space: pre-wrap;
-  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.75rem;
-  line-height: 1rem;
-  color: rgb(var(--c-fg-muted));
-}
+.section h2 span, .scope, .indexBar span { color: rgb(var(--c-fg-subtle)); font: .75rem/1.5 var(--font-mono); }
+.list { background: rgb(var(--c-line-subtle)); border: 1px solid rgb(var(--c-line)); border-radius: var(--radius-md); display: grid; gap: .0625rem; overflow: hidden; }
+.list > li { min-width: 0; background: rgb(var(--c-bg-panel)); }
+.result { display: grid; gap: .3125rem; padding: .875rem var(--space-4); min-width: 0; overflow-wrap: anywhere; }
+.result:hover { background: rgb(var(--c-bg-hover)); }
+.result p { color: rgb(var(--c-fg-muted)); font-size: .8125rem; }
+.identifier { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-5); color: rgb(var(--c-accent)); font: 550 .875rem/1.5 var(--font-mono); }
+.result pre { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: .1875rem; color: rgb(var(--c-fg-muted)); font: .75rem/1.65 var(--font-mono); }
+.result mark { background: rgb(var(--c-warning) / .17); color: rgb(var(--c-warning)); border-radius: .125rem; }
+.indexBar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2-5); font-size: .8125rem; }
+.indexBar a { color: rgb(var(--c-accent)); }

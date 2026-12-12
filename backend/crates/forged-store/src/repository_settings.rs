@@ -14,6 +14,8 @@ use crate::{
 #[derive(Serialize, sqlx::FromRow)]
 pub struct RepositorySettings {
     id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    org_id: Option<i64>,
     owner: String,
     name: String,
     description: String,
@@ -23,6 +25,8 @@ pub struct RepositorySettings {
     parent_id: Option<i64>,
     default_branch: String,
     updated_at: String,
+    can_admin: bool,
+    can_write: bool,
 }
 
 pub struct PendingRepositoryDeletion {
@@ -171,7 +175,7 @@ impl Store {
         let repo: ReadableRepository = storage_query!(
             &mut tx,
             sqlx::query_as(
-                "SELECT r.id, CAST(COALESCE(o.name, u.username) AS TEXT) AS namespace,
+                "SELECT r.id, r.org_id, CAST(COALESCE(o.name, u.username) AS TEXT) AS namespace,
                         r.name, r.description, r.is_private <> 0 AS is_private,
                         r.is_archived <> 0 AS is_archived, r.wiki_enabled <> 0 AS wiki_enabled,
                         r.parent_id, r.default_branch, r.updated_at, FALSE AS can_write
@@ -310,9 +314,10 @@ async fn finish_settings(
     let mut settings: RepositorySettings = storage_query!(
         &mut tx,
         sqlx::query_as(
-            "SELECT r.id, CAST(COALESCE(o.name, u.username) AS TEXT) AS owner, r.name,
+            "SELECT r.id, r.org_id, CAST(COALESCE(o.name, u.username) AS TEXT) AS owner, r.name,
                     r.description, r.is_private <> 0 AS is_private, r.is_archived <> 0 AS is_archived,
-                    r.wiki_enabled <> 0 AS wiki_enabled, r.parent_id, r.default_branch, r.updated_at
+                    r.wiki_enabled <> 0 AS wiki_enabled, r.parent_id, r.default_branch, r.updated_at,
+                    TRUE AS can_admin, r.is_archived = 0 AS can_write
              FROM repos r JOIN users u ON u.id = r.owner_id LEFT JOIN orgs o ON o.id = r.org_id
              WHERE r.id = $1"
         )

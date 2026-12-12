@@ -305,6 +305,7 @@ async fn submit(
 #[derive(Deserialize)]
 struct ReviewThread {
     file: String,
+    side: Option<String>,
     #[serde(default)]
     line: i64,
 }
@@ -334,6 +335,12 @@ async fn set_thread(
     let headers = request.headers().clone();
     let input = read_json::<ReviewThread>(request, MAX_BODY).await?;
     check_file_line(&input.file, input.line)?;
+    if !matches!(input.side.as_deref(), None | Some("old" | "new")) {
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "side must be old or new",
+        ));
+    }
     let result = Mutation::begin(&state, &headers, &path)
         .await?
         .execute(
@@ -342,6 +349,7 @@ async fn set_thread(
             ReviewChange::SetThread {
                 file: &input.file,
                 line: input.line,
+                side: input.side.as_deref(),
                 resolved,
             },
         )

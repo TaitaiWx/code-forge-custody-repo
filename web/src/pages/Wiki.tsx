@@ -52,7 +52,7 @@ export default function WikiList() {
         <Card padding="none" className="rows">
           {pages.map((p) => (
             <Link key={p.name} to={`/${owner}/${name}/wiki/${encodeURIComponent(p.name)}`} className={`row-hover ${viewStyles['wiki-list-link']}`}>
-              <div className={viewStyles['wiki-list-content-2']}>{p.name}</div>
+              <div className={viewStyles['wiki-list-name']}>{p.name}</div>
               <div className={viewStyles['wiki-list-detail']}>
                 {p.updated_by && <>Edited by {p.updated_by} · </>}
                 {p.updated_at && <RelativeTime date={p.updated_at} />}

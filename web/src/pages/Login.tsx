@@ -1,17 +1,17 @@
-import { Alert, Button, Card, Divider, FormField, Input, TextLink } from 'minerva-design'
+import { Alert, Button, Divider, FormField, Input, TextLink } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { Auth, ApiError, OIDC, Passkeys, SAML, SiteInfo, type LoginResult, type OIDCProvider, type SAMLProvider, type User } from '../api'
 import { useT } from '../i18n'
-import { useDocumentTitle } from '../hooks'
 import { loginWithPasskey, supportsPasskeys } from '../passkeys'
-import viewStyles from './Login.module.css'
-import { ForgeMark } from '../components/Icon'
+import AuthLayout from '../components/AuthLayout'
+import { Icon } from '../components/Icon'
+import styles from '../components/AuthLayout.module.css'
 
-export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
+export default function Login({ onLogin, returnTo }: { onLogin: (u: User) => void; returnTo: string }) {
   const t = useT()
-  useDocumentTitle(t('login.title'))
-  const navigate = useNavigate()
+  const location = useLocation()
+  const resetDone = new URLSearchParams(location.search).get('reset') === '1'
   const [allowRegister, setAllowRegister] = useState(false)
   const [ssoProviders, setSsoProviders] = useState<OIDCProvider[]>([])
   const [samlProviders, setSamlProviders] = useState<SAMLProvider[]>([])
@@ -36,7 +36,6 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
       setStep('totp')
     } else {
       onLogin(result.user)
-      navigate('/repos', { replace: true })
     }
   }
 
@@ -74,7 +73,6 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
         setCode('')
       } else {
         onLogin(r.user)
-        navigate('/repos', { replace: true })
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t('common.failed'))
@@ -83,134 +81,72 @@ export default function Login({ onLogin }: { onLogin: (u: User) => void }) {
     } finally { setSubmitting(false) }
   }
 
+  const verifying = step === 'totp'
   return (
-    <div className={viewStyles['content']}>
-      <div className={viewStyles['backdrop']} aria-hidden="true" />
-      <section className={viewStyles['story']}>
-        <Link to="/" className={viewStyles['storyBrand']}><ForgeMark size={37} /><span>forged<i>.</i></span></Link>
-        <div className={viewStyles['storyCopy']}>
-          <div className={viewStyles.storyTitle}>{t('login.welcome.title')}</div>
-          <p>{t('login.welcome.body')}</p>
-        </div>
-        <div className={viewStyles['storyMeta']}>
-          <span>Git & Pull Requests</span>
-          <span>CI & Deployments</span>
-          <span>Packages & AI</span>
-        </div>
-        <div className={viewStyles['storyFoot']}><span><i />{t('login.secure')}</span></div>
-      </section>
-      <Card
-        as="form"
-        padding="none"
-        onSubmit={step === 'creds' ? submitCreds : submitTOTP}
-        className={viewStyles.form}
-      >
-        <div>
-          <Link to="/" className={viewStyles['formBrand']}><ForgeMark size={29} /><span>forged<i>.</i></span></Link>
-          <h1 className={viewStyles.detail}>{t('login.title')}</h1>
-        </div>
-
-        {step === 'creds' ? (
+    <AuthLayout icon={verifying ? 'key' : 'lock'}
+      title={t(verifying ? 'auth.verifyStep' : 'login.title')}
+      description={t(verifying ? 'auth.verifyHelp' : 'auth.signInHelp')}>
+      {resetDone && !verifying && <Alert variant="subtle" color="success" size="small">{t('reset.done')}</Alert>}
+      <form className={styles.form} onSubmit={verifying ? submitTOTP : submitCreds}>
+        {verifying ? (
+          <FormField label={t('auth.code')}>
+            <Input key="verification" autoFocus required name="code" value={code}
+              onChange={(e) => setCode(e.target.value)} className={styles.code}
+              autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} maxLength={20} />
+          </FormField>
+        ) : (
           <>
             <FormField label={t('login.username')}>
-              <Input
-                autoFocus
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                autoComplete="username"
-              />
+              <Input autoFocus required name="username" value={username} onChange={(e) => setUsername(e.target.value)}
+                autoComplete="username" autoCapitalize="none" spellCheck={false} />
             </FormField>
             <FormField label={t('login.password')}>
-              <Input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-              />
+              <Input required name="password" type="password" value={password}
+                onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
             </FormField>
           </>
-        ) : (
-          <FormField label={t('account.totp.code')} helperText={t('account.totp.recovery.help')}>
-            <Input
-              autoFocus
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              className={viewStyles['field']}
-              placeholder="123456 / XXXX-XXXX-XXXX"
-              autoComplete="one-time-code"
-              maxLength={20}
-            />
-          </FormField>
         )}
-
-        {error && (
-          <Alert color="danger" variant="subtle" size="small">
-            {error}
-          </Alert>
-        )}
-
-        <Button variant="solid" size="medium" fullWidth type="submit" disabled={submitting} className={viewStyles['action']}>
-          {submitting ? t('login.signing') : (step === 'creds' ? t('login.signin') : t('account.totp.confirm'))}
+        {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
+        <Button fullWidth type="submit" loading={submitting} loadingText={t('login.signing')}>
+          {t(verifying ? 'auth.verifySubmit' : 'login.signin')}
         </Button>
-
-        {step === 'creds' && (
-          <>
-            {passkeysAvailable && (
-              <Button variant="outline" color="neutral" size="small" fullWidth type="button" onClick={submitPasskey} disabled={submitting} className={viewStyles['action-wide']}>
-                {t('passkey.login')}
-              </Button>
-            )}
-            <div className={viewStyles['toolbar']}>
-              <TextLink asChild><Link to="/forgot">{t('login.forgot')}</Link></TextLink>
-              {allowRegister && (
-                <TextLink asChild><Link to="/register">{t('login.register')}</Link></TextLink>
-              )}
+      </form>
+      {verifying ? (
+        <div className={styles.center}>
+          <Button variant="ghost" size="small" color="neutral" disabled={submitting}
+            onClick={() => { setStep('creds'); setCode(''); setError(null) }}>
+            {t('common.cancel')}
+          </Button>
+        </div>
+      ) : (
+        <>
+          {passkeysAvailable && (
+            <Button variant="outline" color="neutral" fullWidth startIcon={<Icon name="key" size={16} />}
+              onClick={submitPasskey} disabled={submitting}>{t('passkey.login')}</Button>
+          )}
+          {(ssoProviders.length > 0 || samlProviders.length > 0) && (
+            <div className={styles.alternatives}>
+              <Divider spacing={4}>{t('sso.divider')}</Divider>
+              {ssoProviders.map((provider) => (
+                <Button key={provider.name} variant="outline" color="neutral" fullWidth
+                  onClick={() => window.location.assign(OIDC.startURL(provider.name, returnTo))}>
+                  {t('sso.continue_with', { provider: provider.display_name })}
+                </Button>
+              ))}
+              {samlProviders.map((provider) => (
+                <Button key={provider.name} variant="outline" color="neutral" fullWidth
+                  onClick={() => window.location.assign(SAML.startURL(provider.name))}>
+                  {t('sso.continue_with', { provider: provider.display_name + ' (SAML)' })}
+                </Button>
+              ))}
             </div>
-            {(ssoProviders.length > 0 || samlProviders.length > 0) && (
-              <>
-                <Divider spacing={8}>{t('sso.divider')}</Divider>
-                <div className={viewStyles['section']}>
-                  {ssoProviders.map((p) => (
-                    <Button
-                      key={'oidc-' + p.name}
-                      variant="outline"
-                      color="neutral"
-                      size="small"
-                      fullWidth
-                      onClick={() => { window.location.assign(OIDC.startURL(p.name)) }}
-                    >
-                      {t('sso.continue_with', { provider: p.display_name })}
-                    </Button>
-                  ))}
-                  {samlProviders.map((p) => (
-                    <Button
-                      key={'saml-' + p.name}
-                      variant="outline"
-                      color="neutral"
-                      size="small"
-                      fullWidth
-                      onClick={() => { window.location.assign(SAML.startURL(p.name)) }}
-                    >
-                      {t('sso.continue_with', { provider: p.display_name + ' (SAML)' })}
-                    </Button>
-                  ))}
-                </div>
-              </>
-            )}
-          </>
-        )}
-        {step === 'totp' && (
-          <div className={viewStyles['detail-centered']}>
-            <Button variant="ghost" color="neutral" size="small"
-              type="button"
-              className={viewStyles['link']}
-              onClick={() => { setStep('creds'); setCode(''); setError(null) }}
-            >
-              {t('common.cancel')}
-            </Button>
+          )}
+          <div className={styles.links}>
+            <TextLink asChild><Link to="/forgot">{t('login.forgot')}</Link></TextLink>
+            {allowRegister && <TextLink asChild><Link to="/register">{t('login.register')}</Link></TextLink>}
           </div>
-        )}
-      </Card>
-    </div>
+        </>
+      )}
+    </AuthLayout>
   )
 }

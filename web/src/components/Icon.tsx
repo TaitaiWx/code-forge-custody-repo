@@ -1,7 +1,7 @@
 import type { SVGProps } from 'react'
 
 export type IconName =
-  | 'admin' | 'arrow' | 'bell' | 'branch' | 'catalog' | 'check' | 'chevron' | 'chevronDown' | 'clock'
+  | 'admin' | 'arrow' | 'bell' | 'branch' | 'check' | 'chevron' | 'chevronDown' | 'clock'
   | 'close' | 'code' | 'commit' | 'copy' | 'deploy' | 'discover' | 'file'
   | 'folder' | 'fork' | 'globe' | 'import' | 'insights' | 'issue' | 'key' | 'lock' | 'logout' | 'menu'
   | 'moon' | 'orgs' | 'packages' | 'pipeline' | 'plus' | 'pr' | 'refresh' | 'release'
@@ -13,7 +13,6 @@ export function Icon({ name, size = 18, ...props }: SVGProps<SVGSVGElement> & { 
     arrow: <><path d="M5 12h14m-5-5 5 5-5 5"/></>,
     bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z"/><path d="M10 21h4"/></>,
     branch: <><circle cx="6" cy="5" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10m2-6h4a6 6 0 0 0 6-6V8"/></>,
-    catalog: <><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></>,
     check: <path d="m5 12 4 4L19 6"/>,
     chevron: <path d="m9 6 6 6-6 6"/>,
     chevronDown: <path d="m6 9 6 6 6-6"/>,
@@ -64,7 +63,7 @@ export function ForgeMark({ size = 34 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true">
       <path d="M8 5h25l-4 7H15v6h11l-4 7h-7v10H8V5Z" fill="currentColor" />
-      <path d="m29 22 5 4-5 9-5-9 5-4Z" fill="var(--c-accent-hex, #ff7549)" />
+      <path d="m29 22 5 4-5 9-5-9 5-4Z" fill="var(--forge-ember, currentColor)" />
     </svg>
   )
 }

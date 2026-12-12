@@ -24,8 +24,6 @@ function swaggerAssets(): Plugin {
   }
 }
 
-// Vite emits to dist/, which the release builds embed in the binary.
-// During dev, Vite proxies /api and /<owner>/<name>.git to the local forged backend.
 export default defineConfig({
   plugins: [react(), swaggerAssets()],
   build: {

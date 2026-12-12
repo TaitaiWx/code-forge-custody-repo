@@ -1,6 +1,11 @@
+use std::collections::{HashMap, HashSet};
+
 use anyhow::{Context, Result};
 
-use crate::{Pool, Store};
+use crate::{
+    Pool, Store,
+    runner_scheduler::{base_job, needed_jobs},
+};
 
 pub const JOB_LOG_BATCH_SIZE: usize = 256;
 
@@ -18,7 +23,7 @@ pub(crate) const VISIBLE_REPOSITORY: &str = "SELECT r.id FROM repos r
                 WHERE c.repo_id = r.id AND c.user_id = actor.id))";
 
 const PIPELINE_COLUMNS: &str =
-    "p.id, p.commit_sha, p.ref AS reference, p.workflow, p.status, p.trigger,
+    "p.id, p.commit_sha, p.ref AS reference, p.workflow, p.workflow_sha, p.status, p.trigger,
      p.created_at, p.started_at, p.finished_at";
 
 pub(crate) const VISIBLE_JOB: &str = "SELECT j.id, j.status FROM jobs j
@@ -32,6 +37,7 @@ pub struct PipelineRun {
     pub commit_sha: String,
     pub reference: String,
     pub workflow: String,
+    pub workflow_sha: String,
     pub status: String,
     pub trigger: String,
     pub created_at: String,
@@ -48,6 +54,13 @@ pub struct PipelineRunJob {
     pub exit_code: i64,
     pub needs: String,
     pub matrix_key: String,
+    pub labels: String,
+    pub claimed_at: Option<String>,
+    pub runner_id: Option<i64>,
+    pub runner_name: Option<String>,
+    pub runner_executor: Option<String>,
+    #[sqlx(skip)]
+    pub dependency_ids: Vec<i64>,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
 }
@@ -156,19 +169,38 @@ impl Store {
     ) -> Result<Vec<PipelineRunJob>> {
         let sql = format!(
             "WITH visible_repo AS ({VISIBLE_REPOSITORY})
-             SELECT j.id, j.name, j.image, j.status, j.exit_code, j.needs, j.matrix_key,
-                    j.started_at, j.finished_at
+             SELECT j.id, j.name, j.image, j.status, j.exit_code, j.needs, j.matrix_key, j.labels,
+                    j.started_at, j.finished_at, j.claimed_at, runner.id AS runner_id,
+                    runner.name AS runner_name, runner.executor AS runner_executor
              FROM jobs j JOIN pipelines p ON p.id = j.pipeline_id
              JOIN visible_repo r ON r.id = p.repo_id
+             LEFT JOIN runners runner ON runner.id = j.runner_id
              WHERE j.pipeline_id = $3 ORDER BY j.id"
         );
-        read!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
-            .bind(repo_id)
-            .bind(actor_id)
-            .bind(pipeline_id)
-            .fetch_all(pool)
-            .await)
-        .context("load repository pipeline jobs")
+        let mut jobs: Vec<PipelineRunJob> =
+            read!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(repo_id)
+                .bind(actor_id)
+                .bind(pipeline_id)
+                .fetch_all(pool)
+                .await)
+            .context("load repository pipeline jobs")?;
+        let mut groups = HashMap::<String, Vec<i64>>::new();
+        for job in &jobs {
+            groups
+                .entry(base_job(&job.name).to_owned())
+                .or_default()
+                .push(job.id);
+        }
+        for job in &mut jobs {
+            let mut seen = HashSet::new();
+            for group in needed_jobs(&job.needs).filter(|name| seen.insert(*name)) {
+                if let Some(ids) = groups.get(group) {
+                    job.dependency_ids.extend_from_slice(ids);
+                }
+            }
+        }
+        Ok(jobs)
     }
 
     /// A visible job with no logs returns Some(None). The upper bound lets

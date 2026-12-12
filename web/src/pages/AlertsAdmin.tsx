@@ -1,4 +1,5 @@
-import { Button, Card, Checkbox, Input, Select, SelectItem } from 'minerva-design'
+import { useT } from '../i18n'
+import { PageHeader, Button, Card, Checkbox, Input, Select, SelectItem, TableRoot, TableHead, TableBody, TableRow, TableHeader, TableCell } from 'minerva-design'
 import { confirm } from '../components/Confirm'
 import { useEffect, useState } from 'react'
 import { ApiError, Alerts, type Alert } from '../api'
@@ -14,6 +15,7 @@ const METRICS = [
 ]
 
 export default function AlertsAdminPage() {
+  const t = useT()
   const toast = useToast()
   const [rows, setRows] = useState<Alert[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -71,15 +73,9 @@ export default function AlertsAdminPage() {
 
   return (
     <div className={viewStyles['alerts-admin-page-section']}>
-      <div className={viewStyles['alerts-admin-page-split']}>
-        <div>
-          <h1 className={viewStyles['alerts-admin-page-heading']}>Alerts</h1>
-          <div className={viewStyles['alerts-admin-page-detail']}>
-            POST a webhook when a metric crosses a threshold. Re-fires on recovery. Evaluated every 30s.
-          </div>
-        </div>
-        <Button variant="ghost" color="neutral" size="small" onClick={load} className={viewStyles['alerts-admin-page-action']}>refresh</Button>
-      </div>
+      <PageHeader title={t('admin.alerts')} description={t('admin.alertHelp')} actions={
+        <Button variant="outline" color="neutral" size="small" onClick={load}>{t('common.refresh')}</Button>
+      } />
       {error && <div className="validation-message">{error}</div>}
 
       <Card padding="none" className={viewStyles['alerts-admin-page-content']}>
@@ -91,7 +87,7 @@ export default function AlertsAdminPage() {
         </div>
 
         {creating && (
-          <div className={viewStyles['alerts-admin-page-section-2']}>
+          <div className={viewStyles['alerts-admin-page-create-form']}>
             <div className={viewStyles['alerts-admin-page-grid']}>
               <label className={viewStyles['alerts-admin-page-action']}>
                 Name
@@ -154,7 +150,7 @@ export default function AlertsAdminPage() {
                   <SelectItem value="raw">raw JSON payload</SelectItem>
                 </Select>
               </label>
-              <div className={viewStyles['alerts-admin-page-field-label-compact']}><Checkbox checked={draft.enabled} onChange={(checked) => setDraft({ ...draft, enabled: checked })} className={viewStyles['alerts-admin-page-field-2']}><span className={viewStyles['alerts-admin-page-field-2']}>enabled</span></Checkbox></div>
+              <div className={viewStyles['alerts-admin-page-field-label-compact']}><Checkbox checked={draft.enabled} onChange={(checked) => setDraft({ ...draft, enabled: checked })} className={viewStyles['alerts-admin-page-checkbox-compact']}><span className={viewStyles['alerts-admin-page-checkbox-compact']}>enabled</span></Checkbox></div>
             </div>
             <div className={viewStyles['alerts-admin-page-row']}>
               <Button variant="ghost" color="neutral" size="small" onClick={() => setCreating(false)} className={viewStyles['alerts-admin-page-action']}>cancel</Button>
@@ -168,24 +164,24 @@ export default function AlertsAdminPage() {
         {rows.length === 0 ? (
           <div className="quiet-copy">No alerts configured.</div>
         ) : (
-          <table className={viewStyles['alerts-admin-page-table']}>
-            <thead className="quiet-caption">
-              <tr>
-                <th className={viewStyles['alerts-admin-page-column-heading']}>Name</th>
-                <th className={viewStyles['alerts-admin-page-column-heading']}>Rule</th>
-                <th className={viewStyles['alerts-admin-page-column-heading']}>State</th>
-                <th className={viewStyles['alerts-admin-page-column-heading']}>Last value</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody className="rows-table">
+          <TableRoot size="small" aria-label={t('admin.alerts')} className={viewStyles['alerts-admin-page-table']}>
+            <TableHead className="quiet-caption">
+              <TableRow>
+                <TableHeader className={viewStyles['alerts-admin-page-column-heading']}>Name</TableHeader>
+                <TableHeader className={viewStyles['alerts-admin-page-column-heading']}>Rule</TableHeader>
+                <TableHeader className={viewStyles['alerts-admin-page-column-heading']}>State</TableHeader>
+                <TableHeader className={viewStyles['alerts-admin-page-column-heading']}>Last value</TableHeader>
+                <TableHeader />
+              </TableRow>
+            </TableHead>
+            <TableBody className="rows-table">
               {rows.map((a) => (
-                <tr key={a.id}>
-                  <td className={viewStyles['alerts-admin-page-cell']}>{a.name}</td>
-                  <td className={viewStyles['alerts-admin-page-cell-compact']}>
+                <TableRow key={a.id}>
+                  <TableCell className={viewStyles['alerts-admin-page-cell']}>{a.name}</TableCell>
+                  <TableCell className={viewStyles['alerts-admin-page-cell-compact']}>
                     {a.metric} {a.op} {a.threshold}
-                  </td>
-                  <td className={viewStyles['alerts-admin-page-cell-2']}>
+                  </TableCell>
+                  <TableCell className={viewStyles['alerts-admin-page-cell-state']}>
                     <span
                       className={
                         a.state === 'firing'
@@ -195,16 +191,16 @@ export default function AlertsAdminPage() {
                     >
                       {a.state}
                     </span>
-                  </td>
-                  <td className={viewStyles['alerts-admin-page-cell-compact']}>{a.last_value.toFixed(2)}</td>
-                  <td className={viewStyles['alerts-admin-page-cell-right-aligned']}>
+                  </TableCell>
+                  <TableCell className={viewStyles['alerts-admin-page-cell-compact']}>{a.last_value.toFixed(2)}</TableCell>
+                  <TableCell className={viewStyles['alerts-admin-page-cell-right-aligned']}>
                     <Button variant="ghost" color="neutral" size="small" onClick={() => test(a.id)} className={viewStyles['alerts-admin-page-action']}>test</Button>
                     <Button variant="ghost" color="neutral" size="small" onClick={() => remove(a.id)} className={viewStyles['alerts-admin-page-action']}>delete</Button>
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </TableRoot>
         )}
       </Card>
     </div>

@@ -1,5 +1,3 @@
-// API wrappers for the forged backend.
-
 import { repositoryFileSegment } from './repoPaths'
 
 export class ApiError extends Error {
@@ -73,13 +71,8 @@ export const api = {
   post: <T>(p: string, body?: unknown) => request<T>('POST', p, body),
   put: <T>(p: string, body?: unknown) => request<T>('PUT', p, body),
   patch: <T>(p: string, body?: unknown) => request<T>('PATCH', p, body),
-  // DELETE can carry an optional JSON body — RFC 7231 allows it (treated as
-  // "implementation defined"). We use it for dismiss-reviewer which takes an
-  // optional `reason` field.
   delete: <T>(p: string, body?: unknown) => request<T>('DELETE', p, body),
 }
-
-// --- types ---
 
 export type User = {
   id: number
@@ -90,6 +83,7 @@ export type User = {
 }
 
 export type Repo = {
+  org_id?: number
   id: number
   owner: string
   name: string
@@ -97,6 +91,7 @@ export type Repo = {
   is_private: boolean
   is_archived: boolean
   can_write?: boolean
+  can_admin?: boolean
   default_branch: string
   updated_at: string
   parent_id?: number | null
@@ -163,7 +158,6 @@ export type ReviewComment = {
   side: 'old' | 'new'
   body: string
   created_at: string
-  // Thread resolution metadata.
   resolved_at?: string
   resolved_by?: number
   // Groups inline comments submitted in a single batch review.
@@ -363,6 +357,8 @@ export type PR = {
   organization_approvals?: { required: number; approved: number }
 }
 
+export type PullRequestDetail = PR & { labels: Label[] }
+
 export type Issue = {
   id: number
   number: number
@@ -400,7 +396,8 @@ export type Pipeline = {
   commit_sha: string
   ref: string
   workflow: string
-  status: 'pending' | 'running' | 'success' | 'failure' | 'canceled'
+  workflow_sha?: string
+  status: 'pending' | 'running' | 'awaiting_approval' | 'success' | 'failure' | 'canceled'
   trigger: string
   created_at: string
   started_at?: string
@@ -461,6 +458,12 @@ export type Job = {
   image: string
   status: string
   exit_code: number
+  needs: string
+  matrix_key: string
+  dependency_ids: number[]
+  runs_on: string[]
+  runner?: { id: number; name: string; executor: 'docker' | 'shell' | 'external' }
+  claimed_at?: string
   started_at?: string
   finished_at?: string
 }
@@ -471,8 +474,6 @@ export type LogLine = {
   stream: 'stdout' | 'stderr' | 'system'
   line: string
 }
-
-// --- endpoints ---
 
 type LoginTOTPChallenge = { totp_required: true; totp_token: string }
 
@@ -545,8 +546,8 @@ const repoBase = (o: string, n: string) => `/api/repos/${encodeURIComponent(o)}/
 
 export const Repos = {
   list: () => api.get<Repo[]>('/api/repos'),
-  create: (name: string, description: string, isPrivate: boolean) =>
-    api.post<Repo>('/api/repos', { name, description, is_private: isPrivate }),
+  create: (name: string, description: string, isPrivate: boolean, owner?: string) =>
+    api.post<Repo>('/api/repos', { name, description, is_private: isPrivate, owner }),
   get: (o: string, n: string) => api.get<Repo>(repoBase(o, n)),
   update: (o: string, n: string, body: { description: string; is_private: boolean; default_branch: string }) =>
     api.patch<Repo>(repoBase(o, n), body),
@@ -600,7 +601,7 @@ export const PRs = {
     api.get<PR[]>(`${repoBase(o, n)}/prs?state=${state}`),
   create: (o: string, n: string, body: { title: string; description: string; source_branch: string; target_branch: string }) =>
     api.post<PR>(`${repoBase(o, n)}/prs`, body),
-  get: (o: string, n: string, num: number) => api.get<PR>(`${repoBase(o, n)}/prs/${num}`),
+  get: (o: string, n: string, num: number) => api.get<PullRequestDetail>(`${repoBase(o, n)}/prs/${num}`),
   diff: (o: string, n: string, num: number) => api.get<CompareDetail>(`${repoBase(o, n)}/prs/${num}/diff`),
   comments: (o: string, n: string, num: number) =>
     api.get<Comment[]>(`${repoBase(o, n)}/prs/${num}/comments`),
@@ -632,7 +633,24 @@ export const Webhooks = {
     api.delete<void>(`${repoBase(o, n)}/webhooks/${id}`),
 }
 
+export type PipelineHistoryEntry = Pipeline & {
+  owner: string
+  repository: string
+  jobs_total: number
+  jobs_finished: number
+  focus_job_id: number | null
+  focus_job_name: string | null
+}
+export type PipelineHistoryQuery = { owner?: string; repository?: string; commit?: string; status?: string; before?: number; limit?: number }
+
 export const Pipelines = {
+  history: (params: PipelineHistoryQuery = {}) => {
+    const search = new URLSearchParams()
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== '') search.set(key, String(value))
+    }
+    return api.get<{ items: PipelineHistoryEntry[]; next: number | null }>(`/api/pipelines?${search}`)
+  },
   list: (o: string, n: string, limit = 50) =>
     api.get<Pipeline[]>(`${repoBase(o, n)}/pipelines?limit=${limit}`),
   get: (o: string, n: string, id: number) =>
@@ -736,7 +754,7 @@ export const Protections = {
 export const Reviews = {
   list: (o: string, n: string, num: number) =>
     api.get<ReviewComment[]>(`${repoBase(o, n)}/prs/${num}/reviews`),
-  add: (o: string, n: string, num: number, body: { file: string; line: number; side: 'old' | 'new'; body: string }) =>
+  add: (o: string, n: string, num: number, body: { file: string; line: number; side: 'old' | 'new'; body: string; head_sha?: string }) =>
     api.post<ReviewComment>(`${repoBase(o, n)}/prs/${num}/reviews`, body),
 
   // Atomically submits one verdict, body, and inline comments.
@@ -756,22 +774,18 @@ export const Reviews = {
       comments: ReviewComment[]
     }>(`${repoBase(o, n)}/pulls/${num}/reviews/submit`, body),
 
-  // Chronological log of batch submissions.
   listSubmitted: (o: string, n: string, num: number) =>
     api.get<BatchReview[]>(`${repoBase(o, n)}/pulls/${num}/reviews/list`),
 
-  // Thread (file, line) resolve / unresolve.
-  resolveThread: (o: string, n: string, num: number, body: { file: string; line: number }) =>
+  resolveThread: (o: string, n: string, num: number, body: { file: string; line: number; side?: 'old' | 'new' }) =>
     api.post<{ affected: number; resolved: boolean }>(`${repoBase(o, n)}/pulls/${num}/threads/resolve`, body),
-  unresolveThread: (o: string, n: string, num: number, body: { file: string; line: number }) =>
+  unresolveThread: (o: string, n: string, num: number, body: { file: string; line: number; side?: 'old' | 'new' }) =>
     api.post<{ affected: number; resolved: boolean }>(`${repoBase(o, n)}/pulls/${num}/threads/unresolve`, body),
 
-  // Dismiss a reviewer's verdict (admin / repo writer).
   dismiss: (o: string, n: string, num: number, reviewerID: number, body: { reason?: string }) =>
     api.delete<void>(`${repoBase(o, n)}/pulls/${num}/reviewers/${reviewerID}/verdict`, body),
 }
 
-// Auto-merge controls: arm to merge on pipeline pass, or disarm to cancel.
 export const AutoMerge = {
   enable: (
     o: string,
@@ -811,7 +825,6 @@ export const SecretProtection = {
       ? `?generation=${cursor.generation}&after=${encodeURIComponent(cursor.after)}` : ''}`),
 }
 
-// Manual job trigger (when: manual gate).
 export const ManualJob = {
   trigger: (o: string, n: string, pipelineID: number, jobID: number) =>
     api.post<void>(`${repoBase(o, n)}/pipelines/${pipelineID}/jobs/${jobID}/trigger`),
@@ -865,8 +878,6 @@ export const Search = {
       hint?: string
     }>(`${repoBase(o, n)}/search/semantic`, { query, top_k: topK }),
 
-  // Kick off the background indexer. Returns immediately; results visible
-  // via /search/semantic on subsequent queries.
   reindex: (o: string, n: string) =>
     api.post<{ queued: boolean; max_files_pass: number; current_indexed: number; hint?: string }>(
       `${repoBase(o, n)}/ai/reindex`,
@@ -874,7 +885,6 @@ export const Search = {
 }
 
 export const Diagnoses = {
-  // Returns pipeline diagnoses ordered newest first.
   list: (o: string, n: string, pipelineID: number) =>
     api.get<{ id: number; body: string; model: string; created_at: string; job_id?: number }[]>(
       `${repoBase(o, n)}/pipelines/${pipelineID}/diagnoses`,
@@ -905,8 +915,6 @@ export const AI = {
   commitMessage: (diff: string) =>
     api.post<{ message: string; model: string }>('/api/ai/commit-msg', { diff }),
 
-  // Server-computed-diff commit message generation: client sends base+head
-  // refs; server runs the diff. Saves uploading megabytes of patch text.
   commitMessageFromDiff: (o: string, n: string, body: { base: string; head: string }) =>
     api.post<{ message: string; model: string }>(`${repoBase(o, n)}/ai/commit-msg-from-diff`, body),
 
@@ -915,8 +923,6 @@ export const AI = {
   nudgePR: (o: string, n: string, num: number, lang?: 'zh' | 'en') =>
     api.post<AIPRNudge>(`${repoBase(o, n)}/prs/${num}/ai-nudge`, { lang }),
 
-  // Risk files: churn over the default branch + test-pair heuristic, then
-  // the model picks the riskiest files and suggests refactors.
   riskFiles: (o: string, n: string, body: { days?: number; lang?: 'zh' | 'en' }) =>
     api.post<AIRiskReport>(`${repoBase(o, n)}/ai/risk-files`, body),
 }
@@ -1000,8 +1006,6 @@ export const Notifications = {
   markAllRead: () => api.post<void>('/api/notifications/read-all'),
 }
 
-// --- Search & Activity ---
-
 export type EntityHit = { kind: 'user' | 'repo'; id: number; name: string; description: string }
 
 export const TOTP = {
@@ -1036,8 +1040,6 @@ export const Maintenance = {
   set: (enabled: boolean, message: string) =>
     api.post<{ enabled: boolean; message: string }>('/api/admin/maintenance', { enabled, message }),
 }
-
-// --- Reactions ---
 
 export type Reaction = { emoji: string; count: number; mine: boolean }
 export type DiscoverRepo = { owner: string; name: string; description: string; stars: number; updated_at: string; topics?: string[]; license?: string }
@@ -1083,8 +1085,6 @@ export const Import = {
   status: (id: number) => api.get<ImportStatus>(`/api/import/${id}`),
   list: () => api.get<ImportStatus[]>('/api/imports'),
 }
-
-// --- Organizations, Transfer, Saved Replies & Body Reactions ---
 
 export type Org = { id: number; name: string; description: string; created_at: string; parent_id?: number }
 export type OrgMember = { username: string; role: 'owner' | 'admin' | 'member'; joined_at: string }
@@ -1144,9 +1144,21 @@ export type GroupMergeApprovals = {
   rules: { group_id: number; group: string; branch: string; required_approvals: number }[]
 }
 
+export type GroupDetails = {
+  org: Org
+  repos: Repo[]
+  members: OrgMember[]
+  permissions: {
+    create_repository: boolean
+    create_subgroup: boolean
+    manage_members: boolean
+    read_governance: boolean
+  }
+}
+
 export const Orgs = {
   create: (name: string, description: string) => api.post<Org>('/api/orgs', { name, description }),
-  get: (name: string) => api.get<{ org: Org; members: OrgMember[]; repos: Repo[] }>(`/api/orgs/${encodeURIComponent(name)}`),
+  get: (name: string) => api.get<GroupDetails>(`/api/orgs/${encodeURIComponent(name)}`),
   subgroups: (name: string) => api.get<Org[]>(`/api/groups/subgroups?${new URLSearchParams({ parent_path: name })}`),
   createSubgroup: (parentPath: string, name: string, description: string) =>
     api.post<Org>('/api/groups/subgroups', { parent_path: parentPath, name, description }),
@@ -1296,13 +1308,11 @@ export const Admin = {
     api.patch<SiteSettings>('/api/admin/site-settings', body),
 }
 
-// User autocomplete (signed-in users only).
 export const UserSearch = {
   query: (q: string) => api.get<{ username: string; email: string; is_admin: boolean }[]>(
     `/api/users/search?q=${encodeURIComponent(q)}`),
 }
 
-// Repo-scoped AI Q&A (RAG-grounded).
 export type AskAnswer = {
   answer: string
   sources: { path: string; snippet: string }[]
@@ -1312,9 +1322,6 @@ export const RepoAsk = {
   ask: (o: string, n: string, question: string, ref?: string) =>
     api.post<AskAnswer>(`${repoBase(o, n)}/ai/ask`, { question, ref: ref || '' }),
 
-  // streamAsk uses fetch + ReadableStream so we can render the answer as it
-  // arrives. onChunk is called for each text delta; onDone is called once with
-  // the final source list. Throws on non-2xx.
   streamAsk: async (
     o: string, n: string, question: string,
     onChunk: (text: string) => void,
@@ -1340,7 +1347,6 @@ export const RepoAsk = {
       const { done, value } = await reader.read()
       if (done) break
       buf += dec.decode(value, { stream: true })
-      // SSE frames are separated by \n\n.
       let idx
       while ((idx = buf.indexOf('\n\n')) >= 0) {
         const frame = buf.slice(0, idx)
@@ -1354,7 +1360,6 @@ export const RepoAsk = {
             if (obj.chunk) onChunk(obj.chunk)
             if (obj.done) onDone(obj.sources || [], obj.model || '', obj.error)
           } catch {
-            // ignore malformed frames
           }
         }
       }
@@ -1362,14 +1367,11 @@ export const RepoAsk = {
   },
 }
 
-// Workflow scaffold (commits .forge/workflow.yaml on the default branch).
 export const RepoCI = {
   scaffold: (o: string, n: string) =>
     api.post<{ sha: string; branch: string; file: string }>(`${repoBase(o, n)}/init-workflow`),
 }
 
-// Generic SSE streamer used by AI commit-msg / explain / diagnose. Calls
-// onChunk for each text delta and onDone once with the model name + error.
 async function streamSSE(
   url: string,
   body: unknown,
@@ -1411,7 +1413,6 @@ async function streamSSE(
   }
 }
 
-// AI streaming endpoints (all share the same SSE protocol).
 export const AIStream = {
   commitMsg: (diff: string, onChunk: (s: string) => void, onDone: (model: string, err?: string) => void) =>
     streamSSE('/api/ai/commit-msg/stream', { diff }, onChunk, onDone),
@@ -1423,12 +1424,10 @@ export const AIStream = {
     streamSSE(`${repoBase(o, n)}/pipelines/${id}/ai-diagnose/stream`, {}, onChunk, onDone),
 }
 
-// Public site settings (login + register pages call this without auth).
 export const SiteInfo = {
   get: () => api.get<{ site_name: string; allow_registration: boolean }>('/api/site-settings'),
 }
 
-// OIDC SSO providers.
 export type OIDCProvider = { name: string; display_name: string }
 export const OIDC = {
   list: () => api.get<OIDCProvider[]>('/api/auth/oidc/providers'),
@@ -1490,8 +1489,6 @@ export const Account = {
     api.post<void>('/api/account/delete', { current }),
 }
 
-// --- Account Recovery & Sessions ---
-
 export type ActiveSession = {
   id: string
   current: boolean
@@ -1543,8 +1540,6 @@ export const Deliveries = {
   list: (o: string, n: string, hookID: number, limit = 30) =>
     api.get<Delivery[]>(`${repoBase(o, n)}/webhooks/${hookID}/deliveries?limit=${limit}`),
 }
-
-// --- System Console ---
 
 export type SystemStats = {
   runtime: 'rust'
@@ -1608,9 +1603,6 @@ export const SystemAPI = {
   backupPrune: (keep: number) => api.post<{ removed: string[]; kept: number }>(`/api/admin/system/backups/prune?keep=${keep}`),
 }
 
-// =============================================================================
-// Packages, Audit Log & Workflow APIs
-// =============================================================================
 
 export const RepoTopics = {
   list: (o: string, n: string) =>
@@ -1663,45 +1655,6 @@ export const RepoTemplates = {
   pr: (o: string, n: string) => api.get<IssueTemplate | null>(`${repoBase(o, n)}/templates/pr`),
 }
 
-export type ServiceComponent = {
-  name: string
-  title?: string
-  description?: string
-  type: string
-  lifecycle: string
-  owner: string
-  system?: string
-}
-
-export type ServiceCatalogEntry = {
-  repository: Repo
-  component?: ServiceComponent
-  revision?: string
-  issue?: 'missing' | 'invalid' | 'unavailable'
-}
-
-export type RepoCatalogEntry = ServiceCatalogEntry & {
-  registered: boolean
-  can_manage: boolean
-  can_bootstrap: boolean
-  latest_pipeline?: { id: number; ref: string; commit_sha: string; status: string }
-  latest_deployment?: {
-    environment: string
-    commit_sha: string
-    state: string
-    observation?: { observed_at: string; sync_status?: string; health_status?: string }
-  }
-}
-
-export const ServiceCatalog = {
-  list: (query: URLSearchParams) => api.get<{ items: ServiceCatalogEntry[]; next?: number }>(`/api/catalog?${query}`),
-  get: (owner: string, repo: string) => api.get<RepoCatalogEntry>(`${repoBase(owner, repo)}/catalog`),
-  register: (owner: string, repo: string) => api.put<RepoCatalogEntry>(`${repoBase(owner, repo)}/catalog`),
-  unregister: (owner: string, repo: string) => api.delete<void>(`${repoBase(owner, repo)}/catalog`),
-  bootstrap: (owner: string, repo: string, serviceOwner: string) =>
-    api.post<{ revision: string }>(`${repoBase(owner, repo)}/catalog/bootstrap`, { owner: serviceOwner }),
-}
-
 export type ForkSource = { id: number; owner: string; name: string; is_root: boolean }
 export const CrossForkPR = {
   sources: (o: string, n: string) => api.get<ForkSource[]>(`${repoBase(o, n)}/fork-sources`),
@@ -1734,8 +1687,6 @@ export const Audit = {
   exportCSV: (params: AuditFilters = {}) => auditEventsURL({ ...params, format: 'csv' }),
 }
 
-// ----- Packages + registry tokens -----
-
 export type RegistryToken = {
   id: number; name: string; scope: string; created_at: string; last_used_at: string
 }
@@ -1765,9 +1716,6 @@ export const Packages = {
   },
 }
 
-// =============================================================================
-// Storage Durability — Trash, Scrubber & Quotas
-// =============================================================================
 
 export type TrashItem = {
   kind: 'repo' | 'user' | 'package'
@@ -1817,10 +1765,6 @@ export const Storage = {
     api.post<void>(`/api/admin/repos/${repoId}/health/clear`),
 }
 
-// =============================================================================
-// Enterprise Policies, Sessions, Login History & Audit Sinks
-// audit sinks, 2FA enforcement.
-// =============================================================================
 
 export type OrgPolicy = {
   org_id: number
@@ -1870,9 +1814,6 @@ export const SiteSecurity = {
     api.put<void>('/api/admin/site/require-2fa', { require_2fa }),
 }
 
-// =============================================================================
-// Insights & Notification Preferences
-// =============================================================================
 
 export type RepoInsights = {
   commits_per_week: { week_start: string; count: number }[]
@@ -1899,9 +1840,6 @@ export const NotifPrefsAPI = {
   set: (p: NotifPrefs) => api.put<void>('/api/account/notif-prefs', p),
 }
 
-// =============================================================================
-// Environments, Deployments & SAML
-// =============================================================================
 
 export type Environment = {
   id: number
@@ -1986,7 +1924,6 @@ export const SAML = {
   startURL: (name: string) => `/api/auth/saml/${name}/start`,
 }
 
-// Admin SSO providers — runtime CRUD without restart.
 export type SSOProviderRow = {
   kind: 'oidc' | 'saml'
   name: string
@@ -2002,7 +1939,6 @@ export const SSOAdmin = {
     api.delete<void>(`/api/admin/sso/providers/${kind}/${encodeURIComponent(name)}`),
 }
 
-// Admin alerts — threshold rules + webhook delivery.
 export type Alert = {
   id: number
   name: string

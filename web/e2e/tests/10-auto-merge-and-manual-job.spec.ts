@@ -147,9 +147,12 @@ test('all PR workflows must pass before an armed pull request merges', { timeout
     for (const pipeline of pipelines.filter(row => row.trigger === 'pull_request')) {
       const detail = await request.get(api + '/pipelines/' + pipeline.id, { headers })
       assert.ok(detail.ok)
-      const result = detail.body as { jobs: { id: number; status: string }[] }
+      const result = detail.body as { pipeline: { status: string }; jobs: { id: number; status: string }[] }
       const job = result.jobs.find(row => row.status === 'manual_pending')
-      if (job) jobs.set(pipeline.id, job.id)
+      if (job) {
+        assert.equal(result.pipeline.status, 'awaiting_approval')
+        jobs.set(pipeline.id, job.id)
+      }
     }
     assert.equal(jobs.size, 2)
   }, 15_000)

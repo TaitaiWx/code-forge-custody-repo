@@ -1,5 +1,4 @@
 mod active_layout;
-mod branch_file;
 mod commit;
 mod compare;
 mod file_change;
@@ -31,7 +30,6 @@ pub use active_layout::{
     ActiveRepository, RepositoryLayout, change_repository_layout, remove_deleted_repository_layout,
     selected_repository,
 };
-pub use branch_file::UnusableBranchFile;
 pub use commit::Commit;
 pub use compare::{
     CommitDetail, CommitDiff, CompareError, CompareMode, fork_snapshot_branch, valid_branch_name,

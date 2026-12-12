@@ -2,7 +2,6 @@ import { createContext, useContext, useEffect, useState, type ComponentPropsWith
 import ReactMarkdown, { type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import hljs from 'highlight.js/lib/core'
-import 'highlight.js/styles/github-dark.css'
 
 import javascript from 'highlight.js/lib/languages/javascript'
 import typescript from 'highlight.js/lib/languages/typescript'

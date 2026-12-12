@@ -1,0 +1,437 @@
+.stream {
+  position: relative;
+  display: grid;
+  gap: 1.2rem;
+  min-width: 0;
+}
+
+/* 贯穿整个讨论与回复流的垂直主干线条（绝不省略） */
+.stream::before {
+  content: '';
+  position: absolute;
+  top: 1.35rem;
+  bottom: 1.35rem;
+  left: 1.125rem;
+  width: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    rgb(var(--c-accent) / .65) 0%,
+    rgb(var(--c-line) / .95) 14%,
+    rgb(var(--c-line) / .88) 86%,
+    rgb(var(--c-info) / .45) 100%
+  );
+  pointer-events: none;
+}
+
+.entry {
+  position: relative;
+  display: grid;
+  grid-template-columns: 2.25rem 1.15rem minmax(0, 1fr);
+  align-items: start;
+  min-width: 0;
+}
+
+.gutter {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  padding-top: .22rem;
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  border: 1.5px solid rgb(var(--c-line));
+  background: rgb(var(--c-bg-elevated));
+  color: rgb(var(--c-fg));
+  font: 660 .8125rem/1 var(--font-display);
+  letter-spacing: -.02em;
+  text-transform: uppercase;
+  box-shadow: 0 0 0 4px rgb(var(--c-bg)), var(--shadow-sm);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
+}
+
+.entry[data-tone="opening"] .avatar {
+  border-color: rgb(var(--c-accent) / .7);
+  background: color-mix(in srgb, rgb(var(--c-accent)) 18%, rgb(var(--c-bg-panel)));
+  color: rgb(var(--c-accent));
+}
+
+.entry[data-tone="approve"] .avatar {
+  border-color: rgb(var(--c-success) / .7);
+  background: color-mix(in srgb, rgb(var(--c-success)) 18%, rgb(var(--c-bg-panel)));
+  color: rgb(var(--c-success));
+}
+
+.entry[data-tone="request_changes"] .avatar {
+  border-color: rgb(var(--c-danger) / .7);
+  background: color-mix(in srgb, rgb(var(--c-danger)) 18%, rgb(var(--c-bg-panel)));
+  color: rgb(var(--c-danger));
+}
+
+.entry[data-tone="composer"] .avatar {
+  border-color: rgb(var(--c-info) / .6);
+  background: color-mix(in srgb, rgb(var(--c-info)) 16%, rgb(var(--c-bg-panel)));
+  color: rgb(var(--c-info));
+}
+
+/* 头像节点到回复卡片的水平连接线 + 锚点 */
+.connector {
+  position: relative;
+  align-self: start;
+  height: 2.7rem;
+  pointer-events: none;
+}
+
+.connector::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 1.32rem;
+  height: 1.5px;
+  background: rgb(var(--c-line));
+  transition: background-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.connector::after {
+  content: '';
+  position: absolute;
+  right: -.25rem;
+  top: calc(1.32rem - .22rem);
+  width: .44rem;
+  height: .44rem;
+  border-radius: 50%;
+  background: rgb(var(--c-bg-panel));
+  border: 1.5px solid rgb(var(--c-line));
+  z-index: 3;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.entry:hover .connector::before,
+.entry:focus-within .connector::before {
+  background: rgb(var(--c-accent) / .8);
+  box-shadow: 0 0 8px rgb(var(--c-accent) / .35);
+}
+
+.entry:hover .connector::after,
+.entry:focus-within .connector::after {
+  border-color: rgb(var(--c-accent));
+  background: rgb(var(--c-accent));
+  box-shadow: 0 0 0 3px rgb(var(--c-accent) / .2);
+}
+
+.entry:hover .avatar,
+.entry:focus-within .avatar {
+  border-color: rgb(var(--c-accent) / .75);
+  box-shadow: 0 0 0 4px rgb(var(--c-bg)), 0 0 0 6px rgb(var(--c-accent) / .14);
+  transform: scale(1.04);
+}
+
+.entry[data-tone="approve"] .connector::before { background: rgb(var(--c-success) / .6); }
+.entry[data-tone="approve"] .connector::after { border-color: rgb(var(--c-success)); }
+.entry[data-tone="request_changes"] .connector::before { background: rgb(var(--c-danger) / .6); }
+.entry[data-tone="request_changes"] .connector::after { border-color: rgb(var(--c-danger)); }
+
+/* 回复卡片主体：完整四周边框 + 鼠标追踪光晕 + 顶部镜面细线 */
+.card {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  border: 1px solid rgb(var(--c-line));
+  background: rgb(var(--c-bg-panel));
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-base);
+}
+
+.cardGlow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    22rem circle at var(--glow-x, 50%) var(--glow-y, 0px),
+    rgb(var(--c-accent) / .085),
+    transparent 62%
+  );
+  transition: opacity var(--transition-base);
+  z-index: 0;
+}
+
+.card[data-glow="on"] .cardGlow {
+  opacity: 1;
+}
+
+.card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: radial-gradient(
+    18rem circle at var(--glow-px, 50%) 0%,
+    rgb(var(--c-accent) / .72),
+    transparent 75%
+  );
+  opacity: 0;
+  transition: opacity var(--transition-base);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.entry:hover .card,
+.entry:focus-within .card {
+  border-color: color-mix(in srgb, rgb(var(--c-accent)) 38%, rgb(var(--c-line)));
+  box-shadow: var(--shadow-md);
+}
+
+.entry:hover .card::before,
+.entry:focus-within .card::before,
+.card[data-glow="on"]::before {
+  opacity: 1;
+}
+
+.entry[data-tone="opening"] .card {
+  border-color: color-mix(in srgb, rgb(var(--c-accent)) 34%, rgb(var(--c-line)));
+}
+
+.entry[data-tone="opening"] .card::before {
+  opacity: .72;
+}
+
+.entry[data-tone="approve"] .card {
+  border-color: rgb(var(--c-success) / .48);
+}
+
+.entry[data-tone="request_changes"] .card {
+  border-color: rgb(var(--c-danger) / .5);
+}
+
+.head,
+.divider,
+.body,
+.bodyFlush,
+.footer {
+  position: relative;
+  z-index: 1;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .35rem .75rem;
+  min-height: 2.7rem;
+  padding: .55rem 1.05rem;
+  background: rgb(var(--c-bg-subtle) / .78);
+  color: rgb(var(--c-fg-muted));
+  font-size: .8125rem;
+  line-height: 1.4;
+}
+
+.entry[data-tone="opening"] .head {
+  background: color-mix(in srgb, rgb(var(--c-accent)) 7%, rgb(var(--c-bg-subtle)));
+}
+
+.entry[data-tone="approve"] .head {
+  background: color-mix(in srgb, rgb(var(--c-success)) 9%, rgb(var(--c-bg-subtle)));
+}
+
+.entry[data-tone="request_changes"] .head {
+  background: color-mix(in srgb, rgb(var(--c-danger)) 9%, rgb(var(--c-bg-subtle)));
+}
+
+.headMain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .48rem;
+  min-width: 0;
+}
+
+.headPipe {
+  width: 1px;
+  height: .8rem;
+  background: rgb(var(--c-line));
+}
+
+.author {
+  color: rgb(var(--c-fg));
+  font-weight: 635;
+}
+
+.headMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  color: rgb(var(--c-fg-subtle));
+  font-size: .75rem;
+}
+
+.roleTag {
+  display: inline-flex;
+  align-items: center;
+  padding: .08rem .5rem;
+  border-radius: 999px;
+  border: 1px solid rgb(var(--c-line));
+  background: rgb(var(--c-bg-panel));
+  color: rgb(var(--c-fg-muted));
+  font: 560 .6875rem/1.35 var(--font-sans);
+}
+
+.roleTag[data-tone="accent"] {
+  border-color: rgb(var(--c-accent) / .44);
+  background: rgb(var(--c-accent) / .12);
+  color: rgb(var(--c-accent));
+}
+
+.roleTag[data-tone="success"] {
+  border-color: rgb(var(--c-success) / .45);
+  background: rgb(var(--c-success) / .12);
+  color: rgb(var(--c-success));
+}
+
+.roleTag[data-tone="danger"] {
+  border-color: rgb(var(--c-danger) / .45);
+  background: rgb(var(--c-danger) / .12);
+  color: rgb(var(--c-danger));
+}
+
+.indexTag {
+  display: inline-flex;
+  align-items: center;
+  padding: .08rem .42rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgb(var(--c-line-subtle));
+  background: rgb(var(--c-bg-panel));
+  font-family: var(--font-mono);
+  font-size: .7rem;
+  color: rgb(var(--c-fg-subtle));
+}
+
+/* 回复卡片内头部与正文之间的明确分隔线 */
+.divider {
+  height: 1px;
+  width: 100%;
+  background: rgb(var(--c-line-subtle));
+}
+
+.body {
+  padding: .98rem 1.12rem 1.08rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bodyFlush {
+  min-width: 0;
+}
+
+.body > :first-child {
+  margin-top: 0;
+}
+
+.body > :last-child {
+  margin-bottom: 0;
+}
+
+.footer {
+  padding: .48rem 1.12rem .72rem;
+  background: rgb(var(--c-bg-subtle) / .36);
+}
+
+.footer > * {
+  margin-top: 0;
+}
+
+/* 紧凑型时间轴事件（合并提交、关闭记录等） */
+.milestone {
+  position: relative;
+  display: grid;
+  grid-template-columns: 2.25rem 1.15rem minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+}
+
+.milestoneDot {
+  position: relative;
+  z-index: 2;
+  justify-self: center;
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  border: 1.5px solid rgb(var(--c-line));
+  background: rgb(var(--c-bg-elevated));
+  color: rgb(var(--c-fg-muted));
+  box-shadow: 0 0 0 4px rgb(var(--c-bg));
+}
+
+.milestone[data-tone="success"] .milestoneDot {
+  border-color: rgb(var(--c-success) / .65);
+  background: color-mix(in srgb, rgb(var(--c-success)) 18%, rgb(var(--c-bg-panel)));
+  color: rgb(var(--c-success));
+}
+
+.milestone[data-tone="warning"] .milestoneDot {
+  border-color: rgb(var(--c-warning) / .65);
+  background: color-mix(in srgb, rgb(var(--c-warning)) 18%, rgb(var(--c-bg-panel)));
+  color: rgb(var(--c-warning));
+}
+
+.milestoneLine {
+  height: 1.5px;
+  width: 100%;
+  background: rgb(var(--c-line));
+}
+
+.milestoneCard {
+  padding: .68rem 1.05rem;
+  border-radius: var(--radius-md);
+  border: 1px solid rgb(var(--c-line));
+  background: rgb(var(--c-bg-subtle) / .72);
+  font-size: .8438rem;
+  line-height: 1.45;
+  color: rgb(var(--c-fg-muted));
+}
+
+@media (max-width: 36rem) {
+  .stream::before {
+    left: .875rem;
+  }
+  .entry,
+  .milestone {
+    grid-template-columns: 1.75rem .65rem minmax(0, 1fr);
+  }
+  .avatar {
+    width: 1.75rem;
+    height: 1.75rem;
+    font-size: .72rem;
+  }
+  .connector {
+    height: 2.25rem;
+  }
+  .connector::before {
+    top: 1.08rem;
+  }
+  .connector::after {
+    top: calc(1.08rem - .156rem);
+    width: .3125rem;
+    height: .3125rem;
+  }
+  .head {
+    padding: .5rem .8rem;
+  }
+  .body {
+    padding: .8rem .85rem;
+  }
+  .footer {
+    padding: .4rem .85rem .65rem;
+  }
+}

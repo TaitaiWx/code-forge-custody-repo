@@ -22,6 +22,7 @@ test('site admin can change CI limits from the organization page', async (contex
   await eventually(() => assert.match(page.url(), /\/repos/))
 
   await page.goto(`${forge.baseURL}/orgs/ci-capacity-org`)
+  await page.getByRole('main').getByRole('link', { name: /^(设置|Settings)$/ }).click()
   const capacity = page.getByRole('region', { name: /CI 容量|CI capacity/ })
   const pipelineLimit = capacity.getByLabel(/流水线并发上限|Concurrent pipeline limit/)
   const runnerLimit = capacity.getByLabel(/Runner 作业并发上限|Concurrent Runner job limit/)

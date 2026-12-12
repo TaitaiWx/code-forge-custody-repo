@@ -378,6 +378,20 @@ impl Store {
                     return Ok(None);
                 };
 
+                // Acquire the pipeline before its job, as cancellation and completion do.
+                // A lost job claim rolls this status change back with the transaction.
+                let started = sqlx::query(
+                    "UPDATE pipelines SET status = 'running' WHERE id = $1
+                     AND status IN ('pending', 'running', 'awaiting_approval')",
+                )
+                .bind(job.pipeline_id)
+                .execute(&mut *tx)
+                .await
+                .context("mark claimed pipeline running")?;
+                if started.rows_affected() == 0 {
+                    return Ok(None);
+                }
+
                 let claimed_at = Utc::now();
                 let served_at = claimed_at
                     .timestamp_nanos_opt()

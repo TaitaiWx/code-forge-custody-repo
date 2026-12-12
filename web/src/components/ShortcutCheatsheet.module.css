@@ -11,7 +11,7 @@
   line-height: 1.35rem;
 }
 .cell {
-  padding: 0.45rem 1rem 0.45rem 0.5rem;
+  padding: 0.45rem var(--space-4) 0.45rem var(--space-2);
   font-family: var(--font-mono);
   font-size: 0.8125rem;
   line-height: 1.15rem;
@@ -19,7 +19,7 @@
 .kbd {
   margin-inline: 0.15rem;
   border: 1px solid rgb(var(--c-line));
-  border-radius: 6px;
+  border-radius: .375rem;
   background-color: rgb(var(--c-bg-subtle));
   padding: 0.15rem 0.45rem;
   color: rgb(var(--c-fg));

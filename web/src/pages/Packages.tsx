@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Card, Empty, Input, LoadingState, SegmentedControl, Tab as MinervaTab, TabList, TabPanel, Tabs } from 'minerva-design'
+import { Alert, Badge, Button, Card, DataTable, PageHeader, Empty, Input, LoadingState, SegmentedControl, Tab as MinervaTab, TabList, TabPanel, Tabs } from 'minerva-design'
 import { confirm } from '../components/Confirm'
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -39,22 +39,33 @@ function formatBytes(bytes: number): string {
 export default function Packages() {
   const t = useT()
   const toast = useToast()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const owner = params.get('owner') || ''
   useDocumentTitle(t('packages.title'))
 
-  const [tab, setTab] = useState<MainTab>('artifacts')
+  const tab = (['artifacts', 'tokens', 'guide'] as const).find((key) => key === params.get('tab')) ?? 'artifacts'
+  function setTab(value: MainTab) {
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      if (value === 'artifacts') next.delete('tab')
+      else next.set('tab', value)
+      return next
+    })
+  }
   const [registryFilter, setRegistryFilter] = useState<RegistryFilter>('all')
   const [guideKind, setGuideKind] = useState<GuideKind>('oci')
   const [query, setQuery] = useState('')
   const [pkgs, setPkgs] = useState<Package[] | null>(null)
-  const [tokens, setTokens] = useState<RegistryToken[]>([])
+  const [tokens, setTokens] = useState<RegistryToken[] | null>(null)
+  const [tokenError, setTokenError] = useState('')
+  const [tokenRevision, setTokenRevision] = useState(0)
+  const [creatingToken, setCreatingToken] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showCreateToken, setShowCreateToken] = useState(false)
   const [newTokenName, setNewTokenName] = useState('')
   const [createdToken, setCreatedToken] = useState<{ name: string; token: string } | null>(null)
   const [expandedId, setExpandedId] = useState<number | null>(null)
-  const [versionsByPkg, setVersionsByPkg] = useState<Record<number, PackageVersion[] | 'loading'>>({})
+  const [versionsByPkg, setVersionsByPkg] = useState<Record<number, PackageVersion[] | 'loading' | 'failed'>>({})
 
   useEffect(() => {
     setPkgs(null)
@@ -68,8 +79,14 @@ export default function Packages() {
   }, [owner, t])
 
   useEffect(() => {
-    RegistryTokens.list().then(setTokens).catch(() => {})
-  }, [])
+    if (tab !== 'tokens') return
+    let current = true
+    setTokenError('')
+    RegistryTokens.list().then((items) => { if (current) setTokens(items ?? []) }).catch((err: unknown) => {
+      if (current) setTokenError(err instanceof Error ? err.message : t('common.failed'))
+    })
+    return () => { current = false }
+  }, [tab, tokenRevision, t])
 
   const host = typeof window !== 'undefined' ? window.location.host : 'forge.local'
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://forge.local'
@@ -100,35 +117,41 @@ export default function Packages() {
       return
     }
     setExpandedId(p.id)
-    if (versionsByPkg[p.id]) return
+    if (versionsByPkg[p.id] && versionsByPkg[p.id] !== 'failed') return
+    await loadVersions(p)
+  }
+
+  async function loadVersions(p: Package) {
     setVersionsByPkg((prev) => ({ ...prev, [p.id]: 'loading' }))
     try {
       const detail = await PkgAPI.get(p.owner || owner, p.registry, p.name, p.scope || undefined)
       setVersionsByPkg((prev) => ({ ...prev, [p.id]: detail.versions ?? [] }))
     } catch {
-      setVersionsByPkg((prev) => ({ ...prev, [p.id]: [] }))
+      setVersionsByPkg((prev) => ({ ...prev, [p.id]: 'failed' }))
     }
   }
 
   async function createToken(e: FormEvent) {
     e.preventDefault()
+    if (creatingToken) return
+    setCreatingToken(true)
     try {
       const r = await RegistryTokens.create(newTokenName.trim())
       setCreatedToken({ name: r.name, token: r.token })
       setNewTokenName('')
       setShowCreateToken(false)
-      RegistryTokens.list().then(setTokens).catch(() => {})
+      setTokenRevision((current) => current + 1)
       toast.success(t('packages.token.created'))
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t('common.failed'))
-    }
+    } finally { setCreatingToken(false) }
   }
 
   async function deleteToken(id: number) {
     if (!(await confirm(t('packages.token.confirmDelete')))) return
     try {
       await RegistryTokens.delete(id)
-      setTokens((prev) => prev.filter((item) => item.id !== id))
+      setTokens((prev) => prev?.filter((item) => item.id !== id) ?? null)
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t('common.failed'))
     }
@@ -190,46 +213,19 @@ twine upload \\
 
   return (
     <div className={styles.page}>
-      <header className={styles.pageHeader}>
-        <div className={styles.titleBlock}>
-          <div className={styles.titleRow}>
-            <h1>{owner ? t('packages.list.owner', { owner }) : t('packages.title')}</h1>
-            {pkgs && <Badge color="neutral" size="small" content={pkgs.length} />}
-          </div>
-          <p className={styles.subtitle}>{t('packages.subtitle')}</p>
-        </div>
-        <div className={styles.headerActions}>
-          {owner && (
-            <Link className={styles.scopeReset} to="/packages">
-              {t('packages.allNamespaces')}
-            </Link>
-          )}
-          <Button
-            variant="outline"
-            color="neutral"
-            size="small"
-            onClick={() => setTab('guide')}
-            startIcon={<Icon name="terminal" size={14} />}
-          >
-            {t('packages.tab.guide')}
-          </Button>
-          <Button
-            variant="solid"
-            size="small"
-            onClick={() => { setTab('tokens'); setShowCreateToken(true) }}
-            startIcon={<Icon name="key" size={14} />}
-          >
-            {t('packages.token.new')}
-          </Button>
-        </div>
-      </header>
+      <PageHeader title={owner ? t('packages.list.owner', { owner }) : t('packages.title')} description={t('packages.subtitle')}
+        actions={<div className={styles.headerActions}>
+          {owner && <Link className={styles.scopeReset} to="/packages">{t('packages.allNamespaces')}</Link>}
+          {tab !== 'tokens' && <Button variant="solid" onClick={() => { setTab('tokens'); setShowCreateToken(true) }}
+            startIcon={<Icon name="key" size={16} />}>{t('packages.token.new')}</Button>}
+        </div>} />
 
       {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
 
-      <Tabs value={tab} onChange={(value) => setTab(value as MainTab)} variant="soft" color="primary">
+      <Tabs activationMode="manual" value={tab} onChange={(value) => setTab(value as MainTab)} variant="soft" color="primary">
         <TabList aria-label={t('packages.title')}>
-          <MinervaTab value="artifacts">{t('packages.tab.artifacts')} ({counts.all})</MinervaTab>
-          <MinervaTab value="tokens">{t('packages.tab.tokens')} ({tokens.length})</MinervaTab>
+          <MinervaTab value="artifacts">{t('packages.tab.artifacts')}{pkgs && ` (${counts.all})`}</MinervaTab>
+          <MinervaTab value="tokens">{t('packages.tab.tokens')}{tokens && ` (${tokens.length})`}</MinervaTab>
           <MinervaTab value="guide">{t('packages.tab.guide')}</MinervaTab>
         </TabList>
         <TabPanel value="artifacts">
@@ -303,12 +299,16 @@ twine upload \\
                         onClick={() => void togglePackage(p)}
                         aria-expanded={isOpen}
                         aria-controls={isOpen ? `package-versions-${p.id}` : undefined}
-                        startIcon={<Badge variant="outline" color="neutral" size="small" content={kind === 'oci' ? 'OCI' : p.registry} />}
-                        endIcon={<Icon name={isOpen ? 'chevronDown' : 'chevron'} size={15} />}
+                        endIcon={<span className={styles.pkgTail}>
+                          <span className={styles.pkgMeta}>
+                            {p.version_count} {t('packages.versions')} · {new Date(p.updated_at).toLocaleDateString()}
+                          </span>
+                          <Icon name={isOpen ? 'chevronDown' : 'chevron'} size={15} />
+                        </span>}
                       >
-                        <span className={styles.pkgName}>{fullName}</span>
-                        <span className={styles.pkgMeta}>
-                          {p.version_count} {t('packages.versions')} · {new Date(p.updated_at).toLocaleDateString()}
+                        <span className={styles.pkgHead}>
+                          <Badge variant="outline" color="neutral" size="small" content={kind === 'oci' ? 'OCI' : p.registry} />
+                          <span className={styles.pkgName}>{fullName}</span>
                         </span>
                       </Button>
 
@@ -324,31 +324,19 @@ twine upload \\
 
                           {versions === 'loading' ? (
                             <div className="quiet-caption">{t('packages.versions.loading')}</div>
+                          ) : versions === 'failed' ? (
+                            <Alert color="danger" action={<Button size="small" onClick={() => void loadVersions(p)}>{t('workspace.retry')}</Button>}>{t('common.failed')}</Alert>
                           ) : !versions || versions.length === 0 ? (
                             <div className="quiet-caption">{t('packages.versions.empty')}</div>
                           ) : (
-                            <div className={styles.versionTable}>
-                              <table aria-label={`${fullName} · ${t('packages.versions')}`}>
-                                <thead>
-                                  <tr>
-                                    <th>{t('packages.versions.tag')}</th>
-                                    <th>{t('packages.versions.digest')}</th>
-                                    <th>{t('packages.versions.size')}</th>
-                                    <th>{t('packages.versions.uploaded')}</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {versions.map((v) => (
-                                    <tr key={v.id}>
-                                      <td><code className={styles.versionTag}>{v.version}</code></td>
-                                      <td><code>{v.digest ? v.digest.slice(0, 19) : '—'}</code></td>
-                                      <td>{formatBytes(v.size)}</td>
-                                      <td>{new Date(v.uploaded_at).toLocaleDateString()}</td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
+                            <DataTable<PackageVersion> size="small" variant="striped" scroll={{ x: 520 }}
+                              aria-label={`${fullName} · ${t('packages.versions')}`} rowKey={(version) => version.id} data={versions}
+                              columns={[
+                                { key: 'version', header: t('packages.versions.tag'), render: (v) => <code>{v.version}</code> },
+                                { key: 'digest', header: t('packages.versions.digest'), render: (v) => <code title={v.digest}>{v.digest?.slice(0, 19) || '—'}</code> },
+                                { key: 'size', header: t('packages.versions.size'), render: (v) => formatBytes(v.size) },
+                                { key: 'uploaded_at', header: t('packages.versions.uploaded'), render: (v) => new Date(v.uploaded_at).toLocaleDateString() },
+                              ]} />
                           )}
                         </div>
                       )}
@@ -386,7 +374,7 @@ twine upload \\
                   onChange={(e) => setNewTokenName(e.target.value)}
                   className={styles.tokenInput}
                 />
-                <Button type="submit" variant="solid" size="small" disabled={!newTokenName.trim()}>
+                <Button type="submit" variant="solid" size="small" disabled={creatingToken || !newTokenName.trim()}>
                   {t('common.create')}
                 </Button>
                 <Button type="button" variant="ghost" color="neutral" size="small" onClick={() => setShowCreateToken(false)}>
@@ -411,7 +399,8 @@ twine upload \\
             )}
 
             <div className={styles.tokenList}>
-              {tokens.length === 0 ? (
+              {tokenError ? <Alert color="danger" action={<Button size="small" onClick={() => setTokenRevision(tokenRevision + 1)}>{t('workspace.retry')}</Button>}>{tokenError}</Alert>
+                : tokens === null ? <LoadingState label={t('common.loading')} /> : tokens.length === 0 ? (
                 <div className={styles.mutedRow}>{t('packages.token.none')}</div>
               ) : (
                 tokens.map((tk) => (

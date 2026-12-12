@@ -1,19 +1,18 @@
-.form > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem; margin-bottom: 0; }
+.form > :not([hidden]) ~ :not([hidden]) { margin-top: var(--space-4); margin-bottom: 0; }
 .split {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
 }
 .subheading {
-  font-size: 1.125rem;
-  line-height: 1.75rem;
-  font-weight: 600;
+  font: var(--heading-section-weight) var(--heading-section-size)/var(--heading-section-line) var(--font-display);
+  letter-spacing: var(--heading-section-tracking);
 }
 .identifier {
   font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   color: rgb(var(--c-accent));
 }
-.identifier-2 { font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.identifier-mono { font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 .editor {
   height: 24rem;
   font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -21,27 +20,21 @@
   line-height: 1rem;
 }
 .status {
-  border-radius: 8px;
+  border-radius: .5rem;
   border-width: 1px;
-  border-color: rgb(127 29 29 / 0.4);
-  background-color: rgb(69 10 10 / 0.3);
-  padding-left: 0.75rem;
-  padding-right: 0.75rem;
-  padding-top: 0.5rem;
-  padding-bottom: 0.5rem;
+  border-color: rgb(var(--c-danger) / .4);
+  background-color: rgb(var(--c-danger) / .3);
+  padding-left: var(--space-3);
+  padding-right: var(--space-3);
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
   font-size: 0.875rem;
   line-height: 1.25rem;
-  color: rgb(248 113 113);
-}
-:global(:root.light) .status {
-  border-color: rgb(207 34 46 / 0.35);
-  background-color: rgb(207 34 46 / 0.08);
-  color: #cf222e;
+  color: rgb(var(--c-danger));
 }
 .split-spaced {
   display: flex;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
-.action { color: rgb(248 113 113); }
-:global(:root.light) .action { color: #cf222e; }
+.action { color: rgb(var(--c-danger)); }

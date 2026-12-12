@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { ApiError, Pipelines, type DependencyFinding, type DependencyReport, type DependencyReportSummary } from '../api'
 import { useT } from '../i18n'
 import RelativeTime from './RelativeTime'
-import StatusBadge from './StatusBadge'
+import { PipelineStatusBadge } from './StatusBadge'
 import viewStyles from './DependencyReports.module.css'
 
 type PipelineRef = { owner: string; name: string; pipelineID: number }
@@ -76,8 +76,8 @@ function DependencyReportCard({ owner, name, pipelineID, report }: PipelineRef &
     <details className={viewStyles['dependency-report-card-details']} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className={viewStyles['dependency-report-card-expander']}>
         <span className={viewStyles['dependency-report-card-detail']}>
-          <span className={viewStyles['dependency-report-card-detail-2']}>{report.job_name}</span>
-          <StatusBadge status={report.job_status} />
+          <span className={viewStyles['dependency-report-card-job-name']}>{report.job_name}</span>
+          <PipelineStatusBadge status={report.job_status} />
           <span className="muted-copy">{t('dependency_reports.packages', { count: report.package_count })}</span>
           <span className={report.finding_count ? viewStyles['dependency-report-card-warning'] : "muted-copy"}>
             {t('dependency_reports.findings', { count: report.finding_count })}

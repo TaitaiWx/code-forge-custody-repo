@@ -1,12 +1,10 @@
-import { Button, Card } from 'minerva-design'
+import { Alert, Button, LoadingState } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { ApiError, RepoOnboard, Setup, type EmptyRepoState } from '../api'
 import { useT } from '../i18n'
 import { useToast } from './Toast'
 import viewStyles from './EmptyRepoOnboarding.module.css'
 
-// Big GitHub-style "your empty repo" panel.
-// Shown by Repo tree view when /repos/{o}/{n}/empty-state returns empty=true.
 export default function EmptyRepoOnboarding({
   owner, name, onCreated,
 }: {
@@ -16,10 +14,11 @@ export default function EmptyRepoOnboarding({
   const toast = useToast()
   const [state, setState] = useState<EmptyRepoState | null>(null)
   const [fp, setFP] = useState<{ fingerprint: string; public_key: string } | null>(null)
+  const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    RepoOnboard.emptyState(owner, name).then(setState).catch(() => {})
+    RepoOnboard.emptyState(owner, name).then(setState).catch((e) => setError(e instanceof ApiError ? e.message : t('common.failed')))
     Setup.sshFingerprint().then((r) => setFP({ fingerprint: r.fingerprint, public_key: r.public_key })).catch(() => {})
   }, [owner, name])
 
@@ -30,16 +29,19 @@ export default function EmptyRepoOnboarding({
       toast.success(t('emptyrepo.quick.btn'))
       onCreated()
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Failed')
+      toast.error(e instanceof ApiError ? e.message : t('common.failed'))
     } finally { setBusy(false) }
   }
 
-  function copy(text: string) {
-    navigator.clipboard.writeText(text)
-    toast.success(t('common.copied'))
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success(t('common.copied'))
+    } catch { toast.error(t('work.copyFailed')) }
   }
 
-  if (!state) return <div className="quiet-copy">{t('common.loading')}</div>
+  if (error) return <Alert color="danger" variant="subtle" size="small">{error}</Alert>
+  if (!state) return <LoadingState size="small" label={t('common.loading')} />
 
   const httpClone = `git clone ${state.http_url}`
   const sshClone  = `git clone ${state.ssh_url}`
@@ -48,64 +50,51 @@ git branch -M ${state.default_branch}
 git push -u origin ${state.default_branch}`
 
   return (
-    <div className={viewStyles['section']}>
-      <div>
-        <h2 className={viewStyles['subheading']}>{t('emptyrepo.title')}</h2>
-        <p className={viewStyles['description']}>{t('emptyrepo.help')}</p>
-      </div>
-
-      <div className={viewStyles['grid']}>
-        <Card padding="none" className={viewStyles['section-2']}>
-          <div className={viewStyles['detail']}>{t('emptyrepo.quick.title')}</div>
-          <p className="supporting-caption">{t('emptyrepo.quick.desc')}</p>
-          <Button variant="solid" size="small" onClick={quickInit} disabled={busy} className={viewStyles['action']}>
-            {busy ? t('emptyrepo.quick.creating') : t('emptyrepo.quick.btn')}
-          </Button>
-        </Card>
-
-        <Card padding="none" className={viewStyles['section-3']}>
-          <div className={viewStyles['detail']}>{t('emptyrepo.push.title')}</div>
-          <p className="supporting-caption">{t('emptyrepo.push.desc')}</p>
-          <div className={viewStyles['content']}>
-            <pre className={viewStyles['code']}>{pushExisting}</pre>
-            <Button variant="ghost" color="neutral" size="small" onClick={() => copy(pushExisting)} className={viewStyles['action-2']}>copy</Button>
-          </div>
-        </Card>
-      </div>
-
-      <Card padding="none" className={viewStyles['section-3']}>
-        <div className={viewStyles['detail']}>{t('emptyrepo.clone.title')}</div>
+    <section className={viewStyles.section}>
+      <header>
+        <div>
+          <h2>{t('emptyrepo.title')}</h2>
+          <p>{t('emptyrepo.quick.desc')}</p>
+        </div>
+        <Button variant="solid" size="small" onClick={quickInit} disabled={busy}>
+          {busy ? t('emptyrepo.quick.creating') : t('emptyrepo.quick.btn')}
+        </Button>
+      </header>
+      <section>
+        <h3>{t('emptyrepo.push.title')}</h3>
+        <div className={viewStyles.command}>
+          <pre>{pushExisting}</pre>
+          <Button variant="ghost" color="neutral" size="small" onClick={() => copy(pushExisting)}>{t('common.copy')}</Button>
+        </div>
+      </section>
+      <details>
+        <summary>{t('emptyrepo.clone.title')}</summary>
         <CloneRow label={t('emptyrepo.clone.http')} value={httpClone} onCopy={copy} />
-        <CloneRow label={t('emptyrepo.clone.ssh')}  value={sshClone}  onCopy={copy} />
-      </Card>
-
-      {fp && fp.fingerprint && (
-        <Card padding="none" className={viewStyles['section-4']}>
-          <div className={viewStyles['detail']}>{t('emptyrepo.fingerprint.title')}</div>
-          <p className="supporting-caption">{t('emptyrepo.fingerprint.help')}</p>
-          <div className="inline-controls">
-            <code className={viewStyles['code-compact']}>{fp.fingerprint}</code>
-            <Button variant="ghost" color="neutral" size="small" onClick={() => copy(fp.fingerprint)} className={viewStyles['action-compact']}>{t('emptyrepo.fingerprint.copy')}</Button>
+        <CloneRow label={t('emptyrepo.clone.ssh')} value={sshClone} onCopy={copy} />
+      </details>
+      {fp?.fingerprint && (
+        <details>
+          <summary>{t('emptyrepo.fingerprint.title')}</summary>
+          <p>{t('emptyrepo.fingerprint.help')}</p>
+          <div className={viewStyles.command}>
+            <code>{fp.fingerprint}</code>
+            <Button variant="ghost" color="neutral" size="small" onClick={() => copy(fp.fingerprint)}>{t('emptyrepo.fingerprint.copy')}</Button>
           </div>
-          {fp.public_key && (
-            <details>
-              <summary className={viewStyles['expander']}>authorized_keys</summary>
-              <code className={viewStyles['code-flow']}>{fp.public_key}</code>
-            </details>
-          )}
-        </Card>
+          {fp.public_key && <details><summary>authorized_keys</summary><code>{fp.public_key}</code></details>}
+        </details>
       )}
-    </div>
+    </section>
   )
 }
 
 function CloneRow({ label, value, onCopy }: { label: string; value: string; onCopy: (s: string) => void }) {
+  const t = useT()
   return (
     <div>
-      <div className={viewStyles['clone-row-detail']}>{label}</div>
-      <div className="inline-controls">
-        <code className={viewStyles['code-compact']}>{value}</code>
-        <Button variant="ghost" color="neutral" size="small" onClick={() => onCopy(value)} className={viewStyles['action-compact']}>copy</Button>
+      <small>{label}</small>
+      <div className={viewStyles.command}>
+        <code>{value}</code>
+        <Button variant="ghost" color="neutral" size="small" onClick={() => onCopy(value)}>{t('common.copy')}</Button>
       </div>
     </div>
   )

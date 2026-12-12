@@ -1,9 +1,7 @@
-.accent-link { color: rgb(var(--c-accent)); }
-.accent-link:hover { text-decoration-line: underline; text-underline-offset: 3px; }
 .inline-controls {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 .muted-copy { color: rgb(var(--c-fg-muted)); }
 .quiet-caption {
@@ -20,7 +18,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: var(--space-4);
 }
 .supporting-caption {
   font-size: 0.8125rem;
@@ -45,7 +43,7 @@
 .inline-controls-spaced {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--space-3);
 }
 .validation-caption {
   font-size: 0.8125rem;
@@ -67,6 +65,53 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 .secondary-copy { color: rgb(var(--c-fg-muted)); }
+
+.admin-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem;
+  margin-bottom: 1.5rem;
+  box-shadow: inset 0 -1px 0 rgb(var(--c-line));
+}
+.admin-navigation a {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: .52rem .78rem .68rem;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  color: rgb(var(--c-fg-muted));
+  font-size: .875rem;
+  font-weight: 540;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+}
+.admin-navigation a::after {
+  content: '';
+  position: absolute;
+  left: .4rem;
+  right: .4rem;
+  bottom: 0;
+  height: 2.5px;
+  border-radius: 999px 999px 0 0;
+  background: rgb(var(--c-accent));
+  box-shadow: 0 0 8px rgb(var(--c-accent) / .45);
+  opacity: 0;
+  transform: scaleX(.3);
+  transition: opacity var(--transition-fast), transform var(--transition-base);
+}
+.admin-navigation a:hover {
+  background: rgb(var(--c-bg-hover) / .42);
+  color: rgb(var(--c-fg));
+}
+.admin-navigation a[aria-current="page"] {
+  background: transparent;
+  color: rgb(var(--c-fg));
+  font-weight: 640;
+}
+.admin-navigation a[aria-current="page"]::after {
+  opacity: 1;
+  transform: scaleX(1);
+}

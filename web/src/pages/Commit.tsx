@@ -1,6 +1,10 @@
+import { Alert, Badge, LoadingState, TextLink } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ApiError, Repos as RepoApi, Verify, type CommitDetail } from '../api'
+import RevisionRuns from '../components/RevisionRuns'
+import { useRepositoryAccess } from '../repoAccess'
+import { useT } from '../i18n'
 import RelativeTime from '../components/RelativeTime'
 import Diff from '../components/Diff'
 import { repositoryPage } from '../repoPaths'
@@ -12,6 +16,8 @@ export default function CommitView() {
 }
 
 function CommitContent({ owner, name, hash }: { owner: string; name: string; hash: string }) {
+  const t = useT()
+  const { viewer } = useRepositoryAccess()
   const [detail, setDetail] = useState<CommitDetail | null>(null)
   const [verify, setVerify] = useState<{ verified: boolean; signed: boolean; signer: string; method: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -29,51 +35,34 @@ function CommitContent({ owner, name, hash }: { owner: string; name: string; has
     return () => { active = false }
   }, [owner, name, hash])
 
-  if (error) return <div className="validation-message">{error}</div>
-  if (!detail) return <div className="quiet-copy">Loading…</div>
+  if (error) return <Alert color="danger">{error}</Alert>
+  if (!detail) return <LoadingState label={t('common.loading')} />
 
   return (
-    <div className={viewStyles['commit-content-section']}>
-      <div className={viewStyles['commit-content-section-2']}>
-        <div className={viewStyles['commit-content-row']}>
-          <h2 className={viewStyles['commit-content-subheading']}>{detail.commit.Subject}</h2>
-          {verify && verify.signed && (
-            <span className={
-              `${viewStyles['commit-content-detail']} ` +
-              (verify.verified
-                ? viewStyles['commit-content-success']
-                : viewStyles['commit-content-warning'])
-            } title={verify.signer || ''}>
-              {verify.verified ? '✓ signature verified' : 'signed'}
-            </span>
-          )}
-        </div>
-        {detail.commit.Body && (
-          <pre className={viewStyles['commit-content-code']}>{detail.commit.Body}</pre>
-        )}
-        <div className={viewStyles['commit-content-row-compact']}>
-          <Link to={`${repositoryPage(owner, name)}/commits/${detail.commit.Hash}`} className={viewStyles['commit-content-link']}>
-            {detail.commit.Hash.slice(0, 7)}
-          </Link>
-          <span>{detail.commit.Author}</span>
-          <span>&lt;{detail.commit.Email}&gt;</span>
-          <RelativeTime date={detail.commit.Timestamp} />
-        </div>
-        {detail.parents.length > 0 && (
-          <div className={viewStyles['commit-content-detail-compact']}>
-            Parent:{' '}
-            {detail.parents.map((p, i) => (
-              <span key={p}>
-                {i > 0 && ', '}
-                <Link to={`${repositoryPage(owner, name)}/commits/${p}`} className={viewStyles['commit-content-link']}>
-                  {p.slice(0, 7)}
-                </Link>
-              </span>
-            ))}
-          </div>
-        )}
+    <article className={viewStyles.commit}>
+      <div className={viewStyles.overview}>
+        <header>
+          <p className={viewStyles.sha}><code>{detail.commit.Hash}</code>
+            {verify?.signed && <Badge title={verify.signer} color={verify.verified ? 'success' : 'neutral'}
+              variant="subtle" size="small">{t(verify.verified ? 'revision.verified' : 'revision.signed')}</Badge>}
+          </p>
+          <h2>{detail.commit.Subject}</h2>
+          {detail.commit.Body && <pre>{detail.commit.Body}</pre>}
+          <p className={viewStyles.byline}>
+            <strong title={detail.commit.Email}>{detail.commit.Author}</strong>
+            <RelativeTime date={detail.commit.Timestamp} />
+          </p>
+          {detail.parents.length > 0 && <div className={viewStyles.parents}>
+            {t('revision.parents')}
+            {detail.parents.map(parent => <TextLink key={parent} asChild>
+              <Link to={repositoryPage(owner, name) + '/commits/' + parent}><code>{parent.slice(0, 8)}</code></Link>
+            </TextLink>)}
+          </div>}
+        </header>
+        {viewer && <RevisionRuns owner={owner} name={name} sha={detail.commit.Hash} context="commit" />}
       </div>
+      <h3 className={viewStyles.files}>{t('revision.files')} <Badge variant="subtle" color="neutral" content={detail.files.length} /></h3>
       <Diff files={detail.files} />
-    </div>
+    </article>
   )
 }

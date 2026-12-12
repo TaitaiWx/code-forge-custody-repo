@@ -252,7 +252,7 @@ async fn prepare_transfer(
     let repository: ReadableRepository = storage_query!(
         &mut tx,
         sqlx::query_as(
-            "SELECT id, $2 AS namespace, name, description, is_private <> 0 AS is_private,
+            "SELECT id, org_id, $2 AS namespace, name, description, is_private <> 0 AS is_private,
                     is_archived <> 0 AS is_archived, wiki_enabled <> 0 AS wiki_enabled, parent_id,
                     default_branch, updated_at, FALSE AS can_write FROM repos WHERE id = $1"
         )

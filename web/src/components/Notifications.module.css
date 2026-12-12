@@ -13,7 +13,7 @@
   pointer-events: none;
 }
 .notifications-bell-viewport {
-  max-height: 480px;
+  max-height: 30rem;
   width: min(24rem, calc(100vw - 2rem));
   overflow: auto;
   padding: 0;
@@ -23,13 +23,13 @@
   align-items: center;
   justify-content: space-between;
   background-color: rgb(var(--c-bg-subtle));
-  padding: 0.625rem 0.875rem;
+  padding: var(--space-2-5) 0.875rem;
   font-size: 0.8125rem;
   line-height: 1.15rem;
 }
 .notifications-bell-link {
   display: block;
-  padding: 0.55rem 0.75rem;
+  padding: 0.55rem var(--space-3);
 }
 .notifications-bell-detail-small {
   font-size: 0.875rem;
@@ -37,9 +37,9 @@
   color: rgb(var(--c-fg));
 }
 .notifications-bell-row {
-  margin-top: 0.25rem;
+  margin-top: var(--space-1);
   display: flex;
-  gap: 0.5rem;
+  gap: var(--space-2);
   font-size: 0.75rem;
   line-height: 1.1rem;
   color: rgb(var(--c-fg-muted));
@@ -47,4 +47,4 @@
 .notifications-bell-variant {
   animation: forge-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
-.notifications-bell-variant-2 { opacity: 0.65; }
+.notifications-bell-link-read { opacity: 0.65; }
