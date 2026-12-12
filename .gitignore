@@ -67,3 +67,4 @@ agents.md
 /test-results/
 *.coverprofile
 skills/
+.design-preview/
