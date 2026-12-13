@@ -1,0 +1,81 @@
+name: Build Forge
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  web:
+    name: Build web assets
+    runs-on: [self-hosted, forge-build]
+    image: forged-ci-web:node24-pnpm11.23.0
+    timeout-minutes: 20
+    steps:
+      - name: Build from the Forge checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "$FORGED_COMMIT"
+          test -z "$(git remote)"
+          printf 'Building web assets from Forge commit %s\n' "$FORGED_COMMIT"
+          cd web
+          pnpm install --frozen-lockfile
+          pnpm build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forge-web
+          path: web/dist
+
+  binaries:
+    name: Build Linux binaries
+    needs: [web]
+    runs-on: [self-hosted, forge-build]
+    image: forged-ci-rust:1.94.1-bookworm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: forge-web
+          path: web/dist
+      - name: Compile locked Rust workspace
+        env:
+          FORGED_REQUIRE_WEB_ASSETS: '1'
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: |
+          test "$(git rev-parse HEAD)" = "$FORGED_COMMIT"
+          test -z "$(git remote)"
+          test "$(uname -m)" = x86_64
+          export CARGO_HOME="$HOME/.cargo"
+          export FORGED_VERSION="$FORGED_COMMIT"
+          cargo build --locked --release --workspace --jobs 1 --manifest-path backend/Cargo.toml
+          install -d dist/forge-linux-amd64
+          for component in forged forged-runner forge; do
+            install -m 0755 "backend/target/release/$component" "dist/forge-linux-amd64/$component"
+          done
+          cd dist/forge-linux-amd64
+          printf '%s\n' "$FORGED_COMMIT" > COMMIT
+          sha256sum COMMIT forged forged-runner forge > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forge-linux-amd64
+          path: dist/forge-linux-amd64
+
+  verify:
+    name: Verify downloaded binaries
+    needs: [binaries]
+    runs-on: [self-hosted, forge-build]
+    image: forged-ci-rust:1.94.1-bookworm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: forge-linux-amd64
+          path: dist/forge-linux-amd64
+      - name: Check provenance and service startup
+        run: |
+          cd dist/forge-linux-amd64
+          sha256sum -c SHA256SUMS
+          test "$(cat COMMIT)" = "$FORGED_COMMIT"
+          for component in forged forged-runner forge; do
+            test "$("./$component" --version)" = "$component $FORGED_COMMIT"
+          done
+          ./forged self-test

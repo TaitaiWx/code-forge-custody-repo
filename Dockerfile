@@ -1,20 +1,21 @@
-# Build the React bundle for the Rust application.
-
-# ---- Stage 1: web ----
-FROM node:24-alpine AS web
+FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS web-toolchain
 WORKDIR /web
 RUN npm install --global pnpm@11.23.0
+RUN apk add --no-cache curl git
+
+FROM rust:1.94.1-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55 AS rust-toolchain
+WORKDIR /src
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      cmake libclang-dev libssl-dev pkg-config && \
+    rm -rf /var/lib/apt/lists/*
+
+FROM web-toolchain AS web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
 
-# ---- Rust application ----
-FROM rust:1.94.1-bookworm AS rust-backend
-WORKDIR /src
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      cmake libclang-dev libssl-dev pkg-config && \
-    rm -rf /var/lib/apt/lists/*
+FROM rust-toolchain AS rust-backend
 COPY backend/ ./backend/
 COPY resources/api/ ./resources/api/
 COPY resources/systemd/ ./resources/systemd/
