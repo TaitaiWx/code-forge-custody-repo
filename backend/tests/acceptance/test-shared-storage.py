@@ -275,7 +275,7 @@ def verify_compose(image, driver):
         assert job["repo_id"] == repo["id"] and job["commit_sha"] == sha
         worker.request("POST", f"/api/runners/jobs/{job['id']}/status", {"status": "success"},
                        auth=runner_auth, extra_headers={"X-Job-Token": claimed["token"]}, expected=204)
-        verify_standalone_workflow_failure(client, worker, runner_auth, basic)
+        verify_workflow_sources(client, worker, runner_auth, basic)
         run("restart", "forged")
         address = run("port", "forged", "8080", capture=True).stdout.strip()
         client = Client("http://" + address)
@@ -290,10 +290,28 @@ def verify_compose(image, driver):
     print(f"Rust {driver} Compose verified: initial setup, private Git, independent Runner claim and data after restart.")
 
 
-def verify_standalone_workflow_failure(client, worker, runner_auth, basic):
+def verify_workflow_sources(client, worker, runner_auth, basic):
     repo = "/api/repos/admin/shared"
     git_url = client.base + "/admin/shared.git"
+    native_workflow = ".forge/workflow.yaml"
     invalid_workflow = ".github/workflows/invalid.yml"
+
+    def validation_runs(commit, trigger):
+        return [run for run in client.request("GET", repo + "/pipelines")
+                if run["commit_sha"] == commit and run["trigger"] == trigger]
+
+    def claim_valid_job():
+        return worker.request("POST", "/api/runners/claim", auth=runner_auth, expected=(200, 204),
+                              extra_headers={"X-Forge-Merge-Queue": "1"})
+
+    def finish_valid_job(pipeline_id):
+        claimed = until(claim_valid_job)
+        assert claimed["job"]["pipeline_id"] == pipeline_id, claimed["job"]
+        job_id = claimed["job"]["id"]
+        worker.request("POST", f"/api/runners/jobs/{job_id}/status", {"status": "success"},
+                       auth=runner_auth, extra_headers={"X-Job-Token": claimed["token"]}, expected=204)
+        assert claim_valid_job() is None
+
     with tempfile.TemporaryDirectory(prefix="forged-ci-validation-") as scratch:
         root = Path(scratch)
         git(root, basic, "clone", "-q", "--branch", "main", git_url, "checkout")
@@ -309,16 +327,21 @@ jobs:
 """)
         git(checkout, basic, "add", invalid_workflow)
         git(checkout, basic, "-c", "user.name=Forge test", "-c", "user.email=forge@example.test",
-            "-c", "commit.gpgsign=false", "commit", "-qm", "Exercise CI validation")
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Add a GitHub workflow beside the native workflow")
+        mixed = git(checkout, basic, "rev-parse", "HEAD").stdout.strip()
+        git(checkout, basic, "push", "-q", git_url, "HEAD:refs/heads/native-ci")
+        native_runs = until(lambda: validation_runs(mixed, "push"))
+        assert [run["workflow"] for run in native_runs] == [native_workflow], native_runs
+        finish_valid_job(native_runs[0]["id"])
+
+        git(checkout, basic, "mv", native_workflow, ".github/workflows/build.yml")
+        git(checkout, basic, "-c", "user.name=Forge test", "-c", "user.email=forge@example.test",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Exercise GitHub-only CI compatibility")
         commit = git(checkout, basic, "rev-parse", "HEAD").stdout.strip()
         git(checkout, basic, "push", "-q", git_url, "HEAD:refs/heads/invalid-ci")
 
-    def validation_runs(trigger):
-        return [run for run in client.request("GET", repo + "/pipelines")
-                if run["commit_sha"] == commit and run["trigger"] == trigger]
-
     def pushed_runs():
-        runs = validation_runs("push")
+        runs = validation_runs(commit, "push")
         return runs if len(runs) >= 2 else None
 
     pushed = until(pushed_runs)
@@ -332,21 +355,12 @@ jobs:
     logs = client.request("GET", repo + f"/jobs/{failed['id']}/logs")
     assert len(logs) == 1 and logs[0]["stream"] == "system", logs
 
-    def claim_valid_job():
-        return worker.request("POST", "/api/runners/claim", auth=runner_auth, expected=(200, 204),
-                              extra_headers={"X-Forge-Merge-Queue": "1"})
-
-    claimed = until(claim_valid_job)
     expected_pipeline = next(run["id"] for run in pushed if run["workflow"] != invalid_workflow)
-    assert claimed["job"]["pipeline_id"] == expected_pipeline, claimed["job"]
-    job_id = claimed["job"]["id"]
-    worker.request("POST", f"/api/runners/jobs/{job_id}/status", {"status": "success"},
-                   auth=runner_auth, extra_headers={"X-Job-Token": claimed["token"]}, expected=204)
-    assert claim_valid_job() is None
+    finish_valid_job(expected_pipeline)
 
     client.request("POST", repo + "/prs", {"title": "CI validation", "source_branch": "invalid-ci",
                    "target_branch": "main"}, expected=201)
-    pull = validation_runs("pull_request")
+    pull = validation_runs(commit, "pull_request")
     assert len(pull) == 1 and pull[0]["status"] == "failure", pull
     manual = client.request("POST", repo + "/pipelines/dispatch", {"branch": "invalid-ci"})
     detail = client.request("GET", repo + f"/pipelines/{manual['pipeline_id']}")

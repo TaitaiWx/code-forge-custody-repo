@@ -229,8 +229,10 @@ pub(super) async fn discover_workflow_files(
     };
     let listing_remaining = MAX_WORKFLOW_DIRECTORY_BYTES - root.len() as u64;
     let entries = tree_entries(&root)?;
+    let mut native_present = false;
     for path in NATIVE_WORKFLOWS {
         if let Some(entry) = entries.iter().find(|entry| entry.name == path) {
+            native_present = true;
             match entry.workflow_file(path.to_owned()) {
                 Some(file) => result.files.push(file),
                 None => result.reject(
@@ -240,6 +242,9 @@ pub(super) async fn discover_workflow_files(
                 ),
             }
         }
+    }
+    if native_present {
+        return Ok(result);
     }
     if let Some(directory) = entries.iter().find(|entry| entry.name == GITHUB_WORKFLOWS) {
         if directory.kind != "tree" {
