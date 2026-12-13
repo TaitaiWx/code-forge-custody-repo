@@ -179,7 +179,7 @@ PostgreSQL 演练设置 `FORGED_DB_DRIVER=postgres`，为 `FORGED_DATABASE_URL` 
 
 ### 内网 CI 机更新
 
-把变更合入 Forge 的受保护 `main` 会触发原生流水线。CI 机每 5 秒检查当前 `main` 的最新推送流水线，通过后下载并校验制品，用它组装运行镜像并启动自检。部署复用现有 PostgreSQL、Git 数据卷和 Runner，等正在执行的作业结束再更新。新版本启动失败时恢复旧容器；该次运行会记入 systemd 状态目录，待新流水线通过后再部署。结构变更按维护窗口处理。
+把变更合入 Forge 的受保护 `main` 会触发原生流水线。CI 机每 5 秒检查当前 `main` 的最新推送流水线，通过后下载并校验制品，用它组装运行镜像并启动自检。部署复用现有 PostgreSQL、Git 数据卷和 Runner，等本机作业及独立 Runner 作业容器结束再更新。新版本启动失败时恢复旧容器；该次运行会记入 systemd 状态目录，待新流水线通过后再部署。结构变更按维护窗口处理。
 
 在发布机用 `docker build --target rust-runtime-base -t forged-runtime:24.04 .` 准备运行镜像。将仅读取源码仓库的服务账号令牌保存在 `/etc/forged-ci-update/forge-token`，由 systemd 的 `LoadCredential` 提供给更新服务。GitHub Actions 独立运行其 CI。
 

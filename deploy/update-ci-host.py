@@ -26,6 +26,7 @@ ARTIFACT = "forge-linux-amd64"
 BINARIES = ("forged", "forged-runner", "forge")
 MAX_ARTIFACT_SIZE = 512 << 20
 RUNTIME_IMAGE = "forged-runtime:24.04"
+RUNNER_LABEL = "dev.forged.ci.runner"
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -130,7 +131,9 @@ def unpack_artifact(archive, directory, revision):
 def idle():
     for line in request("/metrics").splitlines():
         if line.startswith("forged_ci_active_jobs "):
-            return float(line.split()[1]) == 0
+            return float(line.split()[1]) == 0 and not capture(
+                "docker", "ps", "--filter", f"label={RUNNER_LABEL}", "--format", "{{.ID}}",
+            )
     raise RuntimeError("Forge did not report its active CI job count")
 
 
