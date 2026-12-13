@@ -1,0 +1,30 @@
+name: Ubuntu packages
+description: Install CI prerequisites from the runner's Ubuntu archives
+inputs:
+  packages:
+    description: Space-separated package names
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        set -euo pipefail
+        read -ra packages <<< "$PACKAGES"
+        missing=()
+        for package in "${packages[@]}"; do
+          [[ "$package" =~ ^[a-z0-9][a-z0-9.+-]*$ ]] || exit 2
+          if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then
+            missing+=("$package")
+          fi
+        done
+        if (( ${#missing[@]} )); then
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          if [[ ! -s "$sources" ]]; then sources=/etc/apt/sources.list; fi
+          test -s "$sources"
+          apt=(sudo apt-get -o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          "${apt[@]}" update -qq
+          "${apt[@]}" install -y --no-install-recommends "${missing[@]}"
+        fi

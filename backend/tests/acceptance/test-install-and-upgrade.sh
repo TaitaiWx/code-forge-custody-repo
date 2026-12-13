@@ -186,15 +186,26 @@ cookie_val() {
   ' "$COOKIE_JAR" 2>/dev/null
 }
 
-# Authenticate setup requests with the session and subsequent requests with its PAT.
+login_admin() {
+  curl -fsS -c "$COOKIE_JAR" "$BASE_URL/api/health" >/dev/null
+  curl -fsS -b "$COOKIE_JAR" -c "$COOKIE_JAR" -H 'Content-Type: application/json' \
+    -d "{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASS\"}" "$BASE_URL/api/auth/login" >/dev/null
+  test -n "$(cookie_val forged_csrf)" || { echo "FAIL: no CSRF cookie after login"; exit 1; }
+}
+
 api() {
   local method="$1" path="$2" data="${3:-}"
-  local -a args=(-sS -X "$method" -b "$COOKIE_JAR" -c "$COOKIE_JAR")
-  if [[ -n ${PAT:-} ]]; then
+  local -a args=(-fsS -X "$method")
+  if [[ -n ${PAT:-} && "$path" != /api/admin/* ]]; then
     args+=(-H "Authorization: Bearer $PAT")
+  else
+    args+=(-b "$COOKIE_JAR" -c "$COOKIE_JAR")
+    if [[ "$method" != GET ]]; then
+      args+=(-H "X-CSRF-Token: $(cookie_val forged_csrf)")
+    fi
   fi
   if [[ -n "$data" ]]; then
-    args+=(-H 'Content-Type: application/json' -H "X-CSRF-Token: $(cookie_val forged_csrf)" -d "$data")
+    args+=(-H 'Content-Type: application/json' -d "$data")
   fi
   curl "${args[@]}" "$BASE_URL$path"
 }
@@ -223,20 +234,7 @@ esac
 # ---- test 2: login via API works ---------------------------------------
 
 echo "==> [2/8] login as admin"
-# Hit any GET endpoint first so the server sets the initial forged_csrf cookie
-# (csrf middleware does this lazily on every request). Without this, the first
-# real call would have no cookie value to read for X-CSRF-Token.
-curl -sS -c "$COOKIE_JAR" "$BASE_URL/api/health" >/dev/null
-
-LOGIN_RESP="$(curl -sS -X POST \
-  -b "$COOKIE_JAR" -c "$COOKIE_JAR" \
-  -H "Content-Type: application/json" \
-  -d "{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASS\"}" \
-  "$BASE_URL/api/auth/login" \
-  -w '\n%{http_code}')"
-LOGIN_CODE="$(echo "$LOGIN_RESP" | tail -1)"
-assert_eq "200" "$LOGIN_CODE" "login HTTP 200"
-test -n "$(cookie_val forged_csrf)" || { echo "FAIL: no forged_csrf cookie after login"; exit 1; }
+login_admin
 
 # ---- test 3: PAT creation ----------------------------------------------
 
@@ -415,12 +413,9 @@ BACKUP="$TMP/before-upgrade.tar.gz"
 RESTORE_DIR="$TMP/restored"
 RESTORE_DB="${FORGED_TEST_RESTORE_DATABASE_URL:-}"
 verify_persisted_data() {
-  local pr pr_path recovered login_cookies current_user
-  login_cookies="$(mktemp "$TMP/recovered-session-XXXXXXXX")"
-  curl -fsS -c "$login_cookies" "$BASE_URL/api/health" >/dev/null
-  curl -fsS -b "$login_cookies" -c "$login_cookies" -H 'Content-Type: application/json' \
-    -d "{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASS\"}" "$BASE_URL/api/auth/login" >/dev/null
-  current_user="$(curl -fsS -b "$login_cookies" "$BASE_URL/api/auth/me" | jq -r '.username')"
+  local pr pr_path recovered current_user
+  login_admin
+  current_user="$(curl -fsS -b "$COOKIE_JAR" "$BASE_URL/api/auth/me" | jq -r '.username')"
   assert_eq "$ADMIN_USER" "$current_user" 'original password starts a new session'
   pr_path="/api/repos/$ADMIN_USER/$REPO_NAME/pulls/$PR_NUM"
   pr="$(api GET "$pr_path")"
@@ -510,6 +505,9 @@ if [[ -n "${FORGED_TEST_ENCRYPTED_RESTORE_DATABASE_URL:-}" ]]; then
   (umask 077; printf '%s\n' "backup-passphrase-$$-$RANDOM" > "$PASS_FILE")
   FORGED_BACKUP_PASSPHRASE="$(cat "$PASS_FILE")" FORGED_BACKUP_POSTGRES_DUMP=true \
     start_server "$RESTORE_DIR" "$RESTORE_DB" "$BINARY" 24
+  login_admin
+  assert_eq 403 "$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $PAT" \
+    "$BASE_URL/api/admin/system/backups")" "repository token cannot read site backups"
   ENC_NAME=''
   for _ in $(seq 1 45); do
     ENC_NAME="$(api GET '/api/admin/system/backups?verify=1' | jq -r '.[0] | select(.healthy and .encrypted) | .name // empty')"
@@ -519,7 +517,7 @@ if [[ -n "${FORGED_TEST_ENCRYPTED_RESTORE_DATABASE_URL:-}" ]]; then
   test -n "$ENC_NAME" || { echo "FAIL: scheduled encrypted snapshot was not created" >&2; exit 1; }
   assert_eq "1" "$(api GET /api/admin/system/backups | jq 'length')" "scheduler published one archive"
   ENC_OUT="$TMP/scheduled.tar.gz.enc"
-  curl -fsS -H "Authorization: Bearer $PAT" -o "$ENC_OUT" \
+  curl -fsS -b "$COOKIE_JAR" -o "$ENC_OUT" \
     "$BASE_URL/api/admin/system/backups/$ENC_NAME/download"
   assert_eq "true" "$(api POST /api/admin/system/backups | jq -r '.encrypted')" "admin backup uses encryption"
   stop_server

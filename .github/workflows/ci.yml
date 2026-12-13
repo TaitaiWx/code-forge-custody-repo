@@ -49,9 +49,9 @@ jobs:
           node-version: '24'
       - run: npm install --global pnpm@11.23.0
       - name: install native Rust build dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libclang-dev libssl-dev
+        uses: ./.github/actions/ubuntu-packages
+        with:
+          packages: libclang-dev libssl-dev
       - name: install Rust toolchain
         run: rustup toolchain install 1.94.1 --profile minimal --component rustfmt,clippy
       - name: build React assets for the Rust binary
@@ -95,10 +95,12 @@ jobs:
         with:
           name: forged-rust-integration
           path: ${{ runner.temp }}/forged-rust
+      - name: install sqlite3 openssh-client
+        uses: ./.github/actions/ubuntu-packages
+        with:
+          packages: sqlite3 openssh-client
       - name: install restore dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends sqlite3 openssh-client
           version=0.5.19
           archive="litestream-$version-linux-x86_64.tar.gz"
           mkdir -p "$RUNNER_TEMP/litestream-bin"
@@ -280,6 +282,11 @@ jobs:
         run: |
           chmod +x "$RUNNER_TEMP/previous-version/previous-forged"
           echo "FORGED_TEST_PREVIOUS_BINARY=$RUNNER_TEMP/previous-version/previous-forged" >> "$GITHUB_ENV"
+      - name: install postgresql-client-16
+        if: matrix.installation != 'sqlite'
+        uses: ./.github/actions/ubuntu-packages
+        with:
+          packages: postgresql-client-16
       - name: prepare PostgreSQL rehearsal databases
         if: matrix.installation != 'sqlite'
         env:
@@ -287,8 +294,6 @@ jobs:
           POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
           INSTALLATION: ${{ matrix.installation }}
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends postgresql-client-16
           docker exec -i -e FORGED_POSTGRES_PASSWORD=upgrade-test-database-password \
             "$POSTGRES_CONTAINER" sh -s < deploy/postgres-init.sh
           dsn="postgres://forged:upgrade-test-database-password@127.0.0.1:$POSTGRES_PORT"
@@ -342,9 +347,9 @@ jobs:
           name: forged-rust-integration
           path: ${{ runner.temp }}/forged-rust
       - name: install PostgreSQL server and client binaries
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16
+        uses: ./.github/actions/ubuntu-packages
+        with:
+          packages: postgresql-16 postgresql-client-16
       - name: promote a standby while the same Rust process is serving
         env:
           FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
@@ -380,9 +385,9 @@ jobs:
           path: ${{ runner.temp }}/forged-rust
       - name: install PostgreSQL server and client binaries
         if: matrix.database == 'postgres'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16
+        uses: ./.github/actions/ubuntu-packages
+        with:
+          packages: postgresql-16 postgresql-client-16
       - name: restore the encrypted snapshot to an isolated installation
         env:
           FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
@@ -417,13 +422,15 @@ jobs:
         with:
           name: forged-rust-integration
           path: ${{ runner.temp }}/forged-rust
+      - name: install postgresql-client-16
+        uses: ./.github/actions/ubuntu-packages
+        with:
+          packages: postgresql-client-16
       - name: prepare shared metadata and isolated recovery databases
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends postgresql-client-16
           docker exec -i -e FORGED_POSTGRES_PASSWORD=shared-storage-test-password \
             "$POSTGRES_CONTAINER" sh -s < deploy/postgres-init.sh
           docker exec "$POSTGRES_CONTAINER" psql -X -U postgres -d forged_objects -v ON_ERROR_STOP=1 \
