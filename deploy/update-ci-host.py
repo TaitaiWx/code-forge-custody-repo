@@ -93,13 +93,17 @@ def candidate_schema(image, current):
 
 
 def build(revision, image):
+    build_args = ["--build-arg", f"VERSION={revision}", "--build-arg", "CARGO_BUILD_JOBS=4"]
+    registry_base = os.environ.get("FORGED_CI_RUST_REGISTRY_BASE")
+    if registry_base:
+        build_args += ["--build-arg", f"RUST_REGISTRY_BASE={registry_base}"]
     with tempfile.TemporaryFile() as archive:
         run("git", "--git-dir", str(GIT_DIR), "archive", revision, stdout=archive)
         archive.seek(0)
         subprocess.run(
             ["docker", "build", "--target", "rust-runtime", "--tag", image,
              "--label", f"org.opencontainers.image.revision={revision}",
-             "--build-arg", f"VERSION={revision}", "--build-arg", "CARGO_BUILD_JOBS=4", "-"],
+             *build_args, "-"],
             stdin=archive, check=True, env={**os.environ, "DOCKER_BUILDKIT": "0"},
         )
     run("docker", "run", "--rm", "--network", "none", image, "self-test")

@@ -38,14 +38,20 @@ RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
 
-FROM rust-toolchain AS rust-backend
+FROM rust-ci AS rust-backend
 COPY backend/ ./backend/
 COPY resources/api/ ./resources/api/
 COPY resources/systemd/ ./resources/systemd/
 COPY --from=web /web/dist/ ./web/dist/
 ARG VERSION=docker
 ARG CARGO_BUILD_JOBS=2
-RUN FORGED_VERSION="${VERSION}" FORGED_REQUIRE_WEB_ASSETS=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
+RUN mkdir -p "${CARGO_HOME}/registry" && \
+    cp -R /opt/forge-cargo/. "${CARGO_HOME}/registry/" && \
+    target="$(rustc -vV | awk '$1 == "host:" { print $2 }')" && \
+    if cargo fetch --locked --offline --target "$target" --manifest-path backend/Cargo.toml >/dev/null 2>&1; then \
+      export CARGO_NET_OFFLINE=true; \
+    fi && \
+    FORGED_VERSION="${VERSION}" FORGED_REQUIRE_WEB_ASSETS=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
       cargo build --locked --release --workspace --jobs "${CARGO_BUILD_JOBS}" --manifest-path backend/Cargo.toml && \
     install -d /out && \
     install -m 0755 backend/target/release/forged backend/target/release/forged-runner backend/target/release/forge /out/
