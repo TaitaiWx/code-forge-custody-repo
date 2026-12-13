@@ -218,11 +218,13 @@ forge import-org acme --token "$GH_TOKEN" --target-namespace acme --include-priv
 
 ## 用 Forge 构建 Forge
 
-将源码导入 Forge 私有仓库，保留分支和标签。保护 `main`，要求经合并请求评审，并禁止强推和删除。为该仓库注册 `forge-build` 标签的仓库级 Linux amd64 Runner，由系统服务常驻运行。在 Runner 主机上，从已审核的 `main` 构建 `.forge/workflow.yaml` 所用的工具链镜像。
+将源码导入 Forge 私有仓库，保留分支和标签。保护 `main`，要求经合并请求评审，并禁止强推和删除。为该仓库注册带 `self-hosted` 和 `forge-build` 两个标签的 Linux amd64 Runner，由系统服务常驻运行。在 Runner 主机上，从已审核的 `main` 构建 `.forge/workflow.yaml` 所用的工具链镜像。
 
 ```bash
 docker build --target web-toolchain -t forged-ci-web:node24-pnpm11.23.0 .
-docker build --target rust-toolchain -t forged-ci-rust:1.94.1-bookworm .
+docker build --target rust-ci -t forged-ci-rust:1.94.1-bookworm .
 ```
+
+可用 `--build-arg RUST_REGISTRY_BASE=<已审核的 Rust 构建镜像>` 预热 Cargo 依赖。`rust-ci` 只复制索引和包归档。Runner 按 `Cargo.lock` 验证依赖，缓存完整时离线编译，缺包时正常连接注册源。
 
 推送 `main` 会触发构建，也可在仓库的「流水线」手动运行。各作业由 Runner 从 Forge 获取指定提交。流水线构建前端和三个 Rust 二进制，再下载本次产物核验版本、提交和 SHA-256，执行 `forged self-test`。通过后可从该次流水线下载 `forge-linux-amd64`。CI 作业以普通用户在容器内运行，部署由独立的更新服务负责。 [启动独立 Runner](user-guide-03.md#启动独立-runner)

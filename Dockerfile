@@ -1,3 +1,5 @@
+ARG RUST_REGISTRY_BASE=rust-empty-cache
+
 FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS web-toolchain
 WORKDIR /web
 RUN npm install --global pnpm@11.23.0
@@ -8,6 +10,16 @@ WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends \
       cmake libclang-dev libssl-dev pkg-config && \
     rm -rf /var/lib/apt/lists/*
+
+FROM rust-toolchain AS rust-empty-cache
+RUN mkdir -p /usr/local/cargo/registry/cache /usr/local/cargo/registry/index
+
+FROM ${RUST_REGISTRY_BASE} AS rust-registry-cache
+
+FROM rust-toolchain AS rust-ci
+COPY --from=rust-registry-cache /usr/local/cargo/registry/cache/ /opt/forge-cargo/cache/
+COPY --from=rust-registry-cache /usr/local/cargo/registry/index/ /opt/forge-cargo/index/
+RUN chmod -R a+rX /opt/forge-cargo
 
 FROM web-toolchain AS web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
