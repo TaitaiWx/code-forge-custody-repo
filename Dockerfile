@@ -1,6 +1,27 @@
 ARG RUST_REGISTRY_BASE=rust-empty-cache
 ARG PNPM_STORE_BASE=web-empty-store
 
+FROM ubuntu:24.04 AS rust-runtime-base
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl git libssl3t64 postgresql-client-16 tini && \
+    rm -rf /var/lib/apt/lists/* && \
+    groupadd --gid 10001 forged && \
+    useradd --uid 10001 --gid forged --home-dir /data --no-create-home --shell /usr/sbin/nologin forged && \
+    install -d -m 0750 -o forged -g forged /data /data/repos
+USER forged
+WORKDIR /data
+VOLUME ["/data"]
+EXPOSE 8080 2222
+ENV HOME=/data \
+    FORGED_DATA_DIR=/data \
+    FORGED_HTTP_ADDR=:8080 \
+    FORGED_SSH_ADDR=:2222 \
+    FORGED_CI_REQUIRE_EXTERNAL_RUNNER=true \
+    FORGED_BACKUP_SCHEDULE_HOURS=24 \
+    FORGED_BACKUP_RETAIN=7
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/forged"]
+CMD ["serve", "--migrate"]
+
 FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS web-toolchain
 WORKDIR /web
 RUN npm install --global pnpm@11.23.0
@@ -56,24 +77,5 @@ RUN mkdir -p "${CARGO_HOME}/registry" && \
     install -d /out && \
     install -m 0755 backend/target/release/forged backend/target/release/forged-runner backend/target/release/forge /out/
 
-FROM ubuntu:24.04 AS rust-runtime
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl git libssl3t64 postgresql-client-16 tini && \
-    rm -rf /var/lib/apt/lists/* && \
-    groupadd --gid 10001 forged && \
-    useradd --uid 10001 --gid forged --home-dir /data --no-create-home --shell /usr/sbin/nologin forged && \
-    install -d -m 0750 -o forged -g forged /data /data/repos
+FROM rust-runtime-base AS rust-runtime
 COPY --from=rust-backend /out/ /usr/local/bin/
-USER forged
-WORKDIR /data
-VOLUME ["/data"]
-EXPOSE 8080 2222
-ENV HOME=/data \
-    FORGED_DATA_DIR=/data \
-    FORGED_HTTP_ADDR=:8080 \
-    FORGED_SSH_ADDR=:2222 \
-    FORGED_CI_REQUIRE_EXTERNAL_RUNNER=true \
-    FORGED_BACKUP_SCHEDULE_HOURS=24 \
-    FORGED_BACKUP_RETAIN=7
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/forged"]
-CMD ["serve", "--migrate"]

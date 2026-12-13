@@ -179,7 +179,9 @@ PostgreSQL 演练设置 `FORGED_DB_DRIVER=postgres`，为 `FORGED_DATABASE_URL` 
 
 ### 内网 CI 机更新
 
-GitHub Actions 在 `main` 的整套 CI 通过后推进 `ci-ready` 标签。内网 CI 机用仓库级只读部署密钥检查标签，从对应提交构建镜像并运行自检。部署复用现有 PostgreSQL、Git 数据卷和 Runner。有作业执行时，下次检查再更新。迁移变更按上面的维护窗口流程执行。
+把变更合入 Forge 的受保护 `main` 会触发原生流水线。CI 机每 5 秒检查当前 `main` 的最新推送流水线，通过后下载并校验制品，用它组装运行镜像并启动自检。部署复用现有 PostgreSQL、Git 数据卷和 Runner，等正在执行的作业结束再更新。新版本启动失败时恢复旧容器；该次运行会记入 systemd 状态目录，待新流水线通过后再部署。结构变更按维护窗口处理。
+
+在发布机用 `docker build --target rust-runtime-base -t forged-runtime:24.04 .` 准备运行镜像。将仅读取源码仓库的服务账号令牌保存在 `/etc/forged-ci-update/forge-token`，由 systemd 的 `LoadCredential` 提供给更新服务。GitHub Actions 独立运行其 CI。
 
 现有 `fwx-ci` 主机使用 [更新程序](../deploy/update-ci-host.py) 和 [systemd 定时任务](../resources/systemd/forged-ci-update.timer)。运行 `systemctl status forged-ci-update.timer` 查看调度，运行 `journalctl -u forged-ci-update.service` 查看实际部署的提交和就绪结果。
 
@@ -226,7 +228,5 @@ docker build --target rust-ci -t forged-ci-rust:1.94.1-bookworm .
 ```
 
 可用 `PNPM_STORE_BASE` 和 `RUST_REGISTRY_BASE` 构建参数从已审核的镜像预热依赖。工具链只复制包管理器缓存。Runner 仍按锁文件验证依赖，缺包时连接注册源。
-
-内网更新服务可用 `FORGED_CI_RUST_REGISTRY_BASE` 指定同一 Cargo 缓存镜像。发布构建仍以 CI 批准的提交和它的锁文件为准。
 
 推送 `main` 会触发构建，也可在仓库的「流水线」手动运行。各作业由 Runner 从 Forge 获取指定提交。流水线构建前端和三个 Rust 二进制，再下载本次产物核验版本、提交和 SHA-256，执行 `forged self-test`。通过后可从该次流水线下载 `forge-linux-amd64`。CI 作业以普通用户在容器内运行，部署由独立的更新服务负责。 [启动独立 Runner](user-guide-03.md#启动独立-runner)

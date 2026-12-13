@@ -1,23 +1,39 @@
 #!/usr/bin/env python3
-"""Deploy the GitHub CI-approved revision to the internal Forge Docker host."""
+"""Deploy the verified Forge build for the current main branch."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 from urllib.error import URLError
-from urllib.request import ProxyHandler, build_opener
+from urllib.parse import urlencode
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
-REPOSITORY = "git@ssh.github.com:TaitaiWx/code-forge-custody-repo.git"
-TAG = "refs/tags/ci-ready"
-STATE = Path.home() / ".local/share/forged-ci-update"
-GIT_DIR = STATE / "source.git"
 SERVICE = "forged"
 BASE_URL = "http://127.0.0.1:18080"
-CLIENT = build_opener(ProxyHandler({}))
+OWNER = "admin"
+REPOSITORY = "code-forge-custody-repo"
+REPO_API = f"/api/repos/{OWNER}/{REPOSITORY}"
+WORKFLOW = ".forge/workflow.yaml"
+ARTIFACT = "forge-linux-amd64"
+BINARIES = ("forged", "forged-runner", "forge")
+MAX_ARTIFACT_SIZE = 512 << 20
+RUNTIME_IMAGE = "forged-runtime:24.04"
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+CLIENT = build_opener(ProxyHandler({}), NoRedirect())
 
 
 def run(*args, stdout=None, env=None):
@@ -28,27 +44,87 @@ def capture(*args, env=None):
     return run(*args, stdout=subprocess.PIPE, env=env).strip()
 
 
-def git(*args):
-    return capture("git", "--git-dir", str(GIT_DIR), *args)
+def open_request(path, token=None, timeout=4):
+    headers = {"Authorization": "Bearer " + token} if token else {}
+    return CLIENT.open(Request(BASE_URL + path, headers=headers), timeout=timeout)
 
 
-def approved_revision():
-    if not GIT_DIR.exists():
-        git("init", "--bare")
-    records = git("ls-remote", "--refs", REPOSITORY, TAG)
-    if not records:
-        print("Waiting for the first CI-approved revision.")
-        return None
-    git("fetch", "--no-tags", REPOSITORY, "refs/heads/main:refs/remotes/origin/main",
-        TAG + ":refs/forged/ci-ready")
-    revision = git("rev-parse", "refs/forged/ci-ready^{commit}")
-    git("merge-base", "--is-ancestor", revision, "refs/remotes/origin/main")
+def request(path, timeout=4, token=None):
+    with open_request(path, token, timeout) as response:
+        return response.read().decode()
+
+
+def api(path, token):
+    return json.loads(request(path, token=token))
+
+
+def main_revision(token):
+    branches = api(f"{REPO_API}/branches", token)
+    revision = next((branch["commit"] for branch in branches if branch["name"] == "main"), None)
+    if revision is not None and not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision):
+        raise RuntimeError("Forge returned an invalid main revision")
     return revision
 
 
-def request(path, timeout=4):
-    with CLIENT.open(BASE_URL + path, timeout=timeout) as response:
-        return response.read().decode()
+def approved_artifact(token, revision):
+    query = urlencode({"owner": OWNER, "repository": REPOSITORY, "commit": revision, "limit": 100})
+    runs = api(f"/api/pipelines?{query}", token)["items"]
+    candidates = (run for run in runs if run["workflow"] == WORKFLOW
+                  and run["commit_sha"] == revision and run["ref"] == "main"
+                  and run["trigger"] == "push")
+    latest = max(candidates, key=lambda run: run["id"], default=None)
+    if latest is None or latest["status"] != "success":
+        return None
+
+    pipeline_id = latest["id"]
+    detail = api(f"{REPO_API}/pipelines/{pipeline_id}", token)
+    jobs = {job["name"]: job for job in detail["jobs"]}
+    if detail["pipeline"] != {key: latest[key] for key in detail["pipeline"]} or any(
+        jobs.get(name, {}).get("status") != "success" for name in ("web", "binaries", "verify")
+    ):
+        return None
+
+    artifacts = [item for item in api(f"{REPO_API}/pipelines/{pipeline_id}/artifacts", token)
+                 if item["name"] == ARTIFACT and item["job_id"] == jobs["binaries"]["id"]]
+    if len(artifacts) != 1:
+        raise RuntimeError("Expected one verified Forge deployment artifact")
+    return pipeline_id, artifacts[0]
+
+
+def unpack_artifact(archive, directory, revision):
+    expected = {*BINARIES, "COMMIT", "SHA256SUMS"}
+    found = set()
+    total = 0
+    with tarfile.open(archive, mode="r|gz") as bundle:
+        for entry in bundle:
+            name = entry.name.removeprefix("./")
+            if entry.isdir() and name in ("", "."):
+                continue
+            total += entry.size
+            limit = MAX_ARTIFACT_SIZE if name in BINARIES else 1024
+            if (name not in expected or name in found or not entry.isfile()
+                    or not 0 < entry.size <= limit or total > MAX_ARTIFACT_SIZE):
+                raise RuntimeError("Invalid Forge deployment archive")
+            with bundle.extractfile(entry) as source, (directory / name).open("xb") as output:
+                shutil.copyfileobj(source, output)
+            found.add(name)
+    if found != expected or (directory / "COMMIT").read_text().strip() != revision:
+        raise RuntimeError("The artifact does not match the approved Forge revision")
+
+    checksums = {}
+    for line in (directory / "SHA256SUMS").read_text().splitlines():
+        entry = re.fullmatch(r"([0-9a-f]{64})  (COMMIT|forge|forged|forged-runner)", line)
+        if not entry or entry[2] in checksums:
+            raise RuntimeError("Invalid Forge artifact checksum manifest")
+        checksums[entry[2]] = entry[1]
+    if checksums.keys() != expected - {"SHA256SUMS"}:
+        raise RuntimeError("Incomplete Forge artifact checksum manifest")
+    for name, expected_hash in checksums.items():
+        with (directory / name).open("rb") as payload:
+            if hashlib.file_digest(payload, "sha256").hexdigest() != expected_hash:
+                raise RuntimeError(f"Forge artifact checksum mismatch: {name}")
+        if name in BINARIES:
+            (directory / name).chmod(0o755)
 
 
 def idle():
@@ -92,20 +168,37 @@ def candidate_schema(image, current):
     ))
 
 
-def build(revision, image):
-    build_args = ["--build-arg", f"VERSION={revision}", "--build-arg", "CARGO_BUILD_JOBS=4"]
-    registry_base = os.environ.get("FORGED_CI_RUST_REGISTRY_BASE")
-    if registry_base:
-        build_args += ["--build-arg", f"RUST_REGISTRY_BASE={registry_base}"]
-    with tempfile.TemporaryFile() as archive:
-        run("git", "--git-dir", str(GIT_DIR), "archive", revision, stdout=archive)
-        archive.seek(0)
-        subprocess.run(
-            ["docker", "build", "--target", "rust-runtime", "--tag", image,
-             "--label", f"org.opencontainers.image.revision={revision}",
-             *build_args, "-"],
-            stdin=archive, check=True, env={**os.environ, "DOCKER_BUILDKIT": "0"},
-        )
+def build(revision, image, artifact, token):
+    size = artifact["size"]
+    if not 0 < size <= MAX_ARTIFACT_SIZE:
+        raise RuntimeError("Invalid Forge artifact download size")
+    run("docker", "image", "inspect", RUNTIME_IMAGE, stdout=subprocess.DEVNULL)
+    with tempfile.TemporaryDirectory() as work:
+        context = Path(work) / "image"
+        context.mkdir()
+        archive = Path(work) / "artifact.tar.gz"
+        with open_request(f"/api/ci/artifacts/download/{artifact['id']}", token, 60) as response:
+            with archive.open("wb") as target:
+                remaining = size
+                while remaining:
+                    block = response.read(min(1 << 20, remaining))
+                    if not block:
+                        raise RuntimeError("Incomplete Forge artifact download")
+                    target.write(block)
+                    remaining -= len(block)
+                if response.read(1):
+                    raise RuntimeError("Forge artifact download exceeds its recorded size")
+        unpack_artifact(archive, context, revision)
+        (context / "Dockerfile").write_text(f"FROM {RUNTIME_IMAGE}\n"
+            f"COPY {' '.join(BINARIES)} /usr/local/bin/\n")
+        run("docker", "build", "--network", "none", "--tag", image,
+            "--label", f"org.opencontainers.image.revision={revision}", str(context),
+            env={**os.environ, "DOCKER_BUILDKIT": "0"})
+    for name in BINARIES:
+        version = capture("docker", "run", "--rm", "--network", "none", "--entrypoint",
+                          f"/usr/local/bin/{name}", image, "--version")
+        if version != f"{name} {revision}":
+            raise RuntimeError(f"Candidate {name} has an unexpected version")
     run("docker", "run", "--rm", "--network", "none", image, "self-test")
 
 
@@ -157,26 +250,38 @@ def replace(current, image, revision):
 
 
 def main():
-    revision = approved_revision()
+    token = (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "forge-token").read_text().strip()
+    revision = main_revision(token)
     if revision is None:
         return
     current, = json.loads(capture("docker", "inspect", SERVICE))
     current_labels = current["Config"]["Labels"] or {}
     if current_labels.get("org.opencontainers.image.revision") == revision:
-        print(f"Forge is already running {revision}.")
         return
-    if not current["State"]["Running"] or not idle():
-        print("Forge is stopped or has active CI jobs. Retrying at the next interval.")
+    release = approved_artifact(token, revision)
+    if release is None or not current["State"]["Running"] or not idle():
+        return
+    pipeline_id, artifact = release
+    state = Path(os.environ["STATE_DIRECTORY"])
+    failed = state / "failed-pipeline"
+    if failed.exists() and failed.read_text().strip() == str(pipeline_id):
         return
     image = "forged-ci:" + revision
-    build(revision, image)
+    build(revision, image, artifact, token)
     status = candidate_schema(image, current)
     if status != schema_status(SERVICE) or status["pending"] or status["unknown"]:
         raise RuntimeError("Schema changes require a maintenance upgrade with a database backup")
     if capture("docker", "inspect", "--format", "{{.Id}}", SERVICE) != current["Id"]:
         raise RuntimeError("The live Forge container changed while building")
-    if replace(current, image, revision):
-        print(f"Forge deployed {revision} and passed its readiness check.")
+    if main_revision(token) != revision or approved_artifact(token, revision) != release:
+        return
+    try:
+        if replace(current, image, revision):
+            failed.unlink(missing_ok=True)
+            print(f"Forge deployed {revision} from pipeline {pipeline_id} and passed readiness.")
+    except Exception:
+        failed.write_text(f"{pipeline_id}\n")
+        raise
 
 
 if __name__ == "__main__":

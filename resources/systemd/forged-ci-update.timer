@@ -1,9 +1,10 @@
 [Unit]
-Description=Check for a CI-approved Forge revision
+Description=Check for a verified Forge main build
 
 [Timer]
 OnBootSec=2min
-OnUnitInactiveSec=2min
+OnUnitInactiveSec=5s
+AccuracySec=1s
 
 [Install]
 WantedBy=timers.target

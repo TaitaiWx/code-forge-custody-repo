@@ -1,5 +1,5 @@
 [Unit]
-Description=Deploy the CI-approved Forge revision
+Description=Deploy the verified Forge main build
 Wants=network-online.target
 After=network-online.target docker.service
 Requires=docker.service
@@ -8,6 +8,8 @@ Requires=docker.service
 Type=oneshot
 User=fwx
 UMask=0077
-Environment="GIT_SSH_COMMAND=ssh -p 443 -i /home/fwx/.local/share/forged-ci-update/github -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/home/fwx/.local/share/forged-ci-update/known_hosts"
+StateDirectory=forged-ci-update
+StateDirectoryMode=0700
+LoadCredential=forge-token:/etc/forged-ci-update/forge-token
 ExecStart=/usr/bin/python3 /home/fwx/.local/libexec/forged-ci-update.py
-TimeoutStartSec=75min
+TimeoutStartSec=10min
