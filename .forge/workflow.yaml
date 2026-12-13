@@ -18,7 +18,12 @@ jobs:
           test -z "$(git remote)"
           printf 'Building web assets from Forge commit %s\n' "$FORGED_COMMIT"
           cd web
-          pnpm install --frozen-lockfile
+          store="$HOME/.pnpm-store"
+          export XDG_CACHE_HOME="$HOME/.cache"
+          mkdir -p "$store" "$XDG_CACHE_HOME/pnpm"
+          cp -R /opt/forge-pnpm/store/. "$store/"
+          cp -R /opt/forge-pnpm/metadata/. "$XDG_CACHE_HOME/pnpm/"
+          pnpm install --frozen-lockfile --prefer-offline --store-dir "$store"
           pnpm build
       - uses: actions/upload-artifact@v4
         with:

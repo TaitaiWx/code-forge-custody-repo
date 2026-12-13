@@ -1,9 +1,20 @@
 ARG RUST_REGISTRY_BASE=rust-empty-cache
+ARG PNPM_STORE_BASE=web-empty-store
 
 FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS web-toolchain
 WORKDIR /web
 RUN npm install --global pnpm@11.23.0
 RUN apk add --no-cache curl git
+
+FROM web-toolchain AS web-empty-store
+RUN mkdir -p /root/.local/share/pnpm/store /root/.cache/pnpm
+
+FROM ${PNPM_STORE_BASE} AS web-store-cache
+
+FROM web-toolchain AS web-ci
+COPY --from=web-store-cache /root/.local/share/pnpm/store/ /opt/forge-pnpm/store/
+COPY --from=web-store-cache /root/.cache/pnpm/ /opt/forge-pnpm/metadata/
+RUN chmod -R a+rX /opt/forge-pnpm
 
 FROM rust:1.94.1-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55 AS rust-toolchain
 WORKDIR /src
