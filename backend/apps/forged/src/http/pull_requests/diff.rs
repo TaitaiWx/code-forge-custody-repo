@@ -8,6 +8,8 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use forged_git::CompareError;
+use serde_json::json;
 
 pub(super) fn router() -> Router<RepositoryState> {
     Router::new()
@@ -19,6 +21,29 @@ pub(super) fn router() -> Router<RepositoryState> {
             "/api/repos/{owner}/{name}/pulls/{number}/diff",
             get(pull_request),
         )
+        .route("/api/repos/{owner}/{name}/prs/{number}/head", get(head))
+        .route("/api/repos/{owner}/{name}/pulls/{number}/head", get(head))
+}
+
+async fn head(
+    State(state): State<RepositoryState>,
+    Path((owner, name, number)): Path<(String, String, i64)>,
+    headers: HeaderMap,
+) -> Result<Response, Response> {
+    let (repository, actor) = state.authorize(&headers, &owner, &name, false).await?;
+    let actor = actor.ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "unauthorized"))?;
+    let pull = super::load_from(&state, repository.id, number).await?;
+    let (_, git) = state
+        .open_authorized(repository, Some(actor.id), false)
+        .await?;
+    let head_sha = git
+        .resolve_pull_request_comparison_head(&pull.source_branch, pull.source_repo_id)
+        .await
+        .map_err(compare_error)?
+        .ok_or_else(|| compare_error(CompareError::RefNotFound.into()))?;
+    Ok(private_response(
+        Json(json!({ "head_sha": head_sha })).into_response(),
+    ))
 }
 
 async fn pull_request(

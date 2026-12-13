@@ -95,7 +95,7 @@ export default function Layout({ user, onLogout, children }: Props) {
   return (
     <AppShell
       className={styles.shell}
-      brand={<Link className={styles.brand} to={user ? '/repos' : '/'}>forged<span>.</span></Link>}
+      brand={<Link className={styles.brand} to={user ? '/repos' : '/'}>Forged<span>.</span></Link>}
       brandIcon={<ForgeMark size={29} />}
       navigationLabel={t('nav.workspace')}
       navigationKey={key}
@@ -116,7 +116,7 @@ export default function Layout({ user, onLogout, children }: Props) {
             <Link to={currentArea.id} aria-current={currentArea.id === pathname ? 'page' : undefined}>{currentArea.label}</Link></>}
         </div>
         <Link className={styles.mobileBrand} to={user ? '/repos' : '/'}>
-          <ForgeMark size={21} /><span>forged<b>.</b></span>
+          <ForgeMark size={21} /><span>Forged<b>.</b></span>
         </Link>
         {user && <>
           <Button className={styles.command} variant="outline" color="neutral" size="small"
@@ -142,7 +142,7 @@ export default function Layout({ user, onLogout, children }: Props) {
           {user ? (
             <Button variant="ghost" color="neutral" size="small" aria-label={user.username}
               className={styles.account} endIcon={<Icon name="chevronDown" size={12} />}>
-              <Avatar name={user.username} size="small" shape="rounded" className="avatar-ingot" />
+              <Avatar name={user.username} size="small" shape="rounded" />
             </Button>
           ) : <IconButton size="small" variant="ghost" color="neutral" label={t('nav.settings')} icon={<Icon name="settings" size={16} />} />}
         </Menu>

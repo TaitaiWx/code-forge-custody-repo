@@ -1,10 +1,16 @@
 use std::{
-    io::{self, BufRead, IsTerminal, Write},
+    fs::File,
+    io::{self, BufRead, IsTerminal, Read, Write},
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
+};
 use clap::{Args, Subcommand};
 use reqwest::{
     Method, Url,
@@ -28,6 +34,40 @@ pub(crate) enum Command {
     Logout(HostOption),
     /// Show the saved username for the selected host.
     Whoami(HostOption),
+    /// Manage SSH public keys on the signed-in account.
+    SshKey {
+        #[command(subcommand)]
+        command: SshKeyCommand,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum SshKeyCommand {
+    /// List registered SSH public keys and their fingerprints.
+    List(HostOption),
+    /// Register an OpenSSH public key from a file.
+    Add(AddSshKeyOptions),
+    /// Remove a registered SSH key by ID.
+    Remove(RemoveSshKeyOptions),
+}
+
+#[derive(Args)]
+pub(crate) struct AddSshKeyOptions {
+    #[command(flatten)]
+    host: HostOption,
+    #[arg(value_name = "PUBLIC_KEY_FILE")]
+    path: PathBuf,
+    /// Name to display for this key.
+    #[arg(long)]
+    title: String,
+}
+
+#[derive(Args)]
+pub(crate) struct RemoveSshKeyOptions {
+    #[command(flatten)]
+    host: HostOption,
+    #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+    id: i64,
 }
 
 #[derive(Args)]
@@ -50,6 +90,11 @@ pub(crate) fn run(command: Command) -> Result<()> {
         Command::Login(options) => login(options),
         Command::Logout(options) => logout(options),
         Command::Whoami(options) => whoami(options),
+        Command::SshKey { command } => match command {
+            SshKeyCommand::List(options) => list_ssh_keys(options),
+            SshKeyCommand::Add(options) => add_ssh_key(options),
+            SshKeyCommand::Remove(options) => remove_ssh_key(options),
+        },
     }
 }
 
@@ -222,6 +267,92 @@ fn whoami(options: HostOption) -> Result<()> {
     }
     println!("{} on {host}", credential.user);
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct SshKey {
+    id: i64,
+    title: String,
+    fingerprint: String,
+}
+
+#[derive(Deserialize)]
+struct CreatedSshKey {
+    id: i64,
+}
+
+fn list_ssh_keys(options: HostOption) -> Result<()> {
+    let api = Api::for_host(options.host.as_deref())?;
+    let keys: Vec<SshKey> = api.get(api.url(&["api", "user", "keys"]))?;
+    if keys.is_empty() {
+        eprintln!("(no registered SSH keys)");
+    }
+    for key in keys {
+        println!("#{:<5}  {:<50}  {}", key.id, key.fingerprint, key.title);
+    }
+    Ok(())
+}
+
+fn add_ssh_key(options: AddSshKeyOptions) -> Result<()> {
+    let title = options.title.trim();
+    required(title, "--title required")?;
+    let public_key = read_ssh_public_key(&options.path)?;
+    let api = Api::for_host(options.host.host.as_deref())?;
+    let key: CreatedSshKey = api.post(
+        api.url(&["api", "user", "keys"]),
+        &json!({"title": title, "public_key": public_key}),
+    )?;
+    println!("Added SSH key #{}", key.id);
+    Ok(())
+}
+
+fn remove_ssh_key(options: RemoveSshKeyOptions) -> Result<()> {
+    let api = Api::for_host(options.host.host.as_deref())?;
+    api.delete(api.url(&["api", "user", "keys", &options.id.to_string()]))?;
+    println!("Removed SSH key #{}", options.id);
+    Ok(())
+}
+
+fn read_ssh_public_key(path: &Path) -> Result<String> {
+    const MAX_KEY_BYTES: u64 = 64 * 1024;
+    const FORMAT_ERROR: &str = "expected a file containing one OpenSSH public key";
+
+    let metadata = path.metadata().context("open SSH public key file")?;
+    ensure!(metadata.is_file(), "expected an SSH public key file");
+    let mut contents = String::new();
+    File::open(path)
+        .context("open SSH public key file")?
+        .take(MAX_KEY_BYTES + 1)
+        .read_to_string(&mut contents)
+        .context("read SSH public key file")?;
+    ensure!(
+        contents.len() as u64 <= MAX_KEY_BYTES,
+        "SSH public key file is too large"
+    );
+
+    let key = contents.trim();
+    ensure!(!key.contains(['\n', '\r', '\0']), FORMAT_ERROR);
+    let mut fields = key.split_ascii_whitespace();
+    let algorithm = fields.next().context(FORMAT_ERROR)?;
+    ensure!(
+        ["ssh-", "ecdsa-", "sk-"]
+            .iter()
+            .any(|prefix| algorithm.starts_with(prefix)),
+        FORMAT_ERROR
+    );
+    let encoded = fields.next().context(FORMAT_ERROR)?;
+    let bytes = STANDARD
+        .decode(encoded)
+        .or_else(|_| STANDARD_NO_PAD.decode(encoded))
+        .map_err(|_| anyhow::anyhow!(FORMAT_ERROR))?;
+    let algorithm_length = (algorithm.len() as u32).to_be_bytes();
+    // The SSH wire format begins with a length-prefixed key algorithm name.
+    ensure!(
+        bytes.starts_with(&algorithm_length)
+            && bytes.get(4..4 + algorithm.len()) == Some(algorithm.as_bytes()),
+        FORMAT_ERROR
+    );
+    Ok(key.to_owned())
 }
 
 fn prompt(input: &mut impl BufRead, label: &str) -> Result<String> {

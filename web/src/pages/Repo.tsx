@@ -29,7 +29,6 @@ import { RepoOnboard } from '../api'
 import AskRepoAI from '../components/AskRepoAI'
 import { Icon, type IconName } from '../components/Icon'
 import RevisionRuns from '../components/RevisionRuns'
-import { usePointerGlow } from '../components/SpotlightSurface'
 import { useDocumentTitle } from '../hooks'
 import { decodeRepositorySegment, repositoryFilePage, repositoryFileParams, repositoryPage } from '../repoPaths'
 
@@ -45,7 +44,6 @@ export default function RepoLayout({ viewer }: { viewer?: User }) {
   const refreshBranches = () => setBranchAttempt(attempt => attempt + 1)
   const [error, setError] = useState<string | null>(null)
   const t = useT()
-  const headerGlow = usePointerGlow<HTMLElement>()
 
   useEffect(() => {
     let current = true
@@ -82,13 +80,7 @@ export default function RepoLayout({ viewer }: { viewer?: User }) {
 
   return (
     <div className={viewStyles.workspace}>
-      <header
-        ref={headerGlow.ref}
-        onPointerMove={headerGlow.onPointerMove}
-        onPointerLeave={headerGlow.onPointerLeave}
-        className={viewStyles.repoHeader}
-        data-context={showSummary ? 'source' : 'section'}
-      >
+      <header className={viewStyles.repoHeader}>
         <div className={viewStyles.identityBar}>
           <div className={viewStyles.identity}>
             <span className={viewStyles.repoMark}><Icon name={repo.parent_id ? 'fork' : 'repos'} size={20} /></span>
@@ -303,10 +295,7 @@ export function TreeView() {
             <div className={viewStyles.sourceScope}>
               {branchesError ? <Alert color="danger" size="small" action={<Button size="small" variant="ghost" onClick={refreshBranches}>{t('common.refresh')}</Button>}>{branchesError}</Alert>
                 : !branches ? <LoadingState size="small" label={t('common.loading')} />
-                : branches.length === 1 && branches[0].name === ref
-                  ? <span className={viewStyles.currentBranch}><Icon name="branch" size={15} /><code>{ref}</code>
-                    {ref === defaultBranch && <small>{t('work.default')}</small>}</span>
-                  : <Select size="small" aria-label={t('work.branch')}
+                : <Select size="small" aria-label={t('work.branch')}
                 value={ref}
                 onChange={(value) => navigate(repositoryFilePage(owner, name, 'tree', value, subpath))}
                 className={viewStyles['tree-view-choice']}

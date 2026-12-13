@@ -5,30 +5,8 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: .75rem;
+  gap: 1.25rem;
   padding-bottom: 0;
-  background: linear-gradient(180deg, rgb(var(--c-accent) / .05), transparent 70%);
-  box-shadow: inset 0 -1px 0 rgb(var(--c-line));
-}
-/* 鼠标滑过仓库顶栏时，沿水平基线流动的微光光束 */
-.repoHeader::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 1.5px;
-  pointer-events: none;
-  opacity: 0;
-  background: radial-gradient(
-    18rem circle at var(--glow-px, 20%) 100%,
-    rgb(var(--c-accent) / .78),
-    transparent 74%
-  );
-  transition: opacity var(--transition-base);
-}
-.repoHeader[data-glow="on"]::after {
-  opacity: 1;
 }
 .identityBar, .identity, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .62rem; min-width: 0; }
 .identityBar { justify-content: space-between; }
@@ -49,9 +27,6 @@
 .identity h1 > span { font-weight: 400; color: var(--text-muted-color); }
 .identity h1 strong a { color: var(--text-color); font-weight: 720; transition: color var(--transition-fast); }
 .identity h1 a:hover { color: var(--primary-color-text); }
-.repoHeader[data-context="section"] .identity h1 { font-size: 1.0625rem; }
-.repoHeader[data-context="section"] .repoMark { width: 1.8rem; height: 1.8rem; }
-.repoHeader[data-context="section"] .repoMark svg { width: .95rem; height: .95rem; }
 
 /* 仓库导航栏：纯净的下划线式标签栏，紧贴全宽水平基线（无左划线、无厚重胶囊） */
 .navigation[data-part="root"] {
@@ -74,15 +49,6 @@
 .navigation [data-part="group"]::before { content: none; }
 .navigation [data-part="group"] + [data-part="group"] {
   padding-inline-start: .85rem;
-}
-.navigation [data-part="group"] + [data-part="group"]::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: .55rem;
-  bottom: .65rem;
-  width: 1px;
-  background: rgb(var(--c-line));
 }
 .navigation [data-part="group"] > div {
   display: flex;
@@ -121,7 +87,6 @@
 .navigation a [data-part="label"] { font: 540 .85rem/1.3 var(--font-sans); }
 .navigation a [data-part="icon"] { width: auto; height: auto; background: transparent; color: inherit; transition: color var(--transition-fast); }
 .navigation [data-part="group"] + [data-part="group"] [data-part="icon"] { display: none; }
-.navigation [data-part="group"] + [data-part="group"] [data-part="label"] { font-weight: 500; }
 .navigation a:hover {
   background: rgb(var(--c-bg-hover) / .42);
   color: var(--text-color);
@@ -154,21 +119,6 @@
 .sourceAside { gap: 1.25rem; }
 .sourceTools, .sourceScope, .sourceCommands { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; min-width: 0; }
 .sourceTools { justify-content: space-between; }
-.currentBranch {
-  display: inline-flex;
-  align-items: center;
-  gap: .42rem;
-  min-width: 0;
-  padding: .34rem .72rem;
-  border-radius: var(--radius-md);
-  border: 1px solid rgb(var(--c-line-subtle) / .9);
-  background: linear-gradient(158deg, rgb(var(--c-bg-elevated)), rgb(var(--c-bg-subtle)));
-  color: var(--text-color);
-  font-size: .84rem;
-  box-shadow: var(--m-chip);
-}
-.currentBranch code { overflow-wrap: anywhere; }
-.currentBranch small { color: var(--text-muted-color); font-size: .76rem; }
 .sourceCommands { margin-inline-start: auto; }
 .sourceScope { flex: 1 1 auto; }
 .historyLink { display: inline-flex; align-items: center; gap: .32rem; color: var(--text-secondary-color); font-size: .82rem; }
@@ -304,10 +254,9 @@
   .headCommit > svg { display: none; }
   .navigation[data-part="root"] { display: grid; gap: var(--space-0-5); }
   .navigation [data-part="group"] + [data-part="group"] { padding-inline-start: 0; }
-  .navigation [data-part="group"] + [data-part="group"]::before { content: none; }
   .navigation a { min-height: 2.25rem; padding-inline: .55rem; }
   .navigation a [data-part="icon"] { display: none; }
-  .repoHeader { gap: .55rem; }
+  .repoHeader { gap: .9rem; }
   .commitBy { max-width: 32%; }
   .sourceCommands { gap: var(--space-2); }
 }

@@ -32,29 +32,32 @@
 .field { font-family: var(--font-mono); }
 .subheading-large, .collabs-section-action { color: var(--danger-color-text); }
 
+/* 整页单列：每个字段独占一行，标签在上、控件在下，按钮跟在字段之后 */
 .generalForm,
 .merge-queue-settings-form,
 .transfer-section-grid,
-.webhooks-section-grid {
+.webhooks-section-grid,
+.protections-section-form,
+.collabs-section-form,
+.labels-section-form,
+.tag-protections-section-form {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: .65rem .9rem;
-  align-items: end;
+  grid-template-columns: minmax(0, var(--form-field-col));
+  gap: var(--space-3);
+  align-items: start;
 }
-.generalForm { grid-template-columns: minmax(10rem, 1fr) auto auto; }
-.generalForm > :first-child, .generalForm > [role="alert"] { grid-column: 1 / -1; }
-.generalForm > button { justify-self: start; }
-.content, .protections-section-row-spaced { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.generalForm > button,
+.merge-queue-settings-form > button,
+.collabs-section-form > button,
+.labels-section-form > button,
+.tag-protections-section-form > :is(button, a),
+.protections-section-form > button,
+.transfer-section-form > button,
+.transfer-section-grid > button,
+.webhooks-section-grid > button { justify-self: start; }
 .merge-queue-settings-action { justify-self: start; }
-
-.collabs-section-form, .labels-section-form, .tag-protections-section-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
-  align-items: end;
-}
-.collabs-section-content { flex: 1 1 11rem; min-width: 0; }
-.labels-section-form > :has(.labels-section-field) { flex: 0 0 3rem; }
+.content, .protections-section-row-spaced { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.collabs-section-content { min-width: 0; }
 .labels-section-field { width: 3rem; padding-inline: .3rem; }
 .labels-section-field input { align-self: center; height: 1.5rem; padding: 0; cursor: pointer; }
 .labels-section-field input::-webkit-color-swatch-wrapper { padding: 0; }
@@ -95,16 +98,23 @@
 .settingsList > li > * { min-width: 0; }
 .settingsList :is(:global(.inline-controls), :global(.inline-controls-spaced)) { flex-wrap: wrap; }
 
-.merge-queue-settings-row, .tag-protections-section-row, .protections-section-row, .protections-section-row-dense {
+.merge-queue-settings-row, .tag-protections-section-row, .protections-section-row-dense {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: .45rem .85rem;
 }
 .merge-queue-settings-row { font: .8125rem/1.45 var(--font-mono); }
-.protections-section-row { font-size: .875rem; }
+/* 复选框同样一行一个 */
+.protections-section-row {
+  display: grid;
+  grid-template-columns: minmax(0, var(--form-field-col));
+  gap: var(--space-2);
+  align-items: start;
+  font-size: .875rem;
+}
 .protections-section-row-dense { gap: .3rem; }
-.protections-section-form, .transfer-section-form { display: grid; gap: .65rem; }
+.transfer-section-form { display: grid; gap: var(--space-3); }
 .protections-section-protected-branch-approvals-field { max-width: 7rem; }
 .tag-protections-section-field-label { min-width: 0; }
 .transfer-section-detail { margin-top: var(--space-1); }
@@ -112,22 +122,7 @@
 .webhooks-section-title { font: .875rem/1.45 var(--font-mono); overflow-wrap: anywhere; }
 .webhooks-section-detail { color: var(--primary-color-text); }
 
-@container repo-settings (min-width: 58rem) {
-  .generalForm { grid-template-columns: minmax(14rem, 2fr) minmax(8rem, 1fr) auto auto; }
-  .generalForm > :first-child { grid-column: auto; }
-  .merge-queue-settings-form { grid-template-columns: minmax(6rem, 1fr) minmax(10rem, 1.5fr) repeat(2, minmax(6rem, 1fr)) auto; }
-}
 @container repo-settings (max-width: 46rem) {
   .section > section { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
   .section > section > *, .section > section > h2 { grid-area: auto / 1; }
-}
-@container repo-settings (max-width: 32rem) {
-  .transfer-section-grid, .merge-queue-settings-form, .webhooks-section-grid { grid-template-columns: minmax(0, 1fr); }
-  .generalForm { grid-template-columns: minmax(0, 1fr) auto; }
-  .generalForm > :nth-child(2) { grid-column: 1 / -1; }
-  .collabs-section-content { flex-basis: 100%; }
-  .labels-section-form:has(.labels-section-field) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
 }

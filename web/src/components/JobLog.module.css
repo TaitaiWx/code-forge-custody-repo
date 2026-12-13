@@ -1,0 +1,68 @@
+.terminal {
+  container-type: inline-size;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--surface-color);
+  border: 1px solid rgb(var(--c-line-subtle));
+  border-radius: var(--radius-md);
+}
+.terminalBar, .logTitle, .logActions, .logSearch, .matchActions { display: flex; align-items: center; flex-wrap: wrap; }
+.terminalBar { justify-content: space-between; gap: var(--space-1) var(--space-3); padding: var(--space-1) var(--space-3) var(--space-1) var(--space-4); min-height: 2.75rem; }
+.logTitle { gap: .7rem; }
+.logActions { gap: .65rem; }
+.terminalBar h4 { display: inline-flex; align-items: center; gap: .45rem; font-size: .86rem; font-weight: 620; }
+.logCount, .logActions [data-part="label"], .matchStatus, .logScope { color: var(--text-secondary-color); font-size: .79rem; }
+.logCount, .matchStatus { font-variant-numeric: tabular-nums; }
+.logSearch { flex: 1 1 100%; gap: var(--space-1) var(--space-2); padding-block: var(--space-1); }
+.searchInput { flex: 1 1 10rem; min-width: 0; max-width: 22rem; }
+.matchActions { flex-wrap: nowrap; }
+.previousIcon { rotate: 180deg; }
+.logScope { flex-basis: 100%; margin: 0 0 var(--space-2); }
+.console {
+  --log-ansi-0: #8a7e72;
+  --log-ansi-1: var(--forge-console-error);
+  --log-ansi-2: #a2c579;
+  --log-ansi-3: #e3ba68;
+  --log-ansi-4: #89b7ed;
+  --log-ansi-5: #ce9ddb;
+  --log-ansi-6: #84c6ca;
+  --log-ansi-7: var(--forge-console-text);
+  --log-ansi-8: var(--forge-console-muted);
+  --log-ansi-9: #ffb3aa;
+  --log-ansi-10: #c5e69b;
+  --log-ansi-11: #ffda86;
+  --log-ansi-12: #b4d5fa;
+  --log-ansi-13: #edbcf6;
+  --log-ansi-14: #ade7ed;
+  --log-ansi-15: #fff9f0;
+  min-height: 5rem;
+  max-height: min(56vh, 40rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: .6rem 0;
+  background: var(--forge-console-surface);
+  color: var(--forge-console-text);
+  scrollbar-color: var(--forge-console-muted) transparent;
+}
+.console:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: -.125rem; }
+.console pre, .console p { margin: 0; font: .82rem/1.65 var(--font-mono); tab-size: 4; }
+.console p { padding-inline: var(--space-4); color: var(--forge-console-muted); }
+.logLine { --log-default-color: var(--forge-console-text); display: grid; grid-template-columns: minmax(2ch, 3ch) 8ch minmax(0, 1fr); gap: var(--space-4); padding: var(--space-0-5) var(--space-4); }
+.lineNumber, .lineTime { color: var(--forge-console-muted); font-variant-numeric: tabular-nums; user-select: none; }
+.lineNumber { text-align: end; }
+.lineText { color: var(--log-default-color); white-space: pre-wrap; overflow-wrap: anywhere; }
+.logLine[data-stream="stderr"] { --log-default-color: var(--forge-console-error); }
+.logLine[data-stream="system"] { --log-default-color: var(--forge-console-system); }
+.logLine[data-matching] { background: color-mix(in srgb, var(--forge-console-keyword) 12%, transparent); }
+.lineText mark { background: var(--forge-console-keyword); color: var(--forge-console-surface); border-radius: var(--radius-sm); }
+
+@container (max-width: 30rem) {
+  .terminalBar { padding-inline: .65rem; }
+  .logLine { grid-template-columns: minmax(2ch, 3ch) minmax(0, 1fr); gap: .65rem; padding-inline: .6rem; }
+  .lineTime { display: none; }
+}
+
+@media (forced-colors: active) {
+  .console { background: Canvas; color: CanvasText; }
+  .logLine[data-matching] .lineNumber, .lineText mark { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}

@@ -1,6 +1,6 @@
 {
   "openapi": "3.0.0",
-  "info": {"title": "forged API", "version": "1.0.0",
+  "info": {"title": "Forged API", "version": "1.0.0",
     "description": "Forge API reference. Available operations depend on the runtime and enabled features."},
   "servers": [{"url": "/", "description": "this instance"}],
   "tags": [
@@ -82,6 +82,10 @@
       "post": {"tags":["prs"], "summary": "Open PR", "responses": {"201": {"description":"pr"}}}
     },
     "/api/repos/{owner}/{name}/prs/{number}/diff": {"get": {"tags":["prs"], "summary": "PR diff", "responses": {"200": {"description":"diff"}}}},
+    "/api/repos/{owner}/{name}/prs/{number}/head": {
+      "parameters": [{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"number","in":"path","required":true,"schema":{"type":"integer"}}],
+      "get":{"tags":["prs"],"summary":"Get the head commit of a pull request","responses":{"200":{"description":"PR head commit","content":{"application/json":{"schema":{"type":"object","required":["head_sha"],"properties":{"head_sha":{"type":"string"}}}}}},"401":{"description":"Authentication required"},"404":{"description":"Repository or pull request not found"}}}
+    },
     "/api/repos/{owner}/{name}/pulls/{number}/threads/resolve": {
       "parameters": [{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"number","in":"path","required":true,"schema":{"type":"integer"}}],
       "post":{"tags":["prs"],"summary":"Resolve inline review comments for a file and line","requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["file"],"properties":{"file":{"type":"string"},"line":{"type":"integer","minimum":0,"maximum":10000000,"default":0},"side":{"type":"string","enum":["old","new"],"description":"Omit to update both sides at the same line number."}}}}}},"responses":{"200":{"description":"Updated thread"},"400":{"description":"Invalid file, line or side"}}}

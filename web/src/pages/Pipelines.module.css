@@ -64,52 +64,7 @@
 .relationships, .relationships > div { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; min-width: 0; }
 .relationships button { max-width: 100%; white-space: normal; height: auto; min-height: 1.8rem; overflow-wrap: anywhere; }
 
-.terminal {
-  container-type: inline-size;
-  min-width: 0;
-  overflow: hidden;
-  background: var(--surface-color);
-  border: 1px solid rgb(var(--c-line-subtle));
-  border-radius: var(--radius-md);
-}
-.terminalBar, .logTitle, .logActions { display: flex; align-items: center; flex-wrap: wrap; }
-.terminalBar { justify-content: space-between; gap: var(--space-1) var(--space-3); padding: var(--space-1) var(--space-3) var(--space-1) var(--space-4); min-height: 2.75rem; }
-.logTitle { gap: .7rem; }
-.logActions { gap: .65rem; }
-.terminalBar h4 { display: inline-flex; align-items: center; gap: .45rem; font-size: .86rem; font-weight: 620; }
-.logCount, .logActions [data-part="label"] { color: var(--text-secondary-color); font-size: .79rem; }
-.logCount { font-variant-numeric: tabular-nums; }
-.console {
-  min-height: 5rem;
-  max-height: min(56vh, 40rem);
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: .6rem 0;
-  background: var(--forge-console-surface);
-  color: var(--forge-console-text);
-  scrollbar-color: var(--forge-console-muted) transparent;
-}
-.console:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: -.125rem; }
-.console pre, .console p { margin: 0; font: .82rem/1.65 var(--font-mono); tab-size: 4; }
-.console p { padding-inline: var(--space-4); color: var(--forge-console-muted); }
-.logLine { display: grid; grid-template-columns: minmax(2ch, 3ch) 8ch minmax(0, 1fr); gap: var(--space-4); padding: var(--space-0-5) var(--space-4); }
-.lineNumber, .lineTime { color: var(--forge-console-muted); font-variant-numeric: tabular-nums; user-select: none; }
-.lineNumber { text-align: end; }
-.lineText { white-space: pre-wrap; overflow-wrap: anywhere; }
-.logLine[data-stream="stderr"] .lineText { color: var(--forge-console-error); }
-.logLine[data-stream="system"] .lineText { color: var(--forge-console-system); }
-
-@container (max-width: 30rem) {
-  .terminalBar { padding-inline: .65rem; }
-  .logLine { grid-template-columns: minmax(2ch, 3ch) minmax(0, 1fr); gap: .65rem; padding-inline: .6rem; }
-  .lineTime { display: none; }
-}
-
 @media (max-width: 48rem) {
   .detail[data-single] > .jobInspector { grid-row: 2; }
   .singleRail > aside { grid-row: 3; }
-}
-@media (forced-colors: active) {
-  .console { background: Canvas; color: CanvasText; }
-  .console .logLine .lineText, .console .lineTime, .console .lineNumber, .console p { color: CanvasText; }
 }

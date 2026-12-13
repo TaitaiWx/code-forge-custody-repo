@@ -290,7 +290,7 @@ function SiteSettingsPanel() {
             <Input
               defaultValue={s.site_name}
               onBlur={(e) => { if (e.target.value !== s.site_name) save({ site_name: e.target.value }) }}
-              placeholder="forged"
+              placeholder="Forged"
             />
           </div>
           <div>

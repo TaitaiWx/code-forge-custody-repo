@@ -1,7 +1,7 @@
-import { Alert, Button, DescriptionList, Empty, IconButton, List, ListItem, LoadingState, Switch, TextLink } from 'minerva-design'
-import { memo, useEffect, useRef, useState } from 'react'
+import { Alert, Button, DescriptionList, Empty, List, ListItem, LoadingState, TextLink } from 'minerva-design'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { AI, AIStream, ApiError, ManualJob, Pipelines as PipeApi, type Artifact, type Job, type LogLine, type Pipeline } from '../api'
+import { AI, AIStream, ApiError, ManualJob, Pipelines as PipeApi, type Artifact, type Job, type Pipeline } from '../api'
 import { useRepositoryAccess } from '../repoAccess'
 import { Icon } from '../components/Icon'
 import Markdown from '../components/Markdown'
@@ -12,6 +12,7 @@ import RelativeTime from '../components/RelativeTime'
 import { toast } from '../components/Toast'
 import { useLang, useT } from '../i18n'
 import { pipelineDisplayStatus, pipelineStatusPresentation } from '../pipelineStatus'
+import JobLog from '../components/JobLog'
 import PipelineGraph from '../components/PipelineGraph'
 import RunProgress from '../components/RunProgress'
 import { repositoryFilePage, repositoryPage } from '../repoPaths'
@@ -241,85 +242,6 @@ function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
   return `${(n / 1024 / 1024).toFixed(1)} MB`
-}
-
-const logClock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
-
-const LogRow = memo(function LogRow({ line }: { line: LogLine }) {
-  const time = Date.parse(line.timestamp)
-  return <span className={runStyles.logLine} data-stream={line.stream}>
-    <span aria-hidden="true" className={runStyles.lineNumber}>{line.seq + 1}</span>
-    <time className={runStyles.lineTime} dateTime={line.timestamp} title={line.timestamp}>
-      {Number.isFinite(time) ? logClock.format(time) : ''}
-    </time>
-    <span className={runStyles.lineText}>{line.line}</span>
-  </span>
-})
-
-function JobLog({ owner, name, jobID }: { owner: string; name: string; jobID: number }) {
-  const t = useT()
-  const [connection, setConnection] = useState<'open' | 'closed' | 'error'>('open')
-  const [attempt, setAttempt] = useState(0)
-  const [lines, setLines] = useState<LogLine[]>([])
-  const ref = useRef<HTMLDivElement | null>(null)
-  const [autoScroll, setAutoScroll] = useState(true)
-
-  useEffect(() => {
-    setLines([])
-    setConnection('open')
-    const es = new EventSource(PipeApi.jobLogStreamURL(owner, name, jobID), { withCredentials: true })
-    es.onmessage = (ev) => {
-      try {
-        const data = JSON.parse(ev.data) as LogLine
-        setLines((cur) => [...cur, data])
-      } catch {}
-    }
-    es.addEventListener('end', () => {
-      setConnection('closed')
-      es.close()
-    })
-    es.onerror = () => {
-      setConnection('error')
-      es.close()
-    }
-    return () => es.close()
-  }, [owner, name, jobID, attempt])
-
-  useEffect(() => {
-    if (autoScroll && ref.current) {
-      ref.current.scrollTop = ref.current.scrollHeight
-    }
-  }, [lines, autoScroll])
-
-  async function copyLog() {
-    try {
-      await navigator.clipboard.writeText(lines.map(line => line.line).join('\n'))
-      toast.success(t('common.copied'))
-    } catch {
-      toast.error(t('work.copyFailed'))
-    }
-  }
-
-  return (
-    <section className={runStyles.terminal} aria-label={t('work.log')}>
-      <header className={runStyles.terminalBar}>
-        <div className={runStyles.logTitle}><h4><Icon name="terminal" size={16} />{t('work.log')}</h4>
-          <span className={runStyles.logCount}>{t('work.logLines', { count: lines.length })}</span>
-        </div>
-        <div className={runStyles.logActions}>
-          <Switch checked={autoScroll} onChange={setAutoScroll} size="small" label={t('work.followLogs')} />
-          <IconButton variant="ghost" color="neutral" size="small" label={t('common.copy')}
-            icon={<Icon name="copy" size={15} />} disabled={!lines.length} onClick={copyLog} />
-        </div>
-      </header>
-      {connection === 'error' && <Alert variant="subtle" color="warning" size="small">{t('work.logLost')}
-        <Button size="small" variant="ghost" onClick={() => setAttempt(v => v + 1)}>{t('common.refresh')}</Button></Alert>}
-      <div ref={ref} className={runStyles.console} tabIndex={0} aria-label={t('work.log')}>
-        <pre>{lines.map(line => <LogRow key={line.seq} line={line} />)}</pre>
-        {lines.length === 0 && connection !== 'error' && <p>{t(connection === 'closed' ? 'work.noLogs' : 'work.waitingLogs')}</p>}
-      </div>
-    </section>
-  )
 }
 
 function duration(lang: string, start: string | undefined, end: string | undefined, active: boolean) {

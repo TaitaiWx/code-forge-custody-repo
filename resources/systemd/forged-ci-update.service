@@ -1,7 +1,7 @@
 [Unit]
 Description=Deploy the verified Forge main build
 Wants=network-online.target
-After=network-online.target docker.service
+After=network-online.target docker.service forged-ci-supervisor.service
 Requires=docker.service
 
 [Service]

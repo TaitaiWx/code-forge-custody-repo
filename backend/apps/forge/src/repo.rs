@@ -3,6 +3,7 @@ use std::{env, path::PathBuf, process};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use clap::{ArgAction, Args, Subcommand};
+use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -18,7 +19,7 @@ pub(crate) enum Command {
     Create(CreateOptions),
     /// List a user's or organization's repositories.
     List(ListOptions),
-    /// Clone a repository over HTTP(S).
+    /// Clone a repository over HTTP(S) or SSH.
     Clone(CloneOptions),
 }
 
@@ -54,6 +55,9 @@ pub(crate) struct ListOptions {
 pub(crate) struct CloneOptions {
     #[command(flatten)]
     repo: RepoOption,
+    /// Clone with Git's SSH configuration and keys.
+    #[arg(long)]
+    ssh: bool,
     /// Destination directory, defaulting to the repository name.
     #[arg(long)]
     dir: Option<PathBuf>,
@@ -71,6 +75,11 @@ struct Repo {
 #[derive(Deserialize)]
 struct Repositories {
     repos: Option<Vec<Repo>>,
+}
+
+#[derive(Deserialize)]
+struct CloneUrls {
+    ssh_url: String,
 }
 
 pub(crate) fn run(command: Command) -> Result<()> {
@@ -149,15 +158,39 @@ fn list(options: ListOptions) -> Result<()> {
 
 fn clone_repo(options: CloneOptions) -> Result<()> {
     let (host, credential) = config::load()?.resolve(options.repo.host.host.as_deref())?;
-    let base = client::parse_host(&host)?;
     let repo = options.repo.repository;
-    let url = client::endpoint(&base, &[&repo.owner, &format!("{}.git", repo.name)]);
+    let (url, http_credential) = if options.ssh {
+        let api = Api::new(host, credential)?;
+        let urls: CloneUrls = api.get(api.repo_url(&repo, &["clone-urls"]))?;
+        ensure!(
+            !urls.ssh_url.is_empty(),
+            "server did not advertise an SSH clone URL"
+        );
+        let url = Url::parse(&urls.ssh_url).context("invalid SSH clone URL from server")?;
+        ensure!(
+            url.scheme() == "ssh"
+                && url.has_host()
+                && url.username() == "git"
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none(),
+            "invalid SSH clone URL from server"
+        );
+        (url, None)
+    } else {
+        let base = client::parse_host(&host)?;
+        let url = client::endpoint(&base, &[&repo.owner, &format!("{}.git", repo.name)]);
+        (url, Some(credential))
+    };
     let mut command = process::Command::new("git");
     command.args(["clone", "--", url.as_str()]);
     if let Some(dir) = options.dir.filter(|dir| !dir.as_os_str().is_empty()) {
         command.arg(dir);
     }
-    if !credential.user.is_empty() && !credential.token.is_empty() {
+    if let Some(credential) = http_credential
+        && !credential.user.is_empty()
+        && !credential.token.is_empty()
+    {
         configure_clone_auth(&mut command, url.as_str(), &credential)?;
     }
     let status = command.status().context("git clone failed")?;

@@ -39,12 +39,12 @@ enum Command {
         #[command(subcommand)]
         command: repo::Command,
     },
-    /// List, inspect, create, and merge pull requests.
+    /// Create, inspect, review, and merge pull requests.
     Pr {
         #[command(subcommand)]
         command: pr::Command,
     },
-    /// View pipelines and their jobs.
+    /// Run and manage pipelines, jobs, logs, and artifacts.
     Ci {
         #[command(subcommand)]
         command: ci::Command,

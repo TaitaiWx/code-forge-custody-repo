@@ -1,0 +1,22 @@
+[Unit]
+Description=Supervise the Forge CI host container
+Wants=docker.service
+After=docker.service
+PartOf=forged-ci.target
+
+[Service]
+Type=simple
+User=fwx
+UMask=0077
+StateDirectory=forged-ci-update
+StateDirectoryMode=0700
+RuntimeDirectory=forged-ci-supervisor
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+ExecStart=/usr/bin/python3 /home/fwx/.local/libexec/forged-ci-update.py supervise forged http://127.0.0.1:18080
+Restart=on-failure
+RestartSec=5s
+WatchdogSec=45s
+WatchdogSignal=SIGKILL
+KillMode=mixed
+TimeoutStopSec=3min

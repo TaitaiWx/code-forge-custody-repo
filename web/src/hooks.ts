@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 
-export function useDocumentTitle(title: string, suffix = 'forged') {
+export function useDocumentTitle(title: string, suffix = 'Forged') {
   useEffect(() => {
     const prev = document.title
     document.title = title ? `${title} · ${suffix}` : suffix

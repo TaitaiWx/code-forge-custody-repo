@@ -12,7 +12,7 @@ export function PublicHeader({ landing, setup }: { landing?: boolean; setup?: bo
   const { theme, toggle } = useTheme()
   const t = useT()
   const { pathname } = useLocation()
-  const brand = <><ForgeMark size={30} /><span>forged</span></>
+  const brand = <><ForgeMark size={30} /><span>Forged</span></>
   const onDocs = pathname === '/docs'
 
   return (

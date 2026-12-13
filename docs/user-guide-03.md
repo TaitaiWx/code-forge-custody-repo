@@ -66,6 +66,8 @@ jobs:
 
 在仓库的「流水线」选择「运行工作流」和分支，提交后直接进入该次运行。图中每个节点对应一个作业实例，连线表示 `needs`，矩阵的每个组合都有自己的节点。选择节点可查看 Runner 标签、领取时间和日志，复制当前地址可分享这个节点。
 
+终端可用 `forge repo clone alice/my-project --ssh`、`forge pr review alice/my-project 42 --approve`，以及 `forge ci run alice/my-project --branch main`。用 `forge ci logs alice/my-project 81 --follow` 跟踪作业日志，`forge ci artifacts alice/my-project 27` 列出制品，再用 `forge ci download 9 --output ./artifact.tgz` 下载。
+
 ### CI 密钥
 
 在「设置 → CI secrets」保存密钥，工作流用 `${{ secrets.NAME }}` 引用。PR 和合并队列作业无仓库级 CI 密钥。启用 `FORGED_CI_PROTECT_SECRETS` 时，只有当前提交仍位于受保护分支顶端的推送、手动或定时作业能获取密钥。分支须要求通过 PR、至少一人批准，并禁止强推和删除。启用独立 Runner 模式时默认开启这项保护。

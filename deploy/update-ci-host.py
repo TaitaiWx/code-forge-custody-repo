@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
-"""Deploy the verified Forge build for the current main branch."""
+"""Deploy and supervise Forge on the internal CI host."""
 
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import fcntl
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
+import socket
 import subprocess
 import tarfile
 import tempfile
@@ -27,6 +34,10 @@ BINARIES = ("forged", "forged-runner", "forge")
 MAX_ARTIFACT_SIZE = 512 << 20
 RUNTIME_IMAGE = "forged-runtime:24.04"
 RUNNER_LABEL = "dev.forged.ci.runner"
+FAILED_LIVENESS_LIMIT = 3
+STARTUP_GRACE = 60
+RECOVERY_INTERVAL = 60
+SUPERVISOR_INTERVAL = 5
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -37,12 +48,12 @@ class NoRedirect(HTTPRedirectHandler):
 CLIENT = build_opener(ProxyHandler({}), NoRedirect())
 
 
-def run(*args, stdout=None, env=None):
-    return subprocess.run(args, check=True, text=True, stdout=stdout, env=env).stdout
+def run(*args, stdout=None, env=None, timeout=None):
+    return subprocess.run(args, check=True, text=True, stdout=stdout, env=env, timeout=timeout).stdout
 
 
-def capture(*args, env=None):
-    return run(*args, stdout=subprocess.PIPE, env=env).strip()
+def capture(*args, env=None, timeout=None):
+    return run(*args, stdout=subprocess.PIPE, env=env, timeout=timeout).strip()
 
 
 def open_request(path, token=None, timeout=4):
@@ -53,6 +64,125 @@ def open_request(path, token=None, timeout=4):
 def request(path, timeout=4, token=None):
     with open_request(path, token, timeout) as response:
         return response.read().decode()
+
+
+@contextmanager
+def container_lock(state, *, wait=False):
+    with (state / "container.lock").open("ab") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+
+
+def livez(base_url):
+    try:
+        with CLIENT.open(Request(base_url + "/livez"), timeout=2) as response:
+            return response.status == 200 and response.read(4) == b"ok\n"
+    except (URLError, OSError, HTTPException):
+        return False
+
+
+def watched_container(name):
+    container_id, policy, status = capture(
+        "docker", "inspect", "--type", "container", "--format",
+        "{{.Id}} {{.HostConfig.RestartPolicy.Name}} {{json .State}}", name, timeout=4,
+    ).split(" ", 2)
+    status = json.loads(status)
+    return container_id, {
+        "RestartPolicy": policy,
+        **{key: status[key] for key in ("Running", "Paused", "Restarting", "StartedAt")},
+    }
+
+
+def supervise_once(state, runtime, name, base_url):
+    with container_lock(state) as locked:
+        if not locked:
+            return
+        container_id, status = watched_container(name)
+        if status["RestartPolicy"] != "no":
+            raise RuntimeError(f"{name} must use the Forge supervisor as its only restart policy")
+        snapshot = [container_id, status["StartedAt"]]
+        path = runtime / "supervisor.json"
+        record = json.loads(path.read_text()) if path.exists() else {}
+        failures = record.get("failures", 0) if record.get("container") == snapshot else 0
+        recovery_at = record.get("recovery_at")
+
+        if status["Paused"] or status["Restarting"]:
+            if record.get("failures"):
+                save_supervisor(path, snapshot, 0, recovery_at)
+            return
+
+        if status["Running"]:
+            started = datetime.fromisoformat(status["StartedAt"])
+            age = (datetime.now(timezone.utc) - started).total_seconds()
+            if age < STARTUP_GRACE or livez(base_url):
+                if record.get("failures"):
+                    save_supervisor(path, snapshot, 0, recovery_at)
+                return
+            failures += 1
+            if failures < FAILED_LIVENESS_LIMIT:
+                save_supervisor(path, snapshot, failures, recovery_at)
+                return
+
+        now = time.monotonic()
+        if recovery_at is not None and now - recovery_at < RECOVERY_INTERVAL:
+            if failures == FAILED_LIVENESS_LIMIT:
+                print(f"{name} remains unresponsive. Automatic recovery is rate limited.", flush=True)
+                save_supervisor(path, snapshot, failures, recovery_at)
+            return
+
+        if watched_container(name) != (container_id, status):
+            return
+        save_supervisor(path, snapshot, 0, now)
+        if status["Running"]:
+            print(f"Restarting {name} after {FAILED_LIVENESS_LIMIT} failed liveness checks.", flush=True)
+            run("docker", "restart", "--timeout", "10", container_id, timeout=20)
+        else:
+            print(f"Starting stopped container {name}.", flush=True)
+            run("docker", "start", container_id, timeout=20)
+
+
+def save_supervisor(path, snapshot, failures, recovery_at):
+    pending = path.with_suffix(".tmp")
+    pending.write_text(json.dumps({"container": snapshot, "failures": failures, "recovery_at": recovery_at}))
+    pending.replace(path)
+
+
+def notify_systemd():
+    address = os.environ.get("NOTIFY_SOCKET")
+    if not address:
+        return
+    if address.startswith("@"):
+        address = "\0" + address[1:]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notifier:
+        notifier.settimeout(1)
+        notifier.sendto(b"WATCHDOG=1", address)
+
+
+def supervise(state, runtime, name, base_url):
+    stopping = False
+
+    def request_stop(_signal, _frame):
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, request_stop)
+    while not stopping:
+        notify_systemd()
+        try:
+            supervise_once(state, runtime, name, base_url)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"Failed to check or recover {name}: {error}", flush=True)
+        if not stopping:
+            time.sleep(SUPERVISOR_INTERVAL)
+
+    with container_lock(state, wait=True):
+        container_id, status = watched_container(name)
+        if status["Running"]:
+            run("docker", "stop", "--timeout", "30", container_id, timeout=40)
 
 
 def api(path, token):
@@ -211,12 +341,12 @@ def create_candidate(current, candidate, image):
                 "8080/tcp": [{"HostIp": "", "HostPort": "18080"}]}
     if (host["NetworkMode"] != "forged-net" or host["Binds"] != ["forged-data:/data"]
             or host["PortBindings"] != expected or current["Config"]["User"] != "forged"
-            or host["RestartPolicy"]["Name"] != "unless-stopped"):
+            or host["RestartPolicy"]["Name"] != "no"):
         raise RuntimeError("The live container's network, ports or storage settings have changed")
     env = container_environment(current)
     options = [part for key in env for part in ("--env", key)]
     return capture(
-        "docker", "create", "--name", candidate, "--restart", "unless-stopped",
+        "docker", "create", "--name", candidate, "--restart", "no",
         "--network", "forged-net", "--publish", "18080:8080", "--publish", "12222:2222",
         "--volume", "forged-data:/data", *options, image, "serve",
         env={**os.environ, **env},
@@ -234,7 +364,7 @@ def replace(current, image, revision):
             print("Forge has active CI jobs. Retrying at the next interval.")
             run("docker", "rm", candidate)
             return False
-        run("docker", "stop", "--time", "30", previous)
+        run("docker", "stop", "--timeout", "30", previous)
         stopped = True
         run("docker", "rename", previous, previous_name)
         renamed = True
@@ -274,18 +404,31 @@ def main():
     status = candidate_schema(image, current)
     if status != schema_status(SERVICE) or status["pending"] or status["unknown"]:
         raise RuntimeError("Schema changes require a maintenance upgrade with a database backup")
-    if capture("docker", "inspect", "--format", "{{.Id}}", SERVICE) != current["Id"]:
-        raise RuntimeError("The live Forge container changed while building")
-    if main_revision(token) != revision or approved_artifact(token, revision) != release:
-        return
-    try:
-        if replace(current, image, revision):
-            failed.unlink(missing_ok=True)
-            print(f"Forge deployed {revision} from pipeline {pipeline_id} and passed readiness.")
-    except Exception:
-        failed.write_text(f"{pipeline_id}\n")
-        raise
+    with container_lock(state) as locked:
+        if not locked:
+            return
+        if capture("docker", "inspect", "--format", "{{.Id}}", SERVICE) != current["Id"]:
+            raise RuntimeError("The live Forge container changed while building")
+        if main_revision(token) != revision or approved_artifact(token, revision) != release:
+            return
+        try:
+            if replace(current, image, revision):
+                failed.unlink(missing_ok=True)
+                print(f"Forge deployed {revision} from pipeline {pipeline_id} and passed readiness.")
+        except Exception:
+            failed.write_text(f"{pipeline_id}\n")
+            raise
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command")
+    supervisor = commands.add_parser("supervise", help="Manage the Forge container and recover on exit or hang")
+    supervisor.add_argument("container")
+    supervisor.add_argument("base_url")
+    options = parser.parse_args()
+    if options.command == "supervise":
+        supervise(Path(os.environ["STATE_DIRECTORY"]), Path(os.environ["RUNTIME_DIRECTORY"]),
+                  options.container, options.base_url)
+    else:
+        main()

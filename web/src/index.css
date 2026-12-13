@@ -423,6 +423,8 @@ body {
   --row-padding-y: var(--space-2);
   --row-padding-x: var(--space-3);
   --touch-target-min: 2rem;
+  /* 表单单列布局的字段列宽上限：标签在上、控件在下，一行只放一个字段 */
+  --form-field-col: 34rem;
 
   --elevation-flat: none;
   --elevation-subtle: var(--shadow-sm);
@@ -522,38 +524,17 @@ body {
 :where(.sheen:hover)::after, :where(.sheen:focus-within)::after { transform: translateX(115%); }
 :where(.rise) { animation: forge-rise .7s var(--ease-out) both; animation-delay: calc(var(--rise, 0) * 60ms); }
 
-/* ── 头像：默认金属芯片；账号入口用熔火铸锭 ─────────────────── */
-:where([data-minerva="avatar"]) {
+/* ── 头像：统一金属芯片，与仓库标记同一材质语言，不做高饱和色块 ─────────────────── */
+/* 只作用于头像根节点：字母节点同样带 data-minerva="avatar"，套上渐变会变成白底白字 */
+:where([data-minerva="avatar"][data-part="root"]) {
   --font-weight-medium: 620;
   background-image: linear-gradient(158deg, rgb(var(--c-bg-elevated)), rgb(var(--c-bg-subtle)));
   box-shadow: var(--m-chip);
 }
-:where([data-minerva="avatar"]):hover {
+:where([data-minerva="avatar"][data-part="root"]):hover {
   box-shadow: var(--m-chip), 0 0 0 3px rgb(var(--c-accent) / .14);
 }
-.avatar-ingot {
-  --font-weight-medium: 640;
-  --avatar-bg-color: rgb(var(--c-accent));
-  --avatar-text-color: var(--on-accent);
-  --avatar-border-color: color-mix(in srgb, rgb(var(--c-accent)) 52%, rgb(var(--c-bg)));
-  background-image: linear-gradient(
-    158deg,
-    color-mix(in srgb, rgb(var(--c-accent)) 78%, #fff),
-    rgb(var(--c-accent)) 48%,
-    color-mix(in srgb, rgb(var(--c-accent)) 76%, #000)
-  );
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / .34),
-    inset 0 -1px 0 rgb(0 0 0 / .2),
-    0 1px 2px rgb(0 0 0 / .34);
-}
-.avatar-ingot:hover {
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / .34),
-    inset 0 -1px 0 rgb(0 0 0 / .2),
-    0 0 0 3px rgb(var(--c-accent) / .2),
-    0 0 20px -6px rgb(var(--c-accent) / .72);
-}
+
 
 :where(.rows, .rows-inset) { display: flex; flex-direction: column; gap: var(--space-0-5); }
 :where(.rows) { overflow: hidden; padding: var(--space-1); }

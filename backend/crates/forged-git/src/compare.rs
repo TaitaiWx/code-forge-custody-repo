@@ -128,6 +128,26 @@ impl ReadRepository {
         self.resolve_stored_branch_commit(source).await
     }
 
+    /// Resolve a persisted PR head for display, including historical source refs.
+    pub async fn resolve_pull_request_comparison_head(
+        &self,
+        source: &str,
+        source_repo_id: Option<i64>,
+    ) -> Result<Option<String>> {
+        if source_repo_id.is_some() {
+            return self.resolve_pull_request_head(source, source_repo_id).await;
+        }
+        if source.starts_with("refs/forks/") {
+            // Hard-deleting a fork clears the foreign key, but a persisted PR
+            // can still display the approved snapshot stored in the target repo.
+            let id = historical_fork_repo_id(source)
+                .filter(|id| *id != self.id)
+                .ok_or(CompareError::InvalidRef)?;
+            return self.resolve_pull_request_head(source, Some(id)).await;
+        }
+        self.resolve_stored_comparison(source).await
+    }
+
     async fn resolve_direct_commit(&self, reference: &str) -> Result<Option<String>> {
         let Some(object) = self.direct_ref_object_id(reference).await? else {
             return Ok(None);
@@ -209,23 +229,10 @@ impl ReadRepository {
     ) -> Result<CommitDiff> {
         let head_commit = async {
             match mode {
-                CompareMode::PullRequest {
-                    source_repo_id: Some(id),
-                } => self.resolve_pull_request_head(head, Some(id)).await,
-                CompareMode::PullRequest {
-                    source_repo_id: None,
-                } if head.starts_with("refs/forks/") => {
-                    // Hard-deleting a fork clears the foreign key, but the
-                    // already approved snapshot remains in the target repo.
-                    // Only a persisted PR diff may fall back to its stored ref.
-                    let id = historical_fork_repo_id(head)
-                        .filter(|id| *id != self.id)
-                        .ok_or(CompareError::InvalidRef)?;
-                    self.resolve_pull_request_head(head, Some(id)).await
+                CompareMode::PullRequest { source_repo_id } => {
+                    self.resolve_pull_request_comparison_head(head, source_repo_id)
+                        .await
                 }
-                CompareMode::PullRequest {
-                    source_repo_id: None,
-                } => self.resolve_stored_comparison(head).await,
                 CompareMode::Repository => self.resolve_compare_ref(head).await,
             }
         };

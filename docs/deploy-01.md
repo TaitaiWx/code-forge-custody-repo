@@ -183,7 +183,11 @@ PostgreSQL 演练设置 `FORGED_DB_DRIVER=postgres`，为 `FORGED_DATABASE_URL` 
 
 在发布机用 `docker build --target rust-runtime-base -t forged-runtime:24.04 .` 准备运行镜像。将仅读取源码仓库的服务账号令牌保存在 `/etc/forged-ci-update/forge-token`，由 systemd 的 `LoadCredential` 提供给更新服务。GitHub Actions 独立运行其 CI。
 
-现有 `fwx-ci` 主机使用 [更新程序](../deploy/update-ci-host.py) 和 [systemd 定时任务](../resources/systemd/forged-ci-update.timer)。运行 `systemctl status forged-ci-update.timer` 查看调度，运行 `journalctl -u forged-ci-update.service` 查看实际部署的提交和就绪结果。
+`fwx-ci` 的 [监督服务](../resources/systemd/forged-ci-supervisor.service) 管理 Forge 容器的启动、停止和恢复。容器使用 `--restart=no`。容器 SSH 端口映射到不同的宿主机端口时，用 `FORGED_SSH_PUBLIC_HOST` 公布客户端实际连接的地址与端口。安装单元后运行 `sudo systemctl enable --now forged-ci.target`。
+
+用 `sudo systemctl stop forged-ci.target` 停止调度并正常关停 Forge，用 `sudo systemctl start forged-ci.target` 启动 Forge 并恢复调度。运行 `journalctl -u forged-ci-update.service -u forged-ci-supervisor.service` 查看发布和恢复日志。
+
+监督服务每 5 秒检查容器。进程退出会启动容器，HTTP 在启动宽限期结束后连续三次无法通过 `/livez` 会触发重启。两种恢复共用一分钟的频率限制，发布切换期间暂停恢复。`/readyz` 用于部署验收和依赖告警。
 
 ## SQLite 持续复制
 

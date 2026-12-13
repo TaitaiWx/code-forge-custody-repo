@@ -3,7 +3,8 @@ use std::{fmt, io::Read, time::Duration};
 use anyhow::{Context, Result, ensure};
 use reqwest::{
     Method, StatusCode, Url,
-    blocking::{Client, ClientBuilder, Response},
+    blocking::{Client, ClientBuilder, RequestBuilder, Response},
+    header::HeaderMap,
     redirect,
 };
 use serde::de::DeserializeOwned;
@@ -58,6 +59,24 @@ impl Api {
         self.request(Method::POST, url, Some(body), None)
     }
 
+    pub(crate) fn post_empty(&self, url: Url, body: &Value) -> Result<()> {
+        self.send(Method::POST, url, |request| request.json(body))?;
+        Ok(())
+    }
+
+    pub(crate) fn put<T: DeserializeOwned>(&self, url: Url) -> Result<T> {
+        self.request(Method::PUT, url, None, None)
+    }
+
+    pub(crate) fn delete(&self, url: Url) -> Result<()> {
+        self.send(Method::DELETE, url, std::convert::identity)?;
+        Ok(())
+    }
+
+    pub(crate) fn get_response(&self, url: Url, headers: HeaderMap) -> Result<Response> {
+        self.send(Method::GET, url, |request| request.headers(headers))
+    }
+
     pub(crate) fn post_with_timeout<T: DeserializeOwned>(
         &self,
         url: Url,
@@ -75,6 +94,27 @@ impl Api {
         timeout: Option<Duration>,
     ) -> Result<T> {
         let location = request_location(&method, &url);
+        self.send(method, url, |mut request| {
+            if let Some(body) = body {
+                request = request.json(body);
+            }
+            if let Some(timeout) = timeout {
+                request = request.timeout(timeout);
+            }
+            request
+        })?
+        .json()
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("decode {location} response"))
+    }
+
+    fn send(
+        &self,
+        method: Method,
+        url: Url,
+        configure: impl FnOnce(RequestBuilder) -> RequestBuilder,
+    ) -> Result<Response> {
+        let location = request_location(&method, &url);
         let mut request = self.http.request(method, url);
         let credential = &self.credential;
         if credential.token.starts_with("forged_pat_") {
@@ -82,16 +122,11 @@ impl Api {
         } else if !credential.user.is_empty() && !credential.token.is_empty() {
             request = request.basic_auth(&credential.user, Some(&credential.token));
         }
-        if let Some(body) = body {
-            request = request.json(body);
-        }
-        if let Some(timeout) = timeout {
-            request = request.timeout(timeout);
-        }
-        let response = request.send().with_context(|| location.clone())?;
-        check_status(response, location.clone())?
-            .json()
-            .with_context(|| format!("decode {location} response"))
+        let response = configure(request)
+            .send()
+            .map_err(reqwest::Error::without_url)
+            .with_context(|| location.clone())?;
+        check_status(response, location)
     }
 }
 

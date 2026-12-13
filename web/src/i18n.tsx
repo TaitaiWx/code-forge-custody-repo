@@ -5,14 +5,14 @@ export type Lang = 'zh' | 'en'
 
 const dict = {
   zh: {
-    'app.tagline': 'forged · 单二进制自托管代码平台',
+    'app.tagline': 'Forged · 单二进制自托管代码平台',
     'app.status': '状态',
     'app.online': '在线',
     'nav.signin': '登录',
     'nav.search.label': '搜索代码',
     'common.copy': '复制',
 
-    'auth.home': 'forged 首页',
+    'auth.home': 'Forged 首页',
     'auth.signInHelp': '使用此实例的账户登录。',
     'auth.verifyStep': '两步验证',
     'auth.verifySubmit': '验证并登录',
@@ -330,7 +330,7 @@ const dict = {
     'repos.creating': '创建中…',
     'repos.create': '创建仓库',
 
-    'login.title': '登录 forged',
+    'login.title': '登录 Forged',
     'login.welcome.title': '代码属于团队，\n基础设施属于你。',
     'login.welcome.body': '一个安静、可靠、完全由你掌控的工程平台。登录，继续把想法变成可交付的软件。',
     'login.secure': '加密会话 · 私有部署 · 完全掌控',
@@ -558,7 +558,7 @@ const dict = {
     'sitesettings.save': '保存设置',
 
     'empty.repos.title': '还没有任何仓库',
-    'empty.repos.help': '通过下面的步骤开始使用 forged:',
+    'empty.repos.help': '通过下面的步骤开始使用 Forged:',
     'empty.repos.step1': '创建第一个仓库',
     'empty.repos.step2': '上传 SSH 公钥(支持免密 push)',
     'empty.repos.step3': '克隆并推送代码',
@@ -673,11 +673,11 @@ const dict = {
     'sso.continue_with': '使用 {provider} 登录',
 
     'webhook.transformer': '消息格式',
-    'webhook.transformer.raw': '原始 (forged JSON)',
+    'webhook.transformer.raw': '原始 (Forged JSON)',
     'webhook.transformer.slack': 'Slack Incoming Webhook',
     'webhook.transformer.dingtalk': '钉钉 (DingTalk)',
     'webhook.transformer.feishu': '飞书 (Lark)',
-    'webhook.transformer.help': '选「Slack/钉钉/飞书」时,forged 会自动把事件 JSON 转换成对方期望的格式。',
+    'webhook.transformer.help': '选「Slack/钉钉/飞书」时,Forged 会自动把事件 JSON 转换成对方期望的格式。',
 
     'common.dismiss': '关闭',
     'packages.title': '包仓库',
@@ -955,14 +955,14 @@ const dict = {
     'workbench.similarity': "相似度 {score}",
   } as Record<string, string>,
   en: {
-    'app.tagline': 'forged · single-binary self-hosted code platform',
+    'app.tagline': 'Forged · single-binary self-hosted code platform',
     'app.status': 'Status',
     'app.online': 'Online',
     'nav.signin': 'Sign in',
     'nav.search.label': 'Search code',
     'common.copy': 'Copy',
 
-    'auth.home': 'forged homepage',
+    'auth.home': 'Forged homepage',
     'auth.signInHelp': 'Use your account for this instance.',
     'auth.verifyStep': 'Two-step verification',
     'auth.verifySubmit': 'Verify and sign in',
@@ -1280,7 +1280,7 @@ const dict = {
     'repos.creating': 'Creating…',
     'repos.create': 'Create repository',
 
-    'login.title': 'Sign in to forged',
+    'login.title': 'Sign in to Forged',
     'login.welcome.title': 'Your team owns the code.\nYou own the ground it runs on.',
     'login.welcome.body': 'A quiet, reliable engineering platform under your complete control. Sign in and keep turning ideas into software.',
     'login.secure': 'Encrypted sessions · Self-hosted · Fully controlled',
@@ -1623,11 +1623,11 @@ const dict = {
     'sso.continue_with': 'Continue with {provider}',
 
     'webhook.transformer': 'Payload format',
-    'webhook.transformer.raw': 'Raw (forged JSON)',
+    'webhook.transformer.raw': 'Raw (Forged JSON)',
     'webhook.transformer.slack': 'Slack Incoming Webhook',
     'webhook.transformer.dingtalk': 'DingTalk',
     'webhook.transformer.feishu': 'Feishu / Lark',
-    'webhook.transformer.help': 'Pick a format → forged auto-converts the event JSON to what the destination expects.',
+    'webhook.transformer.help': 'Pick a format → Forged auto-converts the event JSON to what the destination expects.',
 
     'common.dismiss': 'Dismiss',
     'packages.title': 'Package registry',
