@@ -11,6 +11,53 @@ use crate::{
 
 pub const PERSONAL_ACCESS_TOKEN_PREFIX: &str = "forged_pat_";
 
+#[derive(Clone, Copy)]
+pub struct TokenScopes {
+    pub ssh: bool,
+    pub admin: bool,
+    pub read_repo: Option<i64>,
+}
+
+impl TokenScopes {
+    pub fn parse(value: &str) -> Option<Self> {
+        if let Some(value) = value.strip_prefix("git:read:") {
+            let id = value.parse::<i64>().ok()?;
+            return (id > 0).then_some(Self {
+                ssh: false,
+                admin: false,
+                read_repo: Some(id),
+            });
+        }
+        let (mut repo, mut ssh, mut admin) = (false, false, false);
+        for scope in value.split(',').map(str::trim) {
+            match scope {
+                "repo" => repo = true,
+                "account:ssh" => ssh = true,
+                "admin" => admin = true,
+                _ => return None,
+            }
+        }
+        repo.then_some(Self {
+            ssh,
+            admin,
+            read_repo: None,
+        })
+    }
+
+    fn canonical(self) -> String {
+        if let Some(repo) = self.read_repo {
+            return format!("git:read:{repo}");
+        }
+        match (self.ssh, self.admin) {
+            (false, false) => "repo",
+            (true, false) => "repo,account:ssh",
+            (false, true) => "repo,admin",
+            (true, true) => "repo,account:ssh,admin",
+        }
+        .to_owned()
+    }
+}
+
 pub enum AccountCredential<'a> {
     BrowserSession(&'a str),
     PersonalToken(&'a [u8]),
@@ -24,7 +71,7 @@ const SESSION_ID: &str = "substr(token, 1, CASE
     WHEN length(token) > 8 THEN 8
     WHEN length(token) > 0 THEN length(token) - 1
     ELSE 0 END)";
-const TOKEN_COLUMNS: &str = "id, name, scopes, created_at, last_used_at";
+const TOKEN_COLUMNS: &str = "id, name, scopes, created_at, last_used_at, expires_at";
 
 #[derive(Serialize, sqlx::FromRow)]
 pub struct AccountSession {
@@ -59,6 +106,8 @@ pub struct PersonalAccessToken {
     id: i64,
     name: String,
     scopes: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_at: Option<i64>,
     #[serde(serialize_with = "seconds")]
     created_at: String,
     #[serde(
@@ -208,13 +257,19 @@ impl Store {
         &self,
         user_id: i64,
         name: &str,
-        scopes: &str,
+        scopes: TokenScopes,
+        expires_at: Option<i64>,
         plaintext: &str,
-        issuer: AccountCredential<'_>,
+        session: &str,
     ) -> Result<Option<PersonalAccessToken>> {
         let mut tx = self.begin_storage_transaction().await?;
         let lock = tx.locking_sql("", " FOR NO KEY UPDATE");
-        let account = format!("{ACTIVE_ACCOUNT} {WRITABLE_ACCOUNT}{lock}");
+        let admin = if scopes.admin {
+            " AND is_admin <> 0"
+        } else {
+            ""
+        };
+        let account = format!("{ACTIVE_ACCOUNT} {WRITABLE_ACCOUNT}{admin}{lock}");
         let active: Option<i64> = storage_query!(
             &mut tx,
             sqlx::query_scalar(sqlx::AssertSqlSafe(account)).bind(user_id),
@@ -224,23 +279,25 @@ impl Store {
         if active.is_none() {
             return Ok(None);
         }
-        if !lock_account_credential(&mut tx, user_id, issuer).await? {
+        if !lock_account_credential(&mut tx, user_id, AccountCredential::BrowserSession(session))
+            .await?
+        {
             return Ok(None);
         }
         let sql = format!(
-            "INSERT INTO tokens (user_id, name, token_hash, scopes, created_at)
-             VALUES ($1, $2, $3, $4, $5) RETURNING {TOKEN_COLUMNS}"
+            "INSERT INTO tokens (user_id, name, token_hash, scopes, created_at, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6) RETURNING {TOKEN_COLUMNS}"
         );
         let hash = hex::encode(Sha256::digest(plaintext));
-        let scopes = if scopes.is_empty() { "repo" } else { scopes };
         let token = storage_query!(
             &mut tx,
             sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(user_id)
                 .bind(name)
                 .bind(&hash)
-                .bind(scopes)
-                .bind(now()),
+                .bind(scopes.canonical())
+                .bind(now())
+                .bind(expires_at),
             fetch_optional
         )
         .context("create personal access token")?;
@@ -335,12 +392,13 @@ async fn account_credential_matches(
         AccountCredential::PersonalToken(plaintext) => {
             let hash = hex::encode(Sha256::digest(plaintext));
             let sql =
-                format!("SELECT user_id FROM tokens WHERE user_id = $1 AND token_hash = $2{lock}");
+                format!("SELECT user_id FROM tokens WHERE user_id = $1 AND token_hash = $2 AND (expires_at IS NULL OR expires_at > $3){lock}");
             storage_query!(
                 &mut *tx,
                 sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(user_id)
-                    .bind(&hash),
+                    .bind(&hash)
+                    .bind(Utc::now().timestamp()),
                 fetch_optional
             )
         }

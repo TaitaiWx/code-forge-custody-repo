@@ -356,6 +356,24 @@ mod tests {
     }
 
     #[test]
+    fn searches_history_from_a_sequence_without_following() {
+        let mut args = vec![
+            "forge",
+            "ci",
+            "logs",
+            "org/repo",
+            "8",
+            "--search",
+            "build failed",
+            "--from",
+            "12",
+        ];
+        assert!(Cli::try_parse_from(&args).is_ok());
+        args.push("--follow");
+        assert!(Cli::try_parse_from(args).is_err());
+    }
+
+    #[test]
     fn requires_an_explicit_artifact_destination() {
         assert!(Cli::try_parse_from(["forge", "ci", "download", "12"]).is_err());
         assert!(

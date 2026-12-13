@@ -80,7 +80,7 @@ async fn postgres_refuses_unsupported_and_unversioned_schemas() -> Result<()> {
 
         sqlx::raw_sql(
             "CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
-             INSERT INTO schema_version VALUES (1);",
+             INSERT INTO schema_version VALUES (81);",
         )
         .execute(pool)
         .await?;
@@ -88,13 +88,13 @@ async fn postgres_refuses_unsupported_and_unversioned_schemas() -> Result<()> {
             .migrate()
             .await
             .err()
-            .context("migration accepted a schema older than the baseline")?;
+            .context("migration accepted an unknown schema version")?;
         ensure!(
-            format!("{error:#}").contains("older than the supported baseline"),
+            format!("{error:#}").contains("does not recognize"),
             "{error:#}"
         );
         ensure!(
-            store.schema_status().await?.applied == [1],
+            store.schema_status().await?.applied == [81],
             "refused migration changed the ledger"
         );
         let username: String = sqlx::query_scalar("SELECT username FROM users")

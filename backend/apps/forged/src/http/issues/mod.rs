@@ -9,7 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use forged_store::{Issue, IssueChange, PullRequestError};
+use forged_store::{DiscussionKind, Issue, IssueChange, PullRequestError};
 use serde::Deserialize;
 
 use super::{
@@ -44,25 +44,82 @@ pub(super) fn router(writes: bool) -> Router<RepositoryState> {
 }
 
 #[derive(Deserialize)]
-struct IssueFilter {
+pub(super) struct DiscussionQuery {
     state: Option<String>,
+    view: Option<String>,
+    before: Option<i64>,
+    limit: Option<u16>,
+}
+
+impl DiscussionQuery {
+    pub(super) fn state(&self) -> &str {
+        self.state
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("open")
+    }
+
+    pub(super) async fn summary_page(
+        &self,
+        store: &forged_store::Store,
+        kind: DiscussionKind,
+        repo: i64,
+        actor: Option<i64>,
+    ) -> Result<Option<Response>, Response> {
+        if self.view.as_deref() != Some("summary") {
+            return Ok(None);
+        }
+        let limit = self.limit.unwrap_or(50);
+        let before = self.before.unwrap_or(i64::MAX);
+        if !(1..=200).contains(&limit) || before < 1 {
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                "invalid discussion page",
+            ));
+        }
+        let mut items = store
+            .discussion_summaries(kind, repo, actor, self.state(), before, limit + 1)
+            .await
+            .map_err(unavailable)?;
+        let next = if items.len() > usize::from(limit) {
+            items.pop();
+            items.last().map(|item| item.number)
+        } else {
+            None
+        };
+        for item in &mut items {
+            if let (Some(id), Some(branch)) = (item.source_repo_id, &item.source_branch)
+                && let Some(name) = forged_git::fork_snapshot_branch(branch, id)
+            {
+                item.source_branch = Some(name.to_owned());
+            }
+        }
+        #[derive(serde::Serialize)]
+        struct Page {
+            items: Vec<forged_store::DiscussionSummary>,
+            next: Option<i64>,
+        }
+        Ok(Some(json_response(StatusCode::OK, Page { items, next })))
+    }
 }
 
 async fn list_issues(
     State(state): State<RepositoryState>,
     Path((owner, name)): Path<(String, String)>,
-    Query(filter): Query<IssueFilter>,
+    Query(filter): Query<DiscussionQuery>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
     let (repo, actor) = state.authorize(&headers, &owner, &name, false).await?;
-    let filter = filter
-        .state
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("open");
+    let actor = actor.map(|u| u.id);
+    if let Some(page) = filter
+        .summary_page(&state.store, DiscussionKind::Issue, repo.id, actor)
+        .await?
+    {
+        return Ok(page);
+    }
     let issues = state
         .store
-        .repository_issues(repo.id, actor.map(|u| u.id), filter)
+        .repository_issues(repo.id, actor, filter.state())
         .await
         .map_err(unavailable)?;
     Ok(json_response(StatusCode::OK, issues))

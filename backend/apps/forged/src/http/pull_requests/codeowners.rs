@@ -116,25 +116,30 @@ pub(super) async fn requirements_for_result(
 }
 
 async fn load_rules(git: &ReadRepository, tree: &str) -> Result<Option<Vec<Rule>>> {
+    let mut args = vec![
+        "--literal-pathspecs",
+        "ls-tree",
+        "-zl",
+        "--full-tree",
+        tree,
+        "--",
+    ];
+    args.extend(CODEOWNER_PATHS);
+    let (status, listing) = git_output(git, &args, 4096).await?;
+    ensure!(
+        status.success(),
+        "could not locate CODEOWNERS on the pinned revision"
+    );
+    let entries = std::str::from_utf8(&listing)?;
+    // Git sorts tree entries by name. Resolve precedence in policy order.
     for path in CODEOWNER_PATHS {
-        let pathspec = format!(":(literal){path}");
-        let (status, entry) = git_output(
-            git,
-            &["ls-tree", "-zl", "--full-tree", tree, "--", &pathspec],
-            4096,
-        )
-        .await?;
-        ensure!(
-            status.success(),
-            "could not locate CODEOWNERS on the pinned revision"
-        );
-        if entry.is_empty() {
+        let Some((metadata, name)) = entries
+            .split_terminator('\0')
+            .filter_map(|entry| entry.split_once('\t'))
+            .find(|(_, name)| *name == path)
+        else {
             continue;
-        }
-        let (metadata, name) = std::str::from_utf8(&entry)?
-            .strip_suffix('\0')
-            .and_then(|line| line.split_once('\t'))
-            .context("invalid CODEOWNERS tree entry")?;
+        };
         let fields = metadata.split_ascii_whitespace().collect::<Vec<_>>();
         let [mode, "blob", oid, bytes] = fields.as_slice() else {
             anyhow::bail!("CODEOWNERS is not a regular file");

@@ -157,7 +157,7 @@ forged --data-dir /var/lib/forged migrate-objects --to=s3
 
 ## 升级与回退
 
-全新安装使用独立的数据目录和空的 SQLite 数据库或 PostgreSQL schema。升级前可运行 `forged schema status` 查看已应用的迁移。迁移记录必须从 `0081` 开始，并与目标版本的迁移顺序一致。
+全新安装使用独立的数据目录和空的 SQLite 数据库或 PostgreSQL schema。首版从 `0001_initial_schema.sql` 初始化。升级前运行 `forged schema status` 查看迁移记录，确认记录从 `0001` 开始并与目标版本的顺序一致。开发库版本记录不同、缺少 `tokens.expires_at` 或缺少覆盖全部 Runner 的令牌唯一索引 `idx_runners_token` 时，停止自动升级。先做联合备份，隔离恢复后核对表结构、令牌、Git 和制品。禁止仅改迁移记录跳过结构变更。
 
 1. 记录原版本、镜像摘要、服务配置、卷路径和容器 UID/GID。排空或取消在途 CI，在维护窗口停止所有 Forge 副本、Runner、镜像同步及外部写入。
 2. 保留原二进制或镜像，备份数据库、完整数据目录和对象桶。PostgreSQL 使用目标一致的数据库转储或 PITR 恢复点。将快照保存到独立存储。 [备份与恢复](operate-02.md#备份与恢复)
@@ -179,7 +179,7 @@ PostgreSQL 演练设置 `FORGED_DB_DRIVER=postgres`，为 `FORGED_DATABASE_URL` 
 
 ### 内网 CI 机更新
 
-把变更合入 Forge 的受保护 `main` 会触发原生流水线。CI 机每 5 秒检查当前 `main` 的最新推送流水线，通过后下载并校验制品，用它组装运行镜像并启动自检。部署复用现有 PostgreSQL、Git 数据卷和 Runner，等本机作业及独立 Runner 作业容器结束再更新。新版本启动失败时恢复旧容器；该次运行会记入 systemd 状态目录，待新流水线通过后再部署。结构变更按维护窗口处理。
+把变更合入 Forge 的受保护 `main` 会触发原生流水线。CI 机每 5 秒检查当前 `main` 的最新推送流水线，通过后下载并校验制品，用它组装运行镜像并启动自检。部署复用现有 PostgreSQL、Git 数据卷和 Runner，切换前通过当前容器的 `forged ci-drain` 持有 PostgreSQL 排他事务锁，暂停新领单。有运行中作业或残留作业容器时退出并等待下次检查，进程结束后自动释放锁。首次启用前需在维护窗口装好支持此命令的服务端。新版本启动失败时恢复旧容器，并等待新流水线通过后再部署。结构变更按维护窗口处理。
 
 在发布机用 `docker build --target rust-runtime-base -t forged-runtime:24.04 .` 准备运行镜像。将仅读取源码仓库的服务账号令牌保存在 `/etc/forged-ci-update/forge-token`，由 systemd 的 `LoadCredential` 提供给更新服务。GitHub Actions 独立运行其 CI。
 
@@ -220,7 +220,17 @@ litestream restore -o /var/lib/forged/forged.db.restored \
 forge import-org acme --token "$GH_TOKEN" --target-namespace acme --include-private --dry-run
 ```
 
-在网页导入记录或 `GET /api/import/<id>` 查看进度，检查分支、标签和源码归档。迁移工作流和依赖 URL，重录 CI 密钥，验证 Runner 后用 `git remote set-url origin https://forge.example.com/acme/app.git` 切换。 [API 认证](api-04.md#认证)
+在网页导入记录或 `GET /api/import/<id>` 查看进度，用 `forge repo verify-migration origin forge` 核对两端默认分支、分支名和标签对象。源端引用缺失或不同会返回非零，额外的目标引用只列出。
+Git 引用核对完成后，可用目标仓库管理员身份导入 GitHub 讨论和发布。先运行 `gh auth login` 和 `forge auth login`，私有源只能导入私有仓库。
+
+```bash
+forge repo import-history acme/app --github acme/app --dry-run
+forge repo import-history acme/app --github acme/app
+```
+
+预览只统计源数据。正式导入按批提交，重复执行跳过已导入记录，不覆盖后续编辑。同号 Issue 或 PR 自动分配本地编号，详情页保留原链接。行内评论按文件和行号归入讨论。关闭和合并的 PR 按原始提交比较，目标库缺少对象时仍可阅读讨论。审批结论、标签和正文中的外链附件不随讨论迁移。
+
+默认导入全部发布和发布附件。`--release-tag v1.0` 仅限制发布范围。附件逐个落盘中转，预留最大单个附件的临时空间。Forge 流式回读计算 SHA-256，校验不增加下载次数。同名内容冲突会停止导入。切换前另行核验 LFS 对象、迁移工作流和依赖 URL、重录 CI 密钥，验证 Runner 后用 `git remote set-url origin https://forge.example.com/acme/app.git` 切换。 [API 认证](api-04.md#认证)
 
 ## 用 Forge 构建 Forge
 

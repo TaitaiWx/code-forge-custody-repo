@@ -21,19 +21,17 @@ pub(super) async fn sync<F, Fut>(
     repo: &ReadRepository,
     locks: Arc<AttemptLocks>,
     dest: &Url,
-    username: &str,
+    mirror: &super::PushMirror,
     credential: &str,
-    previous: &BTreeMap<String, String>,
-    prune: bool,
-    overwrite: bool,
     mut checkpoint: F,
 ) -> Result<usize>
 where
     F: FnMut(BTreeMap<String, String>) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
+    let previous = &mirror.synced_refs;
     let source = Source::read(repo).await?;
-    let git = Transport::prepare(&source, locks, dest, username, credential).await?;
+    let git = Transport::prepare(&source, locks, dest, &mirror.config.username, credential).await?;
     let local = git.source_refs(&source).await?;
     let mut remote = git.remote_refs(source.format, &[]).await?;
     let mut tracked: BTreeMap<_, _> = previous
@@ -45,7 +43,7 @@ where
 
     let mut conflicts = 0;
     let mut prunes = Vec::new();
-    if prune {
+    if mirror.config.prune_deleted {
         for (name, oid) in &tracked {
             if local.contains_key(name) {
                 continue;
@@ -71,7 +69,7 @@ where
             continue;
         }
         if let Some(current) = current {
-            if !overwrite
+            if !mirror.config.overwrite_diverged
                 && (!name.starts_with("refs/heads/") || !git.is_ancestor(current, want).await?)
             {
                 conflicts += 1;

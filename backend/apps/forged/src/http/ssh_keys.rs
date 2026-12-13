@@ -1,7 +1,7 @@
 use axum::{
     Json, Router,
     extract::{Path, Request, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{delete, get},
 };
@@ -67,7 +67,7 @@ async fn create(
     request: Request,
 ) -> Result<Response, Response> {
     let headers = request.headers().clone();
-    let actor = identify_writer(&state, &headers).await?;
+    let (actor, credential) = identify_writer(&state, &headers).await?;
     let input: NewKey = read_json(request, MAX_REQUEST_BYTES).await?;
     let public_key = input.public_key.trim();
     if input.title.is_empty() || public_key.is_empty() {
@@ -88,12 +88,9 @@ async fn create(
             "invalid SSH public key or unsupported user certificate",
         )
     })?;
-    if identify_writer(&state, &headers).await?.id != actor.id {
-        return Err(api_error(StatusCode::FORBIDDEN, "forbidden"));
-    }
     let id = state
         .store
-        .add_account_ssh_key(actor.id, &input.title, &fingerprint, public_key)
+        .add_account_ssh_key(actor.id, credential, &input.title, &fingerprint, public_key)
         .await
         .map_err(unavailable)?
         .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "could not add SSH key"))?;
@@ -107,13 +104,13 @@ async fn remove(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    let actor = identify_writer(&state, &headers).await?;
+    let (actor, credential) = identify_writer(&state, &headers).await?;
     let id = id
         .parse()
         .map_err(|_| api_error(StatusCode::BAD_REQUEST, "invalid id"))?;
     if !state
         .store
-        .delete_account_ssh_key(actor.id, id)
+        .delete_account_ssh_key(actor.id, credential, id)
         .await
         .map_err(unavailable)?
     {
@@ -126,18 +123,38 @@ async fn identify(
     state: &RepositoryState,
     headers: &HeaderMap,
 ) -> Result<(forged_store::Identity, write_auth::Credential), Response> {
+    let denied = || api_error(StatusCode::UNAUTHORIZED, "not signed in");
+    if headers.contains_key(header::AUTHORIZATION) {
+        let bearer = write_auth::bearer_token(headers).ok_or_else(denied)?;
+        let (actor, scopes) = state
+            .store
+            .token_identity(bearer)
+            .await
+            .map_err(unavailable)?
+            .ok_or_else(denied)?;
+        if !scopes.ssh {
+            return Err(api_error(
+                StatusCode::FORBIDDEN,
+                "SSH key management requires account:ssh",
+            ));
+        }
+        return Ok((actor, write_auth::Credential::Pat));
+    }
     write_auth::identify(&state.store, headers)
         .await?
-        .ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "not signed in"))
+        .ok_or_else(denied)
 }
 
-async fn identify_writer(
+async fn identify_writer<'a>(
     state: &RepositoryState,
-    headers: &HeaderMap,
-) -> Result<forged_store::Identity, Response> {
+    headers: &'a HeaderMap,
+) -> Result<(forged_store::Identity, forged_store::AccountCredential<'a>), Response> {
     let (actor, credential) = identify(state, headers).await?;
     write_auth::require_mutation(&state.store, &actor, credential, headers).await?;
-    Ok(actor)
+    let proof = credential
+        .account(headers)
+        .ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "not signed in"))?;
+    Ok((actor, proof))
 }
 
 fn timestamp(value: &str) -> String {

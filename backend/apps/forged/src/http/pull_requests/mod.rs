@@ -24,7 +24,7 @@ use forged_store::{
     MergeQueueEntry, OrganizationApprovals, PullRequest, PullRequestAutoMerge, PullRequestError,
     ReadableRepository, RepositoryLabel,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::{api_error, private_response, repository::RepositoryState};
 
@@ -108,23 +108,25 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-#[derive(Deserialize)]
-struct ListQuery {
-    state: Option<String>,
-}
-
 async fn list(
     State(state): State<RepositoryState>,
     Path((owner, name)): Path<(String, String)>,
-    Query(query): Query<ListQuery>,
+    Query(query): Query<super::issues::DiscussionQuery>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    let (repo, _) = state.authorize(&headers, &owner, &name, false).await?;
-    let wanted = query
-        .state
-        .as_deref()
-        .filter(|value| !value.is_empty())
-        .unwrap_or("open");
+    let (repo, actor) = state.authorize(&headers, &owner, &name, false).await?;
+    if let Some(page) = query
+        .summary_page(
+            &state.store,
+            forged_store::DiscussionKind::PullRequest,
+            repo.id,
+            actor.map(|u| u.id),
+        )
+        .await?
+    {
+        return Ok(page);
+    }
+    let wanted = query.state();
     let requests = state
         .store
         .list_pull_requests(repo.id, wanted)

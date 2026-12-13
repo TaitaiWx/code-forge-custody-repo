@@ -196,7 +196,7 @@ impl Store {
                      WHERE c.label_id IS NULL AND c.state = ''
                  )
                  SELECT m.column_id, i.id, i.number, i.title, i.state,
-                        CAST(COALESCE(u.username, '') AS TEXT) AS author
+                        COALESCE(i.github_author, CAST(u.username AS TEXT), '') AS author
                  FROM members m
                  JOIN issues i ON i.id = m.issue_id AND i.repo_id = $1
                  LEFT JOIN users u ON u.id = i.author_id

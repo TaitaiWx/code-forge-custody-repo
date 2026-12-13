@@ -47,7 +47,7 @@
 .console:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: -.125rem; }
 .console pre, .console p { margin: 0; font: .82rem/1.65 var(--font-mono); tab-size: 4; }
 .console p { padding-inline: var(--space-4); color: var(--forge-console-muted); }
-.logLine { --log-default-color: var(--forge-console-text); display: grid; grid-template-columns: minmax(2ch, 3ch) 8ch minmax(0, 1fr); gap: var(--space-4); padding: var(--space-0-5) var(--space-4); }
+.logLine { --log-default-color: var(--forge-console-text); display: grid; grid-template-columns: minmax(4ch, max-content) 8ch minmax(0, 1fr); gap: var(--space-4); padding: var(--space-0-5) var(--space-4); }
 .lineNumber, .lineTime { color: var(--forge-console-muted); font-variant-numeric: tabular-nums; user-select: none; }
 .lineNumber { text-align: end; }
 .lineText { color: var(--log-default-color); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -58,7 +58,7 @@
 
 @container (max-width: 30rem) {
   .terminalBar { padding-inline: .65rem; }
-  .logLine { grid-template-columns: minmax(2ch, 3ch) minmax(0, 1fr); gap: .65rem; padding-inline: .6rem; }
+  .logLine { grid-template-columns: minmax(4ch, max-content) minmax(0, 1fr); gap: .65rem; padding-inline: .6rem; }
   .lineTime { display: none; }
 }
 

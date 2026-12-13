@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use chrono::{TimeDelta, Utc};
 
-use crate::{Pool, Store, catalog::now, runner_lease::DISPATCHABLE_RUNNER_PIPELINE};
+use crate::{Pool, Store, catalog::now};
 
 pub struct AlertMetrics {
     queued_pipelines: i64,
@@ -29,20 +29,13 @@ impl Store {
         let cutoff = (at - TimeDelta::minutes(5))
             .format("%Y-%m-%dT%H:%M:%S")
             .to_string();
-        let sql = format!(
-            "SELECT
-                (SELECT COUNT(*) FROM jobs j
-                 JOIN pipelines p ON p.id = j.pipeline_id JOIN repos r ON r.id = p.repo_id
-                 WHERE r.deleted_at = '' AND {DISPATCHABLE_RUNNER_PIPELINE}
-                   AND j.status = 'running' AND j.runner_lease_until > $1),
+        let sql = "SELECT
                 (SELECT COUNT(*) FROM webhook_deliveries WHERE status = 'pending'),
-                (SELECT COUNT(*) FROM audit_events WHERE action = 'push.rejected' AND ts >= $2)"
-        );
+                (SELECT COUNT(*) FROM audit_events WHERE action = 'push.rejected' AND ts >= $1)";
         let extra = async {
             macro_rules! fetch {
                 ($pool:ident) => {
-                    sqlx::query_as::<_, (i64, i64, i64)>(sqlx::AssertSqlSafe(sql))
-                        .bind(at.timestamp_millis())
+                    sqlx::query_as::<_, (i64, i64)>(sql)
                         .bind(&cutoff)
                         .fetch_one($pool)
                         .await
@@ -54,11 +47,11 @@ impl Store {
             }
             .context("read alert metric counts")
         };
-        let (base, (active_jobs, pending_webhooks, rejected_pushes)) =
+        let (base, (pending_webhooks, rejected_pushes)) =
             tokio::try_join!(self.metric_counts(), extra)?;
         Ok(AlertMetrics {
             queued_pipelines: base.queued_pipelines,
-            active_jobs,
+            active_jobs: base.active_jobs,
             pending_webhooks,
             rejected_pushes,
         })

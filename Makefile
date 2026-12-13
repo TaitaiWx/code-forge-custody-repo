@@ -91,7 +91,7 @@ migration-postgres-test:
 
 lint:
 	cd backend && cargo fmt --all --check
-	cd backend && cargo check --locked --workspace --all-targets
+	cd backend && cargo clippy --locked --workspace --all-targets -- -D warnings
 
 vuln:
 	cd backend && cargo audit

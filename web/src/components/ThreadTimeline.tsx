@@ -1,3 +1,4 @@
+import { TextLink } from 'minerva-design'
 import type { ReactNode } from 'react'
 import { Icon, type IconName } from './Icon'
 import { usePointerGlow } from './SpotlightSurface'
@@ -11,6 +12,12 @@ function initials(name?: string): string {
   const parts = clean.split(/[\s._-]+/).filter(Boolean)
   if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase()
   return clean.slice(0, 2).toUpperCase()
+}
+
+export function GitHubDiscussion({ source, kind }: { source?: string; kind: 'pull' | 'issues' }) {
+  if (!source) return null
+  const [repo, number] = source.split('#')
+  return <TextLink href={`https://github.com/${repo}/${kind}/${number}`} target="_blank" rel="noopener noreferrer">GitHub #{number}</TextLink>
 }
 
 export function ThreadStream({ children, className }: { children: ReactNode; className?: string }) {

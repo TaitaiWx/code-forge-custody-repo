@@ -1,5 +1,6 @@
 import { Alert, Badge, Button, Card, Empty, List, ListItem, LoadingState, NavTree, Select, SelectItem, TextLink, type NavTreeItem } from 'minerva-design'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useBranchOptions, usePagedRows } from '../components/usePagedRows'
 import viewStyles from './Repo.module.css'
 import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import {
@@ -10,7 +11,6 @@ import {
   Repos as RepoApi,
   type User,
   type TreeEntry,
-  type Branch,
   type Commit,
   type Repo as RepoT,
 } from '../api'
@@ -34,14 +34,11 @@ import { decodeRepositorySegment, repositoryFilePage, repositoryFileParams, repo
 
 export default function RepoLayout({ viewer }: { viewer?: User }) {
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
-  const section = useLocation().pathname.split('/')[3]
+  const { pathname } = useLocation()
+  const section = pathname.split('/')[3]
   const showSummary = !section || section === 'tree'
   useDocumentTitle(`${owner}/${name}`)
   const [repo, setRepo] = useState<RepoT | null>(null)
-  const [branches, setBranches] = useState<Branch[] | null>(null)
-  const [branchesError, setBranchesError] = useState('')
-  const [branchAttempt, setBranchAttempt] = useState(0)
-  const refreshBranches = () => setBranchAttempt(attempt => attempt + 1)
   const [error, setError] = useState<string | null>(null)
   const t = useT()
 
@@ -55,22 +52,12 @@ export default function RepoLayout({ viewer }: { viewer?: User }) {
     return () => { current = false }
   }, [owner, name, viewer?.id, viewer?.is_admin])
 
-  useEffect(() => {
-    let current = true
-    setBranches(null)
-    setBranchesError('')
-    RepoApi.branches(owner, name)
-      .then(data => { if (current) setBranches(data ?? []) })
-      .catch(err => { if (current) setBranchesError(err instanceof ApiError ? err.message : t('common.failed')) })
-    return () => { current = false }
-  }, [owner, name, branchAttempt])
-
   if (error) return <Alert color="danger" variant="subtle" size="small">{error}</Alert>
   if (!repo) return <LoadingState size="medium" label={t('common.loading')} />
 
   const signedIn = !!viewer
   const canAdmin = signedIn && repo.can_admin === true
-  let content = <Outlet context={{ repo, branches, branchesError, refreshBranches, setRepo, signedIn, viewer, canAdmin }} />
+  let content = <Outlet context={{ repo, setRepo, signedIn, viewer, canAdmin }} />
   if (section === 'settings' && !canAdmin) {
     content = <Alert variant="subtle" color="info" size="small">{t('work.adminRequired')}</Alert>
   }
@@ -210,15 +197,17 @@ export function TreeView() {
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   const location = useLocation()
   const navigate = useNavigate()
-  const { repo, branches, branchesError, refreshBranches } = useOutletContext<{ repo: RepoT; branches: Branch[] | null; branchesError: string; refreshBranches: () => void }>()
+  const { repo } = useOutletContext<{ repo: RepoT }>()
   const defaultBranch = repo.default_branch
 
   const { ref, path: subpath } = repositoryFileParams(location.pathname)
   const needsDefaultBranch = !ref
+  const { branches, branchesError, refreshBranches, branchPager } = useBranchOptions(owner, name, ref, !!ref)
 
-  const listingKey = location.pathname
-  const [listing, setListing] = useState<{ key: string; entries: TreeEntry[] } | null>(null)
+  const [listing, setListing] = useState<{ key: string; entries: TreeEntry[]; total: number } | null>(null)
   const [readmeResult, setReadme] = useState<{ key: string; name: string; text: string } | null>(null)
+  const files = usePagedRows(listing?.total)
+  const listingKey = location.pathname + '?page=' + files.page
   const entries = listing?.key === listingKey ? listing.entries : null
   const readme = readmeResult?.key === listingKey ? readmeResult : null
   const [error, setError] = useState<string | null>(null)
@@ -247,21 +236,18 @@ export function TreeView() {
     setListing(null)
     setReadme(null)
     setError(null)
-    RepoApi.tree(owner, name, ref, subpath)
-      .then((es) => {
+    RepoApi.treePage(owner, name, ref, subpath, files.page)
+      .then(({ items, total, focus }) => {
         if (!current) return
-        setListing({ key: listingKey, entries: es ?? [] })
-        if (!subpath && es) {
-          const r = es.find((e) => e.Type === 'blob' && /^README(\.md|\.MD|\.markdown)?$/i.test(e.Name))
-          if (r) {
-            RepoApi.blobText(owner, name, ref, r.Name).then((text) => { if (current) setReadme({ key: listingKey, name: r.Name, text }) }).catch(() => {})
-          }
+        setListing({ key: listingKey, entries: items, total })
+        if (!subpath && focus?.Type === 'blob') {
+          RepoApi.blobText(owner, name, ref, focus.Name).then((text) => { if (current) setReadme({ key: listingKey, name: focus.Name, text }) }).catch(() => {})
         }
       })
       .catch((e) => {
         if (!current) return
         if (e instanceof ApiError && e.status === 404) {
-          setListing({ key: listingKey, entries: [] })
+          setListing({ key: listingKey, entries: [], total: 0 })
           return
         }
         setError(e instanceof ApiError ? e.message : t('common.failed'))
@@ -305,6 +291,7 @@ export function TreeView() {
                   <SelectItem key={b.name} value={b.name}>{b.name}{b.name === defaultBranch ? ` (${t('work.default')})` : ''}</SelectItem>
                 ))}
               </Select>}
+              {branchPager}
               {subpath && <nav className={viewStyles['tree-view-detail']} aria-label={t('work.files')}>
                 <Link to={repositoryFilePage(owner, name, 'tree', ref)}>{name}</Link>
                 {breadcrumbs.map(b => <span key={b.to}> / <Link to={b.to}>{b.label}</Link></span>)}
@@ -320,8 +307,9 @@ export function TreeView() {
           <section className={viewStyles.files} aria-label={t('work.files')}>
             {atRoot && branchHead && <HeadCommit key={branchHead} owner={owner} name={name} sha={branchHead} />}
             <header><span>{t('work.files')}</span>
-              {entries && <small>{t('work.filesCount', { count: entries.length })}</small>}
+              {entries && <small>{t('work.filesCount', { count: listing?.total ?? 0 })}</small>}
             </header>
+            {files.pagination}
             {entries === null ? (
               <LoadingState size="small" label={t('common.loading')} />
             ) : entries.length === 0 ? (

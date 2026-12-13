@@ -179,12 +179,12 @@ async fn finalize_monthly_usage(
 }
 
 fn usage_month(input: &str) -> Result<NaiveDate, Response> {
-    if input.len() == 7 {
-        if let Ok(date) = NaiveDate::parse_from_str(&format!("{input}-01"), "%Y-%m-%d") {
-            if date.format("%Y-%m").to_string() == input && date <= Utc::now().date_naive() {
-                return Ok(date);
-            }
-        }
+    if input.len() == 7
+        && let Ok(date) = NaiveDate::parse_from_str(&format!("{input}-01"), "%Y-%m-%d")
+        && date.format("%Y-%m").to_string() == input
+        && date <= Utc::now().date_naive()
+    {
+        return Ok(date);
     }
     Err(bad_request(
         "month must be a UTC calendar month in YYYY-MM format at or before the current month",

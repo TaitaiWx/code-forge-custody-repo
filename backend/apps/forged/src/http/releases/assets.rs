@@ -37,10 +37,15 @@ const CLEANUP_RETRY: TimeDelta = TimeDelta::hours(1);
 static RELEASE_UPLOADS: Semaphore = Semaphore::const_new(4);
 
 pub(super) fn router(writes: bool) -> Router<RepositoryState> {
-    let mut router = Router::new().route(
-        "/{owner}/{name}/releases/download/{tag}/{filename}",
-        get(release_asset),
-    );
+    let mut router = Router::new()
+        .route(
+            "/{owner}/{name}/releases/download/{tag}/{filename}",
+            get(release_asset::<false>),
+        )
+        .route(
+            "/api/repos/{owner}/{name}/releases/{tag}/assets/{filename}/digest",
+            get(release_asset::<true>),
+        );
     if writes {
         router = router.route(
             "/api/repos/{owner}/{name}/releases/{tag}/assets/{filename}",

@@ -167,7 +167,7 @@ test('dispatch selects the default branch after a delayed branch response', asyn
   await login(page, webURL)
   let release!: () => void
   const wait = new Promise<void>(resolve => { release = resolve })
-  await page.route(repository + '/branches', async route => { await wait; await route.continue() })
+  await page.route(repository + '/branches?page=1&focus=main', async route => { await wait; await route.continue() })
   await page.goto(webURL + '/admin/' + name + '/pipelines')
   const dialog = page.getByRole('dialog')
   await page.getByRole('button', { name: /运行工作流|Run workflow/ }).click()

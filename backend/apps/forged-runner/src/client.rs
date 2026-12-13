@@ -270,6 +270,35 @@ impl Client {
     }
 }
 
+pub async fn send(request: RequestBuilder, expected: &[StatusCode]) -> Result<Response> {
+    let response = tokio::time::timeout(Duration::from_secs(45), request.send())
+        .await
+        .context("Forge response header timed out")?
+        .map_err(reqwest::Error::without_url)?;
+    if !expected.contains(&response.status()) {
+        bail!(StatusError(response.status()));
+    }
+    Ok(response)
+}
+
+pub async fn decode<T: DeserializeOwned>(response: Response, limit: usize) -> Result<T> {
+    let bytes = read_limit(response, limit, "Forge response exceeds its size limit").await?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+async fn read_limit(mut response: Response, limit: usize, error: &str) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(reqwest::Error::without_url)?
+    {
+        ensure!(chunk.len() <= limit - bytes.len(), "{error}");
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Client, Job, Method};
@@ -306,33 +335,4 @@ mod tests {
         }
         Ok(())
     }
-}
-
-pub async fn send(request: RequestBuilder, expected: &[StatusCode]) -> Result<Response> {
-    let response = tokio::time::timeout(Duration::from_secs(45), request.send())
-        .await
-        .context("Forge response header timed out")?
-        .map_err(reqwest::Error::without_url)?;
-    if !expected.contains(&response.status()) {
-        bail!(StatusError(response.status()));
-    }
-    Ok(response)
-}
-
-pub async fn decode<T: DeserializeOwned>(response: Response, limit: usize) -> Result<T> {
-    let bytes = read_limit(response, limit, "Forge response exceeds its size limit").await?;
-    Ok(serde_json::from_slice(&bytes)?)
-}
-
-async fn read_limit(mut response: Response, limit: usize, error: &str) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(reqwest::Error::without_url)?
-    {
-        ensure!(chunk.len() <= limit - bytes.len(), "{error}");
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
 }

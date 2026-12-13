@@ -3,9 +3,10 @@
 
 import argparse
 import base64
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from dataclasses import dataclass
+from datetime import datetime
 import hashlib
 import http.cookiejar
 import json
@@ -85,7 +86,7 @@ class Forge:
                             GIT_CONFIG_KEY_0=f"http.{base}/.extraHeader",
                             GIT_CONFIG_VALUE_0=f"Authorization: Basic {basic}")
 
-    def api(self, method, path, body=None, expected=200, raw=False):
+    def api(self, method, path, body=None, expected=200, digest=False):
         payload = None if body is None else json.dumps(body).encode()
         request = Request(self.base + path, data=payload, method=method)
         request.add_unredirected_header("Authorization", "Bearer " + self.token)
@@ -95,7 +96,12 @@ class Forge:
             with urlopen(request, timeout=45) as response:
                 if response.status != expected:
                     raise RuntimeError(f"{method} {path}: HTTP {response.status}, expected {expected}")
-                return response.read() if raw else (None if expected == 204 else json.load(response))
+                if digest:
+                    checksum = hashlib.sha256()
+                    while chunk := response.read(128 * 1024):
+                        checksum.update(chunk)
+                    return checksum.digest()
+                return None if expected == 204 else json.load(response)
         except HTTPError as err:
             detail = ""
             with err:
@@ -150,6 +156,8 @@ def register_runners(stack, forge, root, label, repos, args):
         log = stack.enter_context((root / f"runner-{index + 1}.log").open("w"))
         command = [args.runner_binary, "--server", forge.base, "--token-file", str(token_path),
                    "--work-dir", str(root / f"runner-{index + 1}")]
+        if args.runner_concurrency > 1:
+            command.extend(["--concurrency", str(args.runner_concurrency)])
         if args.job_api_url:
             command.extend(["--job-api-url", args.job_api_url])
         process = subprocess.Popen(command, env=worker_env, stdout=log, stderr=subprocess.STDOUT)
@@ -200,14 +208,14 @@ def seed_repositories(stack, forge, root, label, args):
     return targets, hashlib.sha256(artifact).digest()
 
 
-def developer_token(base, username, password):
+def developer_token(base, username, password, *, scopes=("repo",)):
     cookies = http.cookiejar.CookieJar()
     client = build_opener(HTTPCookieProcessor(cookies))
     login = Request(base + "/api/auth/login", data=json.dumps({"username": username, "password": password}).encode(),
                     headers={"Content-Type": "application/json"})
     with client.open(login, timeout=15):
         csrf = next(cookie.value for cookie in cookies if cookie.name == "forged_csrf")
-    request = Request(base + "/api/user/tokens", data=json.dumps({"name": "Mixed workload", "scopes": ["repo"]}).encode(),
+    request = Request(base + "/api/user/tokens", data=json.dumps({"name": "Mixed workload", "scopes": scopes}).encode(),
                       headers={"Content-Type": "application/json", "X-CSRF-Token": csrf})
     with client.open(request, timeout=15) as response:
         return json.load(response)["plain"]
@@ -237,9 +245,10 @@ def wait_for_pipeline(forge, repo, commit_sha, runners, timeout):
             pipelines = forge.api("GET", f"{repo}/pipelines?limit=200")
             pipeline_id = next((item["id"] for item in pipelines if item["commit_sha"] == commit_sha), None)
         if pipeline_id is not None:
-            status = forge.api("GET", f"{repo}/pipelines/{pipeline_id}")["pipeline"]["status"]
+            detail = forge.api("GET", f"{repo}/pipelines/{pipeline_id}")
+            status = detail["pipeline"]["status"]
             if status == "success":
-                return pipeline_id
+                return detail
             if status in TERMINAL:
                 raise RuntimeError(f"CI pipeline {pipeline_id} ended with {status}")
         time.sleep(1)
@@ -272,14 +281,20 @@ def measure_journey(forge, root, target, trial, expected_digest, runners, timeou
         pr = timed("pr_open", forge.api, "POST", f"{repo}/prs", {
             "title": f"Change {trial}", "source_branch": branch, "target_branch": target_ref,
         }, expected=201)
-        pipeline = wait_for_pipeline(forge, repo, commit_sha, runners, timeout)
+        detail = wait_for_pipeline(forge, repo, commit_sha, runners, timeout)
         metrics["push_to_ci_success"] = time.monotonic() - pushed_at
+        pipeline = detail["pipeline"]["id"]
+        job, = detail["jobs"]
+        created, claimed, finished = (datetime.fromisoformat(value.replace("Z", "+00:00")) for value in
+                                      (detail["pipeline"]["created_at"], job["claimed_at"], job["finished_at"]))
+        metrics["created_to_claim"] = (claimed - created).total_seconds()
+        metrics["claim_to_finish"] = (finished - claimed).total_seconds()
         artifacts = forge.api("GET", f"{repo}/pipelines/{pipeline}/artifacts")
         artifact = next((item for item in artifacts if item["name"] == "sample.bin"), None)
         if artifact is None:
             raise RuntimeError(f"pipeline {pipeline} is missing its artifact")
-        body = timed("artifact_download", forge.api, "GET", f"/api/ci/artifacts/download/{artifact['id']}", raw=True)
-        if hashlib.sha256(body).digest() != expected_digest:
+        digest = timed("artifact_download", forge.api, "GET", f"/api/ci/artifacts/download/{artifact['id']}", digest=True)
+        if digest != expected_digest:
             raise RuntimeError(f"pipeline {pipeline} returned incorrect artifact bytes")
         timed("pr_merge", forge.api, "POST", f"{repo}/prs/{pr['number']}/action", {"action": "merge"})
         result = forge.api("GET", f"{repo}/prs/{pr['number']}")
@@ -297,6 +312,23 @@ def measure_developer(forge, root, targets, trials, digest, runners, timeout):
         except (RuntimeError, OSError, subprocess.SubprocessError) as err:
             errors.append(f"Trial {trial}: {err}")
     return complete, errors
+
+
+def monitor_memory(cgroup, futures):
+    def anonymous_bytes():
+        with (cgroup / "memory.stat").open() as stats:
+            for row in stats:
+                if row.startswith("anon "):
+                    return int(row.split()[1])
+        raise RuntimeError("expected a cgroup v2 memory.stat with anon bytes")
+
+    start = peak = anonymous_bytes()
+    pending = futures
+    while pending:
+        _, pending = wait(pending, timeout=0.2)
+        end = anonymous_bytes()
+        peak = max(peak, end)
+    print(f"Server cgroup anon bytes (200 ms samples): start={start} peak={peak} end={end}")
 
 
 def report_profile(args, total_time, runs, errors):
@@ -319,9 +351,11 @@ def main():
     parser.add_argument("--job-api-url", type=server_url, help="Forge origin reachable from job containers")
     parser.add_argument("--user", default="admin", help="Forge admin account owning the benchmark repositories")
     parser.add_argument("--runner-binary", default=str(ROOT / "forged-runner"))
+    parser.add_argument("--server-cgroup", type=Path, help="local Linux cgroup v2 directory of the Forge server")
     parser.add_argument("--users", type=positive_int, default=8, help="concurrent developer sessions")
     parser.add_argument("--trials", type=positive_int, default=32, help="total number of complete developer sessions")
     parser.add_argument("--runners", type=positive_int, default=4)
+    parser.add_argument("--runner-concurrency", type=positive_int, default=1)
     parser.add_argument("--repositories", type=positive_int, default=4)
     parser.add_argument("--repo-mib", type=positive_int, default=8, help="incompressible data per repository")
     parser.add_argument("--artifact-kib", type=positive_int, default=512)
@@ -330,14 +364,16 @@ def main():
     args = parser.parse_args()
     if args.users > args.trials or math.ceil(args.users / args.repositories) > 200:
         parser.error("users must be within trials and at most 200 concurrent sessions per repository")
+    if args.runner_concurrency > 64:
+        parser.error("runner concurrency cannot exceed 64")
     if args.runners < args.repositories:
         parser.error("each benchmark repository requires at least one Runner")
     token = os.environ.get("FORGED_PERF_PAT")
     if not token:
-        parser.error("set FORGED_PERF_PAT to a repo PAT for the benchmark administrator")
+        parser.error("set FORGED_PERF_PAT to a repo,admin PAT for the benchmark administrator")
 
     label = f"mixed-{secrets.token_hex(5)}"
-    print(f"Benchmark {label} · {args.users} concurrent users · {args.runners} Docker Runners · "
+    print(f"Benchmark {label} · {args.users} concurrent users · {args.runners} Docker Runners × {args.runner_concurrency} slots · "
           f"{args.repositories} repos × {args.repo_mib} MiB · {args.artifact_kib} KiB artifact", flush=True)
     forge = Forge(args.base_url, args.user, token)
     try:
@@ -352,6 +388,8 @@ def main():
                                        range(index + 1, args.trials + 1, args.users),
                                        expected_digest, workers, args.timeout)
                            for index, developer in enumerate(developers)]
+                if args.server_cgroup:
+                    monitor_memory(args.server_cgroup, futures)
                 complete, errors = [], []
                 for future in futures:
                     completed_runs, failed_runs = future.result()

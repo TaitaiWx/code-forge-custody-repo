@@ -30,8 +30,21 @@ pub(super) async fn clone(
     source: &Url,
     token: Option<&str>,
     staged: &Path,
+) -> Result<CloneMetadata, &'static str> {
+    let client = client_for(source).await.map_err(|_| {
+        "cannot verify a public import destination; check DNS and the server's outbound network"
+    })?;
+    clone_pinned(client, source, token, staged)
+        .await
+        .map_err(|_| "Git smart HTTP clone failed; check connectivity, URL and repository access")
+}
+
+async fn clone_pinned(
+    client: reqwest::Client,
+    source: &Url,
+    token: Option<&str>,
+    staged: &Path,
 ) -> Result<CloneMetadata> {
-    let client = client_for(source).await?;
     let mut capability = [0; 24];
     getrandom::fill(&mut capability)
         .map_err(|_| anyhow::anyhow!("secure randomness unavailable"))?;

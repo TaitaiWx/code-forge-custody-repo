@@ -97,7 +97,7 @@ pub fn archive_reader<R: Read>(
     }
     let key = derive_key(passphrase, &header[MAGIC.len() + 1..])?;
     Ok((
-        Payload::Encrypted(DecryptReader {
+        Payload::Encrypted(Box::new(DecryptReader {
             source,
             key,
             version,
@@ -106,14 +106,14 @@ pub fn archive_reader<R: Read>(
             index: 0,
             done: false,
             failed: false,
-        }),
+        })),
         true,
     ))
 }
 
 enum Payload<R> {
     Plain(R),
-    Encrypted(DecryptReader<R>),
+    Encrypted(Box<DecryptReader<R>>),
 }
 
 impl<R: Read> Read for Payload<R> {

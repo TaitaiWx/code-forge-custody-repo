@@ -182,8 +182,7 @@ async fn review_pull(
         headers,
         path,
         actor.id,
-        &pull,
-        diff.tips(),
+        (&pull, diff.tips()),
         &inputs,
         automatic.map(|_| provider.model()),
     )

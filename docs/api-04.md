@@ -4,9 +4,9 @@
 
 ## 认证
 
-- **个人访问令牌（PAT）**。在「设置 → 密钥」创建，令牌以 `forged_pat_` 开头，只展示一次。脚本、CLI 和 MCP 发送 `Authorization: Bearer <PAT>`，免 CSRF 校验。
+- **个人访问令牌（PAT）**。在「设置 → 密钥」创建，令牌以 `forged_pat_` 开头，只展示一次。脚本、CLI 和 MCP 发送 `Authorization: Bearer <PAT>`，免 CSRF 校验。默认 `repo`，管理 SSH 公钥另选 `account:ssh`，站点管理员调用管理 API 另选 `admin`。令牌和账号凭据管理要求登录会话。
 - **浏览器会话**。用 `POST /api/auth/login` 登录。写请求携带会话 Cookie 及 `X-CSRF-Token`，值取自 `forged_csrf` Cookie。登录要求 TOTP 时，调用 `POST /api/auth/login/totp`。
-- **Git HTTPS**。使用 HTTP Basic，填写账号名，PAT 作密码。
+- **Git HTTPS**。使用 HTTP Basic，填写账号名，PAT 作密码。仅需检出时，用登录会话和 CSRF 向 `POST /api/user/tokens` 发送 `{"name":"checkout","scopes":["git:read:42"],"expires_in_days":90}`。将 42 换成仓库数字 ID。此权限独占，只允许读取该仓库的 Git、LFS 和源码归档。有效期可选 1–365 天，网页默认 90 天，API 省略时不过期。`token.expires_at` 为 Unix 秒或空值，`plain` 仅返回一次。
 - **包仓库**。使用注册令牌 `fpr_…`。只需拉取时，向 `POST /api/registry/tokens` 发送 `{"name":"ci-pull","scope":"read:packages"}`。[包发布配置](user-guide-03.md#包仓库)
 - **Runner**。注册令牌用于领取作业，作业令牌 `FORGED_JOB_TOKEN` 用于该作业的制品、缓存与扫描报告接口。用相应令牌作为 Bearer 凭证。
 
@@ -34,6 +34,7 @@ curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' 
 
 ## CI 与 Runner
 
+- `GET {repo}/jobs/{job_id}/logs?q=error&from=0` 忽略大小写，在去除 ANSI 控制码的日志中按字面搜索 1–512 字节。每页最多返回 64 行，扫描预算 8 MiB。即使 `lines` 为空，也要用 `next` 作为下一页的 `from`，直到 `next` 为空。仅加 `?format=text` 可流式下载纯文本。
 - `GET {repo}/pipelines` 查看流水线，`GET {repo}/jobs/{job_id}/logs` 读取作业日志。向 `POST {repo}/pipelines/dispatch` 传 `{"branch":"main"}`，触发允许手动运行的工作流。
 - `PUT {repo}/secrets` 保存仓库 CI 密钥，请求包含 `name` 和 `value`，需要仓库管理权限。[CI 密钥规则](user-guide-03.md#ci-密钥)
 - `POST /api/runners` 注册 Runner，提交 `name`、`scope` 和可选的 `labels`。仓库级用 `repo` 加 `repo_id`，组织级用 `org` 加 `org_id`，站点管理员可用 `instance` 注册实例级。用 `GET /api/runners?repo_id={id}` 或 `?org_id={id}` 查询，用 `DELETE /api/runners/{id}` 撤销。[启动独立 Runner](user-guide-03.md#启动独立-runner)

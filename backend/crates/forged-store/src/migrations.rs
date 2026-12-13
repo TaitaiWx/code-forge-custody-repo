@@ -10,7 +10,7 @@ mod tests;
 
 static MIGRATIONS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/migrations");
 
-const BASELINE_SCHEMA_VERSION: i64 = 81;
+const BASELINE_SCHEMA_VERSION: i64 = 1;
 const CREATE_VERSIONS: &str =
     "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)";
 const SELECT_VERSIONS: &str = "SELECT CAST(version AS BIGINT) FROM schema_version ORDER BY version";
@@ -118,10 +118,6 @@ impl Store {
 
 pub(crate) fn verify_history(applied: &[i64], migrations: &[Migration]) -> Result<()> {
     for version in applied {
-        ensure!(
-            !(1..BASELINE_SCHEMA_VERSION).contains(version),
-            "migration {version} is older than the supported baseline {BASELINE_SCHEMA_VERSION}; use a fresh database",
-        );
         ensure!(
             migrations
                 .binary_search_by_key(version, |entry| entry.version)

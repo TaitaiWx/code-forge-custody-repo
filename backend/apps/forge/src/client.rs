@@ -77,6 +77,24 @@ impl Api {
         self.send(Method::GET, url, |request| request.headers(headers))
     }
 
+    pub(crate) fn upload(&self, url: Url, file: std::fs::File, content_type: &str) -> Result<()> {
+        self.send(Method::PUT, url, |request| {
+            request
+                .timeout(Duration::from_secs(1800))
+                .header(reqwest::header::CONTENT_TYPE, content_type)
+                .body(file)
+        })?;
+        Ok(())
+    }
+
+    pub(crate) fn get_with_timeout<T: DeserializeOwned>(
+        &self,
+        url: Url,
+        timeout: Duration,
+    ) -> Result<T> {
+        self.request(Method::GET, url, None, Some(timeout))
+    }
+
     pub(crate) fn post_with_timeout<T: DeserializeOwned>(
         &self,
         url: Url,

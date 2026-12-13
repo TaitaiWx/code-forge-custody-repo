@@ -11,7 +11,10 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::{
-    AccountState, authorize, authorize_write, request::login_context, unauthorized, unavailable,
+    AccountState,
+    browser_credentials::{signed_browser, signed_mutation},
+    request::login_context,
+    unauthorized, unavailable,
 };
 use crate::http::{api_error, private_response, read_json};
 
@@ -50,7 +53,7 @@ async fn status(
     State(state): State<AccountState>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    let actor = authorize(&state, &headers).await?;
+    let actor = signed_browser(&state, &headers).await?.1.identity;
     let enabled = state
         .store
         .account_totp_status(actor.id)
@@ -65,7 +68,7 @@ async fn enroll(
     State(state): State<AccountState>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    let actor = authorize_write(&state, &headers).await?;
+    let actor = signed_mutation(&state, &headers).await?.1.identity;
     let enrollment = state
         .store
         .enroll_account_totp(actor.id)
@@ -83,7 +86,7 @@ async fn enroll(
 }
 
 async fn verify(State(state): State<AccountState>, request: Request) -> Result<Response, Response> {
-    let actor = authorize_write(&state, request.headers()).await?;
+    let actor = signed_mutation(&state, request.headers()).await?.1.identity;
     let context = login_context(&state, &request);
     let code = read_code(request).await?;
     let codes = state
@@ -100,7 +103,7 @@ async fn disable(
     State(state): State<AccountState>,
     request: Request,
 ) -> Result<Response, Response> {
-    let actor = authorize_write(&state, request.headers()).await?;
+    let actor = signed_mutation(&state, request.headers()).await?.1.identity;
     let context = login_context(&state, &request);
     let code = read_code(request).await?;
     state
@@ -115,7 +118,7 @@ async fn recovery_status(
     State(state): State<AccountState>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    let actor = authorize(&state, &headers).await?;
+    let actor = signed_browser(&state, &headers).await?.1.identity;
     let (unused, total) = state
         .store
         .account_totp_recovery_status(actor.id)
@@ -130,7 +133,7 @@ async fn regenerate_recovery(
     State(state): State<AccountState>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    let actor = authorize_write(&state, &headers).await?;
+    let actor = signed_mutation(&state, &headers).await?.1.identity;
     let codes = state
         .store
         .replace_account_totp_recovery_codes(actor.id)

@@ -132,7 +132,7 @@ fn write_database_metrics(out: &mut String, database: &DatabaseMetrics, local_wo
         failed_webhooks,
         queued_pipelines,
         queued_local_jobs,
-        running_local_jobs,
+        active_jobs,
         queued_external_jobs,
         online_external_runners,
     } = database.counts;
@@ -152,8 +152,8 @@ fn write_database_metrics(out: &mut String, database: &DatabaseMetrics, local_wo
         ),
         (
             "ci_active_jobs",
-            "Jobs running on a local executor with an active lease.",
-            running_local_jobs,
+            "Jobs with an active lease across local and independent Runners.",
+            active_jobs,
         ),
         (
             "ci_local_queued_jobs",

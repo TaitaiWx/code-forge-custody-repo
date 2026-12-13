@@ -18,6 +18,7 @@ struct Args {
     service_port_bind: String,
     require_image_digest: bool,
     shutdown_grace: Duration,
+    concurrency: usize,
     once: bool,
     version: bool,
 }
@@ -32,6 +33,7 @@ const HELP: &str = "Usage: forged-runner [options]
   --service-port-bind IP        Host address for trusted workloads for service ports (FORGED_RUNNER_SERVICE_PORT_BIND)
   --require-image-digest        Require SHA-256 digests for job and service images
   --shutdown-grace DURATION     Time to let an active job finish after shutdown
+  --concurrency N                Concurrent Docker jobs per Runner (default 1, maximum 64)
   --once                        Poll once and exit after any assigned job
   --version                     Print the runner version
   -h, --help                    Show this help";
@@ -48,6 +50,7 @@ impl Args {
             service_port_bind: env::var("FORGED_RUNNER_SERVICE_PORT_BIND").unwrap_or_default(),
             require_image_digest: false,
             shutdown_grace: Duration::ZERO,
+            concurrency: 1,
             once: false,
             version: false,
         };
@@ -88,10 +91,16 @@ impl Args {
                 "service-port-bind" => args.service_port_bind = value()?,
                 "shutdown-grace" => args.shutdown_grace = parse_duration(&value()?)?,
                 "require-image-digest" => args.require_image_digest = parse_bool(inline)?,
+                "concurrency" => {
+                    args.concurrency = value()?.parse().context("invalid concurrency")?
+                }
                 "once" => args.once = parse_bool(inline)?,
                 "version" => args.version = parse_bool(inline)?,
                 _ => bail!("flag provided but not defined: -{name}"),
             }
+        }
+        if !(1..=64).contains(&args.concurrency) || (args.once && args.concurrency != 1) {
+            bail!("concurrency must be 1..=64 and --once requires concurrency 1");
         }
         Ok(Some(args))
     }
@@ -189,7 +198,9 @@ async fn run() -> Result<()> {
         signal_token.cancel();
     });
 
-    let result = worker.run(&shutdown, args.once).await;
+    let result = worker
+        .run_pool(&shutdown, args.once, args.concurrency)
+        .await;
     signal_task.abort();
     result
 }

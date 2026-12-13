@@ -1,11 +1,11 @@
 import { Alert, Button, LoadingState, SegmentedControl, Input, Textarea } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { ApiError, Issues as IssueApi, type Comment, type Issue } from '../api'
 import StatusBadge from '../components/StatusBadge'
-import { ThreadEntry, ThreadStream } from '../components/ThreadTimeline'
+import { GitHubDiscussion, ThreadEntry, ThreadStream } from '../components/ThreadTimeline'
 import ReplyComposer from '../components/ReplyComposer'
-import { WorkflowList, WorkflowRow } from '../components/WorkflowList'
+import { useDiscussionPage, WorkflowList, WorkflowRow } from '../components/WorkflowList'
 import { useRepositoryAccess } from '../repoAccess'
 import { Icon } from '../components/Icon'
 import RelativeTime from '../components/RelativeTime'
@@ -19,29 +19,14 @@ export default function IssueList() {
   const { canContribute } = useRepositoryAccess()
   const t = useT()
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
-  const [search, setSearch] = useSearchParams()
   const states = ['open', 'closed', 'all']
-  const requested = search.get('state') || 'open'
-  const state = states.includes(requested) ? requested : 'open'
-  const [items, setItems] = useState<Issue[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [attempt, setAttempt] = useState(0)
+  const { state, setSearch, items, error, onRetry, pager } = useDiscussionPage(owner, name, 'issues', states)
   const navigate = useNavigate()
   const path = `/${owner}/${name}/issues`
 
-  useEffect(() => {
-    let current = true
-    setItems(null)
-    setError(null)
-    IssueApi.list(owner, name, state)
-      .then((result) => { if (current) setItems(result ?? []) })
-      .catch((err) => { if (current) setError(err instanceof ApiError ? err.message : t('common.failed')) })
-    return () => { current = false }
-  }, [owner, name, state, attempt])
-
   return (
     <WorkflowList title={t('issues.title')} icon="issue" loading={items === null} empty={!items?.length}
-      error={error} onRetry={() => setAttempt((value) => value + 1)} emptyTitle={t('issues.empty')}
+      error={error} onRetry={onRetry} pager={pager} emptyTitle={t('issues.empty')}
       filters={<SegmentedControl size="small" aria-label={t('work.status')} value={state}
         onChange={(value) => setSearch({ state: value })}
         options={states.map((value) => ({ value, label: t(`issues.tab.${value}`) }))} />}
@@ -169,6 +154,7 @@ function IssueThread({ owner, name, num }: { owner: string; name: string; num: n
         <div className={viewStyles['issue-detail-row']}>
           <h2 className={viewStyles['issue-detail-subheading']}>{issue.title}</h2>
           <span className={viewStyles.issueNumber}>#{issue.number}</span>
+          <GitHubDiscussion source={issue.github_key} kind="issues" />
         </div>
         <div className={viewStyles['issue-detail-row-small']}>
           <StatusBadge status={issue.state} />

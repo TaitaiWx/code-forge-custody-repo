@@ -30,6 +30,9 @@ pub(crate) struct Options {
     /// Print new lines as they arrive until the job finishes.
     #[arg(short, long)]
     follow: bool,
+    /// Print matching log lines, ignoring case and terminal colors.
+    #[arg(long, conflicts_with = "follow")]
+    search: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -49,6 +52,28 @@ pub(super) fn run(options: Options) -> Result<()> {
     }
 
     let mut url = api.repo_url(repo, &["jobs", &id, "logs"]);
+    if let Some(term) = options.search {
+        #[derive(Deserialize)]
+        struct Page {
+            lines: Vec<LogLine>,
+            next: Option<i64>,
+        }
+        let mut cursor = options.from;
+        loop {
+            url.query_pairs_mut()
+                .clear()
+                .append_pair("q", &term)
+                .append_pair("from", &cursor.to_string());
+            let page: Page = api.get(url.clone())?;
+            for line in page.lines {
+                writeln!(output, "{}\t{}", line.seq, line.line)?;
+            }
+            let Some(next) = page.next else { break };
+            ensure!(next > cursor, "search cursor did not advance");
+            cursor = next;
+        }
+        return output.flush().context("flush search results");
+    }
     url.query_pairs_mut()
         .append_pair("from", &options.from.to_string());
     let response = api.get_response(url, header::HeaderMap::new())?;

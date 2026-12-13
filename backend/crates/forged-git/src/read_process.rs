@@ -8,12 +8,13 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tempfile::TempDir;
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::runtime::Handle;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::time::{Instant, sleep, timeout};
 
 const JOURNAL_REF_CONFIG: &str = "transfer.hideRefs=refs/forged/";
@@ -119,6 +120,7 @@ pub(crate) async fn wait_for_git_lock(
     try_lock: fn(&File) -> io::Result<()>,
 ) -> Result<()> {
     let start = Instant::now();
+    let mut retry = Duration::from_millis(2);
     loop {
         match try_lock(file) {
             Ok(()) => return Ok(()),
@@ -127,7 +129,8 @@ pub(crate) async fn wait_for_git_lock(
                 if remaining.is_zero() {
                     return Err(error.into());
                 }
-                sleep(remaining.min(Duration::from_millis(50))).await;
+                sleep(remaining.min(retry)).await;
+                retry = (retry * 2).min(Duration::from_millis(32));
             }
             Err(error) => return Err(error.into()),
         }
@@ -249,6 +252,11 @@ impl ReadRepository {
         self.spawn_read(args)?.capture_stdout().await
     }
 
+    pub async fn read_listing(&self, args: &[&str]) -> Result<(ExitStatus, Vec<u8>)> {
+        self.compare_output(args, crate::file_tree::MAX_TREE_BYTES)
+            .await
+    }
+
     /// Read this fully qualified reference without Git's revision search rules.
     pub async fn ref_object_id(&self, reference: &str) -> Result<Option<String>> {
         ensure!(
@@ -290,6 +298,31 @@ impl ReadRepository {
         }
     }
 
+    pub async fn object_sizes(&self, ids: &str) -> Result<Vec<u64>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut count = 0;
+        for oid in ids.lines() {
+            ensure!(
+                crate::journal::valid_object_id(oid),
+                "invalid Git object ID"
+            );
+            count += 1;
+        }
+        let child = self.spawn_read_with_input(&["cat-file", "--batch-check=%(objectsize)"])?;
+        let (status, sizes) =
+            crate::merge_candidate::run_bounded(child, count as u64 * 24, Some(ids.as_bytes()))
+                .await?;
+        ensure!(status.success(), "could not inspect Git object sizes");
+        let values = std::str::from_utf8(&sizes)?
+            .lines()
+            .map(str::parse)
+            .collect::<Result<Vec<_>, _>>()?;
+        ensure!(values.len() == count, "incomplete Git object sizes");
+        Ok(values)
+    }
+
     pub fn spawn_read(&self, args: &[&str]) -> Result<GitProcess> {
         let mut command = self.command();
         command.args(args);
@@ -321,22 +354,47 @@ impl ReadRepository {
         self.spawn(command)
     }
 
-    pub async fn advertise_upload_pack(&self, protocol: Option<GitProtocol>) -> Result<Vec<u8>> {
-        let process = self.start_upload_pack(protocol, PackTransport::Http, true)?;
-        let (status, bytes) = process.capture_stdout().await?;
-        ensure!(
-            status.success(),
-            "git upload-pack advertisement failed: {status}"
-        );
-        Ok(bytes)
+    pub fn advertise_upload_pack(&self, protocol: Option<GitProtocol>) -> Result<GitProcess> {
+        self.start_upload_pack(protocol, PackTransport::Http, true)
     }
 
-    pub fn spawn_upload_pack(&self, protocol: Option<GitProtocol>) -> Result<GitProcess> {
-        self.start_upload_pack(protocol, PackTransport::Http, false)
+    pub async fn spawn_upload_pack(
+        &self,
+        protocol: Option<GitProtocol>,
+        transport: PackTransport,
+    ) -> Result<GitProcess> {
+        self.schedule_pack(|| self.start_upload_pack(protocol, transport, false))
+            .await
     }
 
-    pub fn spawn_ssh_upload_pack(&self, protocol: Option<GitProtocol>) -> Result<GitProcess> {
-        self.start_upload_pack(protocol, PackTransport::Ssh, false)
+    pub async fn spawn_source_pack(&self) -> Result<GitProcess> {
+        self.schedule_pack(|| {
+            self.spawn_read_with_input(&[
+                "-c",
+                "pack.threads=1",
+                "pack-objects",
+                "--stdout",
+                "--revs",
+            ])
+        })
+        .await
+    }
+
+    async fn schedule_pack(
+        &self,
+        start: impl FnOnce() -> Result<GitProcess>,
+    ) -> Result<GitProcess> {
+        static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| {
+            let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+            // Upload sessions alternate between network I/O and single-threaded packing.
+            Semaphore::new(cpus.saturating_mul(2).clamp(2, 32))
+        });
+        let permit = timeout(Duration::from_secs(30), SLOTS.acquire())
+            .await
+            .context("Git pack queue full")??;
+        let mut process = start()?;
+        process.pack_slot = Some(permit);
+        Ok(process)
     }
 
     fn start_upload_pack(
@@ -351,6 +409,8 @@ impl ReadRepository {
         );
         let mut command = self.command();
         command.args([
+            "-c",
+            "pack.threads=1",
             "-c",
             "uploadpack.allowTipSHA1InWant=false",
             "-c",
@@ -490,6 +550,7 @@ impl ReadRepository {
             publication_lock: None,
             candidate_objects: self.candidate_objects.clone(),
             source_verification: None,
+            pack_slot: None,
             finish_on_eof: false,
         })
     }
@@ -519,6 +580,12 @@ pub(crate) fn command_for_path(path: &Path) -> Command {
             FORK_REF_RECEIVE_CONFIG,
             "-c",
             "core.fsmonitor=false",
+            "-c",
+            "pack.threads=2",
+            "-c",
+            "pack.windowMemory=32m",
+            "-c",
+            "pack.deltaCacheSize=16m",
         ])
         .env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_ATTR_NOSYSTEM", "1")
@@ -541,6 +608,7 @@ pub struct GitProcess {
     publication_lock: Option<Arc<File>>,
     candidate_objects: Option<Arc<TempDir>>,
     source_verification: Option<Box<GitProcess>>,
+    pack_slot: Option<SemaphorePermit<'static>>,
     finish_on_eof: bool,
 }
 
@@ -594,6 +662,7 @@ impl GitProcess {
             .ok_or_else(|| io::Error::other("Git process was already reaped"))?;
         let status = child.wait().await?;
         self.child = None;
+        self.pack_slot = None;
         Ok(status)
     }
 
@@ -620,6 +689,7 @@ impl Drop for GitProcess {
         let Some(mut child) = self.child.take() else {
             return;
         };
+        let pack_slot = self.pack_slot.take();
         let finish_on_eof = self.finish_on_eof;
         if finish_on_eof {
             // EOF lets a verify-only transaction clear its Git ref lockfiles.
@@ -644,6 +714,7 @@ impl Drop for GitProcess {
                 kill_process_group(&mut child);
                 let _ = child.wait().await;
             }
+            drop(pack_slot);
             drop(temporary_directory);
             drop(receive_policy);
             drop(publication_lock);

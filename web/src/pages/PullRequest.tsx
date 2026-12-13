@@ -7,7 +7,7 @@ import { DiffFile, DiffToolbar, useDiffMode, type DiffMode, type DiffSide } from
 import RevisionRuns from '../components/RevisionRuns'
 import { repositoryPage } from '../repoPaths'
 import StatusBadge from '../components/StatusBadge'
-import { ThreadEntry, ThreadMilestone, ThreadStream } from '../components/ThreadTimeline'
+import { GitHubDiscussion, ThreadEntry, ThreadMilestone, ThreadStream } from '../components/ThreadTimeline'
 import ReplyComposer from '../components/ReplyComposer'
 import SASTReports from '../components/SASTReports'
 import RelativeTime from '../components/RelativeTime'
@@ -68,7 +68,7 @@ function ReviewWorkspace({ owner, name, num }: { owner: string; name: string; nu
     try {
       const [p, d, c, r, rev, all, ai, sub] = await Promise.all([
         PRApi.get(owner, name, num),
-        PRApi.diff(owner, name, num),
+        PRApi.diff(owner, name, num).catch(() => null),
         PRApi.comments(owner, name, num),
         ReviewApi.list(owner, name, num),
         Reviewers.list(owner, name, num),
@@ -275,6 +275,7 @@ function ReviewWorkspace({ owner, name, num }: { owner: string; name: string; nu
         <div className={viewStyles['row']}>
           <h2 className={viewStyles['subheading']}>{pr.title}</h2>
           <span className={viewStyles.prNumber}>#{pr.number}</span>
+          <GitHubDiscussion source={pr.github_key} kind="pull" />
         </div>
         <div className={viewStyles['row-small']}>
           <StatusBadge status={pr.state} />
@@ -328,7 +329,7 @@ function ReviewWorkspace({ owner, name, num }: { owner: string; name: string; nu
             {viewer && <MinervaTab value="checks"><Icon name="pipeline" size={15} />{t('revision.checks')}</MinervaTab>}
           </TabList>
         <div className={viewStyles['row-spaced']}>
-          {canContribute && pr.state === 'open' && !batchOpen && (
+          {canContribute && pr.state === 'open' && diff && !batchOpen && (
             <Button variant="solid" size="small" onClick={startBatchReview} className={viewStyles['action-compact']}>
               {t('work.startReview')}
             </Button>
@@ -338,12 +339,12 @@ function ReviewWorkspace({ owner, name, num }: { owner: string; name: string; nu
               {t('work.pendingComments', { count: pending.length })}
             </span>
           )}
-          {canContribute && aiEnabled && pr.state === 'open' && (
+          {canContribute && diff && aiEnabled && pr.state === 'open' && (
             <Button variant="outline" color="neutral" size="small" onClick={runAIReview} disabled={aiBusy} className={viewStyles['action-compact']}>
               {t(aiBusy ? 'work.aiReviewing' : 'work.aiReview')}
             </Button>
           )}
-          {canContribute && aiEnabled && pr.state === 'open' && (
+          {canContribute && diff && aiEnabled && pr.state === 'open' && (
             <Button variant="outline" color="neutral" size="small"
               onClick={runAINudge}
               disabled={nudgeBusy}
@@ -354,6 +355,12 @@ function ReviewWorkspace({ owner, name, num }: { owner: string; name: string; nu
           )}
         </div>
       </div>
+
+      {!diff && (
+        <Alert color="warning" variant="subtle" size="small">
+          {t('pr.diffUnavailable')} <Button size="small" variant="ghost" onClick={refresh}>{t('common.refresh')}</Button>
+        </Alert>
+      )}
 
       {nudge && (
         <NudgePanel
@@ -480,13 +487,13 @@ function ReviewWorkspace({ owner, name, num }: { owner: string; name: string; nu
                   </Button>
                 )}
                 {pr.merge_queue_required ? (
-                  pr.can_manage_merge_queue && !pr.is_draft && (
+                  pr.can_manage_merge_queue && (diff || queueActive) && !pr.is_draft && (
                     <Button variant={queueActive ? 'outline' : 'solid'} color={queueActive ? 'neutral' : 'primary'} size="small" type="button"
                       disabled={actionInProgress} onClick={updateMergeQueue}>
                       {t(queueActive ? 'merge_queue.remove' : 'merge_queue.add')}
                     </Button>
                   )
-                ) : canWrite && (
+                ) : canWrite && diff && (
                   <>
                     <SegmentedControl<MergeStyle> size="small" aria-label={t('work.mergeMethod')}
                       value={mergeStyle} onChange={setMergeStyle} className={viewStyles.choice}

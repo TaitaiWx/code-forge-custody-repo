@@ -13,7 +13,7 @@ use crate::{
 
 const SELECT_RELEASE: &str = "SELECT r.id, r.tag, r.name, r.body, (r.is_draft <> 0) AS is_draft,
                                     (r.is_prerelease <> 0) AS is_prerelease,
-                                    CAST(u.username AS TEXT) AS author, r.created_at, r.updated_at
+                                    COALESCE(r.github_author, CAST(u.username AS TEXT)) AS author, r.created_at, r.updated_at
                              FROM releases r JOIN users u ON u.id = r.author_id";
 
 #[derive(sqlx::FromRow)]

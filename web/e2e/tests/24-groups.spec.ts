@@ -9,7 +9,7 @@ import { request, signIn } from '../request.ts'
 type GroupReference = { id: number; name: string; parent_id?: number }
 type GroupResponse = {
   org: GroupReference
-  repos: { name: string; owner: string; org_id: number }[]
+  repos: { id: number; name: string; owner: string; org_id: number }[]
   permissions: Record<string, boolean>
 }
 
@@ -117,4 +117,19 @@ test('groups expose their own visible projects, nested namespaces and permitted 
   await back.click()
   await page.getByRole('button', { name: /^(新建仓库|New repository)$/i }).click()
   await eventually(() => assert.equal(new URL(page.url()).searchParams.get('owner'), child))
+
+  await page.goto(webURL + '/account?tab=credentials&kind=token')
+  const create = main.getByRole('button', { name: /^(创建令牌|Create token)$/ })
+  await create.click()
+  await main.locator('form input[required]:not([type="number"])').fill('subgroup-checkout')
+  await main.getByText(/仅允许拉取指定仓库|Read Git and LFS from a single repository/).click()
+  await main.locator('input[placeholder="owner/repo"]').fill(child + '/worker')
+  const issued = page.waitForResponse(response =>
+    response.url() === webURL + '/api/user/tokens' && response.request().method() === 'POST')
+  await create.click()
+  assert.equal((await issued).status(), 201)
+  const tokens = (await request.get(webURL + '/api/user/tokens', { headers }).expect(200)).body
+  const token = tokens.find((item: { name: string }) => item.name === 'subgroup-checkout')
+  assert.equal(token.scopes, 'git:read:' + childView.repos[0].id)
+  await request.delete(webURL + '/api/user/tokens/' + token.id, { headers }).expect(204)
 })

@@ -128,7 +128,13 @@ pub(super) async fn change(
             }
             if let Some(expected) = expected {
                 let result = finish(
-                    state, target, publisher, &mut file, id, package, offset, size, &expected,
+                    state,
+                    target,
+                    publisher,
+                    &mut file,
+                    (id, package, offset),
+                    size,
+                    &expected,
                 )
                 .await;
                 if result.is_ok() {
@@ -184,9 +190,7 @@ async fn finish(
     target: &Coordinates,
     publisher: &Publisher,
     file: &mut SessionFile,
-    id: &str,
-    package: i64,
-    offset: i64,
+    session: (&str, i64, i64),
     size: i64,
     expected: &str,
 ) -> Result<Response, WriteError> {
@@ -199,14 +203,7 @@ async fn finish(
         digest: &digest,
         size,
     };
-    publish_blob(
-        state,
-        target,
-        publisher,
-        source,
-        Some((id, package, offset)),
-    )
-    .await?;
+    publish_blob(state, target, publisher, source, Some(session)).await?;
     Ok(blob_created(target, &digest))
 }
 

@@ -516,7 +516,10 @@ jobs:
 def verify_codeowner_push_protection(first, checkout, api, remote, ssh, ssh_remote, admin_basic, writer_basic):
     git(checkout, admin_basic, "switch", "main")
     (checkout / ".forge" / "CODEOWNERS").write_text("/config/** @tag-writer\n")
-    git(checkout, admin_basic, "add", ".forge/CODEOWNERS")
+    (checkout / ".github").mkdir(exist_ok=True)
+    (checkout / ".github" / "CODEOWNERS").write_text("* @admin\n")
+    (checkout / "CODEOWNERS").write_text("* @admin\n")
+    git(checkout, admin_basic, "add", ".forge/CODEOWNERS", ".github/CODEOWNERS", "CODEOWNERS")
     author = ("-c", "user.name=Forge test", "-c", "user.email=forge@example.test", "-c", "commit.gpgsign=false")
     git(checkout, admin_basic, *author, "commit", "-qm", "Set file ownership")
     git(checkout, admin_basic, "push", remote, "main")
@@ -536,7 +539,12 @@ def verify_codeowner_push_protection(first, checkout, api, remote, ssh, ssh_remo
         assert result.returncode and "open a pull request" in result.stderr, result.stderr
     git(checkout, writer_basic, "push", remote, "ownership-review")
     assert git(checkout, admin_basic, "ls-remote", remote, "refs/heads/main").stdout.split()[0] == base
-    print("CODEOWNERS protection verified across Git HTTP and SSH with a successful feature-branch push.")
+    pr = first.request("POST", api + "/prs", {
+        "title": "Verify ownership", "source_branch": "ownership-review", "target_branch": "main",
+    }, expected=201)
+    reviewers = first.request("GET", f"{api}/prs/{pr['number']}/reviewers")
+    assert [(r["username"], r["state"]) for r in reviewers] == [("tag-writer", "pending")], reviewers
+    print("CODEOWNERS precedence, automatic reviewers and push protection verified across Git HTTP and SSH.")
 
 
 def verify_secret_protection(first, checkout, api, remote, ssh, ssh_remote, admin_basic, writer_basic):
@@ -801,7 +809,7 @@ def restore_environments(root, driver):
             pg("pg_ctl", "-D", db_dir, "-w", "-t", 20, "-m", "fast", "stop")
 
 
-def seed_restore_organizations(client):
+def seed_restore_organizations(client, root):
     identities = {}
     for org in ("restore-team", "other-team"):
         username, password = org + "-admin", secrets.token_hex(16)
@@ -814,6 +822,22 @@ def seed_restore_organizations(client):
         member = Client(client.base)
         member.request("POST", "/api/auth/login", {"username": username, "password": password})
         pat = member.request("POST", "/api/user/tokens", {"name": "restore drill", "scopes": ["repo"]}, expected=201)["plain"]
+        for path in ("user/keys", "user/tokens", "account/gpg-keys", "account/totp", "account/sessions"):
+            member.request("GET", "/api/" + path, auth="Bearer " + pat, expected=403)
+        member.request("POST", "/api/user/tokens", {"name": "site", "scopes": "repo,admin"}, expected=403)
+        member.request("POST", "/api/user/tokens", {"name": "nested"}, auth="Bearer " + pat, expected=403)
+        member.request("POST", "/api/user/tokens", {"name": "invalid", "scopes": ["unknown"]}, expected=400)
+        key_token = member.request("POST", "/api/user/tokens",
+                                   {"name": "SSH management", "scopes": ["repo", "account:ssh"]}, expected=201)
+        key_auth = "Bearer " + key_token["plain"]
+        key = root / (org + "-key")
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True, timeout=10)
+        registered = member.request("POST", "/api/user/keys", {
+            "title": "account key", "public_key": key.with_suffix(".pub").read_text(),
+        }, auth=key_auth, expected=201)
+        assert member.request("GET", "/api/user/keys", auth=key_auth)[0]["id"] == registered["id"]
+        member.request("DELETE", f"/api/user/keys/{registered['id']}", auth=key_auth, expected=204)
+        member.request("DELETE", f"/api/user/tokens/{key_token['token']['id']}", expected=204)
         registry = member.request("POST", "/api/registry/tokens", {"name": "restore drill"}, expected=201)["token"]
         basic = "Basic " + base64.b64encode(f"{username}:{pat}".encode()).decode()
         identities[org] = (repo["id"], basic, "Bearer " + pat, "Bearer " + registry)
@@ -850,7 +874,12 @@ def verify_restore_drill(driver):
             with server(binary, data, source_env) as original:
                 original.request("POST", "/api/auth/login", {"username": "admin", "password": password})
                 credential_client = Client(original.base)
-                identities = seed_restore_organizations(original)
+                for scopes, expected in (("repo", 403), ("repo,admin", 200)):
+                    token = original.request("POST", "/api/user/tokens", {"name": scopes, "scopes": scopes}, expected=201)
+                    for path in ("/api/admin/users", "/api/runners"):
+                        credential_client.request("GET", path, auth="Bearer " + token["plain"], expected=expected)
+                    original.request("DELETE", f"/api/user/tokens/{token['token']['id']}", expected=204)
+                identities = seed_restore_organizations(original, root)
                 repo_id, basic, bearer, registry = identities["restore-team"]
                 other_id, other_basic, other_bearer, other_registry = identities["other-team"]
                 original.request("PUT", "/api/orgs/restore-team/storage", {"quota_bytes": 67108864}, expected=204)
@@ -867,14 +896,33 @@ def verify_restore_drill(driver):
                               workflow=WORKFLOW.replace("Shared storage", "Other organization"))
                 commit = git(checkout, basic, "rev-parse", "HEAD").stdout.strip()
                 other_commit = git(other_checkout, other_basic, "rev-parse", "HEAD").stdout.strip()
+                for days in (0, -1, 366):
+                    original.request("POST", "/api/user/tokens", {"name": "invalid", "expires_in_days": days}, expected=400)
+                scope = f"git:read:{repo_id}"
+                original.request("POST", "/api/user/tokens", {"name": "mixed", "scopes": [scope, "repo"]}, expected=400)
+                read = original.request("POST", "/api/user/tokens", {
+                    "name": "checkout", "scopes": [scope], "expires_in_days": 1,
+                }, expected=201)
+                assert abs(read["token"]["expires_at"] - time.time() - 86400) < 60
+                read_auth = "Basic " + base64.b64encode(("admin:" + read["plain"]).encode()).decode()
+                git(checkout, read_auth, "ls-remote", original.base + git_repo)
+                assert git(checkout, read_auth, "ls-remote", original.base + "/other-team/project.git", check=False).returncode
+                assert git(checkout, read_auth, "push", original.base + git_repo, "HEAD:refs/heads/forbidden", check=False).returncode
+                credential_client.request("GET", "/api/auth/me", auth="Bearer " + read["plain"], expected=401)
                 key = original.request("GET", forge_key)["fingerprint"]
                 assert key
                 lfs_path = upload_lfs(credential_client, basic, lfs_content, repo="restore-team/project")
+                assert credential_client.request("GET", lfs_path, auth=read_auth) == lfs_content
                 original.request("POST", repo + "/releases", {"tag": "v1"}, expected=201)
                 original.request("PUT", repo + "/releases/v1/assets/restore-sample.txt", release_content, expected=201)
                 credential_client.request("PUT", package_path, package_content, auth=registry, expected=201)
                 credential_client.request("PUT", other_package, b"other organization package", auth=other_registry, expected=201)
-                first_issue = original.request("POST", repo + "/issues", {"title": "At the recovery point"}, expected=201)
+                first_issue = original.request("POST", repo + "/issues", {
+                    "title": "At the recovery point", "description": "Review the published archive",
+                }, expected=201)
+                issue_path = f"{repo}/issues/{first_issue['number']}"
+                original.request("POST", issue_path + "/comments", {"body": "Verified v1"}, expected=201)
+                original.request("POST", issue_path + "/action", {"action": "close"})
 
                 def claim_job():
                     return credential_client.request("POST", "/api/runners/claim", auth=runner_auth, expected=(200, 204))
@@ -903,6 +951,27 @@ def verify_restore_drill(driver):
                     return original.request("GET", pipeline_path)["pipeline"]["status"] == "success"
 
                 until(pipeline_succeeded)
+                (checkout / "README.md").write_text("Verified release contents\n")
+                git(checkout, basic, "add", "README.md")
+                git(checkout, basic, "-c", "user.name=Forge test", "-c", "user.email=forge@example.test",
+                    "commit", "-qm", "Record release verification")
+                reviewed = git(checkout, basic, "rev-parse", "HEAD").stdout.strip()
+                git(checkout, basic, "push", "--atomic", original.base + git_repo,
+                    "HEAD:refs/heads/change", "HEAD^:refs/heads/target")
+                pr = original.request("POST", repo + "/prs", {
+                    "title": "Release notes", "description": "Archive verified",
+                    "source_branch": "change", "target_branch": "target",
+                }, expected=201)
+                pr_path = f"{repo}/prs/{pr['number']}"
+                original.request("POST", pr_path + "/comments", {"body": "Ready to merge"}, expected=201)
+                original.request("POST", pr_path + "/action", {"action": "merge"})
+                records = {path: original.request("GET", path) for path in (
+                    issue_path, issue_path + "/comments", pr_path, pr_path + "/comments", repo + "/releases/v1",
+                )}
+                assert records[issue_path]["state"] == "closed"
+                assert records[pr_path]["state"] == "merged" and records[pr_path]["merge_commit"] == reviewed
+                assert records[issue_path + "/comments"][0]["body"] == "Verified v1"
+                assert records[pr_path + "/comments"][0]["body"] == "Ready to merge"
                 history_path = repo + "/secret-protection/scan"
                 original.request("POST", history_path + "?background=1", expected=202)
 
@@ -968,7 +1037,20 @@ def verify_restore_drill(driver):
                 other_remote = git(other_checkout, other_basic, "ls-remote",
                                    recovered.base + "/other-team/project.git", "refs/heads/main").stdout.split()
                 assert other_remote == [other_commit, "refs/heads/main"], other_remote
-                assert recovered.request("GET", repo + f"/issues/{first_issue['number']}")["title"] == "At the recovery point"
+                assert git(cloned, basic, "rev-parse", "origin/target").stdout.strip() == reviewed
+                branches = recovered.request("GET", repo + "/branches?page=1&per_page=1&focus=target")
+                assert branches["total"] == 3 and len(branches["items"]) == 1
+                assert branches["focus"] == {"name": "target", "commit": reviewed}
+                tree = repo + "/tree/target/"
+                page = recovered.request("GET", tree + "?page=1&per_page=1")
+                assert page["total"] == 2 and page["items"][0]["Name"] == ".forge"
+                assert page["focus"]["Name"] == "README.md"
+                assert page["focus"]["Size"] == (checkout / "README.md").stat().st_size
+                assert recovered.request("GET", tree + "?page=2&per_page=1")["items"] == [page["focus"]]
+                assert not recovered.request("GET", tree + "?page=3&per_page=1")["items"]
+                recovered.request("GET", tree + "?page=0", expected=400)
+                for path, record in records.items():
+                    assert recovered.request("GET", path) == record, path
                 recovered.request("GET", repo + f"/issues/{after_issue['number']}", expected=404)
                 assert credential_client.request("GET", pipeline_path, auth=bearer)["pipeline"]["status"] == "success"
                 logs = repo + f"/jobs/{job['id']}/logs"
@@ -985,13 +1067,61 @@ def verify_restore_drill(driver):
                 assert credential_client.request("GET", sast, auth=bearer)["complete"]
                 assert credential_client.request("GET", history_path, auth=bearer) == history
 
-                for path in (repo, pipeline_path, logs, artifact_path, release_path, dependency, sast, history_path):
+                for path in (repo, *records, pipeline_path, logs, artifact_path, release_path, dependency, sast, history_path):
                     credential_client.request("GET", path, auth=other_bearer, expected=(403, 404))
                 credential_client.request("GET", lfs_path, auth=other_basic, expected=403)
                 credential_client.request("GET", package_path, auth=other_registry, expected=(401, 403, 404))
                 credential_client.request("GET", git_repo + "/info/refs?service=git-upload-pack", auth=other_basic, expected=403)
 
                 recovered.request("POST", repo + "/issues", {"title": "Write on restored instance"}, expected=201)
+                issues = repo + "/issues?state=all&view=summary&limit=1"
+                first_page = recovered.request("GET", issues)
+                assert len(first_page["items"]) == 1 and "description" not in first_page["items"][0]
+                assert first_page["next"] == first_page["items"][0]["number"]
+                second_page = recovered.request("GET", issues + f"&before={first_page['next']}")
+                assert second_page["items"][0]["number"] == first_issue["number"] and not second_page["next"]
+                prs = recovered.request("GET", repo + "/prs?state=merged&view=summary")
+                assert prs["items"][0]["number"] == pr["number"] and prs["items"][0]["target_branch"] == "target"
+                assert "description" not in prs["items"][0] and not prs["next"]
+                recovered.request("GET", repo + "/prs?view=summary&limit=0", expected=400)
+                credential_client.request("GET", issues, auth=other_bearer, expected=(403, 404))
+                verify_asset = repo + "/releases/v1/assets/restore-sample.txt/digest"
+                credential_client.request("GET", verify_asset, auth=other_bearer, expected=(403, 404))
+                assert recovered.request("GET", verify_asset) == {
+                    "size": len(release_content), "sha256": hashlib.sha256(release_content).hexdigest(),
+                }
+                history = repo + "/import/github-history"
+                issue, pull = records[issue_path], records[pr_path]
+                comment = records[pr_path + "/comments"][0]
+                imported = {
+                    "source": "restore-team/project",
+                    "items": [
+                        dict(issue, kind="issue", body=issue["description"]),
+                        dict(pull, kind="issue", number=100, body=pull["description"], pull={
+                            "base": "target", "head": "removed:change", "draft": False,
+                            "base_sha": commit, "head_sha": reviewed, "merge_commit": reviewed,
+                        }),
+                        dict(comment, kind="comment", number=100),
+                    ],
+                }
+                credential_client.request("POST", history, imported, auth=other_bearer, expected=(403, 404))
+                conflict = dict(imported, items=[*imported["items"], {
+                    "kind": "release", "tag": "v1", "id": 1, "draft": False, "prerelease": False,
+                    "author": issue["author"], "created_at": issue["created_at"], "updated_at": issue["updated_at"],
+                }])
+                recovered.request("POST", history, conflict, expected=409)
+                assert recovered.request("POST", history, imported) == {"inserted": 3, "existing": 0}
+                assert recovered.request("POST", history, imported) == {"inserted": 0, "existing": 3}
+                assert recovered.request("GET", issue_path) == issue
+                copied = recovered.request("GET", repo + "/issues?state=all")[0]
+                assert copied["github_key"] == f"restore-team/project#{issue['number']}"
+                assert copied["number"] != issue["number"] and copied["state"] == "closed"
+                migrated = repo + "/prs/100"
+                assert recovered.request("GET", migrated)["merge_commit"] == reviewed
+                assert recovered.request("GET", migrated + "/diff")["head_sha"] == reviewed
+                notes = recovered.request("GET", migrated + "/comments")
+                assert len(notes) == 1 and notes[0]["author"] == "github:" + comment["author"]
+                assert notes[0]["body"] == comment["body"]
                 verified_elapsed = time.monotonic() - began
 
             offline_data.rename(data)
@@ -1003,7 +1133,52 @@ def verify_restore_drill(driver):
     print(f"Rust {driver} restore drill: encrypted backup {backup_elapsed:.2f}s, "
           f"restore to ready {ready_elapsed:.2f}s, "
           f"restore through verification {verified_elapsed:.2f}s. Verified Git, SSH identity, LFS, CI, "
-          "releases, packages, wrong-passphrase rejection, snapshot boundary and cross-organization access.")
+          "issues, merged PRs, comments, release assets, packages, wrong-passphrase rejection, "
+          "snapshot boundary and cross-organization access.")
+
+
+def verify_postgres_replicas():
+    with tempfile.TemporaryDirectory(prefix="forged-replicas-") as scratch:
+        root = Path(scratch)
+        data = root / "shared"
+        password = secrets.token_hex(20)
+        with restore_environments(root, "postgres") as (env, _):
+            initialize(SERVER_BINARY, data, env, password)
+            with server(SERVER_BINARY, data, env) as first, server(SERVER_BINARY, data, env) as second:
+                first.request("POST", "/api/auth/login", {"username": "admin", "password": password})
+                token = first.request("POST", "/api/user/tokens", {"name": "failover"}, expected=201)["plain"]
+                basic = "Basic " + base64.b64encode(f"admin:{token}".encode()).decode()
+                verify_process_failover(first, second, root / "checkout", password, basic, "Bearer " + token)
+                verify_concurrent_merge(second, root / "checkout", basic, "Bearer " + token, env)
+
+
+def verify_concurrent_merge(client, checkout, basic, bearer, env):
+    git(checkout, basic, "-c", "user.name=Forge", "-c", "user.email=forge@example.test",
+        "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Concurrent merge")
+    head = git(checkout, basic, "rev-parse", "HEAD").stdout.strip()
+    git(checkout, basic, "push", "-q", client.base + "/admin/failover.git", "HEAD:refs/heads/change")
+    path = "/api/repos/admin/failover/prs"
+    pull = client.request("POST", path, {"title": "Merge", "head": "change", "base": "main"},
+                          auth=bearer, expected=201)
+    path += f"/{pull['number']}"
+    psql = ["psql", "-XAtq", env["FORGED_DATABASE_URL"], "-v", "ON_ERROR_STOP=1"]
+    with ThreadPoolExecutor(1) as workers, subprocess.Popen(
+        psql, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    ) as writer:
+        writer.stdin.write("BEGIN; UPDATE repos SET description='Updated' WHERE name='failover'; SELECT pg_backend_pid();\n")
+        writer.stdin.flush()
+        pid = int(writer.stdout.readline())
+        future = workers.submit(client.request, "POST", path + "/action", {"action": "merge"}, auth=bearer)
+        try:
+            query = f"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE {pid} = ANY(pg_blocking_pids(pid)))"
+            until(lambda: subprocess.check_output(psql + ["-c", query], env=env, text=True).strip() == "t", timeout=10)
+        finally:
+            writer.stdin.write("COMMIT;\n")
+            writer.stdin.close()
+        future.result()
+    merged = client.request("GET", path, auth=bearer)
+    assert merged["state"] == "merged" and merged["merge_commit"] == head
+    print("PostgreSQL concurrent repository update and merge verified.")
 
 
 def verify_process_failover(first, second, checkout, password, basic, bearer):
@@ -1659,6 +1834,18 @@ esac
     print("Web journal recovery verified: one merge, one delivered webhook and one pipeline per published revision.")
 
 
+@contextmanager
+def ci_drain(binary, data, env, expected):
+    with subprocess.Popen([binary, "ci-drain", "--data-dir", str(data)], env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as guard:
+        try:
+            assert guard.stdout.readline().strip() == expected
+            yield
+        finally:
+            guard.stdin.close()
+            assert guard.wait(timeout=10) == 0
+
+
 def verify_postgres_failover(crash_forge=False, web_journal=False):
     binary = SERVER_BINARY
     clean_env = {k: v for k, v in os.environ.items() if not k.startswith(("FORGED_", "PG"))}
@@ -1796,7 +1983,12 @@ def verify_postgres_failover(crash_forge=False, web_journal=False):
             def claim():
                 return client.request("POST", "/api/runners/claim", auth="Bearer " + runner["token"], expected=(200, 204))
 
+            with ci_drain(binary, data, env, "idle"):
+                with ci_drain(binary, data, env, "busy"):
+                    assert claim() is None
             job = until(claim)["job"]
+            with ci_drain(binary, data, env, "busy"):
+                assert b"forged_ci_active_jobs 1" in client.request("GET", "/metrics")
             assert job["repo_id"] == repo["id"] and job["commit_sha"] == sha
             operations_elapsed = time.monotonic() - unavailable_since
             archive = client.request("POST", "/api/admin/system/backups", expected=201)
@@ -1833,6 +2025,8 @@ if __name__ == "__main__":
     elif image := os.environ.get("FORGED_TEST_CONTAINER_IMAGE"):
         for driver in ("sqlite", "postgres"):
             verify_compose(image, driver)
+    elif sys.argv[1:] == ["--process-failover"]:
+        verify_postgres_replicas()
     elif sys.argv[1:] == ["--postgres-failover"]:
         verify_postgres_failover()
     elif sys.argv[1:] == ["--push-recovery"]:

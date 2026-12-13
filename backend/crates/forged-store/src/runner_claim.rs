@@ -1,4 +1,8 @@
+use lru::LruCache;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
+use std::num::NonZeroUsize;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -19,7 +23,14 @@ use crate::{
 
 pub const RUNNER_HEARTBEAT_GRACE: Duration = Duration::from_secs(90);
 pub const RUNNER_TOKEN_PREFIX: &str = "forged_runner_";
+const CI_ADMISSION_KEY: &str =
+    "hashtextextended(current_database() || ':' || current_schema() || ':forged-ci-admission', 0)";
 static RUNNER_CREDENTIAL_CHECKS: Semaphore = Semaphore::const_new(8);
+
+// Only memoize the deterministic digest. Every request still reads current runner state.
+type RunnerDigests = LruCache<[u8; 32], String>;
+static RUNNER_DIGESTS: LazyLock<Mutex<RunnerDigests>> =
+    LazyLock::new(|| Mutex::new(RunnerDigests::new(NonZeroUsize::new(512).unwrap())));
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum RunnerExecutor {
@@ -59,13 +70,22 @@ pub struct Runner {
 }
 
 impl Runner {
+    fn last_seen_at(&self) -> Option<DateTime<Utc>> {
+        self.last_seen.as_deref()?.parse().ok()
+    }
+
     pub fn is_online(&self) -> bool {
         self.disabled_reason.is_empty()
             && self
-                .last_seen
-                .as_deref()
-                .and_then(|seen| DateTime::parse_from_rfc3339(seen).ok())
-                .is_some_and(|seen| seen.to_utc() + RUNNER_HEARTBEAT_GRACE > Utc::now())
+                .last_seen_at()
+                .is_some_and(|seen| seen + RUNNER_HEARTBEAT_GRACE > Utc::now())
+    }
+
+    pub fn poll_heartbeat_due(&self) -> bool {
+        self.last_seen_at().is_none_or(|seen| {
+            let elapsed = Utc::now() - seen;
+            elapsed < chrono::Duration::zero() || elapsed >= chrono::Duration::seconds(15)
+        })
     }
 }
 
@@ -161,18 +181,13 @@ impl Store {
         {
             return Ok(None);
         }
-        // Keep each 16 MiB Argon2 allocation counted even after a client
-        // disconnects while the blocking thread is still computing it.
-        let permit = RUNNER_CREDENTIAL_CHECKS
-            .try_acquire()
-            .context("runner authentication is busy")?;
-        let plain = plain.to_owned();
-        let hash = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            hash_runner_token(&plain)
-        })
-        .await
-        .context("calculate runner token digest")??;
+        let key: [u8; 32] = Sha256::digest(plain.as_bytes()).into();
+        let cached = RUNNER_DIGESTS.lock().unwrap().get(&key).cloned();
+        let missed = cached.is_none();
+        let hash = match cached {
+            Some(hash) => hash,
+            None => runner_digest(plain).await?,
+        };
         let sql = format!("SELECT {RUNNER_COLUMNS} FROM runners WHERE token_hash = $1 LIMIT 1");
         let row: Option<RunnerRow> =
             for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
@@ -180,6 +195,9 @@ impl Store {
                 .fetch_optional(pool)
                 .await)
             .context("look up runner by token")?;
+        if missed && row.is_some() {
+            RUNNER_DIGESTS.lock().unwrap().put(key, hash);
+        }
         Ok(row.map(Runner::from))
     }
 
@@ -217,13 +235,10 @@ impl Store {
                 }),
             "invalid local Docker runner token"
         );
-        let token = token.to_owned();
-        let hash = tokio::task::spawn_blocking(move || hash_runner_token(&token))
-            .await
-            .context("hash local Docker runner token")??;
+        let hash = runner_digest(token).await?;
         let created = now();
         let sql = "INSERT INTO runners (name, token_hash, created_at, executor)
-            VALUES ($1, $2, $3, $4) ON CONFLICT(token_hash) WHERE executor <> 'external' DO NOTHING";
+            VALUES ($1, $2, $3, $4) ON CONFLICT(token_hash) DO NOTHING";
         for_pool!(self, |pool| sqlx::query(sql)
             .bind(name)
             .bind(&hash)
@@ -234,7 +249,7 @@ impl Store {
             .map(|_| ()))
         .context("register local runner")?;
         let existing: String = for_pool!(self, |pool| sqlx::query_scalar(
-            "SELECT executor FROM runners WHERE token_hash = $1 AND executor <> 'external'"
+            "SELECT executor FROM runners WHERE token_hash = $1"
         )
         .bind(&hash)
         .fetch_one(pool)
@@ -245,6 +260,33 @@ impl Store {
             "local runner identity is assigned to another executor"
         );
         Ok(())
+    }
+
+    /// The host updater holds this transaction until the serving process stops.
+    pub async fn try_drain_ci(&self) -> Result<Option<impl Drop>> {
+        self.require_write_access()?;
+        let Pool::Postgres(pool) = &self.pool else {
+            anyhow::bail!("CI host drain requires PostgreSQL");
+        };
+        let mut tx = pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        let locked: bool = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT pg_try_advisory_xact_lock({CI_ADMISSION_KEY})"
+        )))
+        .fetch_one(&mut *tx)
+        .await?;
+        // A separate snapshot must include any claim committed just before the lock.
+        if !locked
+            || sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM jobs WHERE status = 'running')",
+            )
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Ok(None);
+        }
+        Ok(Some(tx))
     }
 
     pub async fn claim_next_job_for_runner(
@@ -359,17 +401,16 @@ impl Store {
         };
 
         macro_rules! claim {
-            ($transaction:expr, $lock_workspace:literal) => {{
+            ($transaction:expr, $lock_workspace:expr) => {{
                 let mut tx = $transaction;
 
                 // Holding the workspace row serializes the capacity recheck and
                 // fairness update. On SQLite the immediate transaction gives the
                 // same protection against concurrent writes.
-                let limit: Option<i64> = sqlx::query_scalar(concat!(
+                let limit: Option<i64> = sqlx::query_scalar(AssertSqlSafe(format!(
                     "SELECT CAST(runner_job_limit AS BIGINT) FROM ci_workspace_dispatch
-                    WHERE workspace_id = $1",
-                    $lock_workspace
-                ))
+                    WHERE workspace_id = $1{}", $lock_workspace
+                )))
                 .bind(&workspace_id)
                 .fetch_optional(&mut *tx)
                 .await
@@ -436,7 +477,12 @@ impl Store {
 
         match &self.pool {
             Pool::Sqlite(pool) => claim!(pool.begin_with("BEGIN IMMEDIATE").await?, ""),
-            Pool::Postgres(pool) => claim!(pool.begin().await?, " FOR UPDATE SKIP LOCKED"),
+            Pool::Postgres(pool) => claim!(
+                pool.begin().await?,
+                format_args!(
+                    " AND pg_try_advisory_xact_lock_shared({CI_ADMISSION_KEY}) FOR UPDATE SKIP LOCKED"
+                )
+            ),
         }
     }
 
@@ -486,13 +532,8 @@ impl Store {
             .filter(|label| !label.is_empty() && seen.insert(label.clone()))
             .collect();
         let labels_csv = labels.join(",");
-        let (plain, hash) = tokio::task::spawn_blocking(|| {
-            let token = new_token(RUNNER_TOKEN_PREFIX)?;
-            let hash = hash_runner_token(&token)?;
-            Ok::<_, anyhow::Error>((token, hash))
-        })
-        .await
-        .context("generate runner token")??;
+        let plain = new_token(RUNNER_TOKEN_PREFIX)?;
+        let hash = runner_digest(&plain).await?;
         let created_at = now();
         let sql = format!(
             "{RUNNER_SCOPE_ACCESS}
@@ -739,6 +780,19 @@ fn new_token(prefix: &str) -> Result<String> {
     Ok(format!("{prefix}{}", hex::encode(entropy)))
 }
 
+async fn runner_digest(plain: &str) -> Result<String> {
+    let permit = RUNNER_CREDENTIAL_CHECKS
+        .try_acquire()
+        .context("runner authentication is busy")?;
+    let plain = plain.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        hash_runner_token(&plain)
+    })
+    .await
+    .context("calculate runner token digest")?
+}
+
 fn hash_runner_token(plain: &str) -> Result<String> {
     // Use fixed Argon2id parameters and domain salt for stable runner token hashes.
     let mut digest = [0_u8; 32];
@@ -748,4 +802,41 @@ fn hash_runner_token(plain: &str) -> Result<String> {
         .hash_password_into(plain.as_bytes(), b"forged-runner-token-v1", &mut digest)
         .map_err(|error| anyhow!("hash runner token: {error}"))?;
     Ok(hex::encode(digest))
+}
+
+#[tokio::test]
+async fn known_runner_rechecks_revocation_without_rehashing() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(
+        &crate::Database::Sqlite(dir.path().join("forge.db")),
+        crate::Access::ReadWrite,
+    )
+    .await?;
+    store.migrate().await?;
+    let (runner, token) = store
+        .create_runner(RunnerScope::default(), "build", &[])
+        .await?;
+    assert_eq!(
+        store.find_runner_by_token(&token).await?.unwrap().id,
+        runner.id
+    );
+    assert!(
+        store
+            .register_local_runner(&token, "other", RunnerExecutor::Docker)
+            .await
+            .is_err()
+    );
+    assert!(runner.poll_heartbeat_due());
+    assert!(store.heartbeat_runner(runner.id).await?);
+    let active = store.find_runner_by_token(&token).await?.unwrap();
+    assert!(active.is_online());
+    assert!(!active.poll_heartbeat_due());
+    let _busy = RUNNER_CREDENTIAL_CHECKS.acquire_many(8).await?;
+    assert_eq!(
+        store.find_runner_by_token(&token).await?.unwrap().id,
+        runner.id
+    );
+    store.delete_runner(runner.id).await?;
+    assert!(store.find_runner_by_token(&token).await?.is_none());
+    Ok(())
 }

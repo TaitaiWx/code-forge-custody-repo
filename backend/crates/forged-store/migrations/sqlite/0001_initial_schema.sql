@@ -1113,10 +1113,6 @@ CREATE TABLE secret_history_scans (
     cleanup_pending INTEGER NOT NULL DEFAULT 0 CHECK (cleanup_pending IN (0,1))
 );
 
-CREATE TABLE service_catalog_repositories (
-    repo_id INTEGER PRIMARY KEY REFERENCES repos(id) ON DELETE CASCADE
-);
-
 CREATE TABLE sessions (
     token       TEXT PRIMARY KEY,
     user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1217,7 +1213,8 @@ CREATE TABLE tokens (
     token_hash   TEXT    NOT NULL UNIQUE,
     scopes       TEXT    NOT NULL DEFAULT 'repo',
     created_at   TEXT    NOT NULL,
-    last_used_at TEXT
+    last_used_at TEXT,
+    expires_at INTEGER
 );
 
 CREATE TABLE totp_recovery_codes (
@@ -1515,6 +1512,8 @@ CREATE INDEX idx_pipeline_diagnoses_pipeline ON pipeline_diagnoses(pipeline_id, 
 
 CREATE INDEX idx_pipelines_repo ON pipelines(repo_id, created_at DESC);
 
+CREATE INDEX idx_pipelines_commit_history ON pipelines(commit_sha, repo_id, id DESC);
+
 CREATE INDEX idx_pipelines_dispatch_ready ON pipelines(dispatch_ready, id)
 WHERE status IN ('pending', 'running', 'awaiting_approval');
 
@@ -1592,7 +1591,7 @@ CREATE INDEX idx_runners_org   ON runners(org_id);
 
 CREATE INDEX idx_runners_seen  ON runners(last_seen);
 
-CREATE UNIQUE INDEX idx_managed_runner_token ON runners(token_hash) WHERE executor <> 'external';
+CREATE UNIQUE INDEX idx_runners_token ON runners(token_hash);
 
 CREATE INDEX saml_login_state_expiration ON saml_login_state (expires_at);
 

@@ -1,8 +1,8 @@
 import { Alert, Button, SegmentedControl, Input, Select, SelectItem, Textarea } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ApiError, PRs as PRApi, Repos as RepoApi, type Branch, type PR } from '../api'
-import { WorkflowList, WorkflowRow } from '../components/WorkflowList'
+import { useNavigate, useParams } from 'react-router-dom'
+import { ApiError, PRs as PRApi, Repos as RepoApi, type Branch } from '../api'
+import { useDiscussionPage, WorkflowList, WorkflowRow } from '../components/WorkflowList'
 import { useRepositoryAccess } from '../repoAccess'
 import { Icon } from '../components/Icon'
 import RelativeTime from '../components/RelativeTime'
@@ -13,29 +13,14 @@ export default function PullRequests() {
   const { canContribute } = useRepositoryAccess()
   const t = useT()
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
-  const [search, setSearch] = useSearchParams()
   const states = ['open', 'merged', 'closed', 'all']
-  const requested = search.get('state') || 'open'
-  const state = states.includes(requested) ? requested : 'open'
-  const [items, setItems] = useState<PR[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [attempt, setAttempt] = useState(0)
+  const { state, setSearch, items, error, onRetry, pager } = useDiscussionPage(owner, name, 'prs', states)
   const navigate = useNavigate()
   const path = `/${owner}/${name}/prs`
 
-  useEffect(() => {
-    let current = true
-    setItems(null)
-    setError(null)
-    PRApi.list(owner, name, state)
-      .then((result) => { if (current) setItems(result ?? []) })
-      .catch((err) => { if (current) setError(err instanceof ApiError ? err.message : t('common.failed')) })
-    return () => { current = false }
-  }, [owner, name, state, attempt])
-
   return (
     <WorkflowList title={t('prs.title')} icon="pr" loading={items === null} empty={!items?.length}
-      error={error} onRetry={() => setAttempt((value) => value + 1)} emptyTitle={t('prs.empty')}
+      error={error} onRetry={onRetry} pager={pager} emptyTitle={t('prs.empty')}
       filters={<SegmentedControl size="small" aria-label={t('work.status')} value={state}
         onChange={(value) => setSearch({ state: value })}
         options={states.map((value) => ({ value, label: t(`prs.${value}`) }))} />}
@@ -47,7 +32,7 @@ export default function PullRequests() {
       </>}>
       {items?.map((item) => (
         <WorkflowRow key={item.id} to={`${path}/${item.number}`} number={item.number} title={item.title} state={item.state}
-          context={`${item.source_branch_name ?? item.source_branch} → ${item.target_branch}`}
+          context={`${item.source_branch} → ${item.target_branch}`}
           meta={<>{t('work.startedBy', { author: item.author })} · <RelativeTime date={item.created_at} /></>} />
       ))}
     </WorkflowList>

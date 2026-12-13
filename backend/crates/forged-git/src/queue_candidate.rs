@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use tokio::{io::AsyncReadExt, time::timeout};
+use tokio::time::timeout;
 
 use crate::{
     ReadRepository,
@@ -10,7 +10,6 @@ use crate::{
 };
 
 const REF_TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_COMMIT_BYTES: u64 = 1024 * 1024;
 
 impl ReadRepository {
     /// Pin the admitted merge-queue commit under its internal queue ref.
@@ -86,46 +85,24 @@ impl ReadRepository {
             before != head,
             "merge queue candidate requires distinct parents"
         );
-        let mut command = self.spawn_read(&["cat-file", "commit", oid])?;
-        let status = timeout(REF_TIMEOUT, async {
-            let output = command
-                .take_stdout()
-                .context("merge queue commit output unavailable")?;
-            let mut bytes = Vec::new();
-            output
-                .take(MAX_COMMIT_BYTES + 1)
-                .read_to_end(&mut bytes)
-                .await?;
-            ensure!(
-                bytes.len() as u64 <= MAX_COMMIT_BYTES,
-                "merge queue commit exceeds its size limit"
-            );
-            ensure!(
-                command.wait().await?.success(),
-                "cannot read merge queue candidate commit"
-            );
-            let mut lines = bytes.split(|byte| *byte == b'\n');
-            ensure!(
-                lines.next().is_some_and(|line| line.starts_with(b"tree ")),
-                "invalid merge queue commit header"
-            );
-            ensure!(
-                lines.next().and_then(|line| line.strip_prefix(b"parent "))
-                    == Some(before.as_bytes())
-                    && lines.next().and_then(|line| line.strip_prefix(b"parent "))
-                        == Some(head.as_bytes())
-                    && lines
-                        .next()
-                        .is_some_and(|line| line.starts_with(b"author ")),
-                "merge queue candidate does not have the expected parents"
-            );
-            Ok::<_, anyhow::Error>(())
-        })
-        .await;
-        if !matches!(&status, Ok(Ok(()))) {
-            let _ = command.terminate_and_wait().await;
-        }
-        status.context("read merge queue candidate parents timed out")?
+        let bytes = timeout(REF_TIMEOUT, self.read_commit_bytes(oid))
+            .await
+            .context("read merge queue candidate parents timed out")??;
+        let mut lines = bytes.split(|byte| *byte == b'\n');
+        ensure!(
+            lines.next().is_some_and(|line| line.starts_with(b"tree ")),
+            "invalid merge queue commit header"
+        );
+        ensure!(
+            lines.next().and_then(|line| line.strip_prefix(b"parent ")) == Some(before.as_bytes())
+                && lines.next().and_then(|line| line.strip_prefix(b"parent "))
+                    == Some(head.as_bytes())
+                && lines
+                    .next()
+                    .is_some_and(|line| line.starts_with(b"author ")),
+            "merge queue candidate does not have the expected parents"
+        );
+        Ok(())
     }
 }
 

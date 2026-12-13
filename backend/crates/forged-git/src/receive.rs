@@ -151,7 +151,7 @@ impl RepositoryReceiveQueueLock {
 }
 
 impl ReadRepository {
-    pub async fn advertise_receive_pack(&self) -> Result<Vec<u8>> {
+    pub fn advertise_receive_pack(&self) -> Result<GitProcess> {
         let mut command = command_for_path(&self.path);
         command
             .args([
@@ -162,12 +162,7 @@ impl ReadRepository {
                 "--advertise-refs",
             ])
             .arg(&self.path);
-        let (status, bytes) = self.spawn(command)?.capture_stdout().await?;
-        ensure!(
-            status.success(),
-            "git receive-pack advertisement failed: {status}"
-        );
-        Ok(bytes)
+        self.spawn(command)
     }
 
     pub async fn check_receive_hooks(&self) -> Result<()> {
@@ -231,6 +226,9 @@ impl ReadRepository {
             "gc.autoDetach=false",
             "-c",
             "maintenance.autoDetach=false",
+            // Keep medium and large pushes packed so clones can reuse compressed objects.
+            "-c",
+            "receive.unpackLimit=16",
             "receive-pack",
         ]);
         match transport {

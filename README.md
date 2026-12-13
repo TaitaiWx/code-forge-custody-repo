@@ -78,7 +78,7 @@ systemd、反向代理和其余部署参数见 [部署文档](docs/deploy-01.md)
 
 - `backend/apps/forged/` 是默认构建的源码。根目录的 `./forged` 是构建产物。
 - `make web` 生成 `web/dist/`。`make build` 把这份前端产物嵌入 Rust 服务端。
-- SQLite 和 PostgreSQL 的迁移脚本都从 `0081_initial_schema.sql` 开始。新增迁移时，在两种数据库的目录中使用相同的版本号和描述，文件名格式为 `版本号_变更用途.sql`。 [迁移目录](backend/crates/forged-store/migrations)
+- SQLite 和 PostgreSQL 的首版基线均为 `0001_initial_schema.sql`。新增迁移时，在两种数据库的目录中使用相同的版本号和描述，文件名格式为 `版本号_变更用途.sql`。 [迁移目录](backend/crates/forged-store/migrations)
 - Rust 持久化代码在 `backend/crates/forged-store/`，通过 SQLx 在两种数据库上使用 `$N` 绑定参数。
 ---
 

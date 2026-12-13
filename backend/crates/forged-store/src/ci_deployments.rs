@@ -55,8 +55,7 @@ pub(crate) fn environment_allows_branch(pattern: &str, reference: &str) -> bool 
         return true;
     }
     let branch = reference.strip_prefix("refs/heads/").unwrap_or(reference);
-    !branch.is_empty()
-        && !(branch == reference && reference.starts_with("refs/"))
+    !(branch.is_empty() || branch == reference && reference.starts_with("refs/"))
         && branch_pattern_matches(pattern, branch)
 }
 

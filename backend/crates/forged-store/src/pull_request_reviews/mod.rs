@@ -405,7 +405,17 @@ impl Store {
             } => {
                 let head = validate_head(&mut tx, repo.id, &pr, &head, verdict).await?;
                 let (review, comments) = submit_review(
-                    &mut tx, repo, &pr, actor, verdict, body, &head, comments, &timestamp,
+                    &mut tx,
+                    repo,
+                    &pr,
+                    actor,
+                    ReviewSubmission {
+                        verdict,
+                        body,
+                        head: &head,
+                        inputs: comments,
+                    },
+                    &timestamp,
                 )
                 .await?;
                 ReviewChangeResult::Submission { review, comments }
@@ -499,15 +509,24 @@ async fn insert_comment(
     })
 }
 
+struct ReviewSubmission<'a> {
+    verdict: ReviewVerdict,
+    body: &'a str,
+    head: &'a str,
+    inputs: &'a [ReviewCommentInput<'a>],
+}
+
 async fn submit_review(
     tx: &mut UploadTransaction,
     repo: &ReadableRepository,
     pr: &PullRequest,
     actor: &Identity,
-    verdict: ReviewVerdict,
-    body: &str,
-    head: &str,
-    inputs: &[ReviewCommentInput<'_>],
+    ReviewSubmission {
+        verdict,
+        body,
+        head,
+        inputs,
+    }: ReviewSubmission<'_>,
     timestamp: &str,
 ) -> Result<(SubmittedReview, Vec<ReviewComment>)> {
     let name = verdict.name();

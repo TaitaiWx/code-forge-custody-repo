@@ -165,12 +165,17 @@ async fn serve_inner(
         .then(|| ReceiveSettings::new(config).map(Arc::new))
         .transpose()?;
     if mode != Mode::Infrastructure {
-        app = app.merge(crate::http::router(
+        let repositories = crate::http::RepositoryState::new(
             store.clone(),
             config,
             s3.clone(),
             storage_writes.then(|| uploads.clone()),
             receive.clone(),
+            mail.clone(),
+        );
+        app = app.merge(crate::http::router(
+            repositories,
+            config,
             mode == Mode::Ci,
             mail.clone(),
             layout,

@@ -118,10 +118,10 @@ impl ReadRepository {
         }
         for prefix in ["refs/heads/", TAG_REFS] {
             let reference = format!("{prefix}{target}");
-            if valid_ref_name(&reference) {
-                if let Some(object) = self.ref_object_id(&reference).await? {
-                    return self.resolve_candidate(&object).await;
-                }
+            if valid_ref_name(&reference)
+                && let Some(object) = self.ref_object_id(&reference).await?
+            {
+                return self.resolve_candidate(&object).await;
             }
         }
         if (4..64).contains(&target.len()) && target.bytes().all(|byte| byte.is_ascii_hexdigit()) {

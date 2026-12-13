@@ -20,7 +20,7 @@ use crate::{
 };
 
 #[derive(Clone)]
-pub(super) struct RepositoryState {
+pub(crate) struct RepositoryState {
     pub(super) store: Store,
     pub(super) authentication: Authentication,
     root: Arc<PathBuf>,
@@ -40,7 +40,7 @@ pub(super) struct RepositoryState {
 }
 
 impl RepositoryState {
-    pub(super) fn new(
+    pub(crate) fn new(
         store: Store,
         config: &Config,
         s3: Option<forged_objectstore::S3>,
@@ -140,13 +140,37 @@ impl RepositoryState {
             .map_err(|error| access_error(error, git))
     }
 
+    pub(super) async fn authorize_git_read(
+        &self,
+        headers: &HeaderMap,
+        namespace: &str,
+        name: &str,
+    ) -> Result<(ReadableRepository, Option<Identity>), Response> {
+        let (actor, restriction) = self
+            .authentication
+            .identify_scoped(headers, true)
+            .await
+            .map_err(IntoResponse::into_response)?
+            .unzip();
+        let mut repo = self
+            .lookup(namespace, name, actor.as_ref().map(|a| a.id), true)
+            .await?;
+        if let Some(id) = restriction.flatten() {
+            if repo.id != id {
+                return Err(access_error(AccessError::NotFound, true));
+            }
+            repo.can_write = false;
+        }
+        Ok((repo, actor))
+    }
+
     pub(super) async fn open_git(
         &self,
         headers: &HeaderMap,
         namespace: &str,
         name: &str,
     ) -> Result<(ReadableRepository, ReadRepository), Response> {
-        let (authorized, actor) = self.authorize(headers, namespace, name, true).await?;
+        let (authorized, actor) = self.authorize_git_read(headers, namespace, name).await?;
         self.open_authorized(authorized, actor.map(|identity| identity.id), true)
             .await
     }

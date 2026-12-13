@@ -13,7 +13,6 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use tempfile::TempPath;
 use tokio::io::AsyncWriteExt;
-use tokio_util::io::ReaderStream;
 
 use super::{api_error, private_response};
 use crate::object_storage::{create_pending_local, open_recorded, remove_pending_local};
@@ -148,7 +147,10 @@ pub(super) async fn open(
 
 pub(super) fn download(object: OpenedObject, sha256: String) -> Result<Response, Response> {
     let digest = HeaderValue::try_from(sha256).map_err(|_| unavailable())?;
-    let mut response = Response::new(Body::from_stream(ReaderStream::new(object.reader)));
+    let mut response = Response::new(Body::from_stream(super::local_download::reader_stream(
+        object.reader,
+        object.len,
+    )));
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,

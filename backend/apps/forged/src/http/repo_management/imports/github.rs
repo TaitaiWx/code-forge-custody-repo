@@ -394,3 +394,110 @@ impl Github<'_> {
         Ok((data, next))
     }
 }
+
+pub(super) async fn history(
+    State(state): State<RepositoryState>,
+    axum::extract::Path((owner, name)): axum::extract::Path<(String, String)>,
+    request: Request,
+) -> Result<Response, Response> {
+    use forged_store::{GithubHistory, GithubImportError, GithubRecord};
+    let headers = request.headers().clone();
+    let (repository, actor, credential) =
+        super::write_auth::authorize_repository_read_mutation(&state, &headers, &owner, &name)
+            .await?;
+    if !repository.can_admin || repository.is_archived {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "active repository administrator required",
+        ));
+    }
+    let mut data: GithubHistory = read_json(request, MAX_PAGE_BYTES).await?;
+    data.source.make_ascii_lowercase();
+    let invalid = || api_error(StatusCode::BAD_REQUEST, "invalid GitHub history batch");
+    if !data
+        .source
+        .split_once('/')
+        .is_some_and(|(account, repo)| valid_account(account) && valid_source_name(repo))
+        || data.items.is_empty()
+        || data.items.len() > PER_PAGE
+    {
+        return Err(invalid());
+    }
+    let valid_sha =
+        |sha: &str| matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit());
+    for item in &data.items {
+        if item.author.is_empty()
+            || item.author.len() > 100
+            || !item
+                .author
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_[]".contains(&b))
+            || item.body.as_ref().is_some_and(|s| s.contains('\0'))
+        {
+            return Err(invalid());
+        }
+        let valid = match &item.record {
+            GithubRecord::Issue {
+                number,
+                title,
+                pull,
+                closed_at,
+                ..
+            } => {
+                (1..=i64::from(i32::MAX)).contains(number)
+                    && !title.is_empty()
+                    && title.len() <= 4096
+                    && !title.contains('\0')
+                    && pull.as_ref().is_none_or(|pr| {
+                        valid_sha(&pr.base_sha)
+                            && valid_sha(&pr.head_sha)
+                            && forged_git::valid_branch_name(&pr.base)
+                            && (forged_git::valid_branch_name(&pr.head)
+                                || pr.head.split_once(':').is_some_and(|(owner, branch)| {
+                                    valid_account(owner) && forged_git::valid_branch_name(branch)
+                                }))
+                            && pr
+                                .merge_commit
+                                .as_ref()
+                                .is_none_or(|sha| closed_at.is_some() && valid_sha(sha))
+                    })
+            }
+            GithubRecord::Comment { number, id, .. } => *number > 0 && *id > 0,
+            GithubRecord::Release {
+                id,
+                tag,
+                name,
+                draft,
+                ..
+            } => {
+                *id > 0
+                    && forged_git::valid_tag_name(tag)
+                    && (!draft || repository.is_private)
+                    && name
+                        .as_ref()
+                        .is_none_or(|name| name.len() <= 4096 && !name.contains('\0'))
+            }
+        };
+        if !valid {
+            return Err(invalid());
+        }
+    }
+    let _policy = super::super::lock_write_policy(&state, repository.id).await?;
+    let inserted = state
+        .store
+        .import_github_history(&repository, &actor, credential, &data)
+        .await
+        .map_err(|error| match error {
+            GithubImportError::Conflict => api_error(
+                StatusCode::CONFLICT,
+                "conflicting release or missing parent discussion",
+            ),
+            GithubImportError::Access(error) => super::super::mutation_error(error),
+        })?;
+    Ok(private_response(
+        Json(serde_json::json!({
+            "inserted": inserted, "existing": data.items.len() - inserted
+        }))
+        .into_response(),
+    ))
+}

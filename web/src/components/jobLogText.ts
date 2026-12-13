@@ -99,17 +99,22 @@ export function parseLogText(source: string, style = defaultStyle) {
 }
 
 const noMatches: readonly number[] = []
+type MatchOffsets = readonly number[] | Uint16Array | Uint32Array
 
 export function createLogMatcher(query: string) {
   const pattern = query && new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu')
-  const cache = new WeakMap<{ text: string }, readonly number[]>()
-  return (line: { text: string }): readonly number[] => {
+  const cache = new WeakMap<{ text: string }, MatchOffsets>()
+  return (line: { text: string }): MatchOffsets => {
     if (!pattern) return noMatches
     const cached = cache.get(line)
     if (cached) return cached
     const offsets: number[] = []
-    for (const match of line.text.matchAll(pattern)) offsets.push(match.index)
-    const result = offsets.length ? offsets : noMatches
+    let match: RegExpExecArray | null
+    while ((match = pattern.exec(line.text))) offsets.push(match.index)
+    let result: MatchOffsets = offsets.length ? offsets : noMatches
+    if (offsets.length >= 32) {
+      result = offsets[offsets.length - 1] <= 0xffff ? new Uint16Array(offsets) : new Uint32Array(offsets)
+    }
     cache.set(line, result)
     return result
   }

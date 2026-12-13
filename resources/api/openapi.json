@@ -22,6 +22,15 @@
     "/api/account/passkeys/register/finish": {"post": {"tags":["auth"], "summary": "Register a verified passkey", "responses": {"201": {"description": "passkey"}}}},
     "/api/account/passkeys/{id}": {"delete": {"tags":["auth"], "summary": "Revoke a passkey after reauthentication", "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}], "responses": {"204": {"description": "revoked"}}}},
     "/api/auth/logout": {"post": {"tags":["auth"], "summary": "Sign out", "responses": {"204": {"description": "ok"}}}},
+    "/api/user/tokens": {
+      "get":{"tags":["auth"],"summary":"List personal access tokens for this browser session","responses":{"200":{"description":"Token metadata, including optional expiry in Unix seconds"}}},
+      "post":{"tags":["auth"],"summary":"Create a personal token with a signed-in browser session and CSRF header",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["name"],"properties":{
+          "name":{"type":"string"},"expires_in_days":{"type":"integer","minimum":1,"maximum":365},
+          "scopes":{"type":"array","items":{"type":"string"},"description":"git:read:<repo_id> alone, or repo with optional account:ssh and admin"}
+        }}}}},
+        "responses":{"201":{"description":"Token metadata and one-time plain value"},"400":{"description":"Invalid token parameters"},"403":{"description":"Scope unavailable"}}}
+    },
     "/api/auth/me": {"get": {"tags":["auth"], "summary": "Current user", "responses": {"200": {"description": "user"}}}},
     "/api/orgs/{name}/ci-capacity": {
       "parameters":[{"name":"name","in":"path","required":true,"schema":{"type":"string"},"description":"Top-level organization name"}],
@@ -67,18 +76,24 @@
       "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}],
       "post":{"tags":["repos"],"summary":"Set repository archive status","requestBody":{"content":{"application/json":{"schema":{"type":"object","properties":{"archived":{"type":"boolean","default":false}}}}}},"responses":{"200":{"description":"Repository and the current viewer’s permissions","content":{"application/json":{"schema":{"$ref":"#/components/schemas/RepositoryDetail"}}}}}}
     },
-    "/api/repos/{owner}/{name}/branches": {"get": {"tags":["git"], "summary": "List branches", "responses": {"200": {"description":"branches"}}}},
-    "/api/repos/{owner}/{name}/commits": {"get": {"tags":["git"], "summary": "List commits", "responses": {"200": {"description":"commits"}}}},
+    "/api/repos/{owner}/{name}/branches": {"get": {"tags":["git"], "summary": "List branches",
+      "parameters":[{"in":"query","name":"page","schema":{"type":"integer","minimum":1,"default":1}},{"in":"query","name":"per_page","schema":{"type":"integer","minimum":1,"maximum":200,"default":100}},{"in":"query","name":"focus","schema":{"type":"string"}}],
+      "responses":{"200":{"description":"Array by default. Supplying page or per_page returns {items,total,focus}. Exact branch named by focus is included as focus even outside this page, or null if absent."},"400":{"description":"Invalid pagination"}}}},
+    "/api/repos/{owner}/{name}/commits": {"get": {"tags":["git"], "summary": "List commits",
+      "parameters":[{"in":"query","name":"ref","schema":{"type":"string"}},{"in":"query","name":"limit","schema":{"type":"integer","minimum":1,"maximum":200,"default":30}}],
+      "responses": {"200":{"description":"commits"},"413":{"description":"A commit object exceeds 1 MiB or the requested history exceeds 4 MiB. Reduce limit for a smaller history."}}}},
     "/api/repos/{owner}/{name}/commits/{hash}": {"get": {"tags":["git"], "summary": "Commit detail with diff", "responses": {"200": {"description":"detail"}}}},
     "/api/repos/{owner}/{name}/commits/{hash}/verify": {"get": {"tags":["git"], "summary": "Verify a Git commit's OpenPGP signature", "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"hash","in":"path","required":true,"schema":{"type":"string"}}], "responses":{"200":{"description":"Verification result and the matching public certificate fingerprint when verified"},"404":{"description":"Commit not found"}}}},
     "/api/repos/{owner}/{name}/compare": {"get": {"tags":["git"], "summary": "Compare two refs", "responses": {"200": {"description":"compare"}}}},
-    "/api/repos/{owner}/{name}/tree/{ref}/{path}": {"get": {"tags":["git"], "summary": "Tree at ref/path", "responses": {"200": {"description":"tree"}}}},
+    "/api/repos/{owner}/{name}/tree/{ref}/{path}": {"get": {"tags":["git"], "summary": "Tree at ref/path",
+      "parameters":[{"in":"query","name":"page","schema":{"type":"integer","minimum":1,"default":1}},{"in":"query","name":"per_page","schema":{"type":"integer","minimum":1,"maximum":200,"default":100}}],
+      "responses":{"200":{"description":"Array by default. Supplying page or per_page returns {items,total,focus}. Root README is included as focus even outside this page, or null if absent."},"400":{"description":"Invalid pagination"}}}},
     "/api/repos/{owner}/{name}/blob/{ref}/{path}": {"get": {"tags":["git"], "summary": "Blob at ref/path", "responses": {"200": {"description":"raw bytes"}}}},
     "/api/repos/{owner}/{name}/history/{ref}/{path}": {"get": {"tags":["git"], "summary": "File commit history", "responses": {"200": {"description":"commits"}}}},
     "/api/repos/{owner}/{name}/blame/{ref}/{path}": {"get": {"tags":["git"], "summary": "File blame", "responses": {"200": {"description":"lines"}}}},
     "/api/repos/{owner}/{name}/languages": {"get":{"tags":["git"],"summary":"Count recognized language bytes on the default branch","parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"Per-language byte counts and total"}}}},
     "/api/repos/{owner}/{name}/prs": {
-      "get": {"tags":["prs"], "summary": "List PRs", "responses": {"200": {"description":"prs"}}},
+      "get": {"tags":["prs"], "summary": "List PRs", "parameters":[{"in":"query","name":"state","schema":{"type":"string","default":"open"}},{"in":"query","name":"view","schema":{"type":"string","enum":["summary"]}},{"in":"query","name":"before","schema":{"type":"integer","minimum":1}},{"in":"query","name":"limit","schema":{"type":"integer","minimum":1,"maximum":200,"default":50}}],"responses":{"200":{"description":"Array by default. view=summary returns {items,next} without descriptions, newest number first. Pass next as before for the following page."},"400":{"description":"Invalid summary cursor or limit"}}},
       "post": {"tags":["prs"], "summary": "Open PR", "responses": {"201": {"description":"pr"}}}
     },
     "/api/repos/{owner}/{name}/prs/{number}/diff": {"get": {"tags":["prs"], "summary": "PR diff", "responses": {"200": {"description":"diff"}}}},
@@ -130,8 +145,28 @@
           "lookback_days": {"type":"integer"},
           "model": {"type":"string"}}}}}},
         "503": {"description":"AI not configured"}}}},
+    "/api/repos/{owner}/{name}/releases/{tag}/assets/{filename}/digest": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"tag","in":"path","required":true,"schema":{"type":"string"}},{"name":"filename","in":"path","required":true,"schema":{"type":"string"}}],
+      "get":{"tags":["releases"],"summary":"Verify a release asset as administrator without counting a download",
+        "responses":{"200":{"description":"Byte size and lowercase SHA-256 digest","content":{"application/json":{"schema":{"type":"object","required":["size","sha256"],"properties":{"size":{"type":"integer"},"sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}}}}}},"403":{"description":"Administrator access required"},"429":{"description":"Verification busy"}}}
+    },
+    "/api/repos/{owner}/{name}/import/github-history": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}],
+      "post": {"tags":["import"], "summary":"Import a GitHub history batch as repository administrator",
+        "description":"Up to 4 MiB per transaction. Issues require number, title and updated_at. Add pull for a PR. Comments require id and parent number. Releases require id, tag, draft, prerelease and updated_at. Upload assets separately.",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["source","items"],"properties":{
+          "source":{"type":"string","example":"owner/repo"},
+          "items":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","required":["kind","author","created_at"],"properties":{
+            "kind":{"type":"string","enum":["issue","comment","release"]},"author":{"type":"string"},"created_at":{"type":"string","format":"date-time"},
+            "number":{"type":"integer","description":"Source issue or PR number"},"pull":{"type":"object","required":["head","base","head_sha","base_sha","draft"],"properties":{
+              "head":{"type":"string"},"base":{"type":"string"},"head_sha":{"type":"string"},"base_sha":{"type":"string"},"draft":{"type":"boolean"},"merge_commit":{"type":"string","nullable":true}}},
+            "title":{"type":"string"},"body":{"type":"string","nullable":true},"updated_at":{"type":"string","format":"date-time"},"closed_at":{"type":"string","format":"date-time","nullable":true},
+            "id":{"type":"integer","format":"int64"},"inline":{"type":"boolean"},"tag":{"type":"string"},"name":{"type":"string","nullable":true},"draft":{"type":"boolean"},"prerelease":{"type":"boolean"}
+          }}}}}}}},
+        "responses":{"200":{"description":"Counts of inserted and existing records"},"400":{"description":"Invalid history batch"},"403":{"description":"Administrator access required"},"409":{"description":"Conflicting release or missing parent"}}}
+    },
     "/api/repos/{owner}/{name}/issues": {
-      "get": {"tags":["issues"], "summary": "List issues", "responses": {"200": {"description":"issues"}}},
+      "get": {"tags":["issues"], "summary": "List issues", "parameters":[{"in":"query","name":"state","schema":{"type":"string","default":"open"}},{"in":"query","name":"view","schema":{"type":"string","enum":["summary"]}},{"in":"query","name":"before","schema":{"type":"integer","minimum":1}},{"in":"query","name":"limit","schema":{"type":"integer","minimum":1,"maximum":200,"default":50}}],"responses":{"200":{"description":"Array by default. view=summary returns {items,next} without descriptions, newest number first. Pass next as before for the following page."},"400":{"description":"Invalid summary cursor or limit"}}},
       "post": {"tags":["issues"], "summary": "Open issue", "responses": {"201": {"description":"issue"}}}
     },
     "/api/pipelines": {
@@ -197,6 +232,16 @@
     "/api/repos/{owner}/{name}/pipelines/{id}/sast-reports/{job_id}": {
       "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"integer"}},{"name":"job_id","in":"path","required":true,"schema":{"type":"integer"}}],
       "get":{"tags":["ci"],"summary":"Read a static analysis report as a repository writer","responses":{"200":{"description":"Report with up to 500 findings"},"403":{"description":"Repository write access required"},"404":{"description":"Report not found"}}}
+    },
+    "/api/repos/{owner}/{name}/jobs/{job_id}/logs": {
+      "get":{"tags":["ci"],"summary":"Read or search job logs","parameters":[
+        {"name":"owner","in":"path","required":true,"schema":{"type":"string"}},
+        {"name":"name","in":"path","required":true,"schema":{"type":"string"}},
+        {"name":"job_id","in":"path","required":true,"schema":{"type":"integer"}},
+        {"name":"from","in":"query","schema":{"type":"integer","minimum":0},"description":"Inclusive log sequence"},
+        {"name":"format","in":"query","schema":{"type":"string","enum":["text"]},"description":"Download plain text without search"},
+        {"name":"q","in":"query","schema":{"type":"string","minLength":1},"description":"Case-insensitive literal search, up to 512 bytes, ignoring ANSI colors"}
+      ],"responses":{"200":{"description":"Log array or text. With q, returns lines and next. Resume from next until null, even for empty pages."},"400":{"description":"Invalid search"}}}
     },
     "/api/repos/{owner}/{name}/jobs/{job_id}/logs/stream": {"get": {"tags":["ci"], "summary": "SSE stream of job logs", "responses": {"200": {"description":"event-stream"}}}},
     "/api/ai/explain": {"post": {"tags":["ai"], "summary": "Explain a code chunk", "responses": {"200": {"description":"markdown"}}}},

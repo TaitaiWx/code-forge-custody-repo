@@ -258,10 +258,6 @@ async fn import_pack(
 ) -> Result<()> {
     let common = source.resolve_commit(target_tip).await?.as_deref() == Some(target_tip);
     let mut pack = source.spawn_read_with_input(&[
-        "-c",
-        "pack.threads=2",
-        "-c",
-        "pack.windowMemory=64m",
         "pack-objects",
         "--stdout",
         "--revs",

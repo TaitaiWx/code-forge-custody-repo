@@ -15,6 +15,7 @@ Restart=on-failure
 RestartSec=5
 
 # Environment.  Override these in /etc/default/forged or via systemd drop-in.
+Environment=MALLOC_ARENA_MAX=4 MALLOC_MMAP_THRESHOLD_=1048576
 Environment=FORGED_DATA_DIR=/var/lib/forged
 Environment=FORGED_HTTP_ADDR=127.0.0.1:8080
 Environment=FORGED_SSH_ADDR=:2222

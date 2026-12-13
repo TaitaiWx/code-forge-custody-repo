@@ -11,7 +11,7 @@ const MAX_RAW_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PATCH_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_LOG_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const COMMIT_LOG_FORMAT: &str = "--format=tformat:%H%x00%an%x00%ae%x00%at%x00%B";
-const MAX_COMMIT_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_COMMIT_BYTES: usize = 1024 * 1024;
 const MAX_COMMITS: usize = 10_000;
 const MAX_FILES: usize = 8192;
 pub(crate) const COMPARE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -106,6 +106,47 @@ impl ReadRepository {
         timeout(REF_TIMEOUT, self.resolve_direct_commit(&reference))
             .await
             .map_err(|_| CompareError::TimedOut)?
+    }
+
+    /// Read two literal, direct branch tips in one bounded Git process.
+    pub async fn branch_tips(&self, source: &str, target: &str) -> Result<Option<[String; 2]>> {
+        let source = stored_branch_ref(source).ok_or(CompareError::InvalidRef)?;
+        let target = stored_branch_ref(target).ok_or(CompareError::InvalidRef)?;
+        let args = [
+            "for-each-ref",
+            "--count=2",
+            "--format=%(refname)%00%(objecttype)%00%(objectname)%00%(symref)",
+            "--",
+            &source,
+            &target,
+        ];
+        let (status, output) = timeout(REF_TIMEOUT, self.compare_output(&args, 8192))
+            .await
+            .map_err(|_| CompareError::TimedOut)??;
+        ensure!(status.success(), "could not read pull request branches");
+        let mut tips = [None, None];
+        for line in std::str::from_utf8(&output)?.lines() {
+            let mut fields = line.split('\0');
+            let name = fields.next().unwrap_or_default();
+            let index = if name == source {
+                0
+            } else if name == target {
+                1
+            } else {
+                // A pattern can also match descendants of a missing branch.
+                continue;
+            };
+            if fields.next() != Some("commit") {
+                return Ok(None);
+            }
+            let oid = fields.next().context("missing branch object ID")?;
+            if fields.next() != Some("") || !valid_oid(oid, oid.len()) {
+                return Ok(None);
+            }
+            tips[index] = Some(oid.to_owned());
+        }
+        let [head, base] = tips;
+        Ok(head.zip(base).map(|(head, base)| [head, base]))
     }
 
     /// A fork snapshot is only valid when its ref belongs to the PR's recorded fork.

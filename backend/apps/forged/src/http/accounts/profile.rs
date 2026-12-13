@@ -13,12 +13,12 @@ use serde::Deserialize;
 use serde_json::json;
 use zeroize::Zeroizing;
 
-use crate::http::{
-    api_error, private_response, read_json,
-    write_auth::{self, session_token},
-};
+use crate::http::{api_error, private_response, read_json, write_auth::session_token};
 
-use super::{AccountState, auth_error, authorize_write, request::login_context, session_cookie};
+use super::{
+    AccountState, auth_error, browser_credentials::signed_mutation, request::login_context,
+    session_cookie,
+};
 
 const BODY_LIMIT: usize = 64 * 1024;
 
@@ -45,11 +45,9 @@ async fn update_email(
     request: Request,
 ) -> Result<Response, Response> {
     let headers = request.headers().clone();
-    let (actor, method) = write_auth::identify(&state.store, &headers)
-        .await?
-        .ok_or_else(super::unauthorized)?;
-    write_auth::require_mutation(&state.store, &actor, method, &headers).await?;
-    let credential = method.account(&headers).ok_or_else(super::unauthorized)?;
+    let (session, browser) = signed_mutation(&state, &headers).await?;
+    let actor = browser.identity;
+    let credential = forged_store::AccountCredential::BrowserSession(session);
     let input: Option<EmailRequest> = read_json(request, BODY_LIMIT).await.map_err(invalid_json)?;
     let email = input
         .and_then(|body| body.email)
@@ -75,7 +73,7 @@ async fn change_password(
     State(state): State<AccountState>,
     request: Request,
 ) -> Result<Response, Response> {
-    let actor = authorize_write(&state, request.headers()).await?;
+    let actor = signed_mutation(&state, request.headers()).await?.1.identity;
     let current_session = session_token(request.headers()).map(str::to_owned);
     let input = read_password_request(request).await?;
     let new_password = Zeroizing::new(input.new.unwrap_or_default());
@@ -117,7 +115,7 @@ async fn close_account(
     State(state): State<AccountState>,
     request: Request,
 ) -> Result<Response, Response> {
-    let actor = authorize_write(&state, request.headers()).await?;
+    let actor = signed_mutation(&state, request.headers()).await?.1.identity;
     let context = login_context(&state, &request);
     let input = read_password_request(request).await?;
     let checked = check_password(&state, &actor, input.current, "password incorrect").await?;

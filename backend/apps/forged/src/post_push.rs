@@ -207,7 +207,10 @@ async fn apply(
         repository_index::refresh(store, &repo, &git, tip).await?;
     }
     if check_integrity {
-        let _ = fsck.try_send(repo.id);
+        drop(git);
+        fsck.send(repo.id)
+            .await
+            .context("queue Git integrity check")?;
     }
     Ok(())
 }

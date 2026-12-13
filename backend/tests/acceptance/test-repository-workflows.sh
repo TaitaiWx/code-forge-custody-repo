@@ -89,7 +89,7 @@ CSRF="$(awk '$6 == "forged_csrf" {print $7; exit}' "$JAR")"
 PAT="$(curl -fsS -X POST -b "$JAR" -H "X-CSRF-Token: $CSRF" \
   -H 'Content-Type: application/json' \
   "$BASE/api/user/tokens" \
-  -d '{"name":"scenarios","scopes":["repo"]}' \
+  -d '{"name":"scenarios","scopes":["repo","admin"]}' \
   | jq -er '.plain | strings | select(length > 0)')"
 
 api_admin() {  # api_admin METHOD PATH [DATA]
@@ -317,9 +317,13 @@ BAD="$(api_admin POST /api/groups/subgroups \
 # ============================================================================
 run_scenario S9 "Git LFS object: batch upload → PUT → batch download → GET"
 
-# Compute a real sha256 + size for a tiny payload (simulating `git lfs push`).
 LFS_BODY="$TMP/lfs-object"
-printf 'hello LFS world\n' >"$LFS_BODY"
+if [[ -n "${FORGED_TEST_LFS_MIB:-}" ]]; then
+  [[ "$FORGED_TEST_LFS_MIB" =~ ^[1-9][0-9]*$ ]] || { echo "Expected a positive LFS size in MiB" >&2; exit 2; }
+  dd if=/dev/urandom of="$LFS_BODY" bs=1048576 count="$FORGED_TEST_LFS_MIB"
+else
+  printf 'hello LFS world\n' >"$LFS_BODY"
+fi
 LFS_OID="$(shasum -a 256 "$LFS_BODY" | cut -d' ' -f1)"
 LFS_SIZE="$(wc -c <"$LFS_BODY" | tr -d ' ')"
 LFS_URL="$BASE/$ADMIN_USER/public-demo.git"
@@ -335,7 +339,7 @@ UPLOAD_HREF="$(echo "$BATCH_UPLOAD" | jq -r '.objects[0].actions.upload.href // 
 
 # 2. PUT the blob to the returned href.
 if [[ "$UPLOAD_HREF" == "$BASE/"* ]]; then
-  UP_CODE="$(curl -sS -u "$ADMIN_USER:$PAT" -X PUT --data-binary "@$LFS_BODY" \
+  UP_CODE="$(curl -sS -u "$ADMIN_USER:$PAT" --upload-file "$LFS_BODY" \
     -o /dev/null -w '%{http_code}' "$UPLOAD_HREF")"
   if [[ "$UP_CODE" == "200" ]]; then
     ok "LFS PUT $UP_CODE"
@@ -359,7 +363,7 @@ DOWN_HREF="$(echo "$BATCH_DOWN" | jq -r '.objects[0].actions.download.href // em
 if [[ "$DOWN_HREF" == "$BASE/"* ]]; then
   if curl -fsS -u "$ADMIN_USER:$PAT" -o "$TMP/lfs-download" "$DOWN_HREF" &&
     cmp -s "$LFS_BODY" "$TMP/lfs-download"; then
-    ok "LFS GET returned identical bytes (round-trip verified)"
+    ok "LFS GET returned identical bytes ($LFS_SIZE bytes)"
   else
     bad "LFS GET failed or returned different bytes"
   fi

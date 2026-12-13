@@ -6,11 +6,15 @@ use axum::{
     routing::{delete, get},
 };
 use forged_git::{GpgPublicKey, MAX_GPG_KEY_BYTES};
-use forged_store::{AccountMutationRejected, Identity, NewGpgKey};
+use forged_store::{AccountCredential, AccountMutationRejected, NewGpgKey};
 use serde::Deserialize;
 use tokio::sync::Semaphore;
 
-use super::{AccountState, api_error, private_response, unauthorized, unavailable, write_auth};
+use super::{
+    AccountState, api_error,
+    browser_credentials::{signed_browser, signed_mutation},
+    private_response, unauthorized, unavailable,
+};
 use crate::http::read_json;
 
 static KEY_SLOTS: Semaphore = Semaphore::const_new(4);
@@ -22,8 +26,9 @@ pub(super) fn router() -> Router<AccountState> {
 }
 
 async fn list(State(state): State<AccountState>, headers: HeaderMap) -> Result<Response, Response> {
-    let (actor, method) = authenticate(&state, &headers).await?;
-    let credential = method.account(&headers).ok_or_else(unauthorized)?;
+    let (session, browser) = signed_browser(&state, &headers).await?;
+    let actor = browser.identity;
+    let credential = AccountCredential::BrowserSession(session);
     let keys = state
         .store
         .account_gpg_keys(actor.id, credential)
@@ -39,9 +44,9 @@ struct PublicKeyInput {
 
 async fn add(State(state): State<AccountState>, request: Request) -> Result<Response, Response> {
     let headers = request.headers().clone();
-    let (actor, method) = authenticate(&state, &headers).await?;
-    write_auth::require_mutation(&state.store, &actor, method, &headers).await?;
-    let credential = method.account(&headers).ok_or_else(unauthorized)?;
+    let (session, browser) = signed_mutation(&state, &headers).await?;
+    let actor = browser.identity;
+    let credential = AccountCredential::BrowserSession(session);
     let input: PublicKeyInput = read_json(request, MAX_GPG_KEY_BYTES * 2).await?;
     let slot = KEY_SLOTS.try_acquire().map_err(|_| {
         api_error(
@@ -84,9 +89,9 @@ async fn remove(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    let (actor, method) = authenticate(&state, &headers).await?;
-    write_auth::require_mutation(&state.store, &actor, method, &headers).await?;
-    let credential = method.account(&headers).ok_or_else(unauthorized)?;
+    let (session, browser) = signed_mutation(&state, &headers).await?;
+    let actor = browser.identity;
+    let credential = AccountCredential::BrowserSession(session);
     let id = id
         .parse::<i64>()
         .map_err(|_| api_error(StatusCode::BAD_REQUEST, "invalid id"))?;
@@ -99,15 +104,6 @@ async fn remove(
         return Err(api_error(StatusCode::NOT_FOUND, "public key not found"));
     }
     Ok(private_response(StatusCode::NO_CONTENT.into_response()))
-}
-
-async fn authenticate(
-    state: &AccountState,
-    headers: &HeaderMap,
-) -> Result<(Identity, write_auth::Credential), Response> {
-    write_auth::identify(&state.store, headers)
-        .await?
-        .ok_or_else(unauthorized)
 }
 
 fn key_error(error: anyhow::Error) -> Response {

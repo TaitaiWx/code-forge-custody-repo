@@ -83,6 +83,9 @@ pub(crate) struct LoginOptions {
     /// Account password for minting a new forge-cli token.
     #[arg(long)]
     password: Option<String>,
+    /// Allow the new token to manage this account's SSH keys.
+    #[arg(long, requires = "password")]
+    allow_ssh_keys: bool,
 }
 
 pub(crate) fn run(command: Command) -> Result<()> {
@@ -116,7 +119,15 @@ fn login(options: LoginOptions) -> Result<()> {
     required(&user, "username required")?;
 
     let token = if let Some(password) = options.password.filter(|password| !password.is_empty()) {
-        mint_pat(&base, &user, &password, &mut input, terminal).context("mint PAT")?
+        mint_pat(
+            &base,
+            &user,
+            &password,
+            &mut input,
+            terminal,
+            options.allow_ssh_keys,
+        )
+        .context("mint PAT")?
     } else if let Some(token) = options.token.filter(|token| !token.is_empty()) {
         token
     } else {
@@ -131,6 +142,16 @@ fn login(options: LoginOptions) -> Result<()> {
         user: user.clone(),
         token,
     };
+    let api = Api::new(host.clone(), credential.clone())?;
+    let identity = api
+        .get::<Value>(api.url(&["api", "auth", "me"]))
+        .context("verify credentials")?;
+    ensure!(
+        identity["username"]
+            .as_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(&user)),
+        "the token belongs to a different account"
+    );
     config::update(|config| {
         config.hosts.insert(host.clone(), credential.clone());
         config.active.clone_from(&host);
@@ -138,11 +159,6 @@ fn login(options: LoginOptions) -> Result<()> {
     })
     .context("save config")?;
 
-    let verify = Api::new(host.clone(), credential)
-        .and_then(|api| api.get::<Value>(api.url(&["api", "auth", "me"])));
-    if let Err(error) = verify {
-        eprintln!("warning: saved credentials but verification failed: {error:#}");
-    }
     println!("Saved credentials for {host} as {user}");
     Ok(())
 }
@@ -167,6 +183,7 @@ fn mint_pat(
     password: &str,
     input: &mut impl BufRead,
     terminal: bool,
+    allow_ssh_keys: bool,
 ) -> Result<String> {
     let jar = Arc::new(Jar::default());
     let http = client::client_builder(Duration::from_secs(30))
@@ -217,10 +234,15 @@ fn mint_pat(
         .find_map(|cookie| cookie.trim().strip_prefix("forged_csrf="))
         .filter(|token| !token.is_empty())
         .context("server did not send a CSRF cookie")?;
+    let scopes = if allow_ssh_keys {
+        "repo,account:ssh"
+    } else {
+        "repo"
+    };
     let response = http
         .post(url.clone())
         .header("X-CSRF-Token", csrf)
-        .json(&json!({ "name": "forge-cli", "scopes": ["repo"] }))
+        .json(&json!({ "name": "forge-cli", "scopes": scopes }))
         .send()
         .context("create token")?;
     let token: TokenResponse =

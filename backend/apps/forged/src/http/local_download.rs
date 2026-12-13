@@ -14,6 +14,14 @@ use tokio_util::io::ReaderStream;
 
 use super::private_response;
 
+pub(super) fn reader_stream<R: tokio::io::AsyncRead>(
+    reader: R,
+    len: u64,
+) -> ReaderStream<tokio::io::Take<R>> {
+    let capacity = len.clamp(1, 64 * 1024) as usize;
+    ReaderStream::with_capacity(reader.take(len), capacity)
+}
+
 pub(super) async fn stream(
     mut file: File,
     total: u64,
@@ -22,15 +30,12 @@ pub(super) async fn stream(
     content_type: &'static str,
 ) -> Result<Response> {
     let range = if *method == Method::GET {
-        match headers.get(header::RANGE) {
-            Some(range) => Some(
-                range
-                    .to_str()
-                    .ok()
-                    .and_then(|range| parse_range(range, total)),
-            ),
-            None => None,
-        }
+        headers.get(header::RANGE).map(|range| {
+            range
+                .to_str()
+                .ok()
+                .and_then(|range| parse_range(range, total))
+        })
     } else {
         None
     };
@@ -61,7 +66,7 @@ pub(super) async fn stream(
     let body = if *method == Method::HEAD {
         Body::empty()
     } else {
-        Body::from_stream(ReaderStream::new(file.take(len)))
+        Body::from_stream(reader_stream(file, len))
     };
     let mut response = private_response(
         (
@@ -98,4 +103,17 @@ fn parse_range(value: &str, len: u64) -> Option<(u64, u64)> {
         end.parse::<u64>().ok()?.min(last)
     };
     (start <= end).then_some((start, end))
+}
+
+#[tokio::test]
+async fn download_is_bounded_and_stops_at_the_recorded_size() {
+    use futures_util::StreamExt;
+    let mut stream = reader_stream(tokio::io::repeat(9), 1024 * 1024 + 7);
+    let mut lengths = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        lengths.push(chunk.unwrap().len());
+    }
+    assert_eq!(lengths.iter().sum::<usize>(), 1024 * 1024 + 7);
+    assert!(lengths.len() <= 17);
+    assert!(lengths.iter().all(|&size| size <= 64 * 1024));
 }

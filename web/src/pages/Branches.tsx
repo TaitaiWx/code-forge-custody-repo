@@ -5,6 +5,7 @@ import { ApiError, Repos as RepoApi, type Branch, type Repo, type Tag, Tags } fr
 import { confirm } from '../components/Confirm'
 import { useT } from '../i18n'
 import { repositoryFilePage } from '../repoPaths'
+import { usePagedRows } from '../components/usePagedRows'
 import viewStyles from './Branches.module.css'
 
 export default function Branches() {
@@ -20,10 +21,28 @@ export default function Branches() {
   const [busy, setBusy] = useState(false)
   const tab = params.get('tab') === 'tags' ? 'tags' : 'branches'
 
+  const [total, setTotal] = useState<number>()
+  const [tagsLoaded, setTagsLoaded] = useState(false)
+  const { page, start, end, pagination } = usePagedRows(tab === 'branches' ? total : tagsLoaded ? tags.length : undefined)
+  const branchPage = tab === 'branches' ? page : 1
+
   useEffect(() => {
-    Promise.all([RepoApi.branches(owner, name), Tags.list(owner, name)])
-      .then(([b, tList]) => { setBranches(b); setTags(tList ?? []) })
-      .catch((e) => setError(e instanceof ApiError ? e.message : t('common.failed')))
+    let active = true
+    setError(null)
+    setBranches([])
+    RepoApi.branchPage(owner, name, branchPage)
+      .then(result => { if (active) { setBranches(result.items); setTotal(result.total) } })
+      .catch(e => { if (active) setError(e instanceof ApiError ? e.message : t('common.failed')) })
+    return () => { active = false }
+  }, [owner, name, branchPage])
+
+  useEffect(() => {
+    let active = true
+    setTagsLoaded(false)
+    Tags.list(owner, name)
+      .then(result => { if (active) { setTags(result ?? []); setTagsLoaded(true) } })
+      .catch(e => { if (active) setError(e instanceof ApiError ? e.message : t('common.failed')) })
+    return () => { active = false }
   }, [owner, name])
 
   async function createTag(e: FormEvent<HTMLFormElement>) {
@@ -71,11 +90,12 @@ export default function Branches() {
         color="primary"
       >
         <TabList>
-          <Tab value="branches">{t('branches.tab.branches')} ({branches.length})</Tab>
+          <Tab value="branches">{t('branches.tab.branches')} ({total ?? 0})</Tab>
           <Tab value="tags">{t('branches.tab.tags')} ({tags.length})</Tab>
         </TabList>
 
         <TabPanel value="branches">
+          {pagination}
           <Card padding="none" className="rows">
             {branches.length === 0 ? (
               <Empty size="small" description={t('branches.empty')} />
@@ -105,10 +125,11 @@ export default function Branches() {
               </form>
             </Card>
           )}
+          {pagination}
           <Card padding="none" className="rows">
             {tags.length === 0 ? (
               <Empty size="small" description={t('tags.empty')} />
-            ) : tags.map((entry) => (
+            ) : tags.slice(start, end).map((entry) => (
               <div key={entry.name} className={viewStyles['tag-row']}>
                 <div>
                   <span className={viewStyles['identifier']}>{entry.name}</span>

@@ -3,7 +3,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Pipelines, type LogLine } from '../api'
 import { useT } from '../i18n'
 import { Icon } from './Icon'
-import { createLogMatcher, parseLogText, stripLogText } from './jobLogText'
+import { createLogMatcher, parseLogText } from './jobLogText'
 import { toast } from './Toast'
 import styles from './JobLog.module.css'
 
@@ -113,18 +113,47 @@ export default function JobLog({ owner, name, jobID }: { owner: string; name: st
     return () => { clearTimeout(timer); source.close() }
   }, [owner, name, jobID, attempt])
 
+  const [searchAttempt, setSearchAttempt] = useState(0)
+  const [cursor, setCursor] = useState(0)
+  const [history, setHistory] = useState<{ lines: DisplayLine[]; next: number | null }>()
+  const [searchError, setSearchError] = useState(false)
+  const fullSearch = log.truncated && !!query
+  useEffect(() => {
+    setHistory(undefined)
+    setSearchError(false)
+    if (!fullSearch) return
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        let from = cursor
+        while (!controller.signal.aborted) {
+          const page = await Pipelines.searchLogs(owner, name, jobID, query, from, controller.signal)
+          if (controller.signal.aborted) return
+          if (page.lines.length || page.next === null) {
+            setHistory({ lines: page.lines.map(line => ({ ...line, text: line.line, runs: undefined, cost: line.line.length })), next: page.next })
+            return
+          }
+          from = page.next
+        }
+      } catch {
+        if (!controller.signal.aborted) setSearchError(true)
+      }
+    }, 250)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [owner, name, jobID, query, cursor, fullSearch, connection, attempt, searchAttempt])
+  const displayed = fullSearch ? history?.lines ?? emptyLog.lines : log.lines
   const matchLine = useMemo(() => createLogMatcher(query), [query])
   const search = useMemo(() => {
-    const byLine = new Map<number, { offsets: readonly number[]; before: number }>()
+    const byLine = new Map<number, { offsets: ReturnType<typeof matchLine>; before: number }>()
     let count = 0
-    if (query) for (const line of log.lines) {
+    if (query) for (const line of displayed) {
       const offsets = matchLine(line)
       if (!offsets.length) continue
       byLine.set(line.seq, { offsets, before: count })
       count += offsets.length
     }
     return { byLine, count }
-  }, [log.lines, matchLine, query])
+  }, [displayed, matchLine, query])
 
   function matchAt(index: number): Match | undefined {
     for (const [seq, { offsets, before }] of search.byLine) {
@@ -155,6 +184,7 @@ export default function JobLog({ owner, name, jobID }: { owner: string; name: st
   }, [query, selection, activeSeq, activeOffset, autoScroll])
 
   function updateQuery(value: string) {
+    setCursor(0)
     setQuery(value)
     setSelection(null)
     if (value) setAutoScroll(false)
@@ -171,12 +201,10 @@ export default function JobLog({ owner, name, jobID }: { owner: string; name: st
     setCopying(true)
     try {
       if (log.truncated) {
-        const text = Pipelines.jobLogs(owner, name, jobID).then(lines => lines.map(line => stripLogText(line.line)).join('\n'))
+        const text = Pipelines.logText(owner, name, jobID)
         if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
-          await navigator.clipboard.write([new ClipboardItem({
-            'text/plain': text.then(value => new Blob([value], { type: 'text/plain' })),
-          })])
-        } else await navigator.clipboard.writeText(await text)
+          await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })])
+        } else await navigator.clipboard.writeText(await (await text).text())
       } else await navigator.clipboard.writeText(log.lines.map(line => line.text).join('\n'))
       toast.success(t('common.copied'))
     } catch {
@@ -199,7 +227,7 @@ export default function JobLog({ owner, name, jobID }: { owner: string; name: st
             icon={<Icon name="copy" size={15} />} onClick={copyLog} />
         </div>
         <div className={styles.logSearch} role="search" aria-label={t('work.searchLogs')}>
-          <Input className={styles.searchInput} size="small" type="search" value={query} onChange={event => updateQuery(event.target.value)}
+          <Input className={styles.searchInput} size="small" type="search" maxLength={128} value={query} onChange={event => updateQuery(event.target.value)}
             aria-label={t('work.searchLogs')} aria-controls={consoleID} aria-describedby={scopeID} placeholder={t('work.searchLogs')}
             prefix={<Icon name="search" size={15} />} onKeyDown={event => {
               if (event.nativeEvent.isComposing) return
@@ -217,15 +245,20 @@ export default function JobLog({ owner, name, jobID }: { owner: string; name: st
             <IconButton size="small" label={t('work.nextLogMatch')} aria-controls={consoleID} disabled={!search.count}
               icon={<Icon name="chevronDown" size={15} />} onClick={() => goToMatch(1)} />
           </div>
-          <span role="status" className={styles.matchStatus}>{query && (search.count
+          <span role="status" className={styles.matchStatus}>{fullSearch && !history ? (searchError ? t('common.failed') : t('common.loading')) : query && (search.count
             ? t('work.logMatches', { current: currentIndex + 1, total: search.count }) : t('work.noLogMatches'))}</span>
         </div>
+        {fullSearch && <>
+          {cursor > 0 && <Button variant="ghost" size="small" onClick={() => { setSelection(null); setCursor(0) }}>{t('work.firstMatches')}</Button>}
+          {history?.next != null && <Button variant="ghost" size="small" onClick={() => { setSelection(null); setCursor(history.next ?? 0) }}>{t('work.moreMatches')}</Button>}
+          <Button variant="ghost" size="small" onClick={() => setSearchAttempt(value => value + 1)}>{t('common.refresh')}</Button>
+        </>}
         {scopeID && <p id={scopeID} className={styles.logScope}>{t('work.logSearchScope')}</p>}
       </header>
       {connection === 'error' && <Alert variant="subtle" color="warning" size="small">{t('work.logLost')}
         <Button size="small" variant="ghost" onClick={() => setAttempt(value => value + 1)}>{t('common.refresh')}</Button></Alert>}
       <div ref={consoleRef} id={consoleID} className={styles.console} tabIndex={0} aria-label={t('work.log')}>
-        <pre>{log.lines.map(line => <LogRow key={line.seq} line={line} matching={search.byLine.has(line.seq)}
+        <pre>{displayed.map(line => <LogRow key={line.seq} line={line} matching={search.byLine.has(line.seq)}
           activeOffset={line.seq === activeSeq ? activeOffset : undefined} matchLength={line.seq === activeSeq ? query.length : 0} />)}</pre>
         {log.lines.length === 0 && connection !== 'error' && <p>{t(connection === 'closed' ? 'work.noLogs' : 'work.waitingLogs')}</p>}
       </div>

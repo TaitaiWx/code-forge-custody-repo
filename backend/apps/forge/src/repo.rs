@@ -1,4 +1,10 @@
-use std::{env, path::PathBuf, process};
+use std::{
+    collections::BTreeMap,
+    env,
+    io::{BufRead, BufReader},
+    path::PathBuf,
+    process,
+};
 
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -13,6 +19,8 @@ use crate::{
     config::{self, Credential},
 };
 
+mod history;
+
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Create a repository.
@@ -21,6 +29,10 @@ pub(crate) enum Command {
     List(ListOptions),
     /// Clone a repository over HTTP(S) or SSH.
     Clone(CloneOptions),
+    /// Import GitHub discussions, releases and verified assets into an existing Forge repository.
+    ImportHistory(history::Options),
+    /// Compare the default branch, branches and tags of two Git remotes without writing.
+    VerifyMigration { source: String, target: String },
 }
 
 #[derive(Args)]
@@ -87,6 +99,8 @@ pub(crate) fn run(command: Command) -> Result<()> {
         Command::Create(options) => create(options),
         Command::List(options) => list(options),
         Command::Clone(options) => clone_repo(options),
+        Command::ImportHistory(options) => history::run(options),
+        Command::VerifyMigration { source, target } => verify_migration(&source, &target),
     }
 }
 
@@ -230,5 +244,69 @@ fn configure_clone_auth(
         .env("GIT_TRACE2", "0")
         .env("GIT_TRACE2_EVENT", "0")
         .env("GIT_TRACE2_PERF", "0");
+    Ok(())
+}
+
+fn remote_refs(remote: &str) -> Result<BTreeMap<String, String>> {
+    let mut git = process::Command::new("git")
+        .args([
+            "ls-remote",
+            "--symref",
+            "--",
+            remote,
+            "HEAD",
+            "refs/heads/*",
+            "refs/tags/*",
+        ])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ALLOW_PROTOCOL", "https:ssh:http:file")
+        .stdout(process::Stdio::piped())
+        .spawn()
+        .context("start git ls-remote")?;
+    let mut refs = BTreeMap::new();
+    let result = (|| -> Result<()> {
+        for row in BufReader::new(git.stdout.take().unwrap()).lines() {
+            let row = row?;
+            let (value, name) = row
+                .split_once('\t')
+                .context("invalid Git ref advertisement")?;
+            if name == "HEAD" && !value.starts_with("ref: ") || name.ends_with("^{}") {
+                continue;
+            }
+            refs.insert(name.to_owned(), value.to_owned());
+        }
+        Ok(())
+    })();
+    let status = git.wait()?;
+    result?;
+    ensure!(status.success(), "git ls-remote failed: {status}");
+    Ok(refs)
+}
+
+fn verify_migration(source: &str, target: &str) -> Result<()> {
+    let expected = remote_refs(source)?;
+    ensure!(
+        !expected.is_empty(),
+        "source advertised no refs, cannot verify migration"
+    );
+    let mut actual = remote_refs(target)?;
+    let mut errors = 0;
+    for (name, value) in &expected {
+        match actual.remove(name) {
+            Some(found) if found == *value => continue,
+            Some(found) => eprintln!("changed {name}  source={value}  target={found}"),
+            None => eprintln!("missing {name}  source={value}"),
+        }
+        errors += 1;
+    }
+    for name in actual.keys() {
+        eprintln!("target-only {name}");
+    }
+    println!(
+        "{} source refs matched, {errors} missing or changed, {} target-only",
+        expected.len() - errors,
+        actual.len()
+    );
+    ensure!(errors == 0, "source refs are not fully preserved");
     Ok(())
 }

@@ -238,6 +238,12 @@ impl Management {
         actor: &Identity,
         scope: &RunnerScope,
     ) -> Result<RunnerScopeAccess, Response> {
+        if scope.repo_id.is_none() && scope.org_id.is_none() && !actor.is_admin {
+            return Err(api_error(
+                StatusCode::FORBIDDEN,
+                "instance runners require admin",
+            ));
+        }
         self.store
             .runner_scope_access(actor.id, scope)
             .await

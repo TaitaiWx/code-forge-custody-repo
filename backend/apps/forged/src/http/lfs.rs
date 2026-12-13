@@ -11,8 +11,6 @@ use forged_objectstore::OpenedObject;
 use forged_store::{Identity, LfsObject, ReadableRepository, lfs_object_key};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use tokio::io::AsyncReadExt;
-use tokio_util::io::ReaderStream;
 use url::{Host, Url};
 
 use super::{
@@ -95,10 +93,8 @@ pub(super) async fn batch(
         return super::git_error(StatusCode::BAD_REQUEST, "invalid json");
     };
     let is_upload = batch.operation == "upload";
-    if is_upload {
-        if let Err(response) = require_upload(state, repo, actor).await {
-            return response;
-        }
+    if is_upload && let Err(response) = require_upload(state, repo, actor).await {
+        return response;
     }
 
     let objects = batch.objects.unwrap_or_default();
@@ -235,7 +231,7 @@ pub(super) async fn download(
     let body = if method == Method::HEAD {
         Body::empty()
     } else {
-        let stream = ReaderStream::new(reader.take(size));
+        let stream = super::local_download::reader_stream(reader, size);
         let mut consumed = 0;
         let mut touch = state.uploads.as_ref().map(|uploads| {
             (

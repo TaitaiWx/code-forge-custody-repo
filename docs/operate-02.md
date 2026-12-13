@@ -123,14 +123,20 @@ python3 backend/tests/acceptance/test-shared-storage.py --restore-drill sqlite
 FORGED_TEST_PG_BIN=/usr/lib/postgresql/16/bin \
   python3 backend/tests/acceptance/test-shared-storage.py --restore-drill postgres
 FORGED_TEST_PG_BIN=/usr/lib/postgresql/16/bin \
+  python3 backend/tests/acceptance/test-shared-storage.py --process-failover
+FORGED_TEST_PG_BIN=/usr/lib/postgresql/16/bin \
   python3 backend/tests/acceptance/test-shared-storage.py --postgres-failover
 ```
 
-以非 root 账号运行 PostgreSQL 演练，`FORGED_TEST_PG_BIN` 指向实际工具目录。独立执行池可运行 `make runner` 后执行 `python3 backend/tests/acceptance/test-runner.py`。该测试需要 Linux Docker 网桥，设 `FORGED_TEST_RUNNER_POSTGRES_URL` 可用专用空库测试 PostgreSQL。 [PostgreSQL 主备切换](deploy-01.md#postgresql-主备切换)
+`--process-failover` 验证同机双进程接管，跨主机故障仍需在实际负载均衡和共享存储上演练。以非 root 账号运行 PostgreSQL 演练，`FORGED_TEST_PG_BIN` 指向实际工具目录。独立执行池可运行 `make runner` 后执行 `python3 backend/tests/acceptance/test-runner.py`。该测试需要 Linux Docker 网桥，设 `FORGED_TEST_RUNNER_POSTGRES_URL` 可用专用空库测试 PostgreSQL。 [PostgreSQL 主备切换](deploy-01.md#postgresql-主备切换)
 
 ### 混合负载复测
 
-在专用测试实例验证，压测端需要 Python 3.9+、Git、Docker 和同版本 Runner。把测试管理员的 PAT 注入 `FORGED_PERF_PAT`，将 `--job-api-url` 设为作业容器可达的 Forge 地址。以下地址适用于 Docker Desktop。
+Linux glibc 镜像和 systemd 服务默认设置 `MALLOC_ARENA_MAX=4`、`MALLOC_MMAP_THRESHOLD_=1048576`，减少大块临时分配释放后的常驻内存。自举升级前重建运行基础镜像。调整时对比相同负载下的匿名内存峰值、结束值和 P95。
+
+运行 `FORGED_TEST_LFS_MIB=256 bash backend/tests/acceptance/test-repository-workflows.sh` 可在独立 SQLite 实例验证 256 MiB LFS 对象上传和下载，逐字节比对结果。
+
+在专用测试实例验证，压测端需要 Python 3.9+、Git、Docker 和同版本 Runner。把测试管理员的 `repo,admin` PAT 注入 `FORGED_PERF_PAT`，将 `--job-api-url` 设为作业容器可达的 Forge 地址。以下地址适用于 Docker Desktop。
 
 ```bash
 make runner
@@ -141,7 +147,7 @@ python3 backend/tests/performance/mixed.py \
   --repo-mib 8 --artifact-kib 1024 --secret-protection
 ```
 
-每个仓库至少一个 Runner。记录拓扑、版本和参数，以及脚本输出的各阶段 P50、P95 与失败原因。脚本用合成仓库、账号和 Runner，退出时清理测试资源。复测 SQLite 与 PostgreSQL 时保持版本、拓扑参数和仓库规模一致。
+每个仓库至少一个 Runner。`--runner-concurrency` 指定每个 Runner 的并发上限，默认 1。记录拓扑、版本、参数、完成率、各阶段 P50、P95 与失败原因。在同一 Linux 主机加 `--server-cgroup /sys/fs/cgroup/服务目录`，每 200 ms 采样 `memory.stat` 的 `anon`，涵盖 Git 子进程，排除文件缓存。单独记录主进程 `VmHWM`、数据库及 Runner 用量。创建至领单、领单至结束取自服务端的秒级时间戳。脚本用合成仓库、账号和 Runner，退出时清理测试资源。复测 SQLite 与 PostgreSQL 时保持版本、拓扑参数和仓库规模一致。
 
 ## 日常排查
 

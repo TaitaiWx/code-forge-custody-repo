@@ -141,13 +141,15 @@ pub(super) async fn identify(
     store: &Store,
     headers: &HeaderMap,
 ) -> Result<Option<(Identity, Credential)>, Response> {
-    if let Some(bearer) = bearer_token(headers)
-        && let Some(actor) = store
+    if headers.contains_key(header::AUTHORIZATION) {
+        let Some(bearer) = bearer_token(headers) else {
+            return Ok(None);
+        };
+        return Ok(store
             .identity_for_token(bearer)
             .await
             .map_err(auth_unavailable)?
-    {
-        return Ok(Some((actor, Credential::Pat)));
+            .map(|actor| (actor, Credential::Pat)));
     }
     if let Some(token) = session_token(headers)
         && let Some(actor) = store

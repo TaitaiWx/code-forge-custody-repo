@@ -50,7 +50,7 @@ fn snapshot(last_backup: u64) -> Snapshot {
                 failed_webhooks: 0,
                 queued_pipelines: 0,
                 queued_local_jobs: 0,
-                running_local_jobs: 0,
+                active_jobs: 0,
                 queued_external_jobs: 1,
                 online_external_runners: 0,
             },

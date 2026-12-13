@@ -222,20 +222,20 @@ async fn run(
     let (actor, credential) = authenticate(state, &parts.headers, true)
         .await?
         .ok_or(Error::Unauthorized)?;
-    if matches!(credential, Credential::Session(_)) && parts.method != Method::GET {
-        if let Err(response) = write_auth::require_mutation(
+    if matches!(credential, Credential::Session(_))
+        && parts.method != Method::GET
+        && let Err(response) = write_auth::require_mutation(
             &state.store,
             &actor,
             write_auth::Credential::Session,
             &parts.headers,
         )
         .await
-        {
-            if response.status() == StatusCode::FORBIDDEN {
-                return Err(WriteError::Denied);
-            }
-            return Err(Error::Unavailable.into());
+    {
+        if response.status() == StatusCode::FORBIDDEN {
+            return Err(WriteError::Denied);
         }
+        return Err(Error::Unavailable.into());
     }
     if !state
         .store

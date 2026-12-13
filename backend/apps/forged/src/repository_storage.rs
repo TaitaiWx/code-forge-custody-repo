@@ -96,32 +96,54 @@ pub(crate) async fn run_integrity_checks(
     mut queue: mpsc::Receiver<i64>,
     shutdown: &CancellationToken,
 ) {
+    let mut batch = Vec::with_capacity(queue.max_capacity());
     loop {
-        let id = tokio::select! {
+        tokio::select! {
             _ = shutdown.cancelled() => break,
-            id = queue.recv() => match id {
-                Some(id) => id,
-                None => break,
-            },
-        };
-        let result = tokio::select! {
-            _ = shutdown.cancelled() => break,
-            result = inspect(store, root, id) => result,
-        };
-        if let Err(error) = result {
-            eprintln!("repository {id} integrity check unavailable: {error:#}");
+            _ = integrity_batch(&mut queue, &mut batch) => {}
+        }
+        if batch.is_empty() {
+            break;
+        }
+        for &id in &batch {
+            let result = tokio::select! {
+                _ = shutdown.cancelled() => return,
+                result = inspect(store, root, id) => result,
+            };
+            if let Err(error) = result {
+                eprintln!("repository {id} integrity check unavailable: {error:#}");
+            }
         }
     }
+}
+
+async fn integrity_batch(queue: &mut mpsc::Receiver<i64>, batch: &mut Vec<i64>) {
+    batch.clear();
+    let limit = queue.max_capacity();
+    if queue.recv_many(batch, limit).await == 0 {
+        return;
+    }
+    // Only combine pushes observed before inspection. New pushes require another pass.
+    let _ = tokio::time::timeout(Duration::from_millis(500), async {
+        while batch.len() < limit {
+            if queue.recv_many(batch, limit - batch.len()).await == 0 {
+                break;
+            }
+        }
+    })
+    .await;
+    batch.sort_unstable();
+    batch.dedup();
 }
 
 async fn inspect(store: &Store, root: &Path, id: i64) -> Result<()> {
     let Some((_, git)) = open_repository(store, root, id).await? else {
         return Ok(());
     };
-    if let Some(baseline) = store.repository_size(id).await? {
-        if let Err(error) = reconcile_size(store, &git, id, baseline).await {
-            eprintln!("repository {id} size measurement unavailable: {error:#}");
-        }
+    if let Some(baseline) = store.repository_size(id).await?
+        && let Err(error) = reconcile_size(store, &git, id, baseline).await
+    {
+        eprintln!("repository {id} size measurement unavailable: {error:#}");
     }
     let started = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
     let (ok, note) = match tokio::time::timeout(Duration::from_secs(120), fsck(&git)).await {
@@ -296,4 +318,21 @@ pub(crate) fn repository_bytes(repository: &Path) -> Result<i64> {
         }
     }
     Ok(total)
+}
+
+#[tokio::test]
+async fn integrity_batch_coalesces_repositories_but_keeps_later_pushes() {
+    let (tx, mut rx) = mpsc::channel(8);
+    for repo in [7, 3, 7, 3, 3, 5, 7, 3] {
+        tx.send(repo).await.unwrap();
+    }
+    let mut batch = Vec::new();
+    integrity_batch(&mut rx, &mut batch).await;
+    assert_eq!(batch, [3, 5, 7]);
+    tx.send(7).await.unwrap();
+    drop(tx);
+    integrity_batch(&mut rx, &mut batch).await;
+    assert_eq!(batch, [7]);
+    integrity_batch(&mut rx, &mut batch).await;
+    assert!(batch.is_empty());
 }

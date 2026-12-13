@@ -112,11 +112,26 @@ test('a single-job run explains its queue, links to its log, and follows the act
   await assertVisible(progress.locator('time[aria-label^="开始时间"], time[aria-label^="Started"]'))
   await assertVisible(progress.getByText(/Ubuntu builder/))
   await assertVisible(details.getByText('Ubuntu builder', { exact: true }))
+  const jobHeaders = { ...runnerAuth, 'X-Job-Token': String(claim.body.token) }
+  const lines = Array.from({ length: 100 }, (_, index) => ({
+    line: index === 0 ? 'first \x1b[31merror[1]\x1b[0m' : 'compiling module ' + index + ' ' + 'x'.repeat(11000),
+  }))
+  for (const batch of [lines.slice(0, 50), lines.slice(50)]) {
+    await request.post(webURL + '/api/runners/jobs/' + jobId + '/log', { headers: jobHeaders, data: { lines: batch } }).expect(204)
+  }
+  const logURL = api + '/jobs/' + jobId + '/logs'
+  const found = await request.get(logURL + '?q=FIRST%20ERROR%5B1%5D', { headers }).expect(200)
+  assert.equal(found.body.lines.length, 1)
+  assert.equal(found.body.lines[0].line, 'first error[1]')
+  const plain = await request.get(logURL + '?format=text', { headers }).expect(200)
+  assert.ok(plain.text.includes('first error[1]'))
   await request.post(webURL + '/api/runners/jobs/' + jobId + '/status', {
     headers: { ...runnerAuth, 'X-Job-Token': String(claim.body.token) }, data: { status: 'success', exit_code: 0 },
   }).expect(204)
   await assertProgress(page, 'success', /^成功$|^Success$/i, 1, 1)
   await assertVisible(progress.locator('time[aria-label^="结束时间"], time[aria-label^="Finished"]'))
+  await details.getByRole('searchbox').fill('first error[1]')
+  await assertVisible(details.locator('mark').first())
   await page.reload()
   await assertVisible(details.getByRole('heading', { name: 'build', exact: true }))
   await assertProgress(page, 'success', /^成功$|^Success$/i, 1, 1)

@@ -69,6 +69,8 @@ enum Command {
     #[command(short_flag = 'v')]
     Version,
     Doctor,
+    /// Hold PostgreSQL Runner admission closed until stdin closes, or report busy.
+    CiDrain,
     /// Start an isolated instance and verify that the application is ready.
     SelfTest,
     /// Install and enable Forge as a Linux systemd service.
@@ -350,6 +352,17 @@ async fn run(cli: Cli) -> Result<()> {
             Cli::command().print_help()?;
         }
         Some(Command::Version) => println!("forged {VERSION}"),
+        Some(Command::CiDrain) => {
+            use std::io::Write;
+            let store = open_store(&config, Access::ReadWrite).await?;
+            if let Some(_guard) = store.try_drain_ci().await? {
+                println!("idle");
+                io::stdout().flush()?;
+                io::copy(&mut io::stdin().lock(), &mut io::sink())?;
+            } else {
+                println!("busy");
+            }
+        }
         Some(Command::Doctor) => admin::doctor(&config).await?,
         Some(Command::SelfTest) => self_test::run().await?,
         Some(Command::Install(options)) => {

@@ -68,7 +68,7 @@ export default function AccountPage() {
             <TabPanel value="sessions"><div className={viewStyles.settings}><SessionsSection /><LoginHistorySection /></div></TabPanel>
             <TabPanel value="preferences"><div className={viewStyles.settings}><NotifPrefsSection /><SavedRepliesSection /></div></TabPanel>
             <TabPanel value="credentials"><div className={viewStyles.settings}>
-              <Credentials signing={<GPGSection />} />
+              <Credentials admin={me.is_admin} signing={<GPGSection />} />
             </div></TabPanel>
           </Tabs>}
     </section>

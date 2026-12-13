@@ -2183,6 +2183,7 @@ dependencies = [
  "rpassword",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
@@ -2212,6 +2213,7 @@ dependencies = [
  "ldap3",
  "lettre",
  "libc",
+ "lru",
  "openssl",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -2302,6 +2304,7 @@ dependencies = [
  "cap-std",
  "flate2",
  "fs2",
+ "futures-util",
  "getrandom 0.3.4",
  "globset",
  "hex",
@@ -2333,6 +2336,7 @@ dependencies = [
  "hex",
  "hmac 0.12.1",
  "include_dir",
+ "lru",
  "serde",
  "serde_json",
  "sha1 0.10.7",

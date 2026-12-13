@@ -10,6 +10,7 @@ aho-corasick = "1"
 cap-std = "3"
 flate2 = "1"
 fs2 = "0.4"
+futures-util = "0.3"
 getrandom.workspace = true
 globset = "0.4"
 hex = "0.4"

@@ -1769,10 +1769,6 @@ CREATE TABLE secret_history_scans (
     CONSTRAINT secret_history_scans_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'complete'::text, 'partial'::text, 'failed'::text, 'canceled'::text])))
 );
 
-CREATE TABLE service_catalog_repositories (
-    repo_id bigint NOT NULL
-);
-
 CREATE TABLE sessions (
     token text NOT NULL,
     user_id bigint NOT NULL,
@@ -1903,7 +1899,8 @@ CREATE TABLE tokens (
     token_hash text NOT NULL,
     scopes text DEFAULT 'repo'::text NOT NULL,
     created_at text NOT NULL,
-    last_used_at text
+    last_used_at text,
+    expires_at bigint
 );
 
 CREATE SEQUENCE tokens_id_seq
@@ -2506,9 +2503,6 @@ ALTER TABLE ONLY secret_history_findings
 ALTER TABLE ONLY secret_history_scans
     ADD CONSTRAINT secret_history_scans_pkey PRIMARY KEY (repo_id);
 
-ALTER TABLE ONLY service_catalog_repositories
-    ADD CONSTRAINT service_catalog_repositories_pkey PRIMARY KEY (repo_id);
-
 ALTER TABLE ONLY sessions
     ADD CONSTRAINT sessions_pkey PRIMARY KEY (token);
 
@@ -2718,7 +2712,7 @@ CREATE INDEX idx_lfs_objects_repo ON lfs_objects USING btree (repo_id);
 
 CREATE INDEX idx_login_history_user ON login_history USING btree (user_id, ts DESC);
 
-CREATE UNIQUE INDEX idx_managed_runner_token ON runners USING btree (token_hash) WHERE (executor <> 'external'::text);
+CREATE UNIQUE INDEX idx_runners_token ON runners(token_hash);
 
 CREATE INDEX idx_merge_queue_active_branch ON merge_queue_entries USING btree (repo_id, target_branch, id) WHERE (status = ANY (ARRAY['queued'::text, 'checking'::text]));
 
@@ -2789,6 +2783,8 @@ CREATE INDEX idx_pipelines_dispatch_ready ON pipelines USING btree (dispatch_rea
 CREATE INDEX idx_pipelines_dispatch_until ON pipelines USING btree (dispatch_until) WHERE ((dispatch_until > 0) AND (status = ANY (ARRAY['pending'::text, 'running'::text, 'awaiting_approval'::text])));
 
 CREATE INDEX idx_pipelines_repo ON pipelines USING btree (repo_id, created_at DESC);
+
+CREATE INDEX idx_pipelines_commit_history ON pipelines(commit_sha, repo_id, id DESC);
 
 CREATE INDEX idx_pr_comments_pr ON pr_comments USING btree (pr_id);
 
@@ -3300,9 +3296,6 @@ ALTER TABLE ONLY secret_history_scans
 
 ALTER TABLE ONLY secret_history_scans
     ADD CONSTRAINT secret_history_scans_repo_id_fkey FOREIGN KEY (repo_id) REFERENCES repos(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY service_catalog_repositories
-    ADD CONSTRAINT service_catalog_repositories_repo_id_fkey FOREIGN KEY (repo_id) REFERENCES repos(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY sessions
     ADD CONSTRAINT sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;

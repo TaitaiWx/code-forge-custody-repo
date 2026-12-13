@@ -1,7 +1,8 @@
 use anyhow::{Context, Result};
 
 use crate::{
-    Pool, Store,
+    AccountCredential, Pool, Store,
+    account_credentials::lock_account_credential,
     catalog::now,
     lfs_write::{UploadTransaction, storage_query},
 };
@@ -47,11 +48,15 @@ impl Store {
     pub async fn add_account_ssh_key(
         &self,
         user_id: i64,
+        credential: AccountCredential<'_>,
         title: &str,
         fingerprint: &str,
         public_key: &str,
     ) -> Result<Option<i64>> {
         let mut tx = self.begin_storage_transaction().await?;
+        if !lock_account_credential(&mut tx, user_id, credential).await? {
+            return Ok(None);
+        }
         let sql = format!(
             "INSERT INTO ssh_keys (user_id, title, fingerprint, public_key, created_at)
              SELECT account.id, $2, $3, $4, $5 FROM ({ACTIVE_ACCOUNT} {WRITABLE_ACCOUNT}) account
@@ -74,8 +79,16 @@ impl Store {
         Ok(id)
     }
 
-    pub async fn delete_account_ssh_key(&self, user_id: i64, key_id: i64) -> Result<bool> {
+    pub async fn delete_account_ssh_key(
+        &self,
+        user_id: i64,
+        credential: AccountCredential<'_>,
+        key_id: i64,
+    ) -> Result<bool> {
         let mut tx = self.begin_storage_transaction().await?;
+        if !lock_account_credential(&mut tx, user_id, credential).await? {
+            return Ok(false);
+        }
         let sql = format!(
             "DELETE FROM ssh_keys WHERE user_id IN ({ACTIVE_ACCOUNT} {WRITABLE_ACCOUNT})
              AND id = $2 RETURNING id"

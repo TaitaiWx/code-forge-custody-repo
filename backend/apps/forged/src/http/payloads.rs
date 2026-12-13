@@ -14,8 +14,7 @@ use forged_store::ArtifactDownload;
 use futures_util::StreamExt;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
-use tokio::io::AsyncReadExt;
-use tokio_util::{io::ReaderStream, task::TaskTracker};
+use tokio_util::task::TaskTracker;
 
 use super::{api_error, private_response, repository::RepositoryState};
 use crate::object_storage::open_recorded;
@@ -29,7 +28,7 @@ pub(super) fn router() -> Router<RepositoryState> {
         )
 }
 
-pub(super) async fn release_asset(
+pub(super) async fn release_asset<const VERIFY: bool>(
     State(state): State<RepositoryState>,
     Path((owner, name, tag, filename)): Path<(String, String, String, String)>,
     headers: HeaderMap,
@@ -46,6 +45,18 @@ pub(super) async fn release_asset(
                 _ => response,
             };
         }
+    };
+    static DIGEST_READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let _permit = if VERIFY {
+        if !repo.can_admin {
+            return api_error(StatusCode::FORBIDDEN, "repository administrator required");
+        }
+        let Ok(permit) = DIGEST_READS.try_acquire() else {
+            return api_error(StatusCode::TOO_MANY_REQUESTS, "asset verification busy");
+        };
+        Some(permit)
+    } else {
+        None
     };
     let asset = match state.store.release_asset(repo.id, &tag, &filename).await {
         Ok(Some(asset)) => asset,
@@ -91,6 +102,28 @@ pub(super) async fn release_asset(
             );
         }
     };
+    if VERIFY {
+        use sha2::{Digest, Sha256};
+        let mut stream = super::local_download::reader_stream(object.reader, object.len);
+        let mut digest = Sha256::new();
+        let mut size = 0;
+        while let Some(chunk) = stream.next().await {
+            let Ok(bytes) = chunk else {
+                return api_error(StatusCode::SERVICE_UNAVAILABLE, "asset read failed");
+            };
+            size += bytes.len() as u64;
+            digest.update(bytes);
+        }
+        if size != object.len {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "incomplete asset");
+        }
+        return private_response(
+            Json(serde_json::json!({
+                "size": size, "sha256": format!("{:x}", digest.finalize())
+            }))
+            .into_response(),
+        );
+    }
     let content_type = HeaderValue::from_str(&asset.content_type)
         .ok()
         .filter(|value| !value.is_empty())
@@ -289,17 +322,19 @@ fn payload_response(
             counter.record();
         }
         let mut consumed = 0;
-        Body::from_stream(ReaderStream::new(reader.take(len)).map(move |result| {
-            if let Ok(bytes) = &result {
-                consumed += bytes.len() as u64;
-                if consumed == len
-                    && let Some(counter) = counter.take()
-                {
-                    counter.record();
+        Body::from_stream(
+            super::local_download::reader_stream(reader, len).map(move |result| {
+                if let Ok(bytes) = &result {
+                    consumed += bytes.len() as u64;
+                    if consumed == len
+                        && let Some(counter) = counter.take()
+                    {
+                        counter.record();
+                    }
                 }
-            }
-            result
-        }))
+                result
+            }),
+        )
     };
     private_response(
         (

@@ -1,24 +1,25 @@
 import { Alert, Button, DataTable, Empty, FormField, Input, List, ListItem, LoadingState, Modal, ModalBody, ModalFooter, PageHeader, SegmentedControl, Select, SelectItem, TextLink, Toolbar } from 'minerva-design'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
-import { Dispatch, Pipelines, RepoCI, type Branch, type PipelineHistoryEntry, type Repo } from '../api'
+import { Dispatch, Pipelines, RepoCI, type PipelineHistoryEntry, type Repo } from '../api'
 import { Icon } from '../components/Icon'
 import RelativeTime from '../components/RelativeTime'
 import { PipelineStatusBadge } from '../components/StatusBadge'
+import { useBranchOptions } from '../components/usePagedRows'
 import { useDocumentTitle } from '../hooks'
 import { useT } from '../i18n'
 import { useRepositoryAccess } from '../repoAccess'
-import { repositoryFilePage, repositoryPage } from '../repoPaths'
+import { parseRepositoryPath, repositoryFilePage, repositoryPage } from '../repoPaths'
 import styles from './PipelineHistory.module.css'
 
-type Scope = { repo: Repo; branches: Branch[] | null; branchesError: string; refreshBranches: () => void; canWrite: boolean }
+type Scope = { repo: Repo; canWrite: boolean }
 const filters = { '': 'history.all', active: 'history.active', failure: 'history.failed', success: 'history.success', canceled: 'history.canceled' }
 const triggerLabels: Record<string, string> = { manual: 'history.trigger.manual', dispatch: 'history.trigger.manual', workflow_dispatch: 'history.trigger.manual', push: 'history.trigger.push', merge_queue: 'history.trigger.merge_queue', schedule: 'history.trigger.schedule' }
 
 export function RepositoryPipelineHistory() {
-  const { repo, branches, branchesError, refreshBranches } = useOutletContext<Omit<Scope, 'canWrite'>>()
+  const { repo } = useOutletContext<Omit<Scope, 'canWrite'>>()
   const { canWrite } = useRepositoryAccess()
-  return <History scope={{ repo, branches, branchesError, refreshBranches, canWrite }} />
+  return <History scope={{ repo, canWrite }} />
 }
 
 export default function PipelineWorkspace() { return <History /> }
@@ -51,12 +52,12 @@ function History({ scope }: { scope?: Scope }) {
   function filterRepository(event: FormEvent) {
     event.preventDefault()
     const path = draft.trim()
-    const last = path.lastIndexOf('/')
-    if (path && (last < 1 || last === path.length - 1 || path.split('/').some(part => !part.trim()))) {
+    const parsed = parseRepositoryPath(path)
+    if (path && !parsed) {
       setInvalid(true); return
     }
     setInvalid(false)
-    change({ owner: path.slice(0, last), repository: path.slice(last + 1), commit: '' })
+    change({ owner: parsed?.owner ?? '', repository: parsed?.name ?? '', commit: '' })
   }
 
   const [revision, setRevision] = useState(0)
@@ -160,7 +161,7 @@ function RunList({ rows, showRepo }: { rows: PipelineHistoryEntry[]; showRepo: b
   </>
 }
 
-function RunActions({ scope: { repo, branches, branchesError, refreshBranches }, mode }: { scope: Scope; mode: 'dispatch' | 'setup' }) {
+function RunActions({ scope: { repo }, mode }: { scope: Scope; mode: 'dispatch' | 'setup' }) {
   const t = useT()
   const navigate = useNavigate()
   const setup = mode === 'setup'
@@ -169,6 +170,8 @@ function RunActions({ scope: { repo, branches, branchesError, refreshBranches },
   const [error, setError] = useState('')
   const [branch, setBranch] = useState('')
   const [created, setCreated] = useState<{ branch: string; file: string; sha: string } | null>(null)
+  const { branches, branchesError, refreshBranches, branchPager } =
+    useBranchOptions(repo.owner, repo.name, branch || repo.default_branch, open)
   const selectedBranch = branches?.find(item => item.name === (branch || repo.default_branch)) ?? branches?.[0]
   function start() {
     setError(''); setCreated(null)
@@ -203,6 +206,7 @@ function RunActions({ scope: { repo, branches, branchesError, refreshBranches },
             <FormField label={t('work.branch')}><Select aria-label={t('work.branch')} value={selectedBranch?.name ?? ''} onChange={setBranch}>
               {branches.map(item => <SelectItem key={item.name} value={item.name}>{item.name}{item.name === repo.default_branch && ' · ' + t('history.default')}</SelectItem>)}
             </Select></FormField>
+            {branchPager}
             {selectedBranch && <code>{selectedBranch.commit.slice(0, 12)}</code>}
           </>}
         {error && <Alert color="danger">{error}</Alert>}

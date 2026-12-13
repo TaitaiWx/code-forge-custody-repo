@@ -102,7 +102,7 @@ async fn pack_body(repo: &ReadRepository, commit: &str) -> Result<Body> {
         exact_commit(repo, commit).await?,
         "the assigned commit is unavailable"
     );
-    let mut process = repo.spawn_read_with_input(&["pack-objects", "--stdout", "--revs"])?;
+    let mut process = repo.spawn_source_pack().await?;
     let mut input = process
         .take_stdin()
         .context("pack-objects stdin unavailable")?;

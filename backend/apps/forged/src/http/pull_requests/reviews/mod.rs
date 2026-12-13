@@ -30,8 +30,7 @@ pub(in crate::http) async fn publish_ai_comments(
     headers: &HeaderMap,
     path: &PullPath,
     actor: i64,
-    expected: &PullRequest,
-    (target_tip, head): (&str, &str),
+    (expected, (target_tip, head)): (&PullRequest, (&str, &str)),
     comments: &[ReviewCommentInput<'_>],
     automatic_model: Option<&str>,
 ) -> Result<Vec<ReviewComment>, Response> {

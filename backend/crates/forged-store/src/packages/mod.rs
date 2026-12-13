@@ -85,7 +85,7 @@ pub struct PackageVersion {
 pub enum PackageAccess {
     Missing,
     Private,
-    Readable(Package),
+    Readable(Box<Package>),
 }
 
 macro_rules! query_packages {
@@ -173,7 +173,7 @@ impl Store {
         }
         Ok(match row {
             None => PackageAccess::Missing,
-            Some(row) if row.allowed => PackageAccess::Readable(row.package),
+            Some(row) if row.allowed => PackageAccess::Readable(Box::new(row.package)),
             Some(_) => PackageAccess::Private,
         })
     }

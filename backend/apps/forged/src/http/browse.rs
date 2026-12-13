@@ -1,14 +1,17 @@
 use super::{api_error, archives::stream_git_body};
 use anyhow::{Context, Result, ensure};
 use axum::Json;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::{StatusCode, header::CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
-use forged_git::{Commit, ReadRepository};
+use forged_git::{Commit, CompareError, ReadRepository};
 use forged_store::ReadableRepository;
-use serde::Serialize;
-use std::collections::HashSet;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use futures_util::{TryStreamExt, stream};
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+use tokio_util::io::StreamReader;
+
+mod tree_index;
 
 #[derive(Serialize)]
 struct Branch {
@@ -16,42 +19,183 @@ struct Branch {
     commit: String,
 }
 
-pub(super) async fn branches(repo: &ReadRepository) -> Response {
-    match list_branches(repo).await {
-        Ok(branches) => Json(branches).into_response(),
-        Err(error) => browse_failed(error),
+pub(super) async fn branches(repo: &ReadRepository, query: ListingQuery) -> Response {
+    let args = &[
+        "for-each-ref",
+        "--sort=refname",
+        "--format=%(refname:strip=2)%00%(objectname)%00%(symref)",
+        "refs/heads/",
+    ];
+    if query.paged() {
+        return listing_page(repo, None, args, b'\n', &query, parse_branch, |record| {
+            query
+                .focus
+                .as_ref()
+                .is_some_and(|name| record.split(|b| *b == 0).next() == Some(name.as_bytes()))
+        })
+        .await
+        .map(|page| Json(page).into_response())
+        .unwrap_or_else(|err| err);
+    }
+    stream_listing(repo, args, b'\n', parse_branch)
+        .await
+        .unwrap_or_else(browse_failed)
+}
+
+fn parse_branch(line: &[u8]) -> Result<Branch> {
+    let mut fields = line.split(|byte| *byte == 0);
+    let name = fields.next().context("missing branch name")?;
+    let commit = fields.next().context("missing branch object ID")?;
+    let symbolic = fields.next().context("missing branch target")?;
+    let commit = std::str::from_utf8(commit)?;
+    Ok(Branch {
+        name: String::from_utf8_lossy(name).into_owned(),
+        commit: if symbolic.is_empty() {
+            commit.to_owned()
+        } else {
+            "0".repeat(commit.len())
+        },
+    })
+}
+
+#[derive(Deserialize)]
+pub(super) struct ListingQuery {
+    page: Option<u32>,
+    per_page: Option<u16>,
+    focus: Option<String>,
+}
+
+impl ListingQuery {
+    fn paged(&self) -> bool {
+        self.page.is_some() || self.per_page.is_some()
     }
 }
 
-async fn list_branches(repo: &ReadRepository) -> Result<Vec<Branch>> {
-    let (status, output) = repo
-        .read_output(&[
-            "for-each-ref",
-            "--sort=refname",
-            "--format=%(refname:strip=2)%00%(objectname)%00%(symref)",
-            "refs/heads/",
-        ])
-        .await?;
-    ensure!(status.success(), "git for-each-ref failed: {status}");
-    output
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .map(|line| {
-            let mut fields = line.split(|byte| *byte == 0);
-            let name = fields.next().context("missing branch name")?;
-            let commit = fields.next().context("missing branch object ID")?;
-            let symbolic = fields.next().context("missing branch target")?;
-            let commit = std::str::from_utf8(commit)?;
-            Ok(Branch {
-                name: String::from_utf8_lossy(name).into_owned(),
-                commit: if symbolic.is_empty() {
-                    commit.to_owned()
-                } else {
-                    "0".repeat(commit.len())
-                },
-            })
-        })
-        .collect()
+#[derive(Serialize)]
+struct Listing<T> {
+    items: Vec<T>,
+    total: u64,
+    focus: Option<T>,
+}
+
+async fn next_record(
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    delimiter: u8,
+    record: &mut Vec<u8>,
+) -> Result<bool> {
+    record.clear();
+    if reader.take(64 * 1024).read_until(delimiter, record).await? == 0 {
+        return Ok(false);
+    }
+    ensure!(
+        record.pop() == Some(delimiter),
+        "oversized or incomplete Git listing entry"
+    );
+    Ok(true)
+}
+
+async fn listing_page<T>(
+    repo: &ReadRepository,
+    cache_key: Option<(i64, &str)>,
+    args: &[&str],
+    delimiter: u8,
+    query: &ListingQuery,
+    parse: fn(&[u8]) -> Result<T>,
+    focus: impl Fn(&[u8]) -> bool,
+) -> Result<Listing<T>, Response> {
+    let page = query.page.unwrap_or(1);
+    let size = query.per_page.unwrap_or(100);
+    if page == 0 || !(1..=200).contains(&size) {
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "expected page >= 1 and per_page between 1 and 200",
+        ));
+    }
+    async {
+        let start = u64::from(page - 1) * u64::from(size);
+        let range = start..start + u64::from(size);
+        let slot = cache_key.map(tree_index::slot);
+        let mut cache = match &slot {
+            Some(slot) => Some(slot.lock().await),
+            None => None,
+        };
+        if let Some(index) = cache.as_deref().and_then(Option::as_ref).cloned() {
+            drop(cache);
+            return index.page(range, parse).await;
+        }
+        let mut builder = cache.as_ref().map(|_| tree_index::Builder::default());
+        let mut listing = Listing {
+            items: Vec::new(),
+            total: 0,
+            focus: None,
+        };
+        if let Some(body) = stream_git_body(repo.spawn_read(args)?).await? {
+            let mut reader =
+                StreamReader::new(body.into_data_stream().map_err(std::io::Error::other));
+            let mut record = Vec::new();
+            while next_record(&mut reader, delimiter, &mut record).await? {
+                if range.contains(&listing.total) {
+                    listing.items.push(parse(&record)?);
+                }
+                let is_focus = listing.focus.is_none() && focus(&record);
+                if let Some(index) = &mut builder
+                    && index
+                        .append(listing.total, &record, is_focus)
+                        .await
+                        .is_err()
+                {
+                    builder = None;
+                }
+                if is_focus {
+                    listing.focus = Some(parse(&record)?);
+                }
+                listing.total += 1;
+            }
+        }
+        if let (Some(slot), Some(index)) = (cache.as_deref_mut(), builder) {
+            *slot = index
+                .finish(listing.total)
+                .await
+                .ok()
+                .map(std::sync::Arc::new);
+        }
+        Ok(listing)
+    }
+    .await
+    .map_err(browse_failed)
+}
+
+async fn stream_listing<T: Serialize + 'static>(
+    repo: &ReadRepository,
+    args: &[&str],
+    delimiter: u8,
+    parse: fn(&[u8]) -> Result<T>,
+) -> Result<Response> {
+    let Some(body) = stream_git_body(repo.spawn_read(args)?).await? else {
+        return Ok(Json(Vec::<T>::new()).into_response());
+    };
+    let reader = StreamReader::new(body.into_data_stream().map_err(std::io::Error::other));
+    let chunks = stream::try_unfold(Some((reader, Vec::new(), true)), move |state| async move {
+        let Some((mut reader, mut record, mut first)) = state else {
+            return Ok::<_, anyhow::Error>(None);
+        };
+        let mut bytes = Vec::with_capacity(32 * 1024);
+        while bytes.len() < 32 * 1024 {
+            if !next_record(&mut reader, delimiter, &mut record).await? {
+                bytes.push(b']');
+                return Ok(Some((Bytes::from(bytes), None)));
+            }
+            bytes.push(if first { b'[' } else { b',' });
+            first = false;
+            serde_json::to_writer(&mut bytes, &parse(&record)?)?;
+        }
+        Ok(Some((Bytes::from(bytes), Some((reader, record, first)))))
+    });
+    Ok((
+        [(CONTENT_TYPE, "application/json")],
+        Body::from_stream(chunks),
+    )
+        .into_response())
 }
 
 pub(super) async fn commits(
@@ -82,64 +226,13 @@ pub(super) async fn commits(
         .unwrap_or(30);
 
     match repo.resolve_commit(reference).await {
-        Ok(Some(commit)) => match list_commits(repo, commit, limit).await {
+        Ok(Some(commit)) => match repo.list_commits(commit, limit).await {
             Ok(commits) => Json(commits).into_response(),
             Err(error) => browse_failed(error),
         },
         Ok(None) => Json(Vec::<Commit>::new()).into_response(),
         Err(error) => browse_failed(error),
     }
-}
-
-async fn list_commits(repo: &ReadRepository, start: String, limit: usize) -> Result<Vec<Commit>> {
-    let mut child = repo.spawn_read_with_input(&["cat-file", "--batch"])?;
-    let mut input = child
-        .take_stdin()
-        .context("git cat-file stdin unavailable")?;
-    let mut output = BufReader::new(
-        child
-            .take_stdout()
-            .context("git cat-file stdout unavailable")?,
-    );
-    let mut commits = Vec::new();
-    let mut seen = HashSet::new();
-    let mut pending = vec![start];
-    while commits.len() < limit {
-        let Some(hash) = pending.pop() else { break };
-        if !seen.insert(hash.clone()) {
-            continue;
-        }
-        input.write_all(hash.as_bytes()).await?;
-        input.write_all(b"\n").await?;
-
-        let mut header = String::new();
-        output.read_line(&mut header).await?;
-        let mut fields = header.split_ascii_whitespace();
-        ensure!(
-            fields.next() == Some(hash.as_str()) && fields.next() == Some("commit"),
-            "git cat-file returned an unexpected commit"
-        );
-        let size: u64 = fields
-            .next()
-            .context("missing commit object size")?
-            .parse()?;
-        let mut object = Vec::new();
-        (&mut output).take(size).read_to_end(&mut object).await?;
-        ensure!(
-            object.len() as u64 == size && output.read_u8().await? == b'\n',
-            "incomplete Git commit object"
-        );
-
-        let (commit, parents) = Commit::decode(hash, &object)?;
-        commits.push(commit);
-        // Walk a merge's parents in commit order, descending the first
-        // parent's history before visiting the remaining parents.
-        pending.extend(parents.into_iter().rev());
-    }
-    drop(input);
-    let status = child.wait().await?;
-    ensure!(status.success(), "git cat-file failed: {status}");
-    Ok(commits)
 }
 
 #[derive(Serialize)]
@@ -150,21 +243,101 @@ pub(super) struct TreeEntry {
     pub(super) kind: &'static str,
     mode: String,
     pub(super) hash: String,
-    pub(super) size: i64,
+    pub(super) size: u64,
 }
 
-pub(super) async fn tree(repo: &ReadRepository, reference: &str, subpath: &str) -> Response {
+pub(super) async fn tree(
+    repo: &ReadRepository,
+    repo_id: i64,
+    reference: &str,
+    subpath: &str,
+    query: ListingQuery,
+) -> Response {
     let commit = match repo.resolve_commit(reference).await {
         Ok(Some(commit)) => commit,
         Ok(None) => return not_found(),
         Err(error) => return browse_failed(error),
     };
     let subpath = subpath.trim_matches('/');
+    if query.paged() {
+        let tree = match validated_tree(repo, &commit, subpath).await {
+            Ok(Some(tree)) => tree,
+            Ok(None) => return not_found(),
+            Err(error) => return browse_failed(error),
+        };
+        let mut listing = match listing_page(
+            repo,
+            Some((repo_id, &tree)),
+            &["ls-tree", "-z", &tree],
+            0,
+            &query,
+            |entry| parse_entry(entry, false),
+            |record| {
+                subpath.is_empty()
+                    && record.get(6..12) == Some(b" blob ")
+                    && record
+                        .splitn(2, |b| *b == b'\t')
+                        .nth(1)
+                        .is_some_and(|name| {
+                            name.eq_ignore_ascii_case(b"readme")
+                                || name.eq_ignore_ascii_case(b"readme.md")
+                                || name.eq_ignore_ascii_case(b"readme.markdown")
+                        })
+            },
+        )
+        .await
+        {
+            Ok(listing) => listing,
+            Err(response) => return response,
+        };
+        let blobs = listing
+            .items
+            .iter_mut()
+            .chain(&mut listing.focus)
+            .filter(|entry| entry.kind == "blob");
+        let mut ids = String::new();
+        let mut entries = Vec::new();
+        for entry in blobs {
+            ids.push_str(&entry.hash);
+            ids.push('\n');
+            entries.push(entry);
+        }
+        let sizes = match repo.object_sizes(&ids).await {
+            Ok(sizes) => sizes,
+            Err(error) => return browse_failed(error),
+        };
+        for (entry, size) in entries.into_iter().zip(sizes) {
+            entry.size = size;
+        }
+        return Json(listing).into_response();
+    }
     match list_tree(repo, &commit, subpath).await {
         Ok(Some(entries)) => Json(entries).into_response(),
         Ok(None) => not_found(),
+        Err(error) if matches!(error.downcast_ref(), Some(CompareError::TooLarge)) => {
+            let tree = tree_spec(&commit, subpath);
+            stream_listing(repo, &["ls-tree", "-zl", &tree], 0, parse_tree_entry)
+                .await
+                .unwrap_or_else(browse_failed)
+        }
         Err(error) => browse_failed(error),
     }
+}
+
+fn tree_spec(commit: &str, path: &str) -> String {
+    if path.is_empty() {
+        commit.to_owned()
+    } else {
+        format!("{commit}:{path}")
+    }
+}
+
+async fn validated_tree(repo: &ReadRepository, commit: &str, path: &str) -> Result<Option<String>> {
+    let tree = tree_spec(commit, path);
+    if !path.is_empty() && (!valid_path(path) || !object_has_type(repo, &tree, b"tree\n").await?) {
+        return Ok(None);
+    }
+    Ok(Some(tree))
 }
 
 pub(super) async fn list_tree(
@@ -172,21 +345,10 @@ pub(super) async fn list_tree(
     commit: &str,
     path: &str,
 ) -> Result<Option<Vec<TreeEntry>>> {
-    let tree = if path.is_empty() {
-        commit.to_owned()
-    } else {
-        if !valid_path(path) {
-            return Ok(None);
-        }
-        let tree = format!("{commit}:{path}");
-        // A gitlink can name a commit present in this repository. ls-tree
-        // would dereference it, while the browsing API lists only directories.
-        if !object_has_type(repo, &tree, b"tree\n").await? {
-            return Ok(None);
-        }
-        tree
+    let Some(tree) = validated_tree(repo, commit, path).await? else {
+        return Ok(None);
     };
-    let (status, output) = repo.read_output(&["ls-tree", "-zl", &tree]).await?;
+    let (status, output) = repo.read_listing(&["ls-tree", "-zl", &tree]).await?;
     ensure!(status.success(), "git ls-tree failed: {status}");
     let mut entries = output
         .split(|byte| *byte == 0)
@@ -203,6 +365,10 @@ pub(super) async fn list_tree(
 }
 
 fn parse_tree_entry(entry: &[u8]) -> Result<TreeEntry> {
+    parse_entry(entry, true)
+}
+
+fn parse_entry(entry: &[u8], with_size: bool) -> Result<TreeEntry> {
     let mut fields = entry.splitn(2, |byte| *byte == b'\t');
     let metadata = std::str::from_utf8(fields.next().context("missing tree entry metadata")?)?;
     let name = fields.next().context("missing tree entry name")?;
@@ -214,7 +380,11 @@ fn parse_tree_entry(entry: &[u8]) -> Result<TreeEntry> {
         _ => anyhow::bail!("unrecognized tree entry type"),
     };
     let hash = fields.next().context("missing tree entry ID")?;
-    let size = fields.next().context("missing tree entry size")?;
+    let size = if with_size {
+        fields.next().context("missing tree entry size")?
+    } else {
+        "0"
+    };
     Ok(TreeEntry {
         name: String::from_utf8_lossy(name).into_owned(),
         kind,
@@ -281,6 +451,15 @@ fn not_found() -> Response {
 }
 
 fn browse_failed(error: anyhow::Error) -> Response {
+    if matches!(
+        error.downcast_ref::<CompareError>(),
+        Some(CompareError::TooLarge)
+    ) {
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "repository listing exceeds the response limit",
+        );
+    }
     eprintln!("could not read repository: {error:#}");
     api_error(
         StatusCode::INTERNAL_SERVER_ERROR,

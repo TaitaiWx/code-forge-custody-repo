@@ -23,7 +23,7 @@ use crate::{
 };
 
 const SELECT_ISSUE: &str = "SELECT i.id, i.number, i.title, i.description, i.state,
-    CAST(u.username AS TEXT) AS author, i.created_at, i.updated_at, i.closed_at
+    COALESCE(i.github_author, CAST(u.username AS TEXT)) AS author, i.github_key, i.created_at, i.updated_at, i.closed_at
     FROM issues i JOIN users u ON u.id = i.author_id";
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -34,6 +34,8 @@ pub struct Issue {
     pub description: String,
     pub state: String,
     pub author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub github_key: Option<String>,
     #[serde(serialize_with = "seconds")]
     pub created_at: String,
     #[serde(serialize_with = "seconds")]
@@ -69,7 +71,70 @@ macro_rules! issue_query {
     };
 }
 
+pub enum DiscussionKind {
+    Issue,
+    PullRequest,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct DiscussionSummary {
+    pub id: i64,
+    pub number: i64,
+    title: String,
+    state: String,
+    author: String,
+    #[serde(serialize_with = "seconds")]
+    created_at: String,
+    #[serde(skip)]
+    pub source_repo_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_branch: Option<String>,
+}
+
 impl Store {
+    pub async fn discussion_summaries(
+        &self,
+        kind: DiscussionKind,
+        repo: i64,
+        actor: Option<i64>,
+        state: &str,
+        before: i64,
+        limit: u16,
+    ) -> Result<Vec<DiscussionSummary>> {
+        let (table, branches) = match kind {
+            DiscussionKind::Issue => (
+                "issues",
+                "CAST(NULL AS BIGINT) AS source_repo_id,
+                CAST(NULL AS TEXT) AS source_branch, CAST(NULL AS TEXT) AS target_branch",
+            ),
+            DiscussionKind::PullRequest => (
+                "pull_requests",
+                "d.source_repo_id, d.source_branch, d.target_branch",
+            ),
+        };
+        let sql = format!(
+            "WITH visible_repo AS ({VISIBLE_REPOSITORY_BY_ID})
+             SELECT d.id, d.number, d.title, d.state, COALESCE(d.github_author, CAST(u.username AS TEXT)) AS author,
+                    d.created_at, {branches}
+             FROM {table} d JOIN visible_repo r ON r.id = d.repo_id JOIN users u ON u.id = d.author_id
+             WHERE d.repo_id = $1 AND ($3 = 'all' OR d.state = $3) AND d.number < $4
+             ORDER BY d.number DESC LIMIT $5"
+        );
+        issue_query!(
+            self,
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(repo)
+                .bind(actor.unwrap_or(0))
+                .bind(state)
+                .bind(before)
+                .bind(i64::from(limit)),
+            fetch_all
+        )
+        .context("list discussion summaries")
+    }
+
     pub async fn repository_issues(
         &self,
         repo: i64,
@@ -121,7 +186,7 @@ impl Store {
     ) -> Result<Vec<IssueComment>> {
         let sql = format!(
             "WITH visible_repo AS ({VISIBLE_REPOSITORY_BY_ID})
-             SELECT c.id, CAST(u.username AS TEXT) AS author, c.body, c.created_at
+             SELECT c.id, COALESCE(c.github_author, CAST(u.username AS TEXT)) AS author, c.body, c.created_at
              FROM issue_comments c JOIN issues i ON i.id = c.issue_id
              JOIN visible_repo r ON r.id = i.repo_id JOIN users u ON u.id = c.author_id
              WHERE i.id = $3 ORDER BY c.created_at, c.id"
@@ -269,7 +334,7 @@ impl Store {
     }
 }
 
-async fn allocate_issue_number(tx: &mut UploadTransaction, repo: i64) -> Result<i64> {
+pub(crate) async fn allocate_issue_number(tx: &mut UploadTransaction, repo: i64) -> Result<i64> {
     storage_query!(
         &mut *tx,
         sqlx::query(

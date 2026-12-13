@@ -185,7 +185,7 @@ fn same_file(locked: &Metadata, named: &Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        return locked.dev() == named.dev() && locked.ino() == named.ino();
+        locked.dev() == named.dev() && locked.ino() == named.ino()
     }
     #[cfg(not(unix))]
     {

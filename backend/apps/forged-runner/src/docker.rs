@@ -16,6 +16,7 @@ use crate::actions::shell_quote;
 use crate::cache::Cache;
 use crate::client::{Job, Values};
 use crate::state::OWNER_LABEL;
+const CLAIM_LABEL: &str = "dev.forged.ci.claim";
 use crate::steps::{self, substitute_job, valid_env_name};
 use crate::worker::JobLogger;
 use crate::workflow::{Plan, Service};
@@ -221,13 +222,24 @@ impl DockerExecutor {
     }
 
     pub async fn cleanup(&self, owner: &str) -> Result<()> {
-        timeout(Duration::from_secs(30), self.remove_owned_resources(owner))
-            .await
-            .context("Docker resource cleanup timed out")?
+        self.cleanup_label(OWNER_LABEL, owner).await
     }
 
-    async fn remove_owned_resources(&self, owner: &str) -> Result<()> {
-        let filter = format!("label={OWNER_LABEL}={owner}");
+    pub async fn cleanup_claim(&self, scope: &str) -> Result<()> {
+        self.cleanup_label(CLAIM_LABEL, scope).await
+    }
+
+    async fn cleanup_label(&self, label: &str, value: &str) -> Result<()> {
+        timeout(
+            Duration::from_secs(30),
+            self.remove_owned_resources(label, value),
+        )
+        .await
+        .context("Docker resource cleanup timed out")?
+    }
+
+    async fn remove_owned_resources(&self, label: &str, value: &str) -> Result<()> {
+        let filter = format!("label={label}={value}");
         let containers = self.resource_ids("container", &filter, true).await?;
         if !containers.is_empty() {
             let mut args = vec!["container", "rm", "--force", "--volumes", "--"];
@@ -262,8 +274,7 @@ impl DockerExecutor {
 
     pub async fn prepare(
         &self,
-        owner: &str,
-        dir: &Path,
+        (owner, scope): (&str, &str),
         workspace: &Path,
         job: &Job,
         plan: &Plan,
@@ -273,7 +284,10 @@ impl DockerExecutor {
         let network = format!("forge-ci-{}", crate::random_hex()?);
         let container = format!("{network}-job");
         let label = format!("{OWNER_LABEL}={owner}");
-        let mut network_args = vec!["network", "create", "--driver", "bridge", "--label", &label];
+        let claim = format!("{CLAIM_LABEL}={scope}");
+        let mut network_args = vec![
+            "network", "create", "--driver", "bridge", "--label", &label, "--label", &claim,
+        ];
         if self.policy.isolated_network {
             network_args.extend([
                 "--internal",
@@ -289,7 +303,7 @@ impl DockerExecutor {
             let mut env_file = Builder::new()
                 .prefix("service-")
                 .suffix(".env")
-                .tempfile_in(dir)?;
+                .tempfile_in(workspace.parent().context("missing job directory")?)?;
             for (key, value) in &service.env {
                 let value = substitute_job(value, &plan.matrix, secrets);
                 ensure!(
@@ -304,7 +318,7 @@ impl DockerExecutor {
                 .policy
                 .service_args(job, service)
                 .with_context(|| format!("service {name:?}"))?;
-            let mut args = container_args(&network, &service_name, &label);
+            let mut args = container_args(&network, &service_name, &label, &claim);
             args.extend(service_args.iter().map(String::as_str));
             let env_path = env_file.path().to_string_lossy();
             args.extend([
@@ -333,7 +347,7 @@ impl DockerExecutor {
         let user = format!("{uid}:{gid}");
         let home = format!("HOME={}", cache.map_or("/tmp", Cache::container_home));
         let mount = format!("{}:/workspace", workspace.display());
-        let mut args = container_args(&network, &container, &label);
+        let mut args = container_args(&network, &container, &label, &claim);
         if !self.policy.isolated_network {
             args.extend(["--add-host", "host.docker.internal:host-gateway"]);
         }
@@ -399,7 +413,12 @@ impl DockerExecutor {
     }
 }
 
-fn container_args<'a>(network: &'a str, name: &'a str, label: &'a str) -> Vec<&'a str> {
+fn container_args<'a>(
+    network: &'a str,
+    name: &'a str,
+    label: &'a str,
+    claim: &'a str,
+) -> Vec<&'a str> {
     vec![
         "run",
         "--detach",
@@ -410,6 +429,8 @@ fn container_args<'a>(network: &'a str, name: &'a str, label: &'a str) -> Vec<&'
         network,
         "--label",
         label,
+        "--label",
+        claim,
         "--cap-drop",
         "ALL",
         "--security-opt",

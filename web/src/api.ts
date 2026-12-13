@@ -24,7 +24,7 @@ async function ensureCSRF(): Promise<string> {
   return tok
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = {}
   if (body) headers['Content-Type'] = 'application/json'
   const isWrite = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS'
@@ -33,7 +33,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     if (tok) headers['X-CSRF-Token'] = tok
   }
   const init: RequestInit = {
-    method,
+    method, signal,
     credentials: 'include',
     headers,
     body: body ? JSON.stringify(body) : undefined,
@@ -211,6 +211,7 @@ export type Artifact = {
   url: string
 }
 
+type Listing<T> = { items: T[]; total: number; focus: T | null }
 export type Branch = { name: string; commit: string }
 
 export type Commit = {
@@ -269,6 +270,7 @@ export type Token = {
   id: number
   name: string
   scopes: string
+  expires_at?: number
   created_at: string
   last_used_at?: string
 }
@@ -328,6 +330,7 @@ export type MergeQueueEntry = {
 }
 
 export type PR = {
+  github_key?: string
   id: number
   number: number
   title: string
@@ -360,6 +363,7 @@ export type PR = {
 export type PullRequestDetail = PR & { labels: Label[] }
 
 export type Issue = {
+  github_key?: string
   id: number
   number: number
   title: string
@@ -552,6 +556,8 @@ export const Repos = {
   update: (o: string, n: string, body: { description: string; is_private: boolean; default_branch: string }) =>
     api.patch<Repo>(repoBase(o, n), body),
   remove: (o: string, n: string) => api.delete<void>(repoBase(o, n)),
+  branchPage: (o: string, n: string, page: number, focus = '') =>
+    api.get<Listing<Branch>>(`${repoBase(o, n)}/branches?page=${page}&focus=${encodeURIComponent(focus)}`),
   branches: (o: string, n: string) => api.get<Branch[]>(`${repoBase(o, n)}/branches`),
   commits: (o: string, n: string, ref?: string, limit = 30) => {
     const q = new URLSearchParams()
@@ -563,8 +569,8 @@ export const Repos = {
     api.get<CommitDetail>(`${repoBase(o, n)}/commits/${hash}`),
   compare: (o: string, n: string, base: string, head: string) =>
     api.get<CompareDetail>(`${repoBase(o, n)}/compare?base=${encodeURIComponent(base)}&head=${encodeURIComponent(head)}`),
-  tree: (o: string, n: string, ref: string, path = '') =>
-    api.get<TreeEntry[]>(`${repoBase(o, n)}/tree/${repositoryFileSegment(ref, path)}`),
+  treePage: (o: string, n: string, ref: string, path: string, page: number) =>
+    api.get<Listing<TreeEntry>>(`${repoBase(o, n)}/tree/${repositoryFileSegment(ref, path)}?page=${page}`),
   blobURL: (o: string, n: string, ref: string, path: string) =>
     `${repoBase(o, n)}/blob/${repositoryFileSegment(ref, path)}`,
   blobText: async (o: string, n: string, ref: string, path: string) => {
@@ -583,8 +589,8 @@ export const Keys = {
 
 export const Tokens = {
   list: () => api.get<Token[]>('/api/user/tokens'),
-  create: (name: string, scopes: string) =>
-    api.post<{ token: Token; plain: string }>('/api/user/tokens', { name, scopes }),
+  create: (name: string, scopes: string, expires_in_days?: number) =>
+    api.post<{ token: Token; plain: string }>('/api/user/tokens', { name, scopes, expires_in_days }),
   remove: (id: number) => api.delete<void>(`/api/user/tokens/${id}`),
 }
 
@@ -596,9 +602,16 @@ export const Collabs = {
     api.delete<void>(`${repoBase(o, n)}/collaborators/${userID}`),
 }
 
+type DiscussionSummary = Pick<PR, 'id' | 'number' | 'title' | 'state' | 'author' | 'created_at'> &
+  Partial<Pick<PR, 'source_branch' | 'target_branch'>>
+
+export function discussionPage(owner: string, name: string, kind: 'issues' | 'prs', state: string, before?: number) {
+  const query = new URLSearchParams({ state, view: 'summary' })
+  if (before) query.set('before', String(before))
+  return api.get<{ items: DiscussionSummary[]; next: number | null }>(`${repoBase(owner, name)}/${kind}?${query}`)
+}
+
 export const PRs = {
-  list: (o: string, n: string, state = 'open') =>
-    api.get<PR[]>(`${repoBase(o, n)}/prs?state=${state}`),
   create: (o: string, n: string, body: { title: string; description: string; source_branch: string; target_branch: string }) =>
     api.post<PR>(`${repoBase(o, n)}/prs`, body),
   get: (o: string, n: string, num: number) => api.get<PullRequestDetail>(`${repoBase(o, n)}/prs/${num}`),
@@ -612,8 +625,6 @@ export const PRs = {
 }
 
 export const Issues = {
-  list: (o: string, n: string, state = 'open') =>
-    api.get<Issue[]>(`${repoBase(o, n)}/issues?state=${state}`),
   create: (o: string, n: string, body: { title: string; description: string }) =>
     api.post<Issue>(`${repoBase(o, n)}/issues`, body),
   get: (o: string, n: string, num: number) => api.get<Issue>(`${repoBase(o, n)}/issues/${num}`),
@@ -655,8 +666,14 @@ export const Pipelines = {
     api.get<Pipeline[]>(`${repoBase(o, n)}/pipelines?limit=${limit}`),
   get: (o: string, n: string, id: number) =>
     api.get<{ pipeline: Pipeline; jobs: Job[] }>(`${repoBase(o, n)}/pipelines/${id}`),
-  jobLogs: (o: string, n: string, jobID: number, fromSeq = 0) =>
-    api.get<LogLine[]>(`${repoBase(o, n)}/jobs/${jobID}/logs?from=${fromSeq}`),
+  searchLogs: (o: string, n: string, jobID: number, term: string, from: number, signal: AbortSignal) =>
+    request<{ lines: LogLine[]; next: number | null }>('GET',
+      `${repoBase(o, n)}/jobs/${jobID}/logs?q=${encodeURIComponent(term)}&from=${from}`, undefined, signal),
+  logText: async (o: string, n: string, jobID: number) => {
+    const response = await fetch(`${repoBase(o, n)}/jobs/${jobID}/logs?format=text`, { credentials: 'include' })
+    if (!response.ok || !response.headers.get('content-type')?.startsWith('text/plain')) throw new Error('Log export failed')
+    return response.blob()
+  },
   jobLogStreamURL: (o: string, n: string, jobID: number) =>
     `${repoBase(o, n)}/jobs/${jobID}/logs/stream`,
   cancel: (o: string, n: string, id: number) =>

@@ -60,22 +60,18 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use forged_store::Store;
 
-use crate::{Config, git_receive::ReceiveSettings, mail_tasks::MailDelivery};
-use repository::RepositoryState;
+use crate::{Config, mail_tasks::MailDelivery};
+pub(crate) use repository::RepositoryState;
 
 pub(crate) fn router(
-    store: Store,
+    mut state: RepositoryState,
     config: &Config,
-    s3: Option<forged_objectstore::S3>,
-    uploads: Option<tokio_util::task::TaskTracker>,
-    receive: Option<std::sync::Arc<ReceiveSettings>>,
     ci_writes: bool,
     mail: MailDelivery,
     layout: forged_git::RepositoryLayout,
 ) -> Router {
-    let account_writes = receive.is_some();
+    let account_writes = state.receive.is_some();
     let mut search_api = search::router()
         .merge(profiles::router())
         .merge(repository_topics::discovery_router());
@@ -115,7 +111,7 @@ pub(crate) fn router(
     if ci_writes {
         router = router.merge(ci_controls::router());
     }
-    let mut state = RepositoryState::new(store, config, s3, uploads, receive, mail.clone());
+
     state.new_repository_layout = layout;
     let rate_limit_store = state.store.clone();
     let mut router = router

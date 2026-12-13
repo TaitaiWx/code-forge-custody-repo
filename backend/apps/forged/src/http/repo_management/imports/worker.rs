@@ -298,8 +298,7 @@ impl Work<'_> {
             )
             .await
             .map_err(|_| "cannot prepare repository storage")?;
-            let meta = transport::clone(&source.url, self.token, staged.path()).await
-                .map_err(|_| "could not clone the source with Git smart HTTP; check the URL and access token")?;
+            let meta = transport::clone(&source.url, self.token, staged.path()).await?;
             let prepared = staged
                 .finish()
                 .await

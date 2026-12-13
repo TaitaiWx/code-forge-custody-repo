@@ -90,7 +90,7 @@ async fn lfs_batch(
         return git_error(StatusCode::NOT_FOUND, "repo not found");
     };
     match state
-        .authorize(request.headers(), &namespace, name, true)
+        .authorize_git_read(request.headers(), &namespace, name)
         .await
     {
         Ok((repo, actor)) => lfs::batch(&state, &repo, actor.as_ref(), request).await,
@@ -107,7 +107,7 @@ async fn lfs_download(
     let Some(name) = name.strip_suffix(".git") else {
         return git_error(StatusCode::NOT_FOUND, "repo not found");
     };
-    match state.authorize(&headers, &namespace, name, true).await {
+    match state.authorize_git_read(&headers, &namespace, name).await {
         Ok((repo, _)) => lfs::download(&state, &repo, &oid, &method).await,
         Err(response) => response,
     }

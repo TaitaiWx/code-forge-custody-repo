@@ -56,12 +56,14 @@ async fn pull_request(
     if current.id != repository.id {
         return Err(api_error(StatusCode::CONFLICT, "repository moved"));
     }
+    let snapshot = pull
+        .github_base_sha
+        .as_deref()
+        .zip(pull.github_head_sha.as_deref())
+        .filter(|_| pull.state != "open");
+    let (base, head) = snapshot.unwrap_or((&pull.target_branch, &pull.source_branch));
     let diff = git
-        .compare_pull_request(
-            &pull.target_branch,
-            &pull.source_branch,
-            pull.source_repo_id,
-        )
+        .compare_pull_request(base, head, pull.source_repo_id)
         .await
         .map_err(compare_error)?;
     Ok(private_response(Json(diff).into_response()))

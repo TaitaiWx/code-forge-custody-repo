@@ -674,30 +674,21 @@ async fn bound_rebase_objects(git: &ReadRepository, before: &str, head: &str) ->
     let oids = std::str::from_utf8(&oids)?;
     let mut count = 0;
     for oid in oids.lines() {
-        ensure!(
-            oid.len() == head.len() && valid_object_id(oid),
-            "invalid rebase input object ID"
-        );
+        ensure!(oid.len() == head.len(), "invalid rebase input object ID");
         count += 1;
         if count > MAX_PACK_OBJECTS {
             return Err(MergeCandidateError::Limit.into());
         }
     }
-    let child = git.spawn_read_with_input(&["cat-file", "--batch-check=%(objectsize)"])?;
-    let (status, sizes) = run_bounded(child, u64::from(count) * 24, Some(oids.as_bytes())).await?;
-    ensure!(status.success(), "could not inspect rebase object sizes");
     let mut bytes = 0_u64;
-    let mut lines = 0;
-    for size in std::str::from_utf8(&sizes)?.lines() {
+    for size in git.object_sizes(oids).await? {
         bytes = bytes
-            .checked_add(size.parse::<u64>()?)
+            .checked_add(size)
             .context("rebase input is too large")?;
         if bytes > MAX_TREE_BYTES {
             return Err(MergeCandidateError::Limit.into());
         }
-        lines += 1;
     }
-    ensure!(lines == count, "incomplete rebase object sizes");
     Ok(())
 }
 

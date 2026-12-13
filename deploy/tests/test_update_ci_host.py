@@ -91,6 +91,24 @@ class SupervisorTest(unittest.TestCase):
                 self.supervise()
             run.assert_not_called()
 
+    def test_failed_readiness_restores_previous_service_before_retry(self):
+        current = {"Id": "current"}
+        with (
+            patch.object(updater, "create_candidate", return_value="new"),
+            patch.object(updater, "drain_ci") as drain,
+            patch.object(updater, "run") as run,
+            patch.object(updater, "wait_ready", side_effect=[RuntimeError("unready"), None]) as ready,
+        ):
+            drain.return_value.__enter__.return_value = True
+            with self.assertRaisesRegex(RuntimeError, "unready"):
+                updater.replace(current, "image", "revision")
+            self.assertEqual([call.args for call in ready.call_args_list], [("new",), ("current",)])
+            self.assertEqual([call.args for call in run.call_args_list[-3:]], [
+                ("docker", "rm", "--force", "new"),
+                ("docker", "rename", "current", updater.SERVICE),
+                ("docker", "start", "current"),
+            ])
+
     def test_recently_started_container_gets_a_grace_period(self):
         self.container["StartedAt"] = updater.datetime.now(updater.timezone.utc).isoformat()
         with (

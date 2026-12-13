@@ -244,16 +244,15 @@ impl S3 {
         .await;
         if matches!(&result, Ok(true)) {
             abort.request = None;
-        } else if let Some(task) = abort.start() {
-            if let Err(cleanup_error) = task.await.context("join S3 multipart cleanup")? {
-                return match result {
-                    Ok(_) => Err(cleanup_error),
-                    Err(error) => {
-                        Err(error
-                            .context(format!("S3 multipart cleanup failed: {cleanup_error:#}")))
-                    }
-                };
-            }
+        } else if let Some(task) = abort.start()
+            && let Err(cleanup_error) = task.await.context("join S3 multipart cleanup")?
+        {
+            return match result {
+                Ok(_) => Err(cleanup_error),
+                Err(error) => {
+                    Err(error.context(format!("S3 multipart cleanup failed: {cleanup_error:#}")))
+                }
+            };
         }
         result
     }

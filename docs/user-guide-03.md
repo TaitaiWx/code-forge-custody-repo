@@ -6,7 +6,7 @@
 
 实例开放注册时访问 `/register`。启用单点登录时在登录页选择提供方，其余情况请管理员建号。在「账户」可添加通行密钥、配置 TOTP 和保存恢复码。已有账号先登录，再从「外部身份」绑定 OIDC 或 SAML。
 
-SSH 用户在「设置 → SSH keys」添加公钥，例如 `~/.ssh/id_ed25519.pub`。没有密钥时运行 `ssh-keygen -t ed25519`。首次连接时核对空仓库页或 `/api/setup/ssh-fingerprint` 提供的主机指纹。地址和端口以仓库页的「克隆」为准。HTTPS 使用用户名和个人访问令牌（PAT），在「设置 → 密钥」创建后将令牌用作密码。
+SSH 用户在「设置 → SSH keys」添加公钥，例如 `~/.ssh/id_ed25519.pub`。没有密钥时运行 `ssh-keygen -t ed25519`。首次连接时核对空仓库页或 `/api/setup/ssh-fingerprint` 提供的主机指纹。地址和端口以仓库页的「克隆」为准。HTTPS 使用用户名和个人访问令牌（PAT），在「设置 → 密钥」创建后将令牌用作密码。使用 `forge auth ssh-key` 时需勾选 SSH 公钥管理，或在 CLI 密码登录时加 `--allow-ssh-keys`。
 
 ## 克隆与推送
 
@@ -66,7 +66,7 @@ jobs:
 
 在仓库的「流水线」选择「运行工作流」和分支，提交后直接进入该次运行。图中每个节点对应一个作业实例，连线表示 `needs`，矩阵的每个组合都有自己的节点。选择节点可查看 Runner 标签、领取时间和日志，复制当前地址可分享这个节点。
 
-终端可用 `forge repo clone alice/my-project --ssh`、`forge pr review alice/my-project 42 --approve`，以及 `forge ci run alice/my-project --branch main`。用 `forge ci logs alice/my-project 81 --follow` 跟踪作业日志，`forge ci artifacts alice/my-project 27` 列出制品，再用 `forge ci download 9 --output ./artifact.tgz` 下载。
+终端可用 `forge repo clone alice/my-project --ssh`、`forge pr review alice/my-project 42 --approve`，以及 `forge ci run alice/my-project --branch main`。用 `forge ci logs alice/my-project 81 --follow` 跟踪作业日志，用 `forge ci logs alice/my-project 81 --search error` 搜索历史日志，`forge ci artifacts alice/my-project 27` 列出制品，再用 `forge ci download 9 --output ./artifact.tgz` 下载。
 
 ### CI 密钥
 
@@ -91,7 +91,7 @@ unset runner_token
   --work-dir /var/lib/forged-runner/work
 ```
 
-工作目录应固定、私有，并可由 Runner 进程写入。一个进程一次执行一个作业，多个进程使用各自的工作目录和凭据。系统支持实例级、组织级和仓库级 Runner，领单按范围和作业标签匹配。[Runner API](api-04.md#ci-与-runner)
+工作目录应固定、私有，并可由 Runner 进程写入。默认串行执行。Docker 模式可用 `--concurrency N` 设置每进程的并发作业上限（1–64），按宿主机可用内存和 CPU 配置。作业独享工作区和容器，同一宿主机只运行同一信任域的任务。Shell 和 `--once` 仅允许串行。多个进程使用各自的工作目录和凭据。系统支持实例级、组织级和仓库级 Runner，领单按范围和作业标签匹配。[Runner API](api-04.md#ci-与-runner)
 
 ### 缓存依赖
 

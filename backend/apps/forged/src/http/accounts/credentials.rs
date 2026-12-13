@@ -8,15 +8,15 @@ use axum::{
     routing::{delete, get, post},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use forged_store::{AccountCredential, Identity, PERSONAL_ACCESS_TOKEN_PREFIX};
+use forged_store::{Identity, PERSONAL_ACCESS_TOKEN_PREFIX, TokenScopes};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{AccountState, authorize, authorize_write, unauthorized};
-use crate::http::{
-    api_error, private_response, read_json,
-    write_auth::{self, Credential, session_token},
+use super::{
+    AccountState,
+    browser_credentials::{signed_browser, signed_mutation},
 };
+use crate::http::{api_error, private_response, read_json, write_auth::session_token};
 
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
 
@@ -37,7 +37,7 @@ async fn list_sessions(
     State(state): State<AccountState>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    let actor = authorize(&state, &headers).await?;
+    let actor = signed_browser(&state, &headers).await?.1.identity;
     let sessions = state
         .store
         .list_account_sessions(actor.id, session_token(&headers))
@@ -51,7 +51,7 @@ async fn revoke_session(
     Path(prefix): Path<String>,
     request: Request,
 ) -> Result<Response, Response> {
-    let actor = authorize_write(&state, request.headers()).await?;
+    let actor = signed_mutation(&state, request.headers()).await?.1.identity;
     if prefix.len() < 4 {
         return Err(api_error(StatusCode::BAD_REQUEST, "session id too short"));
     }
@@ -80,7 +80,7 @@ async fn revoke_other_sessions(
     State(state): State<AccountState>,
     request: Request,
 ) -> Result<Response, Response> {
-    let actor = authorize_write(&state, request.headers()).await?;
+    let actor = signed_mutation(&state, request.headers()).await?.1.identity;
     let count = state
         .store
         .revoke_other_account_sessions(actor.id, session_token(request.headers()))
@@ -104,7 +104,7 @@ async fn list_login_history(
     RawQuery(query): RawQuery,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    let actor = authorize(&state, &headers).await?;
+    let actor = signed_browser(&state, &headers).await?.1.identity;
     let limit = url::form_urlencoded::parse(query.as_deref().unwrap_or_default().as_bytes())
         .find(|(key, _)| key == "limit")
         .and_then(|(_, value)| value.parse().ok())
@@ -121,7 +121,7 @@ async fn list_tokens(
     State(state): State<AccountState>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    let actor = authorize(&state, &headers).await?;
+    let actor = signed_browser(&state, &headers).await?.1.identity;
     let tokens = state
         .store
         .list_personal_access_tokens(actor.id)
@@ -131,7 +131,9 @@ async fn list_tokens(
 }
 
 #[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct NewToken {
+    expires_in_days: Option<u16>,
     name: Option<String>,
     #[serde(default)]
     scopes: Value,
@@ -142,15 +144,7 @@ async fn create_token(
     request: Request,
 ) -> Result<Response, Response> {
     let headers = request.headers().clone();
-    let (actor, credential) = write_auth::identify(&state.store, &headers)
-        .await?
-        .ok_or_else(unauthorized)?;
-    write_auth::require_mutation(&state.store, &actor, credential, &headers).await?;
-    let issuer = match credential {
-        Credential::Pat => write_auth::bearer_token(&headers).map(AccountCredential::PersonalToken),
-        Credential::Session => session_token(&headers).map(AccountCredential::BrowserSession),
-    }
-    .ok_or_else(unauthorized)?;
+    let (session, browser) = signed_mutation(&state, &headers).await?;
     let input: Option<NewToken> = read_json(request, MAX_REQUEST_BYTES)
         .await
         .map_err(|_| api_error(StatusCode::BAD_REQUEST, "invalid json"))?;
@@ -159,19 +153,42 @@ async fn create_token(
         .name
         .filter(|name| !name.is_empty())
         .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "name required"))?;
-    let scopes = match input.scopes {
-        Value::String(scopes) => scopes,
-        list @ Value::Array(_) => serde_json::from_value::<Vec<Option<String>>>(list)
-            .map(|scopes| {
-                scopes
-                    .into_iter()
-                    .map(Option::unwrap_or_default)
-                    .collect::<Vec<_>>()
-                    .join(",")
-            })
-            .unwrap_or_default(),
-        _ => String::new(),
+    let invalid = || {
+        api_error(
+            StatusCode::BAD_REQUEST,
+            "expected git:read:<repository id> or repo with optional account:ssh or admin",
+        )
     };
+    let scopes = match input.scopes {
+        Value::Null => "repo".to_owned(),
+        Value::String(scopes) => scopes,
+        list => serde_json::from_value::<Vec<String>>(list)
+            .map_err(|_| invalid())?
+            .join(","),
+    };
+    let scopes = TokenScopes::parse(&scopes).ok_or_else(invalid)?;
+    let expires_at = match input.expires_in_days {
+        Some(days @ 1..=365) => Some(chrono::Utc::now().timestamp() + i64::from(days) * 86400),
+        Some(_) => {
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                "expires_in_days must be 1 to 365",
+            ));
+        }
+        None => None,
+    };
+    if let Some(repo) = scopes.read_repo
+        && !state
+            .store
+            .can_read_repository_id(repo, browser.identity.id)
+            .await
+            .map_err(store_error)?
+    {
+        return Err(api_error(StatusCode::FORBIDDEN, "repository unavailable"));
+    }
+    if scopes.admin && !browser.identity.is_admin {
+        return Err(super::admin_only());
+    }
     let failed = || api_error(StatusCode::BAD_REQUEST, "could not create token");
     let mut entropy = [0; 24];
     getrandom::fill(&mut entropy).map_err(|_| failed())?;
@@ -181,7 +198,14 @@ async fn create_token(
     );
     let token = state
         .store
-        .create_personal_access_token(actor.id, &name, &scopes, &plaintext, issuer)
+        .create_personal_access_token(
+            browser.identity.id,
+            &name,
+            scopes,
+            expires_at,
+            &plaintext,
+            session,
+        )
         .await
         .map_err(|error| {
             eprintln!("could not create personal access token: {error:#}");
@@ -202,7 +226,7 @@ async fn delete_token(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    let actor = authorize_write(&state, &headers).await?;
+    let actor = signed_mutation(&state, &headers).await?.1.identity;
     let id = id
         .parse()
         .map_err(|_| api_error(StatusCode::BAD_REQUEST, "invalid id"))?;

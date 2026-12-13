@@ -1,6 +1,6 @@
 pub(crate) mod auto_merge;
 mod cross_fork;
-mod lifecycle;
+pub(crate) mod lifecycle;
 
 use anyhow::{Context, Result};
 use chrono::DateTime;
@@ -18,7 +18,7 @@ pub use lifecycle::{NewPullRequest, PullRequestChange, PullRequestWorkflows};
 
 const SELECT_PR: &str = "SELECT p.id, p.repo_id, p.number, p.title, p.description, p.source_branch,
     p.source_repo_id, p.target_branch, p.state, p.is_draft <> 0 AS is_draft, p.author_id,
-    CAST(u.username AS TEXT) AS author, NULLIF(p.merge_commit, '') AS merge_commit,
+    COALESCE(p.github_author, CAST(u.username AS TEXT)) AS author, p.github_key, p.github_base_sha, p.github_head_sha, NULLIF(p.merge_commit, '') AS merge_commit,
     p.created_at, p.updated_at, p.closed_at FROM pull_requests p JOIN users u ON u.id = p.author_id";
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -38,6 +38,12 @@ pub struct PullRequest {
     #[serde(skip)]
     pub author_id: i64,
     pub author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub github_key: Option<String>,
+    #[serde(skip)]
+    pub github_base_sha: Option<String>,
+    #[serde(skip)]
+    pub github_head_sha: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge_commit: Option<String>,
     #[serde(serialize_with = "seconds")]
@@ -159,7 +165,7 @@ impl Store {
         repo_id: i64,
         pr_id: i64,
     ) -> Result<Vec<PullRequestComment>> {
-        pr_query!(self, sqlx::query_as("SELECT c.id, CAST(u.username AS TEXT) AS author, c.body, c.created_at
+        pr_query!(self, sqlx::query_as("SELECT c.id, COALESCE(c.github_author, CAST(u.username AS TEXT)) AS author, c.body, c.created_at
             FROM pr_comments c JOIN pull_requests p ON p.id = c.pr_id JOIN users u ON u.id = c.author_id
             WHERE p.repo_id = $1 AND p.id = $2 ORDER BY c.created_at, c.id")
             .bind(repo_id).bind(pr_id), fetch_all).context("list pull request comments")

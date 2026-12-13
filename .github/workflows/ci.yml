@@ -53,12 +53,15 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libclang-dev libssl-dev
       - name: install Rust toolchain
-        run: rustup toolchain install 1.94.1 --profile minimal --component rustfmt
-      - name: cargo fmt
-        working-directory: backend
-        run: cargo +1.94.1 fmt --all --check
+        run: rustup toolchain install 1.94.1 --profile minimal --component rustfmt,clippy
       - name: build React assets for the Rust binary
         run: make web-dist
+      - name: Check Rust formatting and Clippy warnings
+        env:
+          RUSTUP_TOOLCHAIN: '1.94.1'
+          FORGED_REQUIRE_WEB_ASSETS: '1'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: make lint
       - name: build Rust workspace
         working-directory: backend
         env:

@@ -123,7 +123,19 @@ pub(in crate::http) async fn create(
     if description.contains('\0') {
         return Err(api_error(StatusCode::BAD_REQUEST, "invalid description"));
     }
-    let _queue = lock_queue(&state, mutation.repository.id).await?;
+    // Bound outstanding workflow plans and Git processes before joining the write queue.
+    static PLANS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(16);
+    let busy = || {
+        api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "pull request queue is busy",
+        )
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    let _slot = tokio::time::timeout_at(deadline, PLANS.acquire())
+        .await
+        .map_err(|_| busy())?
+        .map_err(|_| busy())?;
     let (repo, git) = state
         .open_authorized(mutation.repository, Some(mutation.actor.id), false)
         .await?;
@@ -149,18 +161,54 @@ pub(in crate::http) async fn create(
             "use a fork pull request for a fork source",
         ));
     }
-    let source_tip = resolve(&git, source).await?;
-    let target_tip = resolve(&git, target).await?;
-    let plan = if repo.can_write {
-        Some(plan_lifecycle(&git, source_tip.clone(), &target_tip, target, "opened").await?)
+    let tips = git
+        .branch_tips(source, target)
+        .await
+        .map_err(|_| api_error(StatusCode::BAD_REQUEST, "invalid branch"))?
+        .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "branch not found"))?;
+    let [source_tip, target_tip] = &tips;
+    let reviewers = automatic_reviewers(&git, target_tip, source_tip);
+    let (plan, codeowners) = if repo.can_write {
+        let (plan, owners) = tokio::join!(
+            plan_lifecycle(&git, source_tip.clone(), target_tip, target, "opened"),
+            reviewers,
+        );
+        (Some(plan?), owners)
     } else {
-        None
+        (None, reviewers.await)
     };
-    let codeowners = automatic_reviewers(&git, &target_tip, &source_tip).await;
+    // Never wait for the queue while holding a location lock. Only publish a plan
+    // if both refs, repository identity and access still match its snapshot.
+    drop(git);
+    let _queue = forged_git::lock_repository_merge_queue(
+        state.repositories(),
+        repo.id,
+        deadline.saturating_duration_since(tokio::time::Instant::now()),
+    )
+    .await
+    .map_err(|_| busy())?;
+    let (current, git) = state
+        .open_authorized(repo.clone(), Some(mutation.actor.id), false)
+        .await?;
+    if current.default_branch != repo.default_branch
+        || current.can_write != repo.can_write
+        || current.is_archived
+        || git
+            .branch_tips(source, target)
+            .await
+            .map_err(unavailable)?
+            .as_ref()
+            != Some(&tips)
+    {
+        return Err(api_error(
+            StatusCode::CONFLICT,
+            "repository or branches changed",
+        ));
+    }
     let created = state
         .store
         .create_pull_request(
-            &repo,
+            &current,
             &mutation.actor,
             mutation.credential,
             NewPullRequest {

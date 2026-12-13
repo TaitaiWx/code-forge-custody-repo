@@ -16,7 +16,7 @@ pub struct MetricCounts {
     pub failed_webhooks: i64,
     pub queued_pipelines: i64,
     pub queued_local_jobs: i64,
-    pub running_local_jobs: i64,
+    pub active_jobs: i64,
     pub queued_external_jobs: i64,
     pub online_external_runners: i64,
 }
@@ -60,14 +60,13 @@ impl Store {
                    AND ((p.dispatch_until = 0 AND p.dispatch_ready = 1)
                      OR (p.dispatch_until > 0 AND p.dispatch_until <= $2))) AS queued_pipelines,
                COUNT(CASE WHEN j.status IN ('queued-local', 'queued-shell') THEN 1 END) AS queued_local_jobs,
-               COUNT(CASE WHEN j.status = 'running' AND rr.executor IN ('docker', 'shell')
-                           AND j.runner_lease_until > $2 THEN 1 END) AS running_local_jobs,
+               COUNT(CASE WHEN j.status = 'running'
+                           AND j.runner_lease_until > $2 THEN 1 END) AS active_jobs,
                COUNT(CASE WHEN j.status = 'queued-external' THEN 1 END) AS queued_external_jobs,
                (SELECT COUNT(*) FROM runners WHERE executor = 'external'
                   AND rtrim(last_seen, 'Z') > $3
                   AND COALESCE(disabled_reason, '') = '') AS online_external_runners
              FROM jobs j JOIN pipelines p ON p.id = j.pipeline_id JOIN repos r ON r.id = p.repo_id
-             LEFT JOIN runners rr ON rr.id = j.runner_id
              WHERE r.deleted_at = '' AND {DISPATCHABLE_RUNNER_PIPELINE}
                AND j.status IN ('queued-local', 'queued-shell', 'queued-external', 'running')"
         );

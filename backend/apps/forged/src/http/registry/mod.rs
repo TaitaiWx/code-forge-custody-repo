@@ -96,7 +96,7 @@ async fn package(
     {
         PackageAccess::Missing => Err(Error::Missing),
         PackageAccess::Private => Err(Error::Unauthorized),
-        PackageAccess::Readable(package) => Ok(package),
+        PackageAccess::Readable(package) => Ok(*package),
     }
 }
 

@@ -1,6 +1,6 @@
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode, Uri, header},
     response::{IntoResponse, Response},
     routing::{MethodRouter, get},
@@ -139,10 +139,11 @@ async fn empty_state(
 async fn branches(
     State(state): State<RepositoryState>,
     Path((namespace, name)): Path<(String, String)>,
+    Query(query): Query<browse::ListingQuery>,
     headers: HeaderMap,
 ) -> Response {
     match state.open_browse(&headers, &namespace, &name).await {
-        Ok((_, git)) => private_response(browse::branches(&git).await),
+        Ok((_, git)) => private_response(browse::branches(&git, query).await),
         Err(response) => response,
     }
 }
@@ -171,10 +172,16 @@ fn browse_path(operation: BrowsePath) -> MethodRouter<RepositoryState> {
     get(
         move |State(state): State<RepositoryState>,
               Path((namespace, name, reference, path)): Path<(String, String, String, String)>,
+              uri: Uri,
               headers: HeaderMap| async move {
             match state.open_browse(&headers, &namespace, &name).await {
-                Ok((_, git)) => private_response(match operation {
-                    BrowsePath::Tree => browse::tree(&git, &reference, &path).await,
+                Ok((repo, git)) => private_response(match operation {
+                    BrowsePath::Tree => match Query::try_from_uri(&uri) {
+                        Ok(Query(query)) => {
+                            browse::tree(&git, repo.id, &reference, &path, query).await
+                        }
+                        Err(error) => error.into_response(),
+                    },
                     BrowsePath::Blob => browse::blob(&git, &reference, &path).await,
                     BrowsePath::History => file_response(git.file_history(&reference, &path).await),
                     BrowsePath::Blame => file_response(git.blame_path(&reference, &path).await),
@@ -200,10 +207,13 @@ fn file_response<T: Serialize>(result: anyhow::Result<T>) -> Response {
 async fn root_tree(
     State(state): State<RepositoryState>,
     Path((namespace, name, reference)): Path<(String, String, String)>,
+    Query(query): Query<browse::ListingQuery>,
     headers: HeaderMap,
 ) -> Response {
     match state.open_browse(&headers, &namespace, &name).await {
-        Ok((_, git)) => private_response(browse::tree(&git, &reference, "").await),
+        Ok((repo, git)) => {
+            private_response(browse::tree(&git, repo.id, &reference, "", query).await)
+        }
         Err(response) => response,
     }
 }

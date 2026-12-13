@@ -6,7 +6,7 @@ use argon2::{
 use chrono::{DateTime, Duration, Utc};
 use sha2::{Digest, Sha256};
 
-use crate::{Access, PERSONAL_ACCESS_TOKEN_PREFIX, Pool, Store};
+use crate::{Access, PERSONAL_ACCESS_TOKEN_PREFIX, Pool, Store, TokenScopes};
 
 pub(crate) const ACTIVE_IDENTITY: &str =
     "SELECT u.id, CAST(u.username AS TEXT) AS username, CAST(u.email AS TEXT) AS email,
@@ -128,6 +128,14 @@ impl Store {
     }
 
     pub async fn identity_for_token(&self, token: &[u8]) -> Result<Option<Identity>> {
+        Ok(self
+            .token_identity(token)
+            .await?
+            .filter(|(_, scopes)| scopes.read_repo.is_none())
+            .map(|(actor, _)| actor))
+    }
+
+    pub async fn token_identity(&self, token: &[u8]) -> Result<Option<(Identity, TokenScopes)>> {
         if !token.starts_with(PERSONAL_ACCESS_TOKEN_PREFIX.as_bytes()) {
             return Ok(None);
         }
@@ -136,34 +144,40 @@ impl Store {
         struct TokenViewer {
             #[sqlx(flatten)]
             identity: Identity,
+            scopes: String,
             seen_at: Option<String>,
         }
         let sql = format!(
             "SELECT u.id, CAST(u.username AS TEXT) AS username, CAST(u.email AS TEXT) AS email,
-                    u.is_admin <> 0 AS is_admin, u.email_verified_at, t.last_used_at AS seen_at
+                    u.is_admin <> 0 AS is_admin, u.email_verified_at, t.scopes, t.last_used_at AS seen_at
              FROM users u JOIN tokens t ON t.user_id = u.id
-             WHERE t.token_hash = $1 AND {ACTIVE_USER}"
+             WHERE t.token_hash = $1 AND (t.expires_at IS NULL OR t.expires_at > $2) AND {ACTIVE_USER}"
         );
         let viewer: Option<TokenViewer> = match &self.pool {
             Pool::Sqlite(pool) => {
                 sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(&digest)
+                    .bind(Utc::now().timestamp())
                     .fetch_optional(pool)
                     .await?
             }
             Pool::Postgres(pool) => {
                 sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(&digest)
+                    .bind(Utc::now().timestamp())
                     .fetch_optional(pool)
                     .await?
             }
         };
-        if let Some(viewer) = viewer {
+        if let Some(mut viewer) = viewer
+            && let Some(scopes) = TokenScopes::parse(&viewer.scopes)
+        {
+            viewer.identity.is_admin &= scopes.admin;
             let sql = "UPDATE tokens SET last_used_at = $1
                 WHERE token_hash = $2 AND COALESCE(last_used_at, '') = $3";
             self.record_credential_use(sql, &digest, viewer.seen_at.as_deref())
                 .await;
-            Ok(Some(viewer.identity))
+            Ok(Some((viewer.identity, scopes)))
         } else {
             Ok(None)
         }

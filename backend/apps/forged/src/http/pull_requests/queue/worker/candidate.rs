@@ -63,8 +63,8 @@ pub(super) async fn start_candidate(
     }
     let mode = state.store.repo_secret_protection(review.repo.id).await?;
     let message = format!("Merge PR #{}: {}\n", review.pr.number, review.pr.title);
-    if mode == SecretProtectionMode::Block {
-        if let Err(response) = require_clean_scan(
+    if mode == SecretProtectionMode::Block
+        && let Err(response) = require_clean_scan(
             state,
             review.repo.id,
             &review.actor.username,
@@ -72,9 +72,8 @@ pub(super) async fn start_candidate(
             scan_commit_message(&message),
         )
         .await
-        {
-            return handle_policy(state, entry, response).await;
-        }
+    {
+        return handle_policy(state, entry, response).await;
     }
     let reusable = entry.base_sha == review.base
         && entry.workflow == review.setting.workflow

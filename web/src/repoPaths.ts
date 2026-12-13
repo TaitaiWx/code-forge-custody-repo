@@ -1,3 +1,9 @@
+export function parseRepositoryPath(value: string) {
+  const parts = value.trim().split('/')
+  if (parts.length < 2 || parts.some(part => !part.trim() || part === '.' || part === '..' || part.includes('\\'))) return null
+  return { owner: parts.slice(0, -1).join('/'), name: parts[parts.length - 1] }
+}
+
 export function repositoryPage(owner: string, name: string) {
   return `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
 }

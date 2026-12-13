@@ -59,16 +59,29 @@ impl Authentication {
         headers: &HeaderMap,
         basic_allowed: bool,
     ) -> Result<Option<Identity>, AuthError> {
+        Ok(self
+            .identify_scoped(headers, basic_allowed)
+            .await?
+            .and_then(|(user, repo)| repo.is_none().then_some(user)))
+    }
+
+    pub(super) async fn identify_scoped(
+        &self,
+        headers: &HeaderMap,
+        basic_allowed: bool,
+    ) -> Result<Option<(Identity, Option<i64>)>, AuthError> {
         let authorization = super::write_auth::authorization_value(headers);
         if let Some(token) = authorization.and_then(|v| v.strip_prefix(b"Bearer ")) {
-            if let Some(user) = self.store.identity_for_token(token).await? {
-                return Ok(Some(user));
-            }
+            return self.token_user(token).await;
         }
-        if let Some(session) = super::write_auth::session_token(headers) {
-            if let Some(user) = self.store.identity_for_session(session).await? {
-                return Ok(Some(user));
-            }
+        if !headers.contains_key(header::AUTHORIZATION)
+            && let Some(session) = super::write_auth::session_token(headers)
+        {
+            return Ok(self
+                .store
+                .identity_for_session(session)
+                .await?
+                .map(|user| (user, None)));
         }
         if !basic_allowed {
             return Ok(None);
@@ -81,8 +94,8 @@ impl Authentication {
             return Ok(None);
         };
         let secret = &credentials[separator + 1..];
-        if let Some(user) = self.store.identity_for_token(secret).await? {
-            return Ok(Some(user));
+        if secret.starts_with(forged_store::PERSONAL_ACCESS_TOKEN_PREFIX.as_bytes()) {
+            return self.token_user(secret).await;
         }
         let Ok(username) = std::str::from_utf8(&credentials[..separator]) else {
             return Ok(None);
@@ -99,9 +112,20 @@ impl Authentication {
         .map_err(|error| AuthError::Unavailable(error.into()))?;
 
         match verified {
-            Some(verified) => Ok(self.store.identity_for_checked_password(verified).await?),
+            Some(verified) => Ok(self
+                .store
+                .identity_for_checked_password(verified)
+                .await?
+                .map(|user| (user, None))),
             None => Ok(None),
         }
+    }
+    async fn token_user(&self, token: &[u8]) -> Result<Option<(Identity, Option<i64>)>, AuthError> {
+        Ok(self
+            .store
+            .token_identity(token)
+            .await?
+            .map(|(user, scopes)| (user, scopes.read_repo)))
     }
 }
 

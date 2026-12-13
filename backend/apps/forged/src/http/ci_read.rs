@@ -101,7 +101,18 @@ async fn job_logs(
         result = open_job(state, headers, owner, name, &id) => result?,
     };
     let from = query_integer(query.as_deref(), "from");
+    let mut params = url::form_urlencoded::parse(query.as_deref().unwrap_or_default().as_bytes());
+    if let Some((_, term)) = params.clone().find(|(key, _)| key == "q") {
+        return tokio::select! {
+            _ = shutdown.cancelled() => Err(shutting_down()),
+            result = access.search(&term, from.max(0), high_water.unwrap_or(-1)) => result,
+        };
+    }
+    let plain = params.any(|(key, value)| key == "format" && value == "text");
     let Some(through) = high_water.filter(|last| *last >= from) else {
+        if plain {
+            return Ok(private_response("".into_response()));
+        }
         return Ok(private_response(Json(Vec::<LogDto>::new()).into_response()));
     };
     let batch = tokio::select! {
@@ -116,7 +127,8 @@ async fn job_logs(
         through,
         lines: batch.lines.into_iter(),
         next,
-        opened: false,
+        plain,
+        opened: plain,
         wrote_line: false,
         closed: false,
     };
@@ -131,7 +143,18 @@ async fn job_logs(
         }
     }));
     Ok(private_response(
-        ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
+        (
+            [(
+                header::CONTENT_TYPE,
+                if plain {
+                    "text/plain; charset=utf-8"
+                } else {
+                    "application/json"
+                },
+            )],
+            body,
+        )
+            .into_response(),
     ))
 }
 
@@ -285,7 +308,69 @@ impl JobLogAccess {
     }
 }
 
+fn visible_text(line: &str) -> std::borrow::Cow<'_, str> {
+    static CONTROL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?:\x1b\[|\x{9b})[0-?]*[ -/]*(?:[@-~]|$)|",
+            r"(?:\x1b\]|\x{9d})[^\x07\x1b\x{9c}]*(?:\x07|\x1b\\|\x{9c})?|",
+            r"(?:\x1b[P^_X]|[\x{90}\x{98}\x{9e}\x{9f}])[^\x1b\x{9c}]*(?:\x1b\\|\x{9c})?|",
+            r"\x1b[ -/]*[0-~]|[\x00-\x08\x0b-\x1f\x7f-\x{9f}]"
+        ))
+        .unwrap()
+    });
+    CONTROL.replace_all(line, "")
+}
+
+impl JobLogAccess {
+    async fn search(&mut self, term: &str, from: i64, through: i64) -> Result<Response, Response> {
+        if term.is_empty() || term.len() > 512 {
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                "expected 1 to 512 search bytes",
+            ));
+        }
+        let pattern = regex::RegexBuilder::new(&regex::escape(term))
+            .case_insensitive(true)
+            .build()
+            .map_err(|_| api_error(StatusCode::BAD_REQUEST, "invalid search"))?;
+        let mut lines = Vec::new();
+        let mut next = (from <= through).then_some(from);
+        let mut scanned = 0;
+        'pages: while let Some(cursor) = next {
+            let batch = self
+                .read_batch(cursor, through)
+                .await
+                .map_err(|error| read_error(error, "could not search job logs"))?;
+            next = history_cursor(&batch.lines, through);
+            for mut line in batch.lines {
+                scanned += line.line.len() + 64;
+                let text = visible_text(&line.line);
+                let seq = line.seq;
+                if pattern.is_match(&text) {
+                    if let std::borrow::Cow::Owned(clean) = text {
+                        line.line = clean;
+                    }
+                    lines.push(LogDto::from(line));
+                }
+                if lines.len() == 64 || scanned >= 8 * 1024 * 1024 {
+                    next = seq.checked_add(1).filter(|n| *n <= through);
+                    break 'pages;
+                }
+            }
+        }
+        #[derive(Serialize)]
+        struct Matches {
+            lines: Vec<LogDto>,
+            next: Option<i64>,
+        }
+        Ok(private_response(
+            Json(Matches { lines, next }).into_response(),
+        ))
+    }
+}
+
 struct RestLogs {
+    plain: bool,
     access: JobLogAccess,
     through: i64,
     lines: IntoIter<PipelineLogLine>,
@@ -304,6 +389,11 @@ impl RestLogs {
         loop {
             if let Some(line) = self.lines.next() {
                 self.access.revalidate_if_due().await?;
+                if self.plain {
+                    let mut text = visible_text(&line.line).into_owned();
+                    text.push('\n');
+                    return Ok(Some((Bytes::from(text), self)));
+                }
                 let mut bytes = Vec::new();
                 if self.wrote_line {
                     bytes.push(b',');
@@ -317,7 +407,7 @@ impl RestLogs {
             self.next = history_cursor(&next.lines, self.through);
             self.lines = next.lines.into_iter();
         }
-        if self.closed {
+        if self.closed || self.plain {
             return Ok(None);
         }
         self.closed = true;

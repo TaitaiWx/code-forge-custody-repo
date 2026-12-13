@@ -126,10 +126,11 @@ impl Worker {
             let outcome = if let Some(group) = step.condition_group {
                 match group_results[group] {
                     Some(allowed) => Ok(allowed),
-                    None => context.evaluate(&plan.conditions[group]).map(|allowed| {
-                        group_results[group] = Some(allowed);
-                        allowed
-                    }),
+                    None => context
+                        .evaluate(&plan.conditions[group])
+                        .inspect(|&allowed| {
+                            group_results[group] = Some(allowed);
+                        }),
                 }
             } else {
                 context.evaluate(&step.condition)

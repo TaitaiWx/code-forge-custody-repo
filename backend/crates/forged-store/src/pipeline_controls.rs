@@ -303,13 +303,33 @@ impl Store {
         allow_archived: bool,
         snapshot: bool,
     ) -> Result<(UploadTransaction, bool), PipelineControlError> {
-        let mut tx = if snapshot {
-            self.begin_authorization_snapshot().await
-        } else {
-            self.begin_storage_transaction().await
-        }
-        .context("begin repository change")?;
-        tx.lock_repository_change(repository.id).await?;
+        let mut retries = 2;
+        let mut tx = loop {
+            let mut tx = if snapshot {
+                self.begin_authorization_snapshot().await
+            } else {
+                self.begin_storage_transaction().await
+            }
+            .context("begin repository change")?;
+            match tx.lock_repository_change(repository.id).await {
+                Ok(()) => break tx,
+                // A concurrent repository update can invalidate the snapshot taken
+                // at the site lock. Restart before authorization or any publication.
+                Err(PipelineControlError::Unavailable(error))
+                    if snapshot
+                        && retries > 0
+                        && error
+                            .downcast_ref::<sqlx::Error>()
+                            .and_then(sqlx::Error::as_database_error)
+                            .and_then(|db| db.code())
+                            .as_deref()
+                            == Some("40001") =>
+                {
+                    retries -= 1;
+                }
+                Err(error) => return Err(error),
+            }
+        };
         let admin = tx
             .authorize_repository_change(repository, actor, allow_archived)
             .await?;

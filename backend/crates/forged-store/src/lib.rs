@@ -27,6 +27,7 @@ mod dependency_rescans;
 mod discussion_notifications;
 mod external_accounts;
 mod external_identity_links;
+mod github_history;
 mod gpg_keys;
 mod issues;
 mod ldap_accounts;
@@ -103,7 +104,7 @@ mod trash_purge;
 mod webhooks;
 mod workflow_cache;
 
-pub use account_credentials::{AccountCredential, PERSONAL_ACCESS_TOKEN_PREFIX};
+pub use account_credentials::{AccountCredential, PERSONAL_ACCESS_TOKEN_PREFIX, TokenScopes};
 pub use accounts::{AccountChange, AccountMutationRejected};
 pub use admin_accounts::{
     AdminAccountChange, AdminAccountError, AdminActivityItem, AdminDirectoryUser, AdminNewAccount,
@@ -144,12 +145,13 @@ pub use external_identity_links::{
     ExternalIdentity, IdentityLinkApproval, IdentityLinkError, IdentityLinkRequest,
     IdentityLoginMethod, SamlIdentityLinkRequest, SamlLinkClaim,
 };
+pub use github_history::{GithubHistory, GithubImportError, GithubItem, Record as GithubRecord};
 pub use gpg_keys::{AccountGpgKey, NewGpgKey, VerificationKey};
 pub use issues::{
-    Issue, IssueBoard, IssueBoardCardPlacement, IssueBoardColumn, IssueBoardDetail,
-    IssueBoardError, IssueChange, IssueComment, IssueMetadataError, LabelTarget,
-    NewIssueBoardColumn, ReactionError, ReactionSummary, ReactionTarget, ReactionUpdate,
-    RepositoryLabel, RepositoryMilestone,
+    DiscussionKind, DiscussionSummary, Issue, IssueBoard, IssueBoardCardPlacement,
+    IssueBoardColumn, IssueBoardDetail, IssueBoardError, IssueChange, IssueComment,
+    IssueMetadataError, LabelTarget, NewIssueBoardColumn, ReactionError, ReactionSummary,
+    ReactionTarget, ReactionUpdate, RepositoryLabel, RepositoryMilestone,
 };
 pub use ldap_accounts::LdapIdentityClaim;
 pub use lfs_read::LfsObject;

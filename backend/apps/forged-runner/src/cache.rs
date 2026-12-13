@@ -486,8 +486,7 @@ fn hash_files(root: &Dir, patterns: &[Pattern], cancel: &CancellationToken) -> R
             if info.is_file()
                 && patterns
                     .iter()
-                    .filter(|pattern| pattern.matches(relative))
-                    .next_back()
+                    .rfind(|pattern| pattern.matches(relative))
                     .is_some_and(|pattern| !pattern.exclude)
             {
                 let mut file = open_file(parent, name)?;

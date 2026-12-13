@@ -55,16 +55,22 @@ impl Service {
 
 pub(super) async fn advertisement(repo: &ReadRepository, service: Service) -> Response {
     let result = match service {
-        Service::Upload => repo.advertise_upload_pack(None).await,
-        Service::Receive => repo.advertise_receive_pack().await,
+        Service::Upload => repo.advertise_upload_pack(None),
+        Service::Receive => repo.advertise_receive_pack(),
     };
-    let advertisement = match result {
-        Ok(body) => body,
+    let process = match result {
+        Ok(process) => process,
+        Err(error) => return git_failure(service, error),
+    };
+    let advertisement = match super::archives::stream_git_body(process).await {
+        Ok(Some(body)) => body,
+        Ok(None) => return git_failure(service, "empty Git advertisement"),
         Err(error) => return git_failure(service, error),
     };
     let preamble = format!("# service={}\n", service.name());
-    let mut body = format!("{:04x}{preamble}0000", preamble.len() + 4).into_bytes();
-    body.extend_from_slice(&advertisement);
+    let prefix = Bytes::from(format!("{:04x}{preamble}0000", preamble.len() + 4));
+    let body =
+        Body::from_stream(stream::iter([Ok(prefix)]).chain(advertisement.into_data_stream()));
     (
         [
             (header::CONTENT_TYPE, service.advertisement_type()),
@@ -77,9 +83,11 @@ pub(super) async fn advertisement(repo: &ReadRepository, service: Service) -> Re
 
 pub(super) async fn upload_pack(repo: &ReadRepository, request: Request) -> Response {
     // Use Git wire protocol v0 for upload-pack object-store semantics.
-    rpc(Service::Upload, request, async {
-        repo.spawn_upload_pack(None)
-    })
+    rpc(
+        Service::Upload,
+        request,
+        repo.spawn_upload_pack(None, forged_git::PackTransport::Http),
+    )
     .await
 }
 

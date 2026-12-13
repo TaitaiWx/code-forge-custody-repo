@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import socket
@@ -23,8 +24,14 @@ from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
-SERVICE = "forged"
-BASE_URL = "http://127.0.0.1:18080"
+SERVICE = os.environ.get("FORGED_UPDATE_SERVICE", "forged")
+HTTP_PORT = int(os.environ.get("FORGED_UPDATE_HTTP_PORT", "18080"))
+SSH_PORT = int(os.environ.get("FORGED_UPDATE_SSH_PORT", "12222"))
+if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", SERVICE) or not (
+    0 < HTTP_PORT <= 65535 and 0 < SSH_PORT <= 65535 and HTTP_PORT != SSH_PORT
+):
+    raise ValueError("Invalid Forge service name or ports")
+BASE_URL = f"http://127.0.0.1:{HTTP_PORT}"
 OWNER = "admin"
 REPOSITORY = "code-forge-custody-repo"
 REPO_API = f"/api/repos/{OWNER}/{REPOSITORY}"
@@ -258,21 +265,42 @@ def unpack_artifact(archive, directory, revision):
             (directory / name).chmod(0o755)
 
 
-def idle():
-    for line in request("/metrics").splitlines():
-        if line.startswith("forged_ci_active_jobs "):
-            return float(line.split()[1]) == 0 and not capture(
-                "docker", "ps", "--filter", f"label={RUNNER_LABEL}", "--format", "{{.ID}}",
-            )
-    raise RuntimeError("Forge did not report its active CI job count")
+@contextmanager
+def drain_ci(container):
+    command = ["docker", "exec", "-i", container, "forged", "ci-drain"]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as guard:
+        try:
+            if not select.select([guard.stdout], [], [], 15)[0]:
+                raise TimeoutError("Timed out waiting for Forge CI admission")
+            status = guard.stdout.readline().strip()
+            if status == "busy":
+                yield False
+            elif status == "idle" and guard.poll() is None:
+                running = capture(
+                    "docker", "ps", "--filter", f"label={RUNNER_LABEL}", "--format", "{{.ID}}",
+                    timeout=5,
+                )
+                yield not running and guard.poll() is None
+            else:
+                raise RuntimeError("Forge did not confirm CI drain")
+        finally:
+            guard.stdin.close()
+            try:
+                guard.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                guard.kill()
+                guard.wait()
 
 
-def wait_ready():
+def wait_ready(container):
     for _ in range(45):
+        active, state = watched_container(SERVICE)
+        if active != container or not state["Running"]:
+            raise RuntimeError("Forge stopped or was replaced before becoming ready")
         try:
             if json.loads(request("/readyz", timeout=1))["status"] == "ready":
                 return
-        except (URLError, TimeoutError, OSError):
+        except (URLError, TimeoutError, OSError, HTTPException, ValueError, KeyError):
             pass
         time.sleep(1)
     raise RuntimeError("Forge did not become ready")
@@ -337,47 +365,58 @@ def build(revision, image, artifact, token):
 
 def create_candidate(current, candidate, image):
     host = current["HostConfig"]
-    expected = {"2222/tcp": [{"HostIp": "", "HostPort": "12222"}],
-                "8080/tcp": [{"HostIp": "", "HostPort": "18080"}]}
-    if (host["NetworkMode"] != "forged-net" or host["Binds"] != ["forged-data:/data"]
-            or host["PortBindings"] != expected or current["Config"]["User"] != "forged"
+    network = SERVICE + "-net"
+    volume = SERVICE + "-data:/data"
+    ports = {"2222/tcp": SSH_PORT, "8080/tcp": HTTP_PORT}
+    if (current["Name"] != "/" + SERVICE or host["NetworkMode"] != network or host["Binds"] != [volume]
+            or set(host["PortBindings"]) != ports.keys() or current["Config"]["User"] != "forged"
             or host["RestartPolicy"]["Name"] != "no"):
         raise RuntimeError("The live container's network, ports or storage settings have changed")
+    publish = []
+    for port, external in ports.items():
+        bindings = host["PortBindings"][port]
+        if len(bindings) != 1 or bindings[0]["HostPort"] != str(external):
+            raise RuntimeError("Unexpected published port")
+        ip = bindings[0]["HostIp"]
+        if ip not in ("", "127.0.0.1"):
+            raise RuntimeError("Unexpected bind address")
+        publish.extend(["--publish", (ip + ":" if ip else "") + f"{external}:{port}"])
     env = container_environment(current)
     options = [part for key in env for part in ("--env", key)]
     return capture(
         "docker", "create", "--name", candidate, "--restart", "no",
-        "--network", "forged-net", "--publish", "18080:8080", "--publish", "12222:2222",
-        "--volume", "forged-data:/data", *options, image, "serve",
+        "--network", network, *publish,
+        "--volume", volume, *options, image, "serve",
         env={**os.environ, **env},
     )
 
 
 def replace(current, image, revision):
     previous = current["Id"]
-    previous_name = "forged-previous-" + previous[:12]
-    candidate = create_candidate(current, "forged-candidate-" + revision[:12], image)
+    previous_name = SERVICE + "-previous-" + previous[:12]
+    candidate = create_candidate(current, SERVICE + "-candidate-" + revision[:12], image)
     renamed = False
     stopped = False
     try:
-        if not idle():
-            print("Forge has active CI jobs. Retrying at the next interval.")
-            run("docker", "rm", candidate)
-            return False
-        run("docker", "stop", "--timeout", "30", previous)
-        stopped = True
+        with drain_ci(previous) as drained:
+            if not drained:
+                print("Forge has active CI jobs. Retrying at the next interval.")
+                run("docker", "rm", candidate)
+                return False
+            run("docker", "stop", "--timeout", "30", previous)
+            stopped = True
         run("docker", "rename", previous, previous_name)
         renamed = True
         run("docker", "rename", candidate, SERVICE)
         run("docker", "start", candidate)
-        wait_ready()
+        wait_ready(candidate)
     except BaseException:
         run("docker", "rm", "--force", candidate)
         if renamed:
             run("docker", "rename", previous, SERVICE)
         if stopped:
             run("docker", "start", previous)
-            wait_ready()
+            wait_ready(previous)
         raise
     return True
 
@@ -392,13 +431,16 @@ def main():
     if current_labels.get("org.opencontainers.image.revision") == revision:
         return
     release = approved_artifact(token, revision)
-    if release is None or not current["State"]["Running"] or not idle():
+    if release is None or not current["State"]["Running"]:
         return
     pipeline_id, artifact = release
     state = Path(os.environ["STATE_DIRECTORY"])
     failed = state / "failed-pipeline"
     if failed.exists() and failed.read_text().strip() == str(pipeline_id):
         return
+    with drain_ci(current["Id"]) as drained:
+        if not drained:
+            return
     image = "forged-ci:" + revision
     build(revision, image, artifact, token)
     status = candidate_schema(image, current)

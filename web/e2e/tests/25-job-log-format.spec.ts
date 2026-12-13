@@ -36,3 +36,12 @@ test('log search treats punctuation literally and keeps UTF-16 match offsets', (
   assert.deepEqual(matcher(line), [4, 20])
   assert.deepEqual(createLogMatcher('')(line), [])
 })
+
+test('dense log searches keep compact offsets without wrapping long lines', () => {
+  const match = createLogMatcher('x')
+  const offsets = match({ text: 'X'.repeat(16 * 1024) })
+  assert.ok(ArrayBuffer.isView(offsets))
+  assert.equal(offsets.byteLength, 32 * 1024)
+  assert.equal(offsets.at(-1), 16383)
+  assert.equal(match({ text: 'x'.repeat(65537) }).at(-1), 65536)
+})

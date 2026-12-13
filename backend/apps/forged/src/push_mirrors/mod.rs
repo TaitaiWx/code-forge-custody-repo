@@ -192,11 +192,8 @@ impl Synchronizer {
             &repo,
             locks,
             &destination,
-            &config.username,
+            mirror,
             credential.as_str(),
-            &mirror.synced_refs,
-            config.prune_deleted,
-            config.overwrite_diverged,
             |refs| async move {
                 self.store
                     .save_push_mirror_refs(mirror.id, &refs)

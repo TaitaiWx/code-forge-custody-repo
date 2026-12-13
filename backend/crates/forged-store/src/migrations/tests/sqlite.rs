@@ -83,42 +83,49 @@ async fn sqlite_fresh_install_and_repeated_migration_keep_canary_data() -> Resul
 
     let pool = sqlite_pool(&store);
     sqlx::raw_sql(CANARY_USER).execute(pool).await?;
-    sqlx::query("INSERT INTO tokens(user_id, name, token_hash, created_at) VALUES (1, 'canary', 'canary-token-hash', $1)")
-        .bind(CANARY_CREATED_AT)
-        .execute(pool)
-        .await?;
+    use sha2::{Digest, Sha256};
+    let token = format!("{}canary", crate::PERSONAL_ACCESS_TOKEN_PREFIX);
+    sqlx::query(
+        "INSERT INTO tokens(user_id, name, token_hash, created_at) VALUES (1, 'canary', $2, $1)",
+    )
+    .bind(CANARY_CREATED_AT)
+    .bind(hex::encode(Sha256::digest(token.as_bytes())))
+    .execute(pool)
+    .await?;
 
     store.migrate().await?;
     check_schema(&store, &expected).await?;
-    let owner: String = sqlx::query_scalar(
-        "SELECT u.username FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = 'canary-token-hash'",
-    )
-    .fetch_one(pool)
-    .await?;
-    assert_eq!(owner, "canary");
+    let owner = store.identity_for_token(token.as_bytes()).await?.unwrap();
+    assert_eq!(owner.username, "canary");
+    sqlx::query("UPDATE tokens SET expires_at = $1 WHERE user_id = $2")
+        .bind(chrono::Utc::now().timestamp())
+        .bind(owner.id)
+        .execute(pool)
+        .await?;
+    assert!(store.identity_for_token(token.as_bytes()).await?.is_none());
     Ok(())
 }
 
 #[tokio::test]
-async fn sqlite_refuses_versions_below_the_baseline_and_preserves_data() -> Result<()> {
+async fn sqlite_refuses_unknown_versions_and_preserves_data() -> Result<()> {
     let dir = TempDir::new()?;
     let store = open_sqlite(&dir).await?;
     let pool = sqlite_pool(&store);
     sqlx::raw_sql(
         "CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
-         INSERT INTO schema_version VALUES (1);
+         INSERT INTO schema_version VALUES (81);
          CREATE TABLE users (username TEXT);
          INSERT INTO users VALUES ('canary');",
     )
     .execute(pool)
     .await?;
 
-    let error = store.migrate().await.expect_err("schema below baseline");
+    let error = store.migrate().await.expect_err("unknown schema version");
     assert!(
-        format!("{error:#}").contains("older than the supported baseline"),
+        format!("{error:#}").contains("does not recognize"),
         "{error:#}"
     );
-    assert_eq!(store.schema_status().await?.applied, [1]);
+    assert_eq!(store.schema_status().await?.applied, [81]);
     let username: String = sqlx::query_scalar("SELECT username FROM users")
         .fetch_one(pool)
         .await?;

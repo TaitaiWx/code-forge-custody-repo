@@ -169,11 +169,12 @@ async fn claim(
 ) -> Result<Response, Response> {
     let runner = state.authenticate(&headers).await?;
     state.allow_mutation().await?;
-    if !state
-        .store
-        .heartbeat_runner(runner.id)
-        .await
-        .map_err(store_unavailable)?
+    if runner.poll_heartbeat_due()
+        && !state
+            .store
+            .heartbeat_runner(runner.id)
+            .await
+            .map_err(store_unavailable)?
     {
         return Err(unauthorized_runner());
     }

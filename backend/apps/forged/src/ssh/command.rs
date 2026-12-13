@@ -82,7 +82,8 @@ impl GitCommand {
                 .await
                 .map_err(CommandError::Access)?;
                 recheck_key(store, credential, actor.id).await?;
-                git.spawn_ssh_upload_pack(protocol)
+                git.spawn_upload_pack(protocol, forged_git::PackTransport::Ssh)
+                    .await
                     .map_err(CommandError::Unavailable)
             }
             Operation::Receive => {

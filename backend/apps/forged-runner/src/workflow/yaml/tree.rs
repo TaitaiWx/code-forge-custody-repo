@@ -7,7 +7,6 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use unsafe_libyaml as yaml;
 
 use super::legacy_scalar;
 
@@ -294,8 +293,8 @@ impl Builder {
     }
 
     /// The parser owns the initialized event and all its pointers until deletion.
-    unsafe fn accept(&mut self, event: &yaml::yaml_event_t) -> Result<()> {
-        use yaml::*;
+    unsafe fn accept(&mut self, event: &unsafe_libyaml::yaml_event_t) -> Result<()> {
+        use unsafe_libyaml::*;
         // SAFETY: The event type identifies the initialized union member. All
         // retained strings are copied before the event is deleted.
         unsafe {
@@ -396,7 +395,7 @@ fn insert_defaults(
 }
 
 /// The pointer is null or a C string owned by this live event.
-unsafe fn event_name(_event: &yaml::yaml_event_t, pointer: *const u8) -> Option<&[u8]> {
+unsafe fn event_name(_event: &unsafe_libyaml::yaml_event_t, pointer: *const u8) -> Option<&[u8]> {
     if pointer.is_null() {
         None
     } else {
@@ -406,37 +405,37 @@ unsafe fn event_name(_event: &yaml::yaml_event_t, pointer: *const u8) -> Option<
 }
 
 pub(super) fn parse(source: &[u8]) -> Result<Document> {
-    let mut storage = MaybeUninit::<yaml::yaml_parser_t>::uninit();
+    let mut storage = MaybeUninit::<unsafe_libyaml::yaml_parser_t>::uninit();
     let parser = storage.as_mut_ptr();
     // SAFETY: The parser remains at this address and the input outlives it.
     unsafe {
         ensure!(
-            yaml::yaml_parser_initialize(parser).ok,
+            unsafe_libyaml::yaml_parser_initialize(parser).ok,
             "could not initialize YAML parser"
         );
-        yaml::yaml_parser_set_encoding(parser, yaml::YAML_UTF8_ENCODING);
-        yaml::yaml_parser_set_input_string(parser, source.as_ptr(), source.len() as u64);
+        unsafe_libyaml::yaml_parser_set_encoding(parser, unsafe_libyaml::YAML_UTF8_ENCODING);
+        unsafe_libyaml::yaml_parser_set_input_string(parser, source.as_ptr(), source.len() as u64);
         let result = parse_events(parser);
-        yaml::yaml_parser_delete(parser);
+        unsafe_libyaml::yaml_parser_delete(parser);
         result
     }
 }
 
-unsafe fn parse_events(parser: *mut yaml::yaml_parser_t) -> Result<Document> {
+unsafe fn parse_events(parser: *mut unsafe_libyaml::yaml_parser_t) -> Result<Document> {
     let mut builder = Builder::default();
     for _ in 0..MAX_EVENTS {
-        let mut storage = MaybeUninit::<yaml::yaml_event_t>::uninit();
+        let mut storage = MaybeUninit::<unsafe_libyaml::yaml_event_t>::uninit();
         let event = storage.as_mut_ptr();
         // SAFETY: The caller holds the initialized parser. Each event is
         // deleted after its data has been copied, including rejected events.
         unsafe {
             ensure!(
-                yaml::yaml_parser_parse(parser, event).ok,
+                unsafe_libyaml::yaml_parser_parse(parser, event).ok,
                 "invalid workflow YAML"
             );
-            let end = (*event).type_ == yaml::YAML_STREAM_END_EVENT;
+            let end = (*event).type_ == unsafe_libyaml::YAML_STREAM_END_EVENT;
             let accepted = builder.accept(&*event);
-            yaml::yaml_event_delete(event);
+            unsafe_libyaml::yaml_event_delete(event);
             accepted?;
             if end {
                 ensure!(

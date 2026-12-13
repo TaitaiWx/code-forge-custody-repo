@@ -27,6 +27,10 @@ pub(super) fn router() -> Router<RepositoryState> {
         .route("/api/imports", get(list))
         .route("/api/imports/{id}", get(status))
         .route("/api/import-from-github", post(github::start))
+        .route(
+            "/api/repos/{owner}/{name}/import/github-history",
+            post(github::history),
+        )
 }
 
 #[derive(Deserialize)]

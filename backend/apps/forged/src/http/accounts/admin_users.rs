@@ -289,7 +289,7 @@ fn generate_password() -> Result<Zeroizing<String>, Response> {
     let mut bytes = Zeroizing::new([0u8; 16]);
     getrandom::fill(bytes.as_mut())
         .map_err(|error| unavailable(anyhow::anyhow!("generate account password: {error}")))?;
-    Ok(Zeroizing::new(URL_SAFE_NO_PAD.encode(&*bytes)))
+    Ok(Zeroizing::new(URL_SAFE_NO_PAD.encode(*bytes)))
 }
 
 async fn hash_password(

@@ -78,60 +78,6 @@ pub fn load(workspace: &Path, job: &Job, alternate: Option<&[u8]>) -> Result<Pla
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Job, load};
-
-    #[test]
-    fn prepares_claimed_matrix_job_and_rejects_invalid_paths_or_variants() -> anyhow::Result<()> {
-        let workspace = tempfile::tempdir()?;
-        std::fs::create_dir(workspace.path().join(".forge"))?;
-        std::fs::write(
-            workspace.path().join(".forge/workflow.yaml"),
-            r#"
-env:
-  MODE: root
-jobs:
-  build:
-    runs-on: [self-hosted, linux]
-    env:
-      MODE: job
-    strategy:
-      matrix:
-        platform: [arm64, amd64]
-    steps:
-      - uses: actions/checkout@v4
-      - run: echo ${{ matrix.platform }}
-        env:
-          MODE: step
-"#,
-        )?;
-        let mut job = Job {
-            name: "build (platform=arm64)".to_owned(),
-            workflow: ".forge/workflow.yaml".to_owned(),
-            matrix_key: "platform=arm64".to_owned(),
-            ..Job::default()
-        };
-        let plan = load(workspace.path(), &job, None)?;
-        assert_eq!(plan.steps.len(), 2);
-        assert_eq!(plan.matrix["platform"], "arm64");
-        assert_eq!(plan.env["MODE"], "job");
-        assert_eq!(plan.steps[1].env["MODE"], "step");
-
-        job.name = "build (platform=other)".to_owned();
-        job.matrix_key = "platform=other".to_owned();
-        assert!(load(workspace.path(), &job, None).is_err());
-        job.name = "build (platform=arm64)".to_owned();
-        job.matrix_key = "platform=arm64".to_owned();
-        job.workflow = "../workflow.yaml".to_owned();
-        let error = load(workspace.path(), &job, None)
-            .err()
-            .expect("relative path validation");
-        assert_eq!(error.to_string(), "invalid workflow path");
-        Ok(())
-    }
-}
-
 fn resolve_steps(workspace: &Path, input: Vec<Step>) -> Result<(Vec<Step>, Vec<String>)> {
     let mut steps = Vec::new();
     let mut groups = Vec::new();
@@ -280,4 +226,58 @@ fn read_file(workspace: &Path, name: &str) -> Result<Vec<u8>> {
         "workflow or composite exceeds the size limit"
     );
     Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Job, load};
+
+    #[test]
+    fn prepares_claimed_matrix_job_and_rejects_invalid_paths_or_variants() -> anyhow::Result<()> {
+        let workspace = tempfile::tempdir()?;
+        std::fs::create_dir(workspace.path().join(".forge"))?;
+        std::fs::write(
+            workspace.path().join(".forge/workflow.yaml"),
+            r#"
+env:
+  MODE: root
+jobs:
+  build:
+    runs-on: [self-hosted, linux]
+    env:
+      MODE: job
+    strategy:
+      matrix:
+        platform: [arm64, amd64]
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo ${{ matrix.platform }}
+        env:
+          MODE: step
+"#,
+        )?;
+        let mut job = Job {
+            name: "build (platform=arm64)".to_owned(),
+            workflow: ".forge/workflow.yaml".to_owned(),
+            matrix_key: "platform=arm64".to_owned(),
+            ..Job::default()
+        };
+        let plan = load(workspace.path(), &job, None)?;
+        assert_eq!(plan.steps.len(), 2);
+        assert_eq!(plan.matrix["platform"], "arm64");
+        assert_eq!(plan.env["MODE"], "job");
+        assert_eq!(plan.steps[1].env["MODE"], "step");
+
+        job.name = "build (platform=other)".to_owned();
+        job.matrix_key = "platform=other".to_owned();
+        assert!(load(workspace.path(), &job, None).is_err());
+        job.name = "build (platform=arm64)".to_owned();
+        job.matrix_key = "platform=arm64".to_owned();
+        job.workflow = "../workflow.yaml".to_owned();
+        let error = load(workspace.path(), &job, None)
+            .err()
+            .expect("relative path validation");
+        assert_eq!(error.to_string(), "invalid workflow path");
+        Ok(())
+    }
 }

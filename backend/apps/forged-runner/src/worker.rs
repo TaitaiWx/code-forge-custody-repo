@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
 use anyhow::{Context, Result, bail, ensure};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use reqwest::Response;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -35,7 +36,12 @@ pub enum Executor {
 }
 
 impl Worker {
-    pub async fn run(&self, shutdown: &CancellationToken, once: bool) -> Result<()> {
+    pub async fn run(
+        &self,
+        shutdown: &CancellationToken,
+        once: bool,
+        concurrency: usize,
+    ) -> Result<()> {
         let initialize = async {
             let service_level = if let Executor::Docker(docker) = &self.executor {
                 timeout(Duration::from_secs(15), docker.check_docker())
@@ -78,7 +84,7 @@ impl Worker {
             }))
         };
         let result = self
-            .poll(shutdown, &active, &state, service_level, once)
+            .poll(shutdown, &active, &state, service_level, once, concurrency)
             .await;
         if let Some(timer) = timer {
             timer.abort();
@@ -93,25 +99,39 @@ impl Worker {
         state: &State,
         service_level: ServiceLevel,
         once: bool,
+        concurrency: usize,
     ) -> Result<()> {
+        let mut jobs = FuturesUnordered::new();
+        let mut result = Ok(());
         while !shutdown.is_cancelled() {
-            let claim = tokio::select! {
-                _ = active.cancelled() => return Ok(()),
-                result = timeout(Duration::from_secs(30), self.client.claim(service_level)) =>
-                    result.context("runner claim timed out").and_then(|result| result),
+            if jobs.len() == concurrency {
+                jobs.next().await;
+                continue;
+            }
+            // Finish each claim even if a running job completes during its HTTP request.
+            let claim = timeout(Duration::from_secs(30), self.client.claim(service_level));
+            tokio::pin!(claim);
+            let claimed = loop {
+                tokio::select! {
+                    _ = active.cancelled() => break Ok(None),
+                    _ = jobs.next(), if !jobs.is_empty() => {},
+                    response = &mut claim => break response.context("runner claim timed out").and_then(|r| r),
+                }
             };
-            match claim {
+            match claimed {
+                Ok(Some(job)) if once => return self.run_claim(active, state, &job).await,
                 Ok(Some(job)) => {
-                    let result = self.run_claim(active, state, &job).await;
-                    if let Err(error) = &result {
-                        eprintln!("runner job {} report failed: {error:#}", job.id);
-                    }
-                    if once {
-                        return result;
-                    }
+                    jobs.push(async move {
+                        if let Err(error) = self.run_claim(active, state, &job).await {
+                            eprintln!("runner job {} report failed: {error:#}", job.id);
+                        }
+                    });
                     continue;
                 }
-                Err(error) if once || lease_lost(&error) => return Err(error),
+                Err(error) if once || lease_lost(&error) => {
+                    result = Err(error);
+                    break;
+                }
                 Err(error) => eprintln!("runner claim failed: {error:#}"),
                 Ok(None) => {}
             }
@@ -120,22 +140,26 @@ impl Worker {
             }
             tokio::select! {
                 _ = shutdown.cancelled() => break,
+                _ = jobs.next(), if !jobs.is_empty() => {},
                 _ = sleep(Duration::from_secs(2)) => {}
             }
         }
-        Ok(())
+        while jobs.next().await.is_some() {}
+        result
     }
 
     async fn run_claim(&self, active: &CancellationToken, state: &State, job: &Job) -> Result<()> {
-        let directory = state.job_directory();
+        let directory = state
+            .job_directory()
+            .and_then(|dir| Ok((dir, crate::random_hex()?)));
         let (result, canceled, cleaned) = match &directory {
-            Ok(directory) => tokio::select! {
+            Ok((directory, scope)) => tokio::select! {
                 biased;
                 _ = active.cancelled() => (Err(anyhow::anyhow!("runner shutdown canceled the job")), true, false),
                 error = self.maintain_lease(job) => (Err(error), true, false),
                 result = async {
-                    let result = self.execute(&state.owner, directory, job).await;
-                    self.cleanup_claim(&state.owner, job).await;
+                    let result = self.execute((&state.owner, scope), directory, job).await;
+                    self.cleanup_claim(scope, job).await;
                     result
                 } => (result, false, true),
             },
@@ -147,8 +171,8 @@ impl Worker {
         };
 
         // A remote Docker exec can survive cancellation of the local CLI.
-        if !cleaned && directory.is_ok() {
-            self.cleanup_claim(&state.owner, job).await;
+        if !cleaned && let Ok((_, scope)) = &directory {
+            self.cleanup_claim(scope, job).await;
         }
 
         let (status, code, cache) = match result {
@@ -194,9 +218,9 @@ impl Worker {
         Err(last_error.expect("at least one status report was attempted"))
     }
 
-    async fn cleanup_claim(&self, owner: &str, job: &Job) {
+    async fn cleanup_claim(&self, scope: &str, job: &Job) {
         if let Executor::Docker(docker) = &self.executor
-            && let Err(error) = docker.cleanup(owner).await
+            && let Err(error) = docker.cleanup_claim(scope).await
         {
             let redactor = Redactor::new(&job.token, &Values::new());
             eprintln!(
@@ -232,7 +256,7 @@ impl Worker {
 
     async fn execute(
         &self,
-        owner: &str,
+        owner: (&str, &str),
         directory: &JobDirectory,
         job: &Job,
     ) -> Result<(i32, Option<(Cache, Redactor)>)> {
@@ -282,15 +306,7 @@ impl Worker {
             match &self.executor {
                 Executor::Docker(docker) => {
                     let container = docker
-                        .prepare(
-                            owner,
-                            directory,
-                            &workspace,
-                            job,
-                            &plan,
-                            &secrets,
-                            cache.as_ref(),
-                        )
+                        .prepare(owner, &workspace, job, &plan, &secrets, cache.as_ref())
                         .await?;
                     self.run_steps(
                         StepTarget::Docker(docker, &container),

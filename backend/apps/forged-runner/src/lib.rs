@@ -96,7 +96,21 @@ impl Runner {
     }
 
     pub async fn run(&self, shutdown: &CancellationToken, once: bool) -> Result<()> {
-        self.0.run(shutdown, once).await
+        self.run_pool(shutdown, once, 1).await
+    }
+
+    pub async fn run_pool(
+        &self,
+        shutdown: &CancellationToken,
+        once: bool,
+        concurrency: usize,
+    ) -> Result<()> {
+        if !(1..=64).contains(&concurrency)
+            || (concurrency != 1 && (once || matches!(self.0.executor, Executor::Shell)))
+        {
+            bail!("invalid concurrency for this runner mode");
+        }
+        self.0.run(shutdown, once, concurrency).await
     }
 }
 
@@ -125,13 +139,14 @@ fn find_docker() -> Result<PathBuf> {
     if let Some(path) = env::var_os("PATH") {
         for directory in env::split_paths(&path) {
             let candidate = directory.join("docker");
-            if let Ok(info) = candidate.metadata() {
-                if info.is_file() && info.permissions().mode() & 0o111 != 0 {
-                    if !candidate.is_absolute() {
-                        bail!("the Docker CLI must be on an absolute PATH entry");
-                    }
-                    return Ok(candidate);
+            if let Ok(info) = candidate.metadata()
+                && info.is_file()
+                && info.permissions().mode() & 0o111 != 0
+            {
+                if !candidate.is_absolute() {
+                    bail!("the Docker CLI must be on an absolute PATH entry");
                 }
+                return Ok(candidate);
             }
         }
     }
