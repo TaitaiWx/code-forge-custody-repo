@@ -3,7 +3,9 @@ use std::{collections::BTreeSet, time::Duration};
 use anyhow::{Context, Result, ensure};
 use axum::response::Response;
 use forged_git::ReadRepository;
-use forged_store::{CodeownerRequirements, branch_pattern_matches, valid_branch_pattern};
+use forged_store::{
+    CodeownerAssignment, CodeownerRequirements, branch_pattern_matches, valid_branch_pattern,
+};
 
 use super::{git::git_output, merge_blocked};
 
@@ -64,7 +66,11 @@ async fn review_principals(git: &ReadRepository, base: &str, head: &str) -> Resu
     };
     tokio::task::spawn_blocking(move || {
         let (matched, _) = match_paths(rules, paths)?;
-        let owners: BTreeSet<_> = matched.into_iter().flat_map(|rule| rule.owners).collect();
+        let owners: BTreeSet<_> = matched
+            .into_iter()
+            .flat_map(|rule| rule.groups)
+            .flat_map(|group| group.owners)
+            .collect();
         Ok(owners.into_iter().collect())
     })
     .await
@@ -73,7 +79,7 @@ async fn review_principals(git: &ReadRepository, base: &str, head: &str) -> Resu
 
 struct Rule {
     pattern: String,
-    owners: Vec<String>,
+    groups: Vec<CodeownerAssignment>,
 }
 
 pub(super) fn unavailable_for_merge(error: anyhow::Error) -> Response {
@@ -110,7 +116,7 @@ pub(super) async fn requirements_for_result(
         administrator: admin_required,
         assignments: owned_rules
             .into_iter()
-            .map(|rule| (rule.pattern, rule.owners))
+            .flat_map(|rule| rule.groups)
             .collect(),
     })
 }
@@ -178,15 +184,45 @@ fn rules_from_text(text: &str) -> Result<Vec<Rule>> {
         if parts.clone().next().is_none() {
             continue;
         }
-        let owners: Vec<String> = parts
-            .take_while(|owner| !owner.starts_with('#'))
-            .map(|owner| normalize_owner(owner.strip_prefix('@').unwrap_or(owner)))
-            .collect();
+        let fields: Vec<_> = parts.take_while(|field| !field.starts_with('#')).collect();
+        let mut groups = Vec::new();
+        for fields in fields.split(|part| *part == "|") {
+            let mut owners = fields.iter().copied().peekable();
+            let required = match owners.peek().and_then(|value| value.strip_suffix(':')) {
+                Some(value) => {
+                    let count = value
+                        .parse::<usize>()
+                        .context("invalid CODEOWNERS approval count")?;
+                    ensure!(
+                        (1..=100).contains(&count),
+                        "CODEOWNERS approval count must be 1 to 100"
+                    );
+                    owners.next();
+                    count
+                }
+                None => 1,
+            };
+            let owners = owners
+                .map(|owner| normalize_owner(owner.strip_prefix('@').unwrap_or(owner)))
+                .collect::<Vec<_>>();
+            ensure!(
+                !owners.is_empty()
+                    && owners
+                        .iter()
+                        .all(|owner| !owner.is_empty() && !owner.contains([':', '|'])),
+                "invalid CODEOWNERS owners"
+            );
+            groups.push(CodeownerAssignment {
+                pattern: pattern.to_owned(),
+                required,
+                owners,
+            });
+            ensure!(groups.len() <= 32, "too many CODEOWNERS approval groups");
+        }
         let inner = pattern.trim_matches('/');
         ensure!(
             !pattern.starts_with('!')
                 && !inner.is_empty()
-                && !owners.is_empty()
                 && inner
                     .split('/')
                     .all(|component| !matches!(component, "" | "..")
@@ -195,7 +231,7 @@ fn rules_from_text(text: &str) -> Result<Vec<Rule>> {
         );
         rules.push(Rule {
             pattern: pattern.into(),
-            owners,
+            groups,
         });
         ensure!(rules.len() <= MAX_RULES, "too many CODEOWNERS rules");
     }
@@ -320,4 +356,36 @@ fn path_matches(pattern: &str, path: &str) -> bool {
         }
     }
     matched[segments.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_matching_path_preserves_each_group_threshold() {
+        let rules = rules_from_text(
+            "* @admin\nbackend/ 2: @acme/dev @Alice | 1: @acme/security # critical",
+        )
+        .unwrap();
+        let (matched, _) = match_paths(rules, vec!["backend/lib.rs".into()]).unwrap();
+        assert_eq!(matched.len(), 1);
+        let groups = &matched[0].groups;
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].required, 2);
+        assert_eq!(groups[0].owners, ["acme/dev", "alice"]);
+        assert_eq!(groups[1].required, 1);
+    }
+
+    #[test]
+    fn rejects_missing_or_invalid_approval_thresholds() {
+        for line in [
+            "src/ 0: @team/dev",
+            "src/ 101: @team/dev",
+            "src/ 2: @team/dev |",
+            "src/ 2: # no reviewers",
+        ] {
+            assert!(rules_from_text(line).is_err(), "{line}");
+        }
+    }
 }
