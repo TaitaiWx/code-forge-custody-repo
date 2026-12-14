@@ -6,8 +6,8 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, Utc};
 use forged_store::Store;
+use jiff::Timestamp;
 use tokio_util::sync::CancellationToken;
 
 use super::{PAGE, running};
@@ -16,7 +16,7 @@ use crate::{http::registry::fs, object_storage::remove_local};
 pub(super) async fn expire(
     store: &Store,
     root: &Path,
-    before: DateTime<Utc>,
+    before: Timestamp,
     stop: &CancellationToken,
 ) -> Result<()> {
     let uploads = root.join("uploads");
@@ -45,7 +45,7 @@ pub(super) async fn expire(
     }
     store.expire_registry_blob_links(before).await?;
     if available {
-        sweep_staged_files(store, root, before.into(), stop).await?;
+        sweep_staged_files(store, root, before.try_into()?, stop).await?;
     }
     Ok(())
 }
@@ -53,7 +53,7 @@ pub(super) async fn expire(
 async fn expire_session(
     store: &Store,
     root: &Path,
-    before: DateTime<Utc>,
+    before: Timestamp,
     id: &str,
     available: bool,
 ) -> Result<()> {
@@ -72,7 +72,7 @@ async fn expire_session(
         UploadLock::Held(file) => file,
     };
     if store.expire_registry_upload(id, before).await? {
-        remove_if_stale(root, &name, &file, before.into()).await?;
+        remove_if_stale(root, &name, &file, before.try_into()?).await?;
     }
     Ok(())
 }

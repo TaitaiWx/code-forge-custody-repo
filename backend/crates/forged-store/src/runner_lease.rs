@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 
 use crate::{Pool, Store, catalog::now};
@@ -146,7 +146,7 @@ impl Store {
     ) -> Result<Option<String>> {
         let sql = format!("SELECT status FROM jobs WHERE {}", runner_lease_predicate());
         let hash = runner_job_token_hash(token);
-        let at = Utc::now().timestamp_millis();
+        let at = Timestamp::now().as_millisecond();
         for_pool!(self, |pool| sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(job_id)
             .bind(runner_id)
@@ -172,13 +172,13 @@ impl Store {
         macro_rules! renew {
             ($tx:expr) => {{
                 let mut tx = $tx;
-                let at = Utc::now();
-                let expires_at = (at + RUNNER_JOB_LEASE).timestamp_millis();
+                let at = Timestamp::now();
+                let expires_at = (at + RUNNER_JOB_LEASE).as_millisecond();
                 let result = sqlx::query(sqlx::AssertSqlSafe(sql))
                     .bind(job_id)
                     .bind(runner_id)
                     .bind(&hash)
-                    .bind(at.timestamp_millis())
+                    .bind(at.as_millisecond())
                     .bind(expires_at)
                     .execute(&mut *tx)
                     .await
@@ -218,7 +218,7 @@ impl Store {
              WHERE {LEASE_IDENTITY} AND jobs.status = 'running' AND {DISPATCHABLE_RUNNER_PIPELINE}"
         );
         let hash = runner_job_token_hash(token);
-        let at = Utc::now().timestamp_millis();
+        let at = Timestamp::now().as_millisecond();
         for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(job_id)
             .bind(runner_id)
@@ -248,7 +248,7 @@ impl Store {
                  AND (j.status = 'success' OR {DISPATCHABLE_RUNNER_PIPELINE})"
         );
         let hash = runner_job_token_hash(token);
-        let at = Utc::now().timestamp_millis();
+        let at = Timestamp::now().as_millisecond();
         for_pool!(self, |pool| sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(&hash)
             .bind(at)
@@ -288,7 +288,7 @@ impl Store {
                     .bind(job_id)
                     .bind(runner_id)
                     .bind(&hash)
-                    .bind(Utc::now().timestamp_millis())
+                    .bind(Timestamp::now().as_millisecond())
                     .fetch_one(&mut *tx)
                     .await
                     .context("check runner lease before appending logs")?;
@@ -363,17 +363,17 @@ impl Store {
         macro_rules! complete {
             ($tx:expr) => {{
                 let mut tx = $tx;
-                let at = Utc::now();
+                let at = Timestamp::now();
                 let finished_at = now();
                 let updated: Option<(i64, Option<i64>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(job_id)
                     .bind(runner_id)
                     .bind(&hash)
-                    .bind(at.timestamp_millis())
+                    .bind(at.as_millisecond())
                     .bind(status)
                     .bind(exit_code)
                     .bind(&finished_at)
-                    .bind((at + RUNNER_JOB_LEASE).timestamp_millis())
+                    .bind((at + RUNNER_JOB_LEASE).as_millisecond())
                     .fetch_optional(&mut *tx)
                     .await
                     .context("complete external job")?;
@@ -386,7 +386,7 @@ impl Store {
                         .bind(job_id)
                         .bind(runner_id)
                         .bind(&hash)
-                        .bind(at.timestamp_millis())
+                        .bind(at.as_millisecond())
                         .bind(status)
                         .bind(exit_code)
                         .fetch_one(&mut *tx)
@@ -419,7 +419,7 @@ impl Store {
                     .bind(job_id)
                     .bind(runner_id)
                     .bind(&hash)
-                    .bind(Utc::now().timestamp_millis())
+                    .bind(Timestamp::now().as_millisecond())
                     .fetch_optional(&mut *tx)
                     .await
                     .context("lock pipeline for external job completion")?;
@@ -432,7 +432,7 @@ impl Store {
     }
 
     /// Fail interrupted jobs while preserving their runner assignments for history.
-    pub async fn expire_runner_leases(&self, at: DateTime<Utc>) -> Result<()> {
+    pub async fn expire_runner_leases(&self, at: Timestamp) -> Result<()> {
         self.require_write_access()?;
         const EXPIRED: &str = "status = 'running'
             AND (runner_id IS NOT NULL OR runner_token_hash <> '') AND runner_lease_until <= $1";
@@ -456,7 +456,7 @@ impl Store {
             ($tx:expr) => {{
                 let mut tx = $tx;
                 let jobs: Vec<(i64, i64, Option<i64>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-                    .bind(at.timestamp_millis())
+                    .bind(at.as_millisecond())
                     .bind(now())
                     .fetch_all(&mut *tx)
                     .await

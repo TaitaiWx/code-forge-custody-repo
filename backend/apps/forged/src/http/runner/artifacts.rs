@@ -10,13 +10,13 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use chrono::{TimeDelta, Utc};
 use forged_objectstore::S3;
 use forged_store::{
     MAX_RUNNER_ARTIFACT_BYTES, RunnerArtifactDownload, RunnerArtifactError,
     RunnerArtifactReservation, Store, valid_runner_artifact_name,
 };
 use futures_util::{StreamExt, TryStreamExt, stream};
+use jiff::{SignedDuration, Timestamp};
 use tempfile::TempPath;
 use tokio::{io::AsyncWriteExt, time::timeout};
 use tokio_util::sync::CancellationToken;
@@ -31,7 +31,7 @@ const CLEANUP_POLL: Duration = Duration::from_secs(15);
 const CLEANUP_PASS_LIMIT: Duration = Duration::from_secs(90);
 const CLEANUP_OBJECT_LIMIT: Duration = Duration::from_secs(15);
 const CLEANUP_CONCURRENCY: usize = 8;
-const CLEANUP_RETRY: TimeDelta = TimeDelta::minutes(5);
+const CLEANUP_RETRY: SignedDuration = SignedDuration::from_mins(5);
 
 pub(crate) async fn recover_runner_artifacts(
     store: Store,
@@ -64,7 +64,9 @@ pub(crate) async fn recover_runner_artifacts(
 
 async fn sweep(store: &Store, artifacts: &FsPath, s3: Option<&S3>) -> anyhow::Result<()> {
     loop {
-        let due = store.claim_runner_artifact_cleanup(Utc::now()).await?;
+        let due = store
+            .claim_runner_artifact_cleanup(Timestamp::now())
+            .await?;
         if due.is_empty() {
             return Ok(());
         }
@@ -98,7 +100,7 @@ async fn sweep(store: &Store, artifacts: &FsPath, s3: Option<&S3>) -> anyhow::Re
                     false
                 }
             };
-            let retry = (!done).then(|| Utc::now() + CLEANUP_RETRY);
+            let retry = (!done).then(|| Timestamp::now() + CLEANUP_RETRY);
             store.finish_runner_artifact_cleanup(&cleanup, retry).await
         }))
         .buffer_unordered(CLEANUP_CONCURRENCY)

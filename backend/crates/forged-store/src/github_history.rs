@@ -1,4 +1,4 @@
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::{
@@ -19,7 +19,7 @@ pub struct GithubHistory {
 #[derive(Deserialize)]
 pub struct GithubItem {
     pub author: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub body: Option<String>,
     #[serde(flatten)]
     pub record: Record,
@@ -31,8 +31,8 @@ pub enum Record {
     Issue {
         number: i64,
         title: String,
-        updated_at: DateTime<Utc>,
-        closed_at: Option<DateTime<Utc>>,
+        updated_at: Timestamp,
+        closed_at: Option<Timestamp>,
         pull: Option<Pull>,
     },
     Comment {
@@ -45,7 +45,7 @@ pub enum Record {
         id: i64,
         tag: String,
         name: Option<String>,
-        updated_at: DateTime<Utc>,
+        updated_at: Timestamp,
         draft: bool,
         prerelease: bool,
     },
@@ -87,8 +87,8 @@ impl From<sqlx::Error> for GithubImportError {
 
 type Result<T> = std::result::Result<T, GithubImportError>;
 
-fn timestamp(value: &DateTime<Utc>) -> String {
-    value.to_rfc3339_opts(SecondsFormat::Nanos, true)
+fn timestamp(value: &Timestamp) -> String {
+    format!("{value:.9}")
 }
 
 impl Store {

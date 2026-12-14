@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, anyhow};
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     ArtifactDownload, Pool, Store,
@@ -10,9 +10,9 @@ use crate::{
 };
 
 pub const MAX_RUNNER_ARTIFACT_BYTES: u64 = 512 << 20;
-const RESERVATION_TTL: Duration = Duration::minutes(30);
-const S3_SETTLE_TIME: Duration = Duration::minutes(5);
-const CLEANUP_LEASE: Duration = Duration::minutes(2);
+const RESERVATION_TTL: SignedDuration = SignedDuration::from_mins(30);
+const S3_SETTLE_TIME: SignedDuration = SignedDuration::from_mins(5);
+const CLEANUP_LEASE: SignedDuration = SignedDuration::from_mins(2);
 const ACTIVE_JOB: &str = "j.status = 'running' AND j.id = $1
     AND j.runner_token_hash = $2 AND j.runner_lease_until > $3";
 
@@ -82,7 +82,7 @@ impl RunnerArtifactReservation {
     pub fn remaining(&self) -> std::time::Duration {
         let ms = self
             .expires_at
-            .saturating_sub(Utc::now().timestamp_millis());
+            .saturating_sub(Timestamp::now().as_millisecond());
         std::time::Duration::from_millis(u64::try_from(ms).unwrap_or_default())
     }
 }
@@ -145,7 +145,7 @@ impl Store {
              WHERE {ACTIVE_JOB} AND {DISPATCHABLE_RUNNER_PIPELINE}"
         );
         let hash = runner_job_token_hash(token);
-        let at = Utc::now().timestamp_millis();
+        let at = Timestamp::now().as_millisecond();
         macro_rules! load {
             ($pool:expr) => {
                 sqlx::query_as(sqlx::AssertSqlSafe(sql))
@@ -198,11 +198,11 @@ impl Store {
             &format!("artifact-{reservation_id}"),
         )
         .ok_or(RunnerArtifactError::InvalidArtifact)?;
-        let at = Utc::now();
-        let expires_at = (at + RESERVATION_TTL).timestamp_millis();
+        let at = Timestamp::now();
+        let expires_at = (at + RESERVATION_TTL).as_millisecond();
         let mut cleanup_after = expires_at;
         let location = if remote {
-            cleanup_after = (at + RESERVATION_TTL + S3_SETTLE_TIME).timestamp_millis();
+            cleanup_after = (at + RESERVATION_TTL + S3_SETTLE_TIME).as_millisecond();
             format!("s3:{remote_key}")
         } else {
             local_key
@@ -215,7 +215,7 @@ impl Store {
                     "DELETE FROM storage_upload_reservations WHERE org_id = $1 AND expires_at <= $2"
                 )
                 .bind(org)
-                .bind(at.timestamp_millis()),
+                .bind(at.as_millisecond()),
                 execute
             )?;
             storage_query!(
@@ -265,7 +265,7 @@ impl Store {
         let job = &reservation.job;
         let mut tx = self.begin_storage_transaction().await?;
         let quota = tx.lock_artifact_storage(job).await?;
-        let at = Utc::now().timestamp_millis();
+        let at = Timestamp::now().as_millisecond();
         if reservation.expires_at <= at {
             return Err(RunnerArtifactError::ReservationExpired);
         }
@@ -299,7 +299,7 @@ impl Store {
             )
             .bind(&reservation.reservation_id)
             .bind(&reservation.location)
-            .bind(Utc::now().timestamp_millis()),
+            .bind(Timestamp::now().as_millisecond()),
             fetch_optional
         )?;
         if pending.is_none() {
@@ -375,7 +375,7 @@ impl Store {
                      WHERE upload_id = $1 AND cleanup_lease_until = 0 AND cleanup_after > $2"
                 )
                 .bind(&reservation.reservation_id)
-                .bind(Utc::now().timestamp_millis()),
+                .bind(Timestamp::now().as_millisecond()),
                 execute
             )?;
         }
@@ -386,7 +386,7 @@ impl Store {
 
     pub async fn claim_runner_artifact_cleanup(
         &self,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<Vec<RunnerArtifactCleanup>> {
         self.require_write_access()?;
         let lock = match &self.pool {
@@ -405,8 +405,8 @@ impl Store {
         macro_rules! claim {
             ($pool:expr) => {
                 sqlx::query_as(sqlx::AssertSqlSafe(sql))
-                    .bind(at.timestamp_millis())
-                    .bind((at + CLEANUP_LEASE).timestamp_millis())
+                    .bind(at.as_millisecond())
+                    .bind((at + CLEANUP_LEASE).as_millisecond())
                     .fetch_all($pool)
                     .await
             };
@@ -456,7 +456,7 @@ impl Store {
     pub async fn finish_runner_artifact_cleanup(
         &self,
         cleanup: &RunnerArtifactCleanup,
-        retry_at: Option<DateTime<Utc>>,
+        retry_at: Option<Timestamp>,
     ) -> Result<()> {
         self.require_write_access()?;
         macro_rules! finish {
@@ -468,7 +468,7 @@ impl Store {
                     )
                     .bind(&cleanup.upload_id)
                     .bind(cleanup.cleanup_lease_until)
-                    .bind(retry_at.timestamp_millis())
+                    .bind(retry_at.as_millisecond())
                     .execute($pool)
                     .await
                     .map(|_| ())
@@ -597,7 +597,7 @@ impl UploadTransaction {
             sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(job_id)
                 .bind(hash)
-                .bind(Utc::now().timestamp_millis()),
+                .bind(Timestamp::now().as_millisecond()),
             fetch_optional
         )?
         .ok_or(RunnerArtifactError::LeaseLost)

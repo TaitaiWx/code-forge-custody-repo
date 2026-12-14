@@ -3,8 +3,8 @@ mod transport;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::Utc;
 use forged_store::{AuditDelivery, AuditDeliveryOutcome, Store};
+use jiff::Timestamp;
 use tokio::{
     task::JoinSet,
     time::{MissedTickBehavior, interval, timeout},
@@ -67,7 +67,9 @@ impl Dispatcher {
         if self.store.audit_delivery_engine().await? != "rust" {
             return Ok(Vec::new());
         }
-        self.store.claim_audit_deliveries(Utc::now(), limit).await
+        self.store
+            .claim_audit_deliveries(Timestamp::now(), limit)
+            .await
     }
 }
 

@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::{
     Store,
@@ -17,7 +17,7 @@ impl Store {
     pub async fn prune_scan_report_batch(
         &self,
         kind: ExpiringScanReport,
-        cutoff: DateTime<Utc>,
+        cutoff: Timestamp,
         after: i64,
     ) -> Result<(i64, Option<i64>)> {
         let table = match kind {
@@ -25,7 +25,7 @@ impl Store {
             ExpiringScanReport::Sast => "sast_reports",
         };
         let mut tx = self.begin_storage_transaction().await?;
-        let before = cutoff.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
+        let before = cutoff.strftime("%Y-%m-%dT%H:%M:%S%.9f").to_string();
         let before = before.trim_end_matches('0').trim_end_matches('.');
         let lock = tx.locking_sql("", " FOR UPDATE OF p, report");
         let sql = format!(

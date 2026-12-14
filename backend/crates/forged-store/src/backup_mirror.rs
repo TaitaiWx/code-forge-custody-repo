@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     Store,
@@ -19,13 +19,13 @@ impl Store {
         &self,
         target: &str,
         file: &str,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<BackupMirrorAttempt> {
         let mut tx = self.begin_storage_transaction().await?;
-        let cutoff = (at - TimeDelta::hours(1))
-            .format("%Y-%m-%dT%H:%M:%S%.9f")
+        let cutoff = (at - SignedDuration::from_hours(1))
+            .strftime("%Y-%m-%dT%H:%M:%S%.9f")
             .to_string();
-        let recorded_at = at.format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string();
+        let recorded_at = format!("{at:.9}");
         let previous: Option<String> = storage_query!(
             &mut tx,
             sqlx::query_scalar(

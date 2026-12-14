@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     SsoProviderVersion, Store,
@@ -8,7 +8,7 @@ use crate::{
     sso_providers::lock_sso_provider_version,
 };
 
-const REQUEST_TTL: TimeDelta = TimeDelta::minutes(10);
+const REQUEST_TTL: SignedDuration = SignedDuration::from_mins(10);
 
 #[derive(Default, sqlx::FromRow)]
 pub struct SamlRequestState {
@@ -18,7 +18,7 @@ pub struct SamlRequestState {
 
 pub struct SamlAssertionClaim {
     pub id: String,
-    pub expires: DateTime<Utc>,
+    pub expires: Timestamp,
 }
 
 impl Store {
@@ -53,7 +53,7 @@ impl Store {
         if !current_provider(&mut tx, version).await? {
             return Ok(None);
         }
-        let now = Utc::now();
+        let now = Timestamp::now();
         let state = if let Some(request) = request {
             let pending = storage_query!(
                 &mut tx,
@@ -63,7 +63,7 @@ impl Store {
                 )
                 .bind(provider)
                 .bind(sha256_hex(request))
-                .bind(now.timestamp_millis()),
+                .bind(now.as_millisecond()),
                 fetch_optional
             )
             .context("consume matching SAML authentication request")?;
@@ -76,7 +76,7 @@ impl Store {
         };
 
         for assertion in assertions {
-            let expiry = assertion.expires.max(now + REQUEST_TTL).timestamp_millis();
+            let expiry = assertion.expires.max(now + REQUEST_TTL).as_millisecond();
             let claim: Option<String> = storage_query!(
                 &mut tx,
                 sqlx::query_scalar(
@@ -114,7 +114,7 @@ pub(crate) async fn save_request(
         )
         .bind(provider)
         .bind(sha256_hex(request))
-        .bind((Utc::now() + REQUEST_TTL).timestamp_millis())
+        .bind((Timestamp::now() + REQUEST_TTL).as_millisecond())
         .bind(&state.return_to)
         .bind(&state.link_token),
         execute

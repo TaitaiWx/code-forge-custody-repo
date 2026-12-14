@@ -115,7 +115,7 @@ pub(super) fn verify(
         (audience.len() == 1 && claims.azp.is_none()) || claims.azp.as_deref() == Some(client_id),
         "invalid ID token authorized party"
     );
-    let now = chrono::Utc::now().timestamp() as f64;
+    let now = jiff::Timestamp::now().as_second() as f64;
     const SKEW: f64 = 60.;
     ensure!(
         now <= claims.exp + SKEW

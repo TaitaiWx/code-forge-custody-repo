@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use anyhow::{Context, Result};
-use chrono::Utc;
+use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -249,7 +249,7 @@ impl Store {
         }
         event_key.update(trigger);
         event_key.update(b"\0");
-        let now = Utc::now().format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string();
+        let now = format!("{:.9}", Timestamp::now());
 
         // Acquire the repository lock first to match repository moves and
         // CI queue creation lock ordering.

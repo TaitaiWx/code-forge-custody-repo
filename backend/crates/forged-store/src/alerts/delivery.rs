@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, anyhow};
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{Pool, Store};
 
-const LEASE: TimeDelta = TimeDelta::seconds(45);
+const LEASE: SignedDuration = SignedDuration::from_secs(45);
 
 #[derive(sqlx::FromRow)]
 pub struct AlertDelivery {
@@ -28,7 +28,7 @@ pub struct AlertDeliveryPayload {
 impl Store {
     pub async fn claim_alert_deliveries(
         &self,
-        at: DateTime<Utc>,
+        at: Timestamp,
         limit: i64,
     ) -> Result<Vec<AlertDelivery>> {
         self.require_write_access()?;
@@ -54,8 +54,8 @@ impl Store {
             ($pool:ident) => {
                 sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(&token)
-                    .bind((at + LEASE).timestamp_millis())
-                    .bind(at.timestamp_millis())
+                    .bind((at + LEASE).as_millisecond())
+                    .bind(at.as_millisecond())
                     .bind(limit)
                     .fetch_all($pool)
                     .await
@@ -76,7 +76,7 @@ impl Store {
                           d.state, d.value, d.fired_at
                    FROM alert_deliveries d JOIN alerts a ON a.id = d.alert_id
                    WHERE d.id = $1 AND d.lease_token = $2 AND d.lease_until_ms > $3 AND a.enabled <> 0";
-        let at = Utc::now().timestamp_millis();
+        let at = Timestamp::now().as_millisecond();
         macro_rules! fetch {
             ($pool:ident) => {
                 sqlx::query_as(sql)
@@ -97,7 +97,7 @@ impl Store {
     pub async fn alert_delivery_current(&self, delivery: &AlertDelivery) -> Result<bool> {
         let sql = "SELECT EXISTS (SELECT 1 FROM alert_deliveries
                    WHERE id = $1 AND lease_token = $2 AND lease_until_ms > $3)";
-        let now = Utc::now().timestamp_millis();
+        let now = Timestamp::now().as_millisecond();
         macro_rules! current {
             ($pool:ident) => {
                 sqlx::query_scalar(sql)
@@ -118,7 +118,7 @@ impl Store {
     pub async fn complete_alert_delivery(
         &self,
         delivery: &AlertDelivery,
-        retry_at: Option<DateTime<Utc>>,
+        retry_at: Option<Timestamp>,
     ) -> Result<()> {
         self.require_write_access()?;
         macro_rules! complete {
@@ -130,7 +130,7 @@ impl Store {
                     )
                     .bind(delivery.id)
                     .bind(&delivery.lease_token)
-                    .bind(at.timestamp_millis())
+                    .bind(at.as_millisecond())
                     .execute($pool)
                     .await
                     .map(|_| ()),

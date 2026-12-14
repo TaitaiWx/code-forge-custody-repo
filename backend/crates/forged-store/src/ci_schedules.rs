@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 
 use crate::{
     Pool, Repository, Store, WorkflowPlan,
@@ -10,12 +10,12 @@ use crate::{
 
 pub struct ScheduleCheckpoint<'a> {
     pub configuration: &'a str,
-    pub checked_through: DateTime<Utc>,
+    pub checked_through: Timestamp,
 }
 
 pub struct ScheduledPipeline<'a> {
     pub commit: &'a str,
-    pub minute: DateTime<Utc>,
+    pub minute: Timestamp,
     pub plan: &'a WorkflowPlan,
 }
 
@@ -42,7 +42,7 @@ impl Store {
         repository_id: i64,
         workflow: &str,
         configuration: &str,
-    ) -> Result<Option<DateTime<Utc>>> {
+    ) -> Result<Option<Timestamp>> {
         let sql = "SELECT checked_through FROM ci_schedule_checkpoints
             WHERE repo_id = $1 AND workflow = $2 AND configuration_hash = $3";
         macro_rules! fetch {
@@ -62,7 +62,7 @@ impl Store {
         .context("read CI schedule checkpoint")?;
         checked
             .map(|timestamp| {
-                DateTime::from_timestamp(timestamp, 0).context("invalid CI schedule checkpoint")
+                Timestamp::from_second(timestamp).context("invalid CI schedule checkpoint")
             })
             .transpose()
     }
@@ -101,9 +101,10 @@ impl Store {
         if let Some(pipeline) = pipeline {
             // Lock repository, workspace, and schedule marker in queue-creation order.
             ensure_dispatch_workspace(&mut tx, repository.id).await?;
-            let timestamp = DateTime::from_timestamp(minute_timestamp(pipeline.minute), 0)
+            let timestamp = Timestamp::from_second(minute_timestamp(pipeline.minute))
                 .context("invalid scheduled run minute")?
-                .to_rfc3339_opts(SecondsFormat::Secs, true);
+                .strftime("%Y-%m-%dT%H:%M:%SZ")
+                .to_string();
             let marker: Option<String> = storage_query!(
                 &mut tx,
                 sqlx::query_scalar(
@@ -163,6 +164,6 @@ impl Store {
     }
 }
 
-fn minute_timestamp(at: DateTime<Utc>) -> i64 {
-    at.timestamp().div_euclid(60) * 60
+fn minute_timestamp(at: Timestamp) -> i64 {
+    at.as_second().div_euclid(60) * 60
 }

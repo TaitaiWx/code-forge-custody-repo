@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     BrowserCredentialProof, Pool, Store,
@@ -11,7 +11,7 @@ use super::{PasskeyError, verified_browser};
 
 const REGISTRATION: &str = "passkey-registration-rust";
 const LOGIN: &str = "passkey-login-rust";
-const TTL: TimeDelta = TimeDelta::minutes(5);
+const TTL: SignedDuration = SignedDuration::from_mins(5);
 const SAVE: &str =
     "INSERT INTO auth_challenges (token_hash, kind, binding, user_id, payload, expires_at_ms)
     VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (kind, binding) DO UPDATE SET
@@ -40,7 +40,7 @@ impl Store {
                 .bind(browser_binding(origin, session))
                 .bind(browser.identity.id)
                 .bind(payload)
-                .bind((Utc::now() + TTL).timestamp_millis()),
+                .bind((Timestamp::now() + TTL).as_millisecond()),
             execute
         )
         .context("save passkey registration challenge")?;
@@ -58,7 +58,7 @@ impl Store {
     ) -> Result<()> {
         self.require_write_access()?;
         let hash = sha256_hex(token);
-        let expires = (Utc::now() + TTL).timestamp_millis();
+        let expires = (Timestamp::now() + TTL).as_millisecond();
         macro_rules! save {
             ($pool:ident) => {
                 sqlx::query(SAVE)
@@ -114,7 +114,7 @@ impl Store {
     ) -> Result<Option<String>> {
         self.require_write_access()?;
         let hash = sha256_hex(token);
-        let cutoff = Utc::now().timestamp_millis();
+        let cutoff = Timestamp::now().as_millisecond();
         let sql = "DELETE FROM auth_challenges WHERE token_hash = $1 AND kind = $2 AND binding = $3
             AND (user_id = $4 OR (user_id IS NULL AND CAST($4 AS BIGINT) IS NULL)) AND expires_at_ms > $5 RETURNING payload";
         macro_rules! claim {

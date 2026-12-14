@@ -9,7 +9,7 @@ use crate::{
     trash_purge::expired,
 };
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 #[derive(Clone, Copy)]
 pub enum AccountChange {
@@ -195,7 +195,7 @@ impl Store {
         Ok(())
     }
 
-    pub async fn retire_expired_account(&self, id: i64, cutoff: DateTime<Utc>) -> Result<bool> {
+    pub async fn retire_expired_account(&self, id: i64, cutoff: Timestamp) -> Result<bool> {
         self.change_account_with_password(id, AccountChange::Retire, None, Some(cutoff))
             .await
     }
@@ -205,7 +205,7 @@ impl Store {
         id: i64,
         change: AccountChange,
         checked_password: Option<&str>,
-        expiry_cutoff: Option<DateTime<Utc>>,
+        expiry_cutoff: Option<Timestamp>,
     ) -> Result<bool> {
         let mut tx = self.begin_account_lifecycle_change().await?;
         let changed =
@@ -239,7 +239,7 @@ pub(crate) async fn change_account_in(
     id: i64,
     change: AccountChange,
     checked_password: Option<&str>,
-    expiry_cutoff: Option<DateTime<Utc>>,
+    expiry_cutoff: Option<Timestamp>,
 ) -> Result<bool> {
     let lock = tx.locking_sql("", " FOR UPDATE");
     let sql = format!("{ACCOUNT_STATE}{lock}");

@@ -201,8 +201,7 @@ where
         let update = &record.push.updates[0];
         let actual = read_exact_ref(repository.as_ref(), &update.name, update.after.len()).await?;
         confirmed = confirms_update(actual, update);
-        expired = (chrono::Utc::now() - record.push.at)
-            .to_std()
+        expired = std::time::Duration::try_from(jiff::Timestamp::now() - record.push.at)
             .is_ok_and(|age| age > UNCONFIRMED_TTL);
     }
     spawn_blocking(move || {

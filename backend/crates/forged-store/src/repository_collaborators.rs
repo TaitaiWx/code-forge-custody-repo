@@ -1,5 +1,5 @@
 use anyhow::Context;
-use chrono::DateTime;
+use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::{
@@ -82,8 +82,10 @@ impl Store {
         )
         .context("list visible repositories")?;
         for repository in &mut repositories {
-            repository.updated_at = DateTime::parse_from_rfc3339(&repository.updated_at)
-                .map(|timestamp| timestamp.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+            repository.updated_at = repository
+                .updated_at
+                .parse::<Timestamp>()
+                .map(|timestamp| format!("{timestamp:.0}"))
                 .unwrap_or_else(|_| "0001-01-01T00:00:00Z".to_owned());
         }
         Ok(repositories)

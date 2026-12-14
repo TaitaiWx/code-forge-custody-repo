@@ -5,7 +5,7 @@ pub use delivery::{AlertDelivery, AlertDeliveryPayload};
 pub use metrics::AlertMetrics;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -63,9 +63,9 @@ pub enum AlertChange {
 }
 
 impl Store {
-    pub async fn acquire_alert_evaluator(&self, token: &str, at: DateTime<Utc>) -> Result<bool> {
+    pub async fn acquire_alert_evaluator(&self, token: &str, at: Timestamp) -> Result<bool> {
         self.require_write_access()?;
-        let expires = (at + TimeDelta::seconds(90)).timestamp_millis();
+        let expires = (at + SignedDuration::from_secs(90)).as_millisecond();
         let sql =
             "UPDATE alert_evaluator SET lease_token = $1, lease_until_ms = $2, engine = 'rust'
                    WHERE id = 1 AND (lease_token = $1 OR lease_until_ms <= $3) RETURNING id";
@@ -74,7 +74,7 @@ impl Store {
                 sqlx::query_scalar::<_, i64>(sql)
                     .bind(token)
                     .bind(expires)
-                    .bind(at.timestamp_millis())
+                    .bind(at.as_millisecond())
                     .fetch_optional($pool)
                     .await
             };
@@ -123,7 +123,7 @@ impl Store {
             "SELECT lease_until_ms FROM alert_evaluator WHERE id = 1 FOR UPDATE",
         );
         let expires: i64 = storage_query!(&mut tx, sqlx::query_scalar(lease_sql), fetch_one)?;
-        let at = Utc::now().timestamp_millis();
+        let at = Timestamp::now().as_millisecond();
         if expires > at {
             return Ok(false);
         }
@@ -252,7 +252,7 @@ impl Store {
         evaluator: &str,
         rule: &AlertRule,
         value: f64,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<()> {
         let breached = match rule.op.as_str() {
             ">" => value > rule.threshold,
@@ -260,7 +260,7 @@ impl Store {
             _ => return Ok(()),
         };
         let state = if breached { "firing" } else { "ok" };
-        let timestamp = at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+        let timestamp = format!("{at:.9}");
         let mut tx = self.begin_storage_transaction().await?;
         let current_evaluator = "SELECT id FROM alert_evaluator
                                  WHERE id = 1 AND lease_token = $1 AND lease_until_ms > $2";
@@ -269,7 +269,7 @@ impl Store {
             &mut tx,
             sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                 .bind(evaluator)
-                .bind(Utc::now().timestamp_millis()),
+                .bind(Timestamp::now().as_millisecond()),
             fetch_optional
         )?;
         if lease.is_none() {
@@ -294,7 +294,7 @@ impl Store {
                     "INSERT INTO alert_deliveries (alert_id, state, value, fired_at, available_at_ms)
                      VALUES ($1, $2, $3, $4, $5)"
                 )
-                .bind(rule.id).bind(state).bind(value).bind(timestamp).bind(at.timestamp_millis()),
+                .bind(rule.id).bind(state).bind(value).bind(timestamp).bind(at.as_millisecond()),
                 execute
             )?;
         }

@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use tempfile::{Builder, TempDir};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -59,7 +59,7 @@ pub struct QueueCandidateRequest<'a> {
     pub message: &'a str,
     pub author_name: &'a str,
     pub author_email: &'a str,
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     pub drivers: &'a MergeDriverPolicy,
 }
 
@@ -370,7 +370,7 @@ impl ReadRepository {
         ensure!(status.success(), "could not inspect merge queue tree");
         verify_checkout_tree(&tree_entries)?;
 
-        let date = at.to_rfc3339_opts(SecondsFormat::Secs, true);
+        let date = format!("{at:.0}");
         let mut commit = scratch.command(true);
         commit
             .args(["commit-tree", &tree, "-p", before, "-p", head])

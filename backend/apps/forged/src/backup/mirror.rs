@@ -1,8 +1,8 @@
 use std::{path::Path, process::Stdio, time::Duration};
 
 use anyhow::{Context, Result, bail, ensure};
-use chrono::Utc;
 use forged_store::{BackupMirrorAttempt, Store};
+use jiff::Timestamp;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
@@ -53,7 +53,7 @@ async fn mirror_target(
             break;
         }
         let id = match store
-            .start_backup_mirror(target, &file.name, Utc::now())
+            .start_backup_mirror(target, &file.name, Timestamp::now())
             .await?
         {
             BackupMirrorAttempt::AlreadySent => continue,

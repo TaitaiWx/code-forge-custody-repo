@@ -18,7 +18,7 @@ pub(crate) fn run(
                 break;
             }
             let mut busy = false;
-            match store.claim_notification_mail(chrono::Utc::now()).await {
+            match store.claim_notification_mail(jiff::Timestamp::now()).await {
                 Ok(batch) => {
                     busy = batch.len() == 4;
                     let mut tasks = tokio::task::JoinSet::new();

@@ -1,12 +1,12 @@
 use std::{future::Future, io, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, TimeDelta, Utc};
 use forged_git::ReadRepository;
 use forged_store::{
     Identity, MergeQueueSetting, MergeQueueWork, PullRequest, QueueMergeCandidate,
     QueueScanDecision, QueueScanInput, QueueTerminal, ReadableRepository, Store,
 };
+use jiff::{SignedDuration, Timestamp};
 use tokio::time::{MissedTickBehavior, interval};
 use tokio_util::sync::CancellationToken;
 
@@ -29,7 +29,7 @@ use publication::publish;
 
 const BATCH_SIZE: i64 = 16;
 const TICK: Duration = Duration::from_secs(2);
-const CHECK_TIMEOUT: TimeDelta = TimeDelta::hours(2);
+const CHECK_TIMEOUT: SignedDuration = SignedDuration::from_hours(2);
 
 struct Advisory {
     source: Option<String>,
@@ -376,7 +376,7 @@ async fn advance(
                     dependency_job: &review.setting.dependency_scan_job,
                     sast_job: &review.setting.sast_scan_job,
                     advisory_source: advisory.source.as_deref(),
-                    now: Utc::now(),
+                    now: Timestamp::now(),
                     deadline,
                     rescan_interval: advisory.interval,
                 })
@@ -398,7 +398,7 @@ async fn advance(
             )
             .await
         }
-        _ if Utc::now() >= deadline => {
+        _ if Timestamp::now() >= deadline => {
             finish(
                 state,
                 entry,
@@ -424,6 +424,6 @@ async fn finish(
     Ok(())
 }
 
-fn timestamp(text: &str) -> Result<DateTime<Utc>> {
-    Ok(DateTime::parse_from_rfc3339(text)?.with_timezone(&Utc))
+fn timestamp(text: &str) -> Result<Timestamp> {
+    Ok(text.parse::<Timestamp>()?)
 }

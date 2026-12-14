@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::DateTime;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Value, json};
 
@@ -129,21 +129,12 @@ struct SecretScanFinding {
 }
 
 fn branch_timestamp<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
-    let timestamp = DateTime::parse_from_rfc3339(value)
-        .map(|date| date.format("%Y-%m-%dT%H:%M:%SZ").to_string());
+    let timestamp = value.parse::<Timestamp>().map(|date| format!("{date:.0}"));
     serializer.serialize_str(timestamp.as_deref().unwrap_or("0001-01-01T00:00:00Z"))
 }
 
 fn policy_timestamp<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
-    let timestamp = DateTime::parse_from_rfc3339(value).map(|date| {
-        let raw = date.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
-        let fraction_trimmed = raw.trim_end_matches('0').trim_end_matches('.');
-        if date.offset().local_minus_utc() == 0 {
-            format!("{fraction_trimmed}Z")
-        } else {
-            format!("{fraction_trimmed}{}", date.format("%:z"))
-        }
-    });
+    let timestamp = value.parse::<Timestamp>().map(|at| at.to_string());
     serializer.serialize_str(timestamp.as_deref().unwrap_or("0001-01-01T00:00:00Z"))
 }
 

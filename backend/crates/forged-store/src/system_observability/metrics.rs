@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::{Pool, RUNNER_HEARTBEAT_GRACE, Store, runner_lease::DISPATCHABLE_RUNNER_PIPELINE};
 
@@ -41,13 +41,13 @@ impl Store {
     }
 
     pub(crate) async fn metric_counts(&self) -> Result<MetricCounts> {
-        self.metric_counts_at(Utc::now()).await
+        self.metric_counts_at(Timestamp::now()).await
     }
 
-    async fn metric_counts_at(&self, now: DateTime<Utc>) -> Result<MetricCounts> {
-        let timestamp = now.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
+    async fn metric_counts_at(&self, now: Timestamp) -> Result<MetricCounts> {
+        let timestamp = now.strftime("%Y-%m-%dT%H:%M:%S%.9f").to_string();
         let cutoff = (now - RUNNER_HEARTBEAT_GRACE)
-            .format("%Y-%m-%dT%H:%M:%S%.9f")
+            .strftime("%Y-%m-%dT%H:%M:%S%.9f")
             .to_string();
         let sql = format!(
             "SELECT
@@ -74,7 +74,7 @@ impl Store {
             ($pool:expr) => {
                 sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(&timestamp)
-                    .bind(now.timestamp_millis())
+                    .bind(now.as_millisecond())
                     .bind(&cutoff)
                     .fetch_one($pool)
                     .await
@@ -100,7 +100,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Duration, Utc};
+    use jiff::{SignedDuration, Timestamp};
 
     use crate::{Access, Database, Pool, RUNNER_HEARTBEAT_GRACE, Store};
 
@@ -126,10 +126,10 @@ mod tests {
         )
         .execute(pool)
         .await?;
-        let heartbeat = "2025-01-01T00:00:00Z".parse::<DateTime<Utc>>()?;
-        let grace = Duration::from_std(RUNNER_HEARTBEAT_GRACE)?;
+        let heartbeat = "2025-01-01T00:00:00Z".parse::<Timestamp>()?;
+        let grace = SignedDuration::try_from(RUNNER_HEARTBEAT_GRACE)?;
         let before_expiry = store
-            .metric_counts_at(heartbeat + grace - Duration::nanoseconds(1))
+            .metric_counts_at(heartbeat + grace - SignedDuration::from_nanos(1))
             .await?;
         let expired = store.metric_counts_at(heartbeat + grace).await?;
         assert_eq!(before_expiry.online_external_runners, 1);

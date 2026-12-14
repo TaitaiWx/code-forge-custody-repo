@@ -6,9 +6,9 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use chrono::DateTime;
 use forged_store::{AdminAuditEvent, AuditDeliveryPayload, AuditDestination};
 use hmac::{Hmac, Mac};
+use jiff::Timestamp;
 use reqwest::{Client, StatusCode, header};
 use sha2::Sha256;
 use tokio::{net::UdpSocket, time::timeout};
@@ -114,7 +114,7 @@ fn json_body(event: &AdminAuditEvent) -> Result<Vec<u8>, Failure> {
 
 fn syslog_line(event: &AdminAuditEvent, tag: &str) -> Result<String> {
     let event = &event.event;
-    let timestamp = DateTime::parse_from_rfc3339(&event.ts)?.format("%b %e %H:%M:%S");
+    let timestamp = event.ts.parse::<Timestamp>()?.strftime("%b %e %H:%M:%S");
     let tag = if tag.is_empty() { "forged" } else { tag };
     let line = format!(
         "<134>{timestamp} {} {tag}[{}]: action={} actor={} target={}/{} ip={} detail={}",

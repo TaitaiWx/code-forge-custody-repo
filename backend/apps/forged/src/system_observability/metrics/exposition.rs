@@ -3,8 +3,8 @@ use std::{
     sync::atomic::Ordering,
 };
 
-use chrono::DateTime;
 use forged_store::{AuditSinkMetrics, DatabaseMetrics, MetricCounts};
+use jiff::Timestamp;
 
 use crate::VERSION;
 
@@ -202,7 +202,7 @@ fn write_audit_sinks(out: &mut String, sinks: &[AuditSinkMetrics]) {
             } else {
                 &sink.last_ok_at
             };
-            let timestamp = DateTime::parse_from_rfc3339(time).map_or(0, |time| time.timestamp());
+            let timestamp = time.parse::<Timestamp>().map_or(0, |time| time.as_second());
             let _ = writeln!(
                 out,
                 "forged_{name}{{sink=\"{}\",kind=\"{}\"}} {timestamp}",

@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::Utc;
+use jiff::Timestamp;
 
 use crate::{
     Store,
@@ -149,7 +149,7 @@ impl Store {
                 )
                 .bind(job_id)
                 .bind(inventory)
-                .bind(Utc::now().timestamp_millis()),
+                .bind(Timestamp::now().as_millisecond()),
                 execute
             )
             .context("schedule advisory rescan")?;
@@ -188,7 +188,7 @@ async fn load_scan_lease(
         sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(job_id)
             .bind(attempt)
-            .bind(Utc::now().timestamp_millis()),
+            .bind(Timestamp::now().as_millisecond()),
         fetch_optional
     )
     .context("authorize scan report job lease")

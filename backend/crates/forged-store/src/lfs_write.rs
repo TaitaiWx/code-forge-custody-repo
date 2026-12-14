@@ -1,10 +1,10 @@
 use crate::{Access, Pool, Store, catalog};
 use anyhow::Context;
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use sqlx::{Postgres, Sqlite, Transaction};
 use std::fmt;
 
-const RESERVATION_TTL: Duration = Duration::minutes(30);
+const RESERVATION_TTL: SignedDuration = SignedDuration::from_mins(30);
 const MAINTENANCE_MESSAGE: &str =
     "SELECT maintenance_msg FROM site_settings WHERE id = 1 AND maintenance <> 0";
 
@@ -76,7 +76,7 @@ impl LfsUploadReservation {
     pub fn remaining(&self) -> std::time::Duration {
         let remaining = self
             .expires_at
-            .saturating_sub(Utc::now().timestamp_millis());
+            .saturating_sub(Timestamp::now().as_millisecond());
         std::time::Duration::from_millis(u64::try_from(remaining).unwrap_or_default())
     }
 }
@@ -115,10 +115,10 @@ macro_rules! query {
 pub(crate) use query as storage_query;
 
 impl Store {
-    pub async fn expire_storage_reservations(&self, at: DateTime<Utc>) -> anyhow::Result<()> {
+    pub async fn expire_storage_reservations(&self, at: Timestamp) -> anyhow::Result<()> {
         self.require_write_access()?;
         let sql = "DELETE FROM storage_upload_reservations WHERE expires_at <= $1";
-        let cutoff = at.timestamp_millis();
+        let cutoff = at.as_millisecond();
         match &self.pool {
             Pool::Sqlite(pool) => sqlx::query(sql)
                 .bind(cutoff)
@@ -168,8 +168,8 @@ impl Store {
 
         let mut tx = self.begin_storage_transaction().await?;
         let (repository, quota) = tx.authorize_upload(repository_id, writer_id).await?;
-        let now = Utc::now();
-        let expires_at = (now + RESERVATION_TTL).timestamp_millis();
+        let now = Timestamp::now();
+        let expires_at = (now + RESERVATION_TTL).as_millisecond();
         let id = if let Some(org_id) = repository.root_org_id {
             let growth = tx.lfs_growth(repository_id, oid, size).await?.max(0);
             if quota > 0
@@ -196,7 +196,7 @@ impl Store {
                     "DELETE FROM storage_upload_reservations WHERE org_id = $1 AND expires_at <= $2"
                 )
                 .bind(org_id)
-                .bind(now.timestamp_millis()),
+                .bind(now.as_millisecond()),
                 execute
             )?;
             query!(
@@ -244,7 +244,7 @@ impl Store {
         let (repository, _) = tx
             .authorize_upload(reservation.repository_id, reservation.writer_id)
             .await?;
-        let now = Utc::now().timestamp_millis();
+        let now = Timestamp::now().as_millisecond();
         if repository != reservation.repository || now >= reservation.expires_at {
             return Err(LfsUploadError::ReservationExpired);
         }

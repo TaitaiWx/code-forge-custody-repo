@@ -67,7 +67,7 @@ impl Telemetry {
                 config.sample,
             ))));
         let provider = match config.exporter.as_str() {
-            "stdout" => builder.with_batch_exporter(opentelemetry_stdout::SpanExporter::default()),
+            "stdout" => builder.with_batch_exporter(StdoutExporter::default()),
             "otlp" | "otlphttp" => builder.with_batch_exporter(otlp_exporter(config)?),
             _ => bail!("unknown FORGED_OTEL_EXPORTER, expected otlp, stdout, or off"),
         }
@@ -94,6 +94,32 @@ impl Telemetry {
         if !matches!(result, Ok(Ok(()))) {
             eprintln!("OpenTelemetry could not flush all traces before shutdown");
         }
+    }
+}
+
+#[derive(Debug, Default)]
+struct StdoutExporter {
+    resource: opentelemetry_proto::transform::common::tonic::ResourceAttributesWithSchema,
+}
+
+impl SpanExporter for StdoutExporter {
+    async fn export(&self, spans: Vec<SpanData>) -> OTelSdkResult {
+        use opentelemetry_proto::{
+            tonic::collector::trace::v1::ExportTraceServiceRequest,
+            transform::trace::tonic::group_spans_by_resource_and_scope,
+        };
+        use std::io::Write;
+        let batch = ExportTraceServiceRequest {
+            resource_spans: group_spans_by_resource_and_scope(spans, &self.resource),
+        };
+        let mut output = std::io::stdout().lock();
+        serde_json::to_writer(&mut output, &batch)
+            .and_then(|()| writeln!(output).map_err(serde_json::Error::io))
+            .map_err(|err| opentelemetry_sdk::error::OTelSdkError::InternalFailure(err.to_string()))
+    }
+
+    fn set_resource(&mut self, resource: &Resource) {
+        self.resource = resource.into();
     }
 }
 

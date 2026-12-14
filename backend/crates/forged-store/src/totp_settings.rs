@@ -1,6 +1,6 @@
 use anyhow::{Context, anyhow};
-use chrono::Utc;
 use data_encoding::BASE32_NOPAD;
+use jiff::Timestamp;
 
 use crate::{
     LoginContext, Pool, Store,
@@ -99,7 +99,7 @@ impl Store {
         if factor.secret.is_empty() {
             return Err(TotpSettingsError::NotEnrolled);
         }
-        if !verify_code(&factor.secret, code, Utc::now().timestamp()) {
+        if !verify_code(&factor.secret, code, Timestamp::now().as_second()) {
             return Err(TotpSettingsError::InvalidCode);
         }
         set_factor(&mut tx, &factor, &factor.secret, true).await?;
@@ -126,7 +126,7 @@ impl Store {
         if !factor.enabled {
             return Err(TotpSettingsError::Disabled);
         }
-        if !verify_code(&factor.secret, code, Utc::now().timestamp()) {
+        if !verify_code(&factor.secret, code, Timestamp::now().as_second()) {
             return Err(TotpSettingsError::InvalidCode);
         }
         set_factor(&mut tx, &factor, "", false).await?;

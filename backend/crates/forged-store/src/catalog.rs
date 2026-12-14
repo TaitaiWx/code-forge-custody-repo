@@ -6,7 +6,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use argon2::password_hash::{PasswordHasher, SaltString};
 use argon2::{Algorithm, Argon2, Params, Version};
-use chrono::Utc;
+use jiff::Timestamp;
 use serde::Serialize;
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -317,7 +317,7 @@ impl Store {
 }
 
 pub(crate) fn now() -> String {
-    Utc::now().format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string()
+    format!("{:.9}", Timestamp::now())
 }
 
 pub(crate) fn hash_password(password: &str) -> Result<String> {

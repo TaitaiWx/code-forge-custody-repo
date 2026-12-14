@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     Pool, Store,
@@ -12,7 +12,7 @@ use crate::{
     runner_lease::{RUNNER_JOB_SCOPE, runner_job_token_hash},
 };
 
-const DELETION_LEASE: TimeDelta = TimeDelta::minutes(3);
+const DELETION_LEASE: SignedDuration = SignedDuration::from_mins(3);
 pub const HOST_SHELL_CACHE_PREFIX: &str = "workflow-shell:";
 
 pub struct WorkflowCacheScope {
@@ -259,13 +259,13 @@ impl Store {
         self.cancel_cache_staging(&reservation.staging).await;
     }
 
-    pub async fn prune_workflow_cache_entries(&self, cutoff: DateTime<Utc>) -> Result<u64> {
+    pub async fn prune_workflow_cache_entries(&self, cutoff: Timestamp) -> Result<u64> {
         self.require_write_access()?;
         let lock = match &self.pool {
             Pool::Sqlite(_) => "",
             Pool::Postgres(_) => " FOR UPDATE SKIP LOCKED",
         };
-        let cutoff = cutoff.to_rfc3339_opts(SecondsFormat::Nanos, true);
+        let cutoff = format!("{cutoff:.9}");
         let sql = format!(
             "DELETE FROM ci_cache WHERE id IN (
                 SELECT id FROM ci_cache WHERE last_used_at < $1
@@ -282,7 +282,7 @@ impl Store {
 
     pub async fn claim_workflow_cache_deletions(
         &self,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<Vec<WorkflowCacheDeletion>> {
         self.require_write_access()?;
         let lock = match &self.pool {
@@ -297,8 +297,8 @@ impl Store {
             RETURNING blob_path AS location, repo_id, retry_at AS lease_until"
         );
         for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
-            .bind(at.timestamp_millis())
-            .bind((at + DELETION_LEASE).timestamp_millis())
+            .bind(at.as_millisecond())
+            .bind((at + DELETION_LEASE).as_millisecond())
             .fetch_all(pool)
             .await)
         .context("claim CI cache blob deletions")
@@ -320,7 +320,7 @@ impl Store {
     pub async fn finish_workflow_cache_deletion(
         &self,
         deletion: &WorkflowCacheDeletion,
-        retry_at: Option<DateTime<Utc>>,
+        retry_at: Option<Timestamp>,
     ) -> Result<()> {
         self.require_write_access()?;
         if let Some(retry_at) = retry_at {
@@ -330,7 +330,7 @@ impl Store {
             )
             .bind(&deletion.location)
             .bind(deletion.lease_until)
-            .bind(retry_at.timestamp_millis())
+            .bind(retry_at.as_millisecond())
             .execute(pool)
             .await
             .map(|_| ())
@@ -393,7 +393,7 @@ async fn authorize_write(
             .bind(job_id)
             .bind(repo_id)
             .bind(runner_job_token_hash(token))
-            .bind(Utc::now().timestamp_millis()),
+            .bind(Timestamp::now().as_millisecond()),
         fetch_optional
     )?;
     let (trigger, reference) = attempt.ok_or(InvalidLease)?;

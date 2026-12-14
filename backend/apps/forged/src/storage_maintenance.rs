@@ -5,9 +5,9 @@ mod trash;
 use std::{io, path::PathBuf, time::Duration};
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, TimeDelta, Utc};
 use forged_objectstore::S3;
 use forged_store::Store;
+use jiff::{SignedDuration, Timestamp};
 use tokio::time::{MissedTickBehavior, interval};
 use tokio_util::sync::CancellationToken;
 
@@ -124,7 +124,7 @@ impl StorageMaintenance {
         if let Err(error) = crate::repository_storage::refresh_sizes_if_due(
             store,
             &self.repositories,
-            Utc::now(),
+            Timestamp::now(),
             stop,
         )
         .await
@@ -141,8 +141,8 @@ impl StorageMaintenance {
     }
 }
 
-fn retention_cutoff(now: DateTime<Utc>, days: i64) -> Option<DateTime<Utc>> {
+fn retention_cutoff(now: Timestamp, days: i64) -> Option<Timestamp> {
     let days = if days > 0 { days } else { 30 };
-    let retention = TimeDelta::try_days(days)?;
-    now.checked_sub_signed(retention)
+    let retention = days.checked_mul(86400).map(SignedDuration::from_secs)?;
+    now.checked_sub(retention).ok()
 }

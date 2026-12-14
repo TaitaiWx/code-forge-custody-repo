@@ -12,9 +12,9 @@ use std::{
 };
 
 use anyhow::{Result, anyhow};
-use chrono::Utc;
 use forged_git::RepositoryReadLock;
 use forged_store::{PushMirror, PushMirrorSource, PushMirrorWork, Store};
+use jiff::Timestamp;
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
@@ -80,7 +80,7 @@ impl Synchronizer {
     async fn process_one(&self) -> Result<bool> {
         let candidates = self
             .store
-            .due_push_mirrors(Utc::now().timestamp_millis(), 32)
+            .due_push_mirrors(Timestamp::now().as_millisecond(), 32)
             .await?;
         for work in candidates {
             let id = work.id;
@@ -103,7 +103,7 @@ impl Synchronizer {
         let Some(mirror) = self.store.get_push_mirror(work.repo_id, work.id).await? else {
             return Ok(false);
         };
-        if !mirror.config.enabled || mirror.next_run_at_ms > Utc::now().timestamp_millis() {
+        if !mirror.config.enabled || mirror.next_run_at_ms > Timestamp::now().as_millisecond() {
             return Ok(false);
         }
         let Some(mut source) = self.store.push_mirror_source(work.repo_id).await? else {
@@ -157,7 +157,7 @@ impl Synchronizer {
                 &mirror,
                 status,
                 &reason,
-                Utc::now().timestamp_millis() + interval,
+                Timestamp::now().as_millisecond() + interval,
             )
             .await?;
         Ok(true)

@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use super::{Pool, query_packages};
 use crate::{
@@ -26,14 +26,14 @@ pub struct RegistryBlob {
     pub size: i64,
 }
 
-fn cutoff(value: DateTime<Utc>) -> String {
-    value.format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string()
+fn cutoff(value: Timestamp) -> String {
+    format!("{value:.9}")
 }
 
 impl Store {
     pub async fn expired_registry_uploads(
         &self,
-        before: DateTime<Utc>,
+        before: Timestamp,
         after: &str,
         limit: i64,
     ) -> Result<Vec<String>> {
@@ -54,7 +54,7 @@ impl Store {
         .context("list expired registry uploads")
     }
 
-    pub async fn expire_registry_upload(&self, id: &str, before: DateTime<Utc>) -> Result<bool> {
+    pub async fn expire_registry_upload(&self, id: &str, before: Timestamp) -> Result<bool> {
         self.require_write_access()?;
         let sql = "DELETE FROM package_uploads WHERE uuid = $1 AND started_at <= $2 RETURNING uuid";
         let before = cutoff(before);
@@ -77,7 +77,7 @@ impl Store {
         .context("check registry upload session")
     }
 
-    pub async fn expire_registry_blob_links(&self, before: DateTime<Utc>) -> Result<()> {
+    pub async fn expire_registry_blob_links(&self, before: Timestamp) -> Result<()> {
         self.require_write_access()?;
         let before = cutoff(before);
         query_packages!(self, |pool| sqlx::query(
@@ -92,7 +92,7 @@ impl Store {
 
     pub async fn registry_gc_candidates(
         &self,
-        before: DateTime<Utc>,
+        before: Timestamp,
         after: &str,
         limit: i64,
     ) -> Result<Vec<String>> {
@@ -113,11 +113,7 @@ impl Store {
 
     /// Keep the shared-volume GC lock exclusive until filesystem and database
     /// removal complete. Package publication takes the same lock in shared mode.
-    pub async fn registry_blob_reclaimable(
-        &self,
-        digest: &str,
-        before: DateTime<Utc>,
-    ) -> Result<bool> {
+    pub async fn registry_blob_reclaimable(&self, digest: &str, before: Timestamp) -> Result<bool> {
         let sql = format!(
             "SELECT EXISTS (SELECT 1 FROM package_blobs WHERE digest = $1 AND created_at < $2 AND {UNREFERENCED})"
         );
@@ -133,7 +129,7 @@ impl Store {
     pub async fn remove_registry_blob_record(
         &self,
         digest: &str,
-        before: DateTime<Utc>,
+        before: Timestamp,
     ) -> Result<bool> {
         self.require_write_access()?;
         let sql = format!(

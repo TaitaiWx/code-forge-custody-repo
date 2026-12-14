@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::DateTime;
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -344,18 +344,13 @@ fn activity_limit(limit: i64) -> i64 {
 }
 
 fn timestamp(value: &str, fractional: bool) -> String {
-    DateTime::parse_from_rfc3339(value)
+    value
+        .parse::<Timestamp>()
         .map(|time| {
             if !fractional {
-                return time.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+                return format!("{time:.0}");
             }
-            let seconds = time.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
-            let offset = time.format("%:z").to_string();
-            let suffix = if offset == "+00:00" { "Z" } else { &offset };
-            format!(
-                "{}{suffix}",
-                seconds.trim_end_matches('0').trim_end_matches('.')
-            )
+            time.to_string()
         })
         .unwrap_or_else(|_| "0001-01-01T00:00:00Z".to_owned())
 }

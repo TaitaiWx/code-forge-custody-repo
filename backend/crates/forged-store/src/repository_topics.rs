@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use anyhow::{Context, Result};
-use chrono::DateTime;
+use jiff::Timestamp;
 use serde::{Serialize, Serializer};
 
 use crate::{
@@ -201,14 +201,6 @@ fn canonical_topics<'a>(topics: impl IntoIterator<Item = &'a str>) -> Vec<String
 }
 
 fn serialize_timestamp<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
-    let timestamp = DateTime::parse_from_rfc3339(value).map(|time| {
-        let seconds = time.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
-        let offset = time.format("%:z").to_string();
-        let suffix = if offset == "+00:00" { "Z" } else { &offset };
-        format!(
-            "{}{suffix}",
-            seconds.trim_end_matches('0').trim_end_matches('.')
-        )
-    });
+    let timestamp = value.parse::<Timestamp>().map(|at| at.to_string());
     serializer.serialize_str(timestamp.as_deref().unwrap_or("0001-01-01T00:00:00Z"))
 }

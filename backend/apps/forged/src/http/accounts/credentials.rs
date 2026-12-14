@@ -168,7 +168,7 @@ async fn create_token(
     };
     let scopes = TokenScopes::parse(&scopes).ok_or_else(invalid)?;
     let expires_at = match input.expires_in_days {
-        Some(days @ 1..=365) => Some(chrono::Utc::now().timestamp() + i64::from(days) * 86400),
+        Some(days @ 1..=365) => Some(jiff::Timestamp::now().as_second() + i64::from(days) * 86400),
         Some(_) => {
             return Err(api_error(
                 StatusCode::BAD_REQUEST,

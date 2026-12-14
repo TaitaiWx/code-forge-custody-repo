@@ -516,7 +516,7 @@ async fn codeowner_requirements(
                     author_name: &actor.username,
                     author_email: &actor.email,
                     message: "Merge queue preview",
-                    at: chrono::Utc::now(),
+                    at: jiff::Timestamp::now(),
                     drivers,
                 })
                 .await

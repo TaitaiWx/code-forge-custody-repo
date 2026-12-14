@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::json;
 
 use crate::{
@@ -18,7 +18,7 @@ pub struct InitialBranchEffect<'a> {
     pub sha: &'a str,
     pub filename: &'a str,
     pub actor: Option<i64>,
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 impl InitialBranchEffect<'_> {
@@ -83,7 +83,7 @@ impl BranchWriteReservation {
             .bind(effect.repo)
             .bind(effect.actor)
             .bind(payload.to_string())
-            .bind(effect.at.format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string())
+            .bind(format!("{:.9}", effect.at))
             .bind(effect.key()),
             fetch_optional
         ).context("record repository initialization")?;

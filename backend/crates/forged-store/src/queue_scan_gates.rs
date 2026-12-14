@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     Store,
@@ -20,8 +20,8 @@ pub struct QueueScanInput<'a> {
     pub sast_job: &'a str,
     /// SHA-256 hex of the advisory endpoint as canonicalized by the rescan worker.
     pub advisory_source: Option<&'a str>,
-    pub now: DateTime<Utc>,
-    pub deadline: DateTime<Utc>,
+    pub now: Timestamp,
+    pub deadline: Timestamp,
     pub rescan_interval: Duration,
 }
 
@@ -220,11 +220,11 @@ async fn dependency_gate(
             !input.rescan_interval.is_zero(),
             "invalid dependency rescan freshness interval"
         );
-        let interval = TimeDelta::from_std(input.rescan_interval)
+        let interval = SignedDuration::try_from(input.rescan_interval)
             .context("dependency rescan interval out of range")?;
         let stale_at = input
             .now
-            .checked_sub_signed(interval)
+            .checked_sub(interval)
             .context("dependency rescan freshness cutoff out of range")?;
         let lock = tx.locking_sql("", " FOR SHARE OF r");
         let sql = format!(
@@ -327,8 +327,6 @@ async fn sast_gate(
     Ok(Ready)
 }
 
-fn timestamp(value: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|value| value.to_utc())
+fn timestamp(value: &str) -> Option<Timestamp> {
+    value.parse::<Timestamp>().ok()
 }

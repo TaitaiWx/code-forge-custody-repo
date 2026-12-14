@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, Utc};
 use forged_git::ReadRepository;
 use forged_store::ContributorSnapshot;
+use jiff::Timestamp;
 use tokio::io::BufReader;
 
 use super::tree::read_field;
@@ -45,8 +45,7 @@ pub(super) async fn contributors(
             continue;
         }
         let authored_at = std::str::from_utf8(&timestamp)?.parse::<i64>()?;
-        let authored_at =
-            DateTime::<Utc>::from_timestamp(authored_at, 0).context("invalid Git author time")?;
+        let authored_at = Timestamp::from_second(authored_at).context("invalid Git author time")?;
         // The database key is repository and email, so all anonymous
         // authors share the empty-address row.
         let contributor = result.entry(key).or_insert_with(|| ContributorSnapshot {

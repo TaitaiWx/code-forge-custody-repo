@@ -4,8 +4,8 @@ use crate::{
     repository_read::VISIBLE_REPOSITORY_BY_ID,
 };
 use anyhow::{Context, Result};
-use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::{Stream, StreamExt, pin_mut};
+use jiff::Timestamp;
 use serde::Serialize;
 use sqlx::QueryBuilder;
 use std::future::Future;
@@ -23,7 +23,7 @@ pub struct ContributorSnapshot {
     pub email: String,
     pub name: String,
     pub commits: i64,
-    pub last_seen: DateTime<Utc>,
+    pub last_seen: Timestamp,
 }
 
 pub struct RepositoryIndex<'a> {
@@ -276,7 +276,7 @@ impl UploadTransaction {
                     row.push_bind(&contributor.email)
                         .push_bind(&contributor.name)
                         .push_bind(contributor.commits)
-                        .push_bind(contributor.last_seen.to_rfc3339_opts(SecondsFormat::Secs, true));
+                        .push_bind(format!("{:.0}", contributor.last_seen));
                 });
                 query.push(") INSERT INTO repo_contributors (repo_id, email, name, user_id, commits, last_seen) SELECT ")
                     .push_bind(id)

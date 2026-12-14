@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
@@ -15,7 +15,7 @@ use super::{
 
 const REQUEST: &str = "identity-link-request-rust";
 pub(super) const APPROVAL: &str = "identity-link-approval-rust";
-const TTL: TimeDelta = TimeDelta::minutes(5);
+const TTL: SignedDuration = SignedDuration::from_mins(5);
 
 impl Store {
     pub async fn save_identity_link_request(
@@ -101,7 +101,7 @@ impl Store {
     ) -> Result<IdentityLinkApproval, IdentityLinkError> {
         let token = sha256_hex(token);
         let binding = sha256_hex(session);
-        let since = Utc::now().timestamp_millis();
+        let since = Timestamp::now().as_millisecond();
         let sql = "SELECT payload FROM auth_challenges WHERE kind = $1 AND token_hash = $2
             AND binding = $3 AND user_id = $4 AND expires_at_ms > $5";
         macro_rules! read {
@@ -142,7 +142,7 @@ async fn read_request(
             .bind(sha256_hex(token))
             .bind(sha256_hex(session))
             .bind(user_id)
-            .bind(Utc::now().timestamp_millis()),
+            .bind(Timestamp::now().as_millisecond()),
         fetch_optional
     )
     .context("read pending identity verification")?;
@@ -181,7 +181,7 @@ pub(super) async fn save_for_binding<T: Serialize>(
     payload: &T,
 ) -> Result<()> {
     let payload = serde_json::to_string(payload).context("encode identity challenge")?;
-    let expiry = (Utc::now() + TTL).timestamp_millis();
+    let expiry = (Timestamp::now() + TTL).as_millisecond();
     storage_query!(tx, sqlx::query("INSERT INTO auth_challenges (kind, token_hash, binding, user_id, payload, expires_at_ms)
         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (kind, binding) DO UPDATE SET
           token_hash = excluded.token_hash, user_id = excluded.user_id, payload = excluded.payload,
@@ -198,7 +198,7 @@ async fn consume<T: DeserializeOwned>(
     session: &str,
     token: &str,
 ) -> Result<Option<T>> {
-    let since = Utc::now().timestamp_millis();
+    let since = Timestamp::now().as_millisecond();
     let payload: Option<String> = storage_query!(tx, sqlx::query_scalar("DELETE FROM auth_challenges WHERE kind = $1
         AND token_hash = $2 AND binding = $3 AND user_id = $4 AND expires_at_ms > $5 RETURNING payload")
         .bind(kind).bind(sha256_hex(token)).bind(sha256_hex(session)).bind(user_id).bind(since), fetch_optional)

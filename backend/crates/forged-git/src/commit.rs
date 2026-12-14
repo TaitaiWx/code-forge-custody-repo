@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, SecondsFormat};
+use jiff::Timestamp;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -56,9 +56,10 @@ impl Commit {
         message: &str,
     ) -> Result<Self> {
         let timestamp = match seconds {
-            Some(seconds) => DateTime::from_timestamp(seconds, 0)
+            Some(seconds) => Timestamp::from_second(seconds)
                 .context("invalid author date")?
-                .to_rfc3339_opts(SecondsFormat::Secs, true),
+                .strftime("%Y-%m-%dT%H:%M:%SZ")
+                .to_string(),
             None => "0001-01-01T00:00:00Z".to_owned(),
         };
         let message = message.trim_end_matches('\n');

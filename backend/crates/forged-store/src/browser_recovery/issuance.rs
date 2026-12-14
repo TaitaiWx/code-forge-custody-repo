@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, anyhow, ensure};
-use chrono::{Duration, SecondsFormat, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     AccountCredential, AccountMutationRejected, Identity, Store,
@@ -9,9 +9,9 @@ use crate::{
     lfs_write::{UploadTransaction, storage_query},
 };
 
-const PASSWORD_RESET_TTL: Duration = Duration::minutes(30);
-const EMAIL_VERIFICATION_TTL: Duration = Duration::hours(24);
-const RESET_COOLDOWN: Duration = Duration::seconds(30);
+const PASSWORD_RESET_TTL: SignedDuration = SignedDuration::from_mins(30);
+const EMAIL_VERIFICATION_TTL: SignedDuration = SignedDuration::from_hours(24);
+const RESET_COOLDOWN: SignedDuration = SignedDuration::from_secs(30);
 
 pub struct BrowserRecoveryMail {
     pub email: String,
@@ -40,8 +40,8 @@ impl Store {
             return Ok(None);
         }
 
-        let at = Utc::now();
-        let cutoff = (at - RESET_COOLDOWN).to_rfc3339_opts(SecondsFormat::Nanos, true);
+        let at = Timestamp::now();
+        let cutoff = format!("{:.9}", (at - RESET_COOLDOWN));
         let sent_recently: bool = storage_query!(
             &mut tx,
             sqlx::query_scalar(
@@ -66,8 +66,8 @@ impl Store {
             )
             .bind(&token)
             .bind(id)
-            .bind(at.to_rfc3339_opts(SecondsFormat::Nanos, true))
-            .bind((at + PASSWORD_RESET_TTL).to_rfc3339_opts(SecondsFormat::Nanos, true)),
+            .bind(format!("{at:.9}"))
+            .bind(format!("{:.9}", (at + PASSWORD_RESET_TTL))),
             execute
         )
         // The database error can contain the token if an insert conflicts.
@@ -105,7 +105,7 @@ impl Store {
             AccountMutationRejected::Maintenance
         );
 
-        let at = Utc::now();
+        let at = Timestamp::now();
         let token = recovery_token()?;
         storage_query!(
             &mut tx,
@@ -116,8 +116,8 @@ impl Store {
             .bind(&token)
             .bind(id)
             .bind(&account.email)
-            .bind(at.to_rfc3339_opts(SecondsFormat::Nanos, true))
-            .bind((at + EMAIL_VERIFICATION_TTL).to_rfc3339_opts(SecondsFormat::Nanos, true)),
+            .bind(format!("{at:.9}"))
+            .bind(format!("{:.9}", (at + EMAIL_VERIFICATION_TTL))),
             execute
         )
         .map_err(|_| anyhow!("insert account email verification"))?;

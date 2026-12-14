@@ -2,8 +2,8 @@ use std::time::SystemTime;
 
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::{DateTime, TimeDelta, Utc};
 use forged_store::SamlAssertionClaim;
+use jiff::{SignedDuration, Timestamp};
 use saml_rs::{
     AuthnRequest, BrowserInput, ClockSkew, FormField, NameIdFormat, PendingAuthnRequest,
     PendingSnapshot, RelayStateParam, ReplayCache, ReplayKey, ReplayPolicy, SamlError,
@@ -32,7 +32,11 @@ impl ReplayCache for AssertionClaims {
         if let ReplayKey::AssertionId(id) = key {
             self.0.push(SamlAssertionClaim {
                 id: id.as_str().to_owned(),
-                expires: expires_at.into(),
+                expires: expires_at
+                    .try_into()
+                    .map_err(|_| SamlError::TimeWindowInvalid {
+                        field: saml_rs::error::TimeWindowField::ReplayExpiration,
+                    })?,
             });
         }
         Ok(())
@@ -79,14 +83,15 @@ impl Provider {
             session.in_response_to().map(|id| id.as_str()) == request_id,
             "SAML response request ID mismatch"
         );
-        let now: DateTime<Utc> = now.into();
+        let now = Timestamp::try_from(now)?;
         for instant in [
             session.response_issue_instant(),
             session.assertion_issue_instant(),
         ] {
-            let issued = DateTime::parse_from_rfc3339(instant.as_str())?.with_timezone(&Utc);
+            let issued = instant.as_str().parse::<Timestamp>()?;
             ensure!(
-                (now - TimeDelta::seconds(90)..=now + TimeDelta::minutes(3)).contains(&issued),
+                (now - SignedDuration::from_secs(90)..=now + SignedDuration::from_mins(3))
+                    .contains(&issued),
                 "SAML response is outside the issue time window"
             );
         }

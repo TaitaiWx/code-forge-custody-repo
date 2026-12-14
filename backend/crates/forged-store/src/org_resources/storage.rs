@@ -1,11 +1,11 @@
 use anyhow::Context;
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 
 use super::{OrganizationResourceError, OrganizationResourceRead};
 use crate::lfs_write::{UploadTransaction, storage_query};
 
-const PACKAGE_UPLOAD_LIFETIME: Duration = Duration::hours(24);
+const PACKAGE_UPLOAD_LIFETIME: SignedDuration = SignedDuration::from_hours(24);
 
 #[derive(serde::Deserialize, Serialize, sqlx::FromRow)]
 pub struct StorageUsage {
@@ -49,13 +49,13 @@ macro_rules! usage_query {
     ($workspace:expr, $org:expr, $at:expr) => {{
         let at = $at;
         let package_cutoff = (at - PACKAGE_UPLOAD_LIFETIME)
-            .format("%Y-%m-%dT%H:%M:%S%.9fZ")
+            .strftime("%Y-%m-%dT%H:%M:%S%.9fZ")
             .to_string();
         sqlx::query_as(STORAGE_USAGE)
             .bind($workspace)
             .bind(package_cutoff)
             .bind($org)
-            .bind(at.timestamp_millis())
+            .bind(at.as_millisecond())
     }};
 }
 
@@ -74,7 +74,7 @@ impl OrganizationResourceRead {
         .ok_or(OrganizationResourceError::NotFound)?;
         let workspace = format!("org:{}", self.org_id);
         let usage = tx
-            .organization_storage_usage_at(&workspace, self.org_id, Utc::now())
+            .organization_storage_usage_at(&workspace, self.org_id, Timestamp::now())
             .await
             .context("read organization storage usage")?
             .with_quota(quota)?;
@@ -88,7 +88,7 @@ impl UploadTransaction {
         &mut self,
         workspace: &str,
         org_id: i64,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<StorageUsage, sqlx::Error> {
         storage_query!(self, usage_query!(workspace, org_id, at), fetch_one)
     }
@@ -101,7 +101,7 @@ impl UploadTransaction {
         change: i128,
     ) -> Result<bool, sqlx::Error> {
         let usage = self
-            .organization_storage_usage_at(workspace, org_id, Utc::now())
+            .organization_storage_usage_at(workspace, org_id, Timestamp::now())
             .await?;
         let total = usage.used() + i128::from(usage.reserved_bytes);
         Ok(total + change <= i128::from(quota))

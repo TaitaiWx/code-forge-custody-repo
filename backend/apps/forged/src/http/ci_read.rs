@@ -14,11 +14,11 @@ use axum::{
     },
     routing::get,
 };
-use chrono::DateTime;
 use forged_store::{
     JOB_LOG_BATCH_SIZE, PipelineLogBatch, PipelineLogLine, PipelineRun, PipelineRunJob,
 };
 use futures_util::stream;
+use jiff::Timestamp;
 use serde::Serialize;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -631,8 +631,10 @@ struct LogDto {
 
 impl From<PipelineLogLine> for LogDto {
     fn from(row: PipelineLogLine) -> Self {
-        let timestamp = DateTime::parse_from_rfc3339(&row.timestamp)
-            .map(|time| time.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+        let timestamp = row
+            .timestamp
+            .parse::<Timestamp>()
+            .map(|time| time.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
             .unwrap_or_else(|_| "0001-01-01T00:00:00.000Z".to_owned());
         Self {
             seq: row.seq,
@@ -644,7 +646,8 @@ impl From<PipelineLogLine> for LogDto {
 }
 
 fn seconds(timestamp: &str) -> String {
-    DateTime::parse_from_rfc3339(timestamp)
-        .map(|time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+    timestamp
+        .parse::<Timestamp>()
+        .map(|time| format!("{time:.0}"))
         .unwrap_or_else(|_| "0001-01-01T00:00:00Z".to_owned())
 }

@@ -1,14 +1,14 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, ensure};
-use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::{Pool, Store};
 
 pub const DEPENDENCY_RESCAN_TIMEOUT: Duration = Duration::from_secs(180);
 pub const DEPENDENCY_RESCAN_MAX_FINDINGS: usize = 500;
-const RESCAN_LEASE: TimeDelta = TimeDelta::seconds(210);
+const RESCAN_LEASE: SignedDuration = SignedDuration::from_secs(210);
 const QUEUE_PRIORITY_MS: i64 = 30_000;
 
 #[derive(sqlx::FromRow)]
@@ -66,17 +66,17 @@ impl Store {
     pub async fn claim_dependency_rescan(
         &self,
         source: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         interval: Duration,
     ) -> Result<Option<DependencyRescanClaim>> {
         self.require_write_access()?;
-        let interval =
-            TimeDelta::from_std(interval).context("dependency rescan interval out of range")?;
+        let interval = SignedDuration::try_from(interval)
+            .context("dependency rescan interval out of range")?;
         let stale_at = now
-            .checked_sub_signed(interval)
+            .checked_sub(interval)
             .context("dependency rescan freshness cutoff out of range")?;
         let lease_until = now
-            .checked_add_signed(RESCAN_LEASE)
+            .checked_add(RESCAN_LEASE)
             .context("dependency rescan lease out of range")?;
         let mut random = [0_u8; 16];
         getrandom::fill(&mut random)
@@ -110,10 +110,10 @@ impl Store {
             self,
             sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(token)
-                .bind(lease_until.timestamp_millis())
-                .bind(now.timestamp_millis())
+                .bind(lease_until.as_millisecond())
+                .bind(now.as_millisecond())
                 .bind(source)
-                .bind(stale_at.to_rfc3339_opts(SecondsFormat::Nanos, true))
+                .bind(format!("{stale_at:.9}"))
                 .bind(QUEUE_PRIORITY_MS),
             fetch_optional
         )
@@ -139,8 +139,8 @@ impl Store {
         &self,
         claim: &DependencyRescanClaim,
         source: &str,
-        now: DateTime<Utc>,
-        next: DateTime<Utc>,
+        now: Timestamp,
+        next: Timestamp,
         report: &DependencyRecheckResult,
     ) -> Result<()> {
         self.require_write_access()?;
@@ -162,13 +162,13 @@ impl Store {
                 WHERE job_id = $6 AND lease_token = $7 AND lease_until > $8"
             )
             .bind(source)
-            .bind(now.to_rfc3339_opts(SecondsFormat::Nanos, true))
+            .bind(format!("{now:.9}"))
             .bind(report.finding_count)
             .bind(findings)
-            .bind(next.timestamp_millis())
+            .bind(next.as_millisecond())
             .bind(claim.job_id)
             .bind(&claim.lease_token)
-            .bind(now.timestamp_millis()),
+            .bind(now.as_millisecond()),
             execute
         )
         .context("complete dependency advisory rescan")
@@ -180,8 +180,8 @@ impl Store {
         &self,
         claim: &DependencyRescanClaim,
         source: &str,
-        now: DateTime<Utc>,
-        retry: DateTime<Utc>,
+        now: Timestamp,
+        retry: Timestamp,
     ) -> Result<()> {
         self.require_write_access()?;
         rescan_query!(
@@ -195,10 +195,10 @@ impl Store {
                 WHERE job_id = $3 AND lease_token = $4 AND lease_until > $5"
             )
             .bind(source)
-            .bind(retry.timestamp_millis())
+            .bind(retry.as_millisecond())
             .bind(claim.job_id)
             .bind(&claim.lease_token)
-            .bind(now.timestamp_millis()),
+            .bind(now.as_millisecond()),
             execute
         )
         .context("mark dependency advisory rescan unavailable")

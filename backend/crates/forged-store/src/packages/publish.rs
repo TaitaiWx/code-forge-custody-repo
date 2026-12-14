@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 
 use super::{Pool, RegistryScope, query_packages, tokens::PASSWORD_POLICY};
@@ -154,7 +154,7 @@ impl Store {
         }
         let previous = match &quota {
             Some((workspace, root, _)) => {
-                tx.organization_storage_usage_at(workspace, *root, Utc::now())
+                tx.organization_storage_usage_at(workspace, *root, Timestamp::now())
                     .await
                     .context("measure package storage before publication")?
                     .package_bytes
@@ -253,7 +253,7 @@ impl Publication {
         if let Some((workspace, root, limit)) = self.quota {
             let usage = self
                 .tx
-                .organization_storage_usage_at(&workspace, root, Utc::now())
+                .organization_storage_usage_at(&workspace, root, Timestamp::now())
                 .await
                 .context("measure package storage after publication")?;
             if usage.package_bytes > self.previous
@@ -387,7 +387,9 @@ async fn authorized_account(
             row.is_some_and(|(scope, expiry)| {
                 RegistryScope::from_record(scope).allows(true)
                     && (expiry.is_empty()
-                        || DateTime::parse_from_rfc3339(&expiry).is_ok_and(|at| at > Utc::now()))
+                        || expiry
+                            .parse::<Timestamp>()
+                            .is_ok_and(|at| at > Timestamp::now()))
             })
         }
     };

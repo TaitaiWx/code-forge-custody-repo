@@ -11,13 +11,13 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, put},
 };
-use chrono::{TimeDelta, Utc};
 use forged_objectstore::S3;
 use forged_store::{
     AccountCredential, Identity, NewReleaseAsset, ReadableRepository, Release, ReleaseAssetAbandon,
     ReleaseAssetReservation, ReleaseAssetUploadError, Store, valid_release_asset_name,
 };
 use futures_util::{StreamExt, TryStreamExt, stream};
+use jiff::{SignedDuration, Timestamp};
 use tempfile::TempPath;
 use tokio::{io::AsyncWriteExt, sync::Semaphore, time::timeout};
 use tokio_util::sync::CancellationToken;
@@ -33,7 +33,7 @@ const CLEANUP_POLL: Duration = Duration::from_secs(15);
 const CLEANUP_PASS_LIMIT: Duration = Duration::from_secs(90);
 const CLEANUP_OBJECT_LIMIT: Duration = Duration::from_secs(15);
 const CLEANUP_CONCURRENCY: usize = 8;
-const CLEANUP_RETRY: TimeDelta = TimeDelta::hours(1);
+const CLEANUP_RETRY: SignedDuration = SignedDuration::from_hours(1);
 static RELEASE_UPLOADS: Semaphore = Semaphore::const_new(4);
 
 pub(super) fn router(writes: bool) -> Router<RepositoryState> {
@@ -85,7 +85,9 @@ pub(crate) async fn recover_release_assets(
 
 async fn sweep(store: &Store, root: &FsPath, s3: Option<&S3>) -> anyhow::Result<()> {
     loop {
-        let due = store.claim_release_asset_deletions(Utc::now()).await?;
+        let due = store
+            .claim_release_asset_deletions(Timestamp::now())
+            .await?;
         if due.is_empty() {
             return Ok(());
         }
@@ -110,11 +112,11 @@ async fn sweep(store: &Store, root: &FsPath, s3: Option<&S3>) -> anyhow::Result<
                 Ok(Ok(())) => None,
                 Ok(Err(error)) => {
                     eprintln!("could not remove release asset {}: {error:#}", deletion.id);
-                    Some(Utc::now() + CLEANUP_RETRY)
+                    Some(Timestamp::now() + CLEANUP_RETRY)
                 }
                 Err(_) => {
                     eprintln!("release asset removal {} timed out", deletion.id);
-                    Some(Utc::now() + CLEANUP_RETRY)
+                    Some(Timestamp::now() + CLEANUP_RETRY)
                 }
             };
             store.finish_release_asset_deletion(&deletion, retry).await

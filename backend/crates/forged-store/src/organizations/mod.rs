@@ -9,7 +9,7 @@ pub use policy::{
 pub use read::{OrganizationDetails, OrganizationReader};
 
 use anyhow::Context;
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use serde::{Serialize, Serializer};
 
 use crate::lfs_write::{LfsUploadError, UploadTransaction, storage_query};
@@ -60,13 +60,20 @@ pub struct OrganizationRecord {
 
 impl OrganizationRecord {
     pub fn created_at_seconds(&self) -> String {
-        timestamp(&self.created_at, SecondsFormat::Secs)
+        timestamp(&self.created_at, false)
     }
 }
 
-fn timestamp(value: &str, precision: SecondsFormat) -> String {
-    DateTime::parse_from_rfc3339(value)
-        .map(|value| value.with_timezone(&Utc).to_rfc3339_opts(precision, true))
+fn timestamp(value: &str, precise: bool) -> String {
+    value
+        .parse::<Timestamp>()
+        .map(|value| {
+            if precise {
+                value.to_string()
+            } else {
+                format!("{value:.0}")
+            }
+        })
         .unwrap_or_else(|_| "0001-01-01T00:00:00Z".into())
 }
 
@@ -74,7 +81,7 @@ fn serialize_precise_timestamp<S: Serializer>(
     value: &str,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(&timestamp(value, SecondsFormat::AutoSi))
+    serializer.serialize_str(&timestamp(value, true))
 }
 
 #[derive(Debug)]
@@ -201,4 +208,17 @@ async fn authorize(
     } else {
         Err(OrganizationError::Forbidden)
     }
+}
+
+#[test]
+fn timestamps_preserve_sort_order_and_api_precision() {
+    let raw = "2026-12-15T08:01:02.987654321+08:00";
+    let at = raw.parse::<Timestamp>().unwrap();
+    assert_eq!(timestamp(raw, false), "2026-12-15T00:01:02Z");
+    assert_eq!(timestamp(raw, true), "2026-12-15T00:01:02.987654321Z");
+    assert_eq!(format!("{at:.9}"), timestamp(raw, true));
+    assert_eq!(
+        format!("{:.9}", Timestamp::UNIX_EPOCH),
+        "1970-01-01T00:00:00.000000000Z"
+    );
 }

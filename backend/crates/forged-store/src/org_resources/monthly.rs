@@ -1,5 +1,5 @@
 use anyhow::Context;
-use chrono::{Datelike, Days, Months, NaiveDate, Utc};
+use jiff::{Span, Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -31,7 +31,7 @@ pub struct OrganizationUsageStatement {
 impl OrganizationResourceRead {
     pub async fn monthly_usage(
         mut self,
-        from: NaiveDate,
+        from: Date,
     ) -> Result<OrganizationUsageStatement, OrganizationResourceError> {
         if !self.is_root {
             return Err(OrganizationResourceError::NotFound);
@@ -50,7 +50,7 @@ impl Store {
     pub async fn finalize_monthly_usage(
         &self,
         org_id: i64,
-        from: NaiveDate,
+        from: Date,
         credential: AccountCredential<'_>,
         request: &CiRequestContext<'_>,
     ) -> Result<OrganizationUsageStatement, OrganizationResourceError> {
@@ -110,11 +110,14 @@ impl Store {
     }
 }
 
-fn month_start(from: NaiveDate) -> Result<String, OrganizationResourceError> {
-    if from.day() != 1 || !(1..=9998).contains(&from.year()) || from > Utc::now().date_naive() {
+fn month_start(from: Date) -> Result<String, OrganizationResourceError> {
+    if from.day() != 1
+        || !(1..=9998).contains(&from.year())
+        || from > jiff::tz::Offset::UTC.to_datetime(Timestamp::now()).date()
+    {
         return Err(OrganizationResourceError::InvalidRange);
     }
-    Ok(from.format("%Y-%m").to_string())
+    Ok(from.strftime("%Y-%m").to_string())
 }
 
 async fn load_statement(
@@ -140,14 +143,14 @@ async fn load_statement(
 async fn preview(
     tx: &mut UploadTransaction,
     org_id: i64,
-    from: NaiveDate,
+    from: Date,
     month: String,
 ) -> Result<OrganizationUsageStatement, OrganizationResourceError> {
     let end = from
-        .checked_add_months(Months::new(1))
-        .ok_or(OrganizationResourceError::InvalidRange)?;
-    let today = Utc::now().date_naive();
-    let until = end.min(today + Days::new(1));
+        .checked_add(Span::new().months(1))
+        .map_err(|_| OrganizationResourceError::InvalidRange)?;
+    let today = jiff::tz::Offset::UTC.to_datetime(Timestamp::now()).date();
+    let until = end.min(today + Span::new().days(1));
     // Check before reading usage. Finalization holds the dispatch lock above,
     // so its closed period cannot gain a new attempt after this check.
     let open_ci_attempts = storage_query!(
@@ -210,17 +213,14 @@ mod tests {
         let Pool::Sqlite(pool) = &store.pool else {
             unreachable!()
         };
-        let end = Utc::now()
-            .date_naive()
-            .with_day(1)
-            .context("first day of month")?;
+        let end = jiff::tz::Offset::UTC
+            .to_datetime(Timestamp::now())
+            .date()
+            .first_of_month();
         let from = end
-            .checked_sub_months(Months::new(1))
+            .checked_sub(Span::new().months(1))
             .context("previous month")?;
-        let started = from
-            .and_hms_opt(0, 0, 0)
-            .context("usage period start")?
-            .and_utc();
+        let started = jiff::tz::Offset::UTC.to_timestamp(from.at(0, 0, 0, 0))?;
         let actor = Identity {
             id: store
                 .create_user(
@@ -255,7 +255,7 @@ mod tests {
             VALUES ('monthly-usage', $1, $2, $2) RETURNING id",
         )
         .bind(actor.id)
-        .bind(started.to_rfc3339())
+        .bind(started.to_string())
         .fetch_one(pool)
         .await?;
         sqlx::query("UPDATE organization_usage_state SET tracked_since_ms = $1 WHERE id = 1")

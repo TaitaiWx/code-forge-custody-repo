@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, anyhow};
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     AccountCredential, Identity, Pool, ReadableRepository, ReleaseMutationError, Store,
@@ -8,9 +8,9 @@ use crate::{
     object_migration::release_asset_keys,
 };
 
-const RESERVATION_TTL: TimeDelta = TimeDelta::minutes(30);
-const PUBLICATION_GRACE: TimeDelta = TimeDelta::minutes(5);
-const CLEANUP_LEASE: TimeDelta = TimeDelta::minutes(2);
+const RESERVATION_TTL: SignedDuration = SignedDuration::from_mins(30);
+const PUBLICATION_GRACE: SignedDuration = SignedDuration::from_mins(5);
+const CLEANUP_LEASE: SignedDuration = SignedDuration::from_mins(2);
 
 #[derive(sqlx::FromRow)]
 pub struct ReleaseAsset {
@@ -87,7 +87,7 @@ impl ReleaseAssetReservation {
     pub fn remaining(&self) -> std::time::Duration {
         let millis = self
             .expires_at
-            .saturating_sub(Utc::now().timestamp_millis());
+            .saturating_sub(Timestamp::now().as_millisecond());
         std::time::Duration::from_millis(u64::try_from(millis).unwrap_or_default())
     }
 }
@@ -166,9 +166,9 @@ impl Store {
         } else {
             local
         };
-        let at = Utc::now();
-        let expires_at = (at + RESERVATION_TTL).timestamp_millis();
-        let cleanup_after = (at + RESERVATION_TTL + PUBLICATION_GRACE).timestamp_millis();
+        let at = Timestamp::now();
+        let expires_at = (at + RESERVATION_TTL).as_millisecond();
+        let cleanup_after = (at + RESERVATION_TTL + PUBLICATION_GRACE).as_millisecond();
         if let Some(org) = scope.org_id {
             storage_query!(
                 &mut tx,
@@ -176,7 +176,7 @@ impl Store {
                     "DELETE FROM storage_upload_reservations WHERE org_id = $1 AND expires_at <= $2"
                 )
                 .bind(org)
-                .bind(at.timestamp_millis()),
+                .bind(at.as_millisecond()),
                 execute
             )?;
             storage_query!(
@@ -242,7 +242,7 @@ impl Store {
             return Err(ReleaseAssetUploadError::Expired);
         }
         let quota = tx.lock_release_asset_quota(&scope).await?;
-        let at = Utc::now().timestamp_millis();
+        let at = Timestamp::now().as_millisecond();
         if reservation.expires_at <= at {
             return Err(ReleaseAssetUploadError::Expired);
         }
@@ -274,7 +274,7 @@ impl Store {
             .bind(reservation.cleanup_after),
             fetch_optional
         )?;
-        if pending.is_none() || reservation.expires_at <= Utc::now().timestamp_millis() {
+        if pending.is_none() || reservation.expires_at <= Timestamp::now().as_millisecond() {
             return Err(ReleaseAssetUploadError::Expired);
         }
         let id = storage_query!(
@@ -352,7 +352,7 @@ impl Store {
                 sqlx::query("UPDATE release_asset_deletions SET retry_at = $3 WHERE id = $1 AND retry_at = $2")
                     .bind(reservation.deletion_id)
                     .bind(reservation.cleanup_after)
-                    .bind(Utc::now().timestamp_millis()),
+                    .bind(Timestamp::now().as_millisecond()),
                 execute
             )?,
             ReleaseAssetAbandon::PublicationUncertain => (),
@@ -362,7 +362,7 @@ impl Store {
 
     pub async fn claim_release_asset_deletions(
         &self,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<Vec<ReleaseAssetDeletion>> {
         self.require_write_access()?;
         let lock = match &self.pool {
@@ -378,8 +378,8 @@ impl Store {
         macro_rules! claim {
             ($pool:expr) => {
                 sqlx::query_as(sqlx::AssertSqlSafe(sql))
-                    .bind(at.timestamp_millis())
-                    .bind((at + CLEANUP_LEASE).timestamp_millis())
+                    .bind(at.as_millisecond())
+                    .bind((at + CLEANUP_LEASE).as_millisecond())
                     .fetch_all($pool)
                     .await
             };
@@ -430,7 +430,7 @@ impl Store {
     pub async fn finish_release_asset_deletion(
         &self,
         deletion: &ReleaseAssetDeletion,
-        retry_at: Option<DateTime<Utc>>,
+        retry_at: Option<Timestamp>,
     ) -> Result<()> {
         self.require_write_access()?;
         macro_rules! finish {
@@ -439,7 +439,7 @@ impl Store {
                     sqlx::query("UPDATE release_asset_deletions SET retry_at = $3 WHERE id = $1 AND retry_at = $2")
                         .bind(deletion.id)
                         .bind(deletion.retry_at)
-                        .bind(retry_at.timestamp_millis())
+                        .bind(retry_at.as_millisecond())
                         .execute($pool)
                         .await
                         .map(|_| ())

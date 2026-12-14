@@ -13,7 +13,7 @@ aws-lc-rs = { version = "1", default-features = false, features = ["alloc", "aws
 axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.22"
 cap-std = "3"
-chrono.workspace = true
+jiff.workspace = true
 clap.workspace = true
 forged-backup.workspace = true
 forged-git.workspace = true
@@ -33,7 +33,7 @@ libc = "0.2"
 openssl = "0.10"
 opentelemetry = { version = "0.32", default-features = false, features = ["trace"] }
 opentelemetry-otlp = { version = "0.32", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace"] }
-opentelemetry-stdout = { version = "0.32", default-features = false, features = ["trace"] }
+opentelemetry-proto = { version = "0.32", default-features = false, features = ["gen-tonic-messages", "trace", "with-serde"] }
 opentelemetry_sdk = { version = "0.32.1", default-features = false, features = ["trace"] }
 percent-encoding = "2"
 rpassword = "7.4"

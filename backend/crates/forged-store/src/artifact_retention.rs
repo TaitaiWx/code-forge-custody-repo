@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::{
     Pool, Store,
@@ -36,18 +36,14 @@ impl ArtifactDeletion {
 }
 
 impl Store {
-    pub async fn expired_ci_artifacts(
-        &self,
-        cutoff: DateTime<Utc>,
-        after: i64,
-    ) -> Result<Vec<i64>> {
+    pub async fn expired_ci_artifacts(&self, cutoff: Timestamp, after: i64) -> Result<Vec<i64>> {
         let query = format!(
             "SELECT a.id FROM ci_artifacts a JOIN pipelines p ON p.id = a.pipeline_id
              WHERE a.id > $1 AND rtrim(a.created_at, 'Z') < $2 AND {TERMINAL_CI_PIPELINE}
                 AND (p.finished_at IS NULL OR rtrim(p.finished_at, 'Z') < $2)
              ORDER BY a.id LIMIT 128"
         );
-        let before = cutoff.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
+        let before = cutoff.strftime("%Y-%m-%dT%H:%M:%S%.9f").to_string();
         match &self.pool {
             Pool::Sqlite(pool) => {
                 sqlx::query_scalar(sqlx::AssertSqlSafe(query))
@@ -68,7 +64,7 @@ impl Store {
     }
 
     /// Retire a download and record its bytes for reclamation atomically.
-    pub async fn retire_expired_ci_artifact(&self, id: i64, cutoff: DateTime<Utc>) -> Result<bool> {
+    pub async fn retire_expired_ci_artifact(&self, id: i64, cutoff: Timestamp) -> Result<bool> {
         let mut tx = self.begin_storage_transaction().await?;
         let lock = tx.locking_sql("", " FOR UPDATE OF p, a");
         let sql = format!(
@@ -120,22 +116,19 @@ impl Store {
         Ok(true)
     }
 
-    pub async fn due_ci_artifact_deletions(
-        &self,
-        at: DateTime<Utc>,
-    ) -> Result<Vec<ArtifactDeletion>> {
+    pub async fn due_ci_artifact_deletions(&self, at: Timestamp) -> Result<Vec<ArtifactDeletion>> {
         let sql = "SELECT id, pipeline_id, job_id, storage_path FROM ci_artifact_deletions
                    WHERE next_attempt_at <= $1 ORDER BY next_attempt_at, id LIMIT 64";
         match &self.pool {
             Pool::Sqlite(pool) => {
                 sqlx::query_as(sql)
-                    .bind(at.timestamp_millis())
+                    .bind(at.as_millisecond())
                     .fetch_all(pool)
                     .await
             }
             Pool::Postgres(pool) => {
                 sqlx::query_as(sql)
-                    .bind(at.timestamp_millis())
+                    .bind(at.as_millisecond())
                     .fetch_all(pool)
                     .await
             }
@@ -194,7 +187,7 @@ impl Store {
     pub async fn finish_ci_artifact_deletion(
         &self,
         entry: &ArtifactDeletion,
-        retry: Option<DateTime<Utc>>,
+        retry: Option<Timestamp>,
     ) -> Result<()> {
         let mut tx = self.begin_storage_transaction().await?;
         if let Some(at) = retry {
@@ -202,7 +195,7 @@ impl Store {
                 &mut tx,
                 sqlx::query("UPDATE ci_artifact_deletions SET next_attempt_at = $2 WHERE id = $1")
                     .bind(entry.id)
-                    .bind(at.timestamp_millis()),
+                    .bind(at.as_millisecond()),
                 execute
             )?;
         } else {
@@ -218,6 +211,8 @@ impl Store {
     }
 }
 
-fn before(value: &str, cutoff: DateTime<Utc>) -> bool {
-    DateTime::parse_from_rfc3339(value).is_ok_and(|timestamp| timestamp < cutoff)
+fn before(value: &str, cutoff: Timestamp) -> bool {
+    value
+        .parse::<Timestamp>()
+        .is_ok_and(|timestamp| timestamp < cutoff)
 }

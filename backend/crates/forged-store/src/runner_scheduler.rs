@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, Result, ensure};
-use chrono::Utc;
+use jiff::Timestamp;
 
 use crate::{
     PendingPushJob, Pool, Store,
@@ -127,7 +127,7 @@ impl Store {
                 candidate.id,
             )
         });
-        let now = Utc::now().timestamp_millis();
+        let now = Timestamp::now().as_millisecond();
         macro_rules! candidates {
             ($pool:expr) => {
                 sqlx::query_as(query)
@@ -201,7 +201,7 @@ impl Store {
             .bind(&candidate.workflow)
             .bind(&candidate.workflow_sha)
             .bind(&candidate.trigger)
-            .bind(Utc::now().timestamp_millis())
+            .bind(Timestamp::now().as_millisecond())
             .bind(&candidate.workspace_id),
             fetch_optional
         )
@@ -279,7 +279,7 @@ impl Store {
                 .bind(&candidate.workflow_sha)
                 .bind(&candidate.trigger)
                 .bind(&candidate.workspace_id)
-                .bind(Utc::now().timestamp_millis())
+                .bind(Timestamp::now().as_millisecond())
                 .bind(limit)
                 .fetch_optional(&mut *tx)
                 .await?;
@@ -587,7 +587,7 @@ impl Store {
                         .bind(candidate.id).bind(0_i64).bind(&timestamp).execute(&mut *tx).await?;
                 }
 
-                let served_at = Utc::now().timestamp_nanos_opt().unwrap_or_default();
+                let served_at = i64::try_from(Timestamp::now().as_nanosecond()).unwrap_or_default();
                 sqlx::query(
                     "UPDATE ci_workspace_dispatch SET last_pipeline_dispatch =
                         CASE WHEN last_pipeline_dispatch >= $1 THEN last_pipeline_dispatch + 1 ELSE $1 END

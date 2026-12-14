@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, SecondsFormat};
+use jiff::Timestamp;
 use serde::Serialize;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -154,8 +154,8 @@ impl WikiRepository<'_> {
             let updated_at = seconds
                 .parse()
                 .ok()
-                .and_then(|at| DateTime::from_timestamp(at, 0))
-                .map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true))
+                .and_then(|at| Timestamp::from_second(at).ok())
+                .map(|at| format!("{at:.0}"))
                 .unwrap_or_default();
             pages.push(WikiPage {
                 name: name.to_owned(),

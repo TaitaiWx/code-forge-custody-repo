@@ -1,5 +1,5 @@
 use anyhow::Context;
-use chrono::DateTime;
+use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::{
@@ -325,8 +325,10 @@ async fn finish_settings(
         fetch_one
     )?;
     tx.commit().await?;
-    settings.updated_at = DateTime::parse_from_rfc3339(&settings.updated_at)
-        .map(|time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+    settings.updated_at = settings
+        .updated_at
+        .parse::<Timestamp>()
+        .map(|time| format!("{time:.0}"))
         .unwrap_or_else(|_| "0001-01-01T00:00:00Z".into());
     Ok(settings)
 }

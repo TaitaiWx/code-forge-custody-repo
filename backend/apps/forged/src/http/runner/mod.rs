@@ -18,11 +18,11 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
-use chrono::Utc;
 use forged_store::{
     MAX_RUNNER_LOG_LINE_BYTES, MAX_RUNNER_LOG_LINES, RUNNER_HEARTBEAT_GRACE, RUNNER_JOB_LEASE,
     Runner, RunnerCompletion, RunnerExecutor, RunnerJobContext, RunnerJobLog, Store,
 };
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -129,7 +129,7 @@ pub(crate) async fn recover_expired_leases(store: Store, shutdown: CancellationT
         let result = tokio::select! {
             biased;
             _ = shutdown.cancelled() => break,
-            result = store.expire_runner_leases(Utc::now()) => result,
+            result = store.expire_runner_leases(Timestamp::now()) => result,
         };
         if let Err(error) = result {
             eprintln!("could not expire CI runner leases: {error:#}");

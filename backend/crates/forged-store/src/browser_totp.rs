@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow};
-use chrono::{DateTime, TimeDelta, Utc};
 use data_encoding::BASE32_NOPAD;
 use hmac::{Hmac, Mac, digest::CtOutput};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
@@ -17,7 +17,7 @@ use crate::{
 
 const TOTP_LOGIN_KIND: &str = "totp-login";
 const LDAP_TOTP_LOGIN_KIND: &str = "ldap-totp-login";
-const TTL: TimeDelta = TimeDelta::minutes(5);
+const TTL: SignedDuration = SignedDuration::from_mins(5);
 
 pub enum BrowserTotp {
     Session(BrowserSession),
@@ -41,7 +41,7 @@ struct PendingTotp {
     ip: String,
     user_agent: String,
     password_digest: String,
-    expires: DateTime<Utc>,
+    expires: Timestamp,
     browser_binding: String,
     #[serde(rename = "PasskeyID")]
     passkey_id: i64,
@@ -81,7 +81,7 @@ pub(crate) async fn stage_primary_totp(
             ip: info.ip.to_owned(),
             user_agent: info.user_agent.to_owned(),
             password_digest: sha256_hex(password_hash),
-            expires: Utc::now() + TTL,
+            expires: Timestamp::now() + TTL,
             browser_binding: String::new(),
             passkey_id: 0,
             ldap_identity,
@@ -105,7 +105,7 @@ pub(crate) async fn stage_passkey_totp(
             ip: info.ip.to_owned(),
             user_agent: info.user_agent.to_owned(),
             password_digest: sha256_hex(password_hash),
-            expires: Utc::now() + TTL,
+            expires: Timestamp::now() + TTL,
             browser_binding: browser.to_owned(),
             passkey_id,
             ldap_identity: None,
@@ -135,7 +135,7 @@ impl Store {
                  WHERE token_hash = $1 AND kind IN ('totp-login', 'ldap-totp-login') AND expires_at_ms > $2"
             )
             .bind(&hash)
-            .bind(Utc::now().timestamp_millis()),
+            .bind(Timestamp::now().as_millisecond()),
             fetch_optional
         )
         .context("read TOTP challenge")?;
@@ -147,7 +147,7 @@ impl Store {
         };
         if pending.user_id <= 0
             || challenge.user_id != Some(pending.user_id)
-            || challenge.expires_at_ms != pending.expires.timestamp_millis()
+            || challenge.expires_at_ms != pending.expires.as_millisecond()
             || challenge.kind != challenge_kind(&pending)
         {
             return Ok(BrowserTotp::Invalid);
@@ -221,12 +221,12 @@ impl Store {
             .bind(pending.user_id)
             .bind(&challenge.payload)
             .bind(challenge.expires_at_ms)
-            .bind(Utc::now().timestamp_millis()),
+            .bind(Timestamp::now().as_millisecond()),
             fetch_optional
         )
         .context("claim TOTP challenge")?;
-        let now = Utc::now();
-        if claimed.is_none() || now.timestamp_millis() >= challenge.expires_at_ms {
+        let now = Timestamp::now();
+        if claimed.is_none() || now.as_millisecond() >= challenge.expires_at_ms {
             return Ok(BrowserTotp::Invalid);
         }
 
@@ -236,7 +236,7 @@ impl Store {
                 && sha256_hex(&user.password_hash) == pending.password_digest
         }) {
             Some(user) => {
-                if verify_code(&user.totp_secret, code, now.timestamp())
+                if verify_code(&user.totp_secret, code, now.as_second())
                     || consume_recovery_code(&mut tx, user.identity.id, code).await?
                 {
                     BrowserTotp::Session(
@@ -293,7 +293,7 @@ async fn save_challenge(tx: &mut UploadTransaction, pending: &PendingTotp) -> Re
         .bind(binding)
         .bind(pending.user_id)
         .bind(payload)
-        .bind(pending.expires.timestamp_millis()),
+        .bind(pending.expires.as_millisecond()),
         execute
     )
     .context("save TOTP challenge")?;

@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use super::{Pool, query_packages};
 use crate::Store;
@@ -20,8 +20,8 @@ impl OciObjectKind {
 }
 
 pub(super) fn upload_cutoff() -> String {
-    (Utc::now() - Duration::hours(24))
-        .format("%Y-%m-%dT%H:%M:%S%.9fZ")
+    (Timestamp::now() - SignedDuration::from_hours(24))
+        .strftime("%Y-%m-%dT%H:%M:%S%.9fZ")
         .to_string()
 }
 

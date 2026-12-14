@@ -1,6 +1,6 @@
 use crate::{Pool, Store};
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, NaiveDateTime};
+use jiff::{Timestamp, civil::DateTime};
 
 // Repository ID and viewer ID for queries that are already scoped to a canonical
 // repository. Anonymous public reads pass zero as the viewer.
@@ -68,12 +68,15 @@ pub struct ReadableRepository {
 
 impl ReadableRepository {
     pub(crate) fn normalize_updated_at(&mut self) {
-        self.updated_at = DateTime::parse_from_rfc3339(&self.updated_at)
+        self.updated_at = self
+            .updated_at
+            .parse::<Timestamp>()
             .or_else(|_| {
-                NaiveDateTime::parse_from_str(&self.updated_at, "%Y-%m-%d %H:%M:%S%.f")
-                    .map(|timestamp| timestamp.and_utc().fixed_offset())
+                self.updated_at
+                    .parse::<DateTime>()
+                    .and_then(|timestamp| jiff::tz::Offset::UTC.to_timestamp(timestamp))
             })
-            .map(|timestamp| timestamp.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+            .map(|timestamp| format!("{timestamp:.0}"))
             .unwrap_or_else(|_| "0001-01-01T00:00:00Z".to_owned());
     }
 }

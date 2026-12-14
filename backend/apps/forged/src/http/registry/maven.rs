@@ -200,12 +200,12 @@ fn artifact_metadata(
     body.push_str("</versions>");
     if let Some(updated) = files
         .first()
-        .and_then(|file| chrono::DateTime::parse_from_rfc3339(&file.uploaded_at).ok())
+        .and_then(|file| file.uploaded_at.parse::<jiff::Timestamp>().ok())
     {
         let _ = write!(
             body,
             "<lastUpdated>{}</lastUpdated>",
-            updated.with_timezone(&chrono::Utc).format("%Y%m%d%H%M%S")
+            updated.strftime("%Y%m%d%H%M%S")
         );
     }
     body.push_str("</versioning></metadata>");

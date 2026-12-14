@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, TimeDelta, Utc};
 use forged_store::{StorageMaintenanceJob, Store, TrashResource};
+use jiff::{SignedDuration, Timestamp};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -26,12 +26,12 @@ pub(super) async fn purge_if_due(
     stop: &CancellationToken,
 ) -> Result<()> {
     let kind = StorageMaintenanceJob::TrashPurge;
-    let now = Utc::now();
+    let now = Timestamp::now();
     let Some(cutoff) = super::retention_cutoff(now, retention_days) else {
         return Ok(());
     };
     if !store
-        .storage_maintenance_due(kind, now - TimeDelta::days(1))
+        .storage_maintenance_due(kind, now - SignedDuration::from_hours(24))
         .await?
     {
         return Ok(());
@@ -65,7 +65,7 @@ impl PurgeProgress {
         &mut self,
         store: &Store,
         repositories: &Path,
-        cutoff: DateTime<Utc>,
+        cutoff: Timestamp,
         stop: &CancellationToken,
     ) -> Result<()> {
         for resource in [
@@ -118,7 +118,7 @@ impl PurgeProgress {
         store: &Store,
         root: &Path,
         id: i64,
-        cutoff: DateTime<Utc>,
+        cutoff: Timestamp,
     ) -> Result<bool> {
         let _policy = forged_git::lock_repository_merge_queue(root, id, LOCK_TIMEOUT).await?;
         let lock_root = root.to_owned();
@@ -139,12 +139,7 @@ impl PurgeProgress {
     }
 }
 
-async fn retire_account(
-    store: &Store,
-    root: &Path,
-    id: i64,
-    cutoff: DateTime<Utc>,
-) -> Result<bool> {
+async fn retire_account(store: &Store, root: &Path, id: i64, cutoff: Timestamp) -> Result<bool> {
     let root = root.to_owned();
     let _mirrors = tokio::task::spawn_blocking(move || {
         forged_git::lock_personal_mirrors(&root, id, LOCK_TIMEOUT)

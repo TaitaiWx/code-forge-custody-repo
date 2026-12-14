@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, Days, NaiveDate, NaiveTime, Utc};
+use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use super::{OrganizationResourceError, OrganizationResourceRead, StorageUsage, query_pool};
@@ -9,21 +9,21 @@ use crate::{
 };
 
 const MAX_USAGE_DAYS: i64 = 366;
-const RETAIN_PRECEDING_DAYS: Days = Days::new(399);
+const RETAIN_PRECEDING_DAYS: jiff::SignedDuration = jiff::SignedDuration::from_hours(399 * 24);
 const PRUNE_BATCH_SIZE: u64 = 1000;
 
 #[derive(Deserialize, Serialize)]
 pub struct OrganizationUsageHistory {
     pub org_id: i64,
     pub tracked_since: String,
-    pub from: NaiveDate,
-    pub until: NaiveDate,
+    pub from: Date,
+    pub until: Date,
     pub days: Vec<OrganizationUsageDay>,
 }
 
 #[derive(Deserialize, Serialize)]
 pub struct OrganizationUsageDay {
-    pub date: NaiveDate,
+    pub date: Date,
     pub storage: Option<StorageSample>,
     pub ci: Option<CiUsageTotals>,
 }
@@ -57,8 +57,8 @@ struct UsageRow {
 impl OrganizationResourceRead {
     pub async fn usage_history(
         mut self,
-        from: NaiveDate,
-        until: NaiveDate,
+        from: Date,
+        until: Date,
     ) -> Result<OrganizationUsageHistory, OrganizationResourceError> {
         let history = load_usage_history(&mut self.tx, self.org_id, from, until).await?;
         self.tx.commit().await?;
@@ -69,10 +69,10 @@ impl OrganizationResourceRead {
 pub(super) async fn load_usage_history(
     tx: &mut UploadTransaction,
     org_id: i64,
-    from: NaiveDate,
-    until: NaiveDate,
+    from: Date,
+    until: Date,
 ) -> Result<OrganizationUsageHistory, OrganizationResourceError> {
-    if !(1..=MAX_USAGE_DAYS).contains(&until.signed_duration_since(from).num_days()) {
+    if !(1..=MAX_USAGE_DAYS).contains(&(until.duration_since(from).as_hours() / 24)) {
         return Err(OrganizationResourceError::InvalidRange);
     }
     let (tracked_ms, created_at): (i64, String) = storage_query!(
@@ -86,12 +86,13 @@ pub(super) async fn load_usage_history(
     )
     .context("read organization usage start")?
     .ok_or(OrganizationResourceError::NotFound)?;
-    let created_ms = DateTime::parse_from_rfc3339(&created_at)
-        .map(|date| date.timestamp_millis())
+    let created_ms = created_at
+        .parse::<Timestamp>()
+        .map(|date| date.as_millisecond())
         .unwrap_or(i64::MIN);
     let tracked = usage_timestamp(tracked_ms.max(created_ms))?;
-    let tracked_date = tracked.date_naive();
-    let cutoff = Utc::now().date_naive() - RETAIN_PRECEDING_DAYS;
+    let tracked_date = jiff::tz::Offset::UTC.to_datetime(tracked).date();
+    let cutoff = jiff::tz::Offset::UTC.to_datetime(Timestamp::now()).date() - RETAIN_PRECEDING_DAYS;
 
     let rows: Vec<UsageRow> = storage_query!(
         tx,
@@ -104,7 +105,9 @@ pub(super) async fn load_usage_history(
     .context("read organization usage history")?;
     let mut days = Vec::with_capacity(rows.len());
     for row in rows {
-        let date = usage_timestamp(row.day_ms)?.date_naive();
+        let date = jiff::tz::Offset::UTC
+            .to_datetime(usage_timestamp(row.day_ms)?)
+            .date();
         let storage = match row.observed_ms {
             Some(observed_ms) if date >= cutoff => {
                 let quota_bytes = row.storage.quota_bytes;
@@ -133,7 +136,7 @@ pub(super) async fn load_usage_history(
 impl Store {
     pub async fn record_organization_storage_samples(&self) -> Result<()> {
         self.require_write_access()?;
-        let date = Utc::now().date_naive();
+        let date = jiff::tz::Offset::UTC.to_datetime(Timestamp::now()).date();
         let mut after = 0i64;
         let mut failure = None;
         loop {
@@ -152,7 +155,7 @@ impl Store {
                 break;
             }
             for id in candidates {
-                if Utc::now().date_naive() != date {
+                if jiff::tz::Offset::UTC.to_datetime(Timestamp::now()).date() != date {
                     return failure.map_or(Ok(()), Err);
                 }
                 if let Err(error) = self.record_organization_storage_sample(id, date).await {
@@ -165,7 +168,7 @@ impl Store {
         failure.map_or(Ok(()), Err)
     }
 
-    async fn record_organization_storage_sample(&self, id: i64, date: NaiveDate) -> Result<()> {
+    async fn record_organization_storage_sample(&self, id: i64, date: Date) -> Result<()> {
         let mut tx = self.begin_storage_transaction().await?;
         let sql = tx.locking_sql(
             "SELECT storage_quota_bytes FROM orgs WHERE id = $1 AND parent_id IS NULL",
@@ -176,8 +179,8 @@ impl Store {
         let Some(quota) = quota else {
             return Ok(());
         };
-        let at = Utc::now();
-        if at.date_naive() != date {
+        let at = Timestamp::now();
+        if jiff::tz::Offset::UTC.to_datetime(at).date() != date {
             return Ok(());
         }
         let workspace = format!("org:{id}");
@@ -193,7 +196,7 @@ impl Store {
             )
             .bind(id)
             .bind(day_millis(date))
-            .bind(at.timestamp_millis())
+            .bind(at.as_millisecond())
             .bind(quota)
             .bind(usage.git_bytes)
             .bind(usage.lfs_bytes)
@@ -208,9 +211,10 @@ impl Store {
         Ok(())
     }
 
-    pub async fn prune_organization_usage(&self, now: DateTime<Utc>) -> Result<()> {
+    pub async fn prune_organization_usage(&self, now: Timestamp) -> Result<()> {
         self.require_write_access()?;
-        let cutoff = day_millis(now.date_naive() - RETAIN_PRECEDING_DAYS);
+        let cutoff =
+            day_millis(jiff::tz::Offset::UTC.to_datetime(now).date() - RETAIN_PRECEDING_DAYS);
         for sql in [
             "DELETE FROM organization_storage_samples WHERE (org_id, day_ms) IN (
                 SELECT org_id, day_ms FROM organization_storage_samples WHERE day_ms < $1
@@ -244,16 +248,19 @@ impl Store {
     }
 }
 
-pub(super) fn day_millis(day: NaiveDate) -> i64 {
-    day.and_time(NaiveTime::MIN).and_utc().timestamp_millis()
+pub(super) fn day_millis(day: Date) -> i64 {
+    jiff::tz::Offset::UTC
+        .to_timestamp(day.at(0, 0, 0, 0))
+        .unwrap()
+        .as_millisecond()
 }
 
-fn usage_timestamp(ms: i64) -> Result<DateTime<Utc>> {
-    DateTime::from_timestamp_millis(ms).context("invalid organization usage timestamp")
+fn usage_timestamp(ms: i64) -> Result<Timestamp> {
+    Timestamp::from_millisecond(ms).context("invalid organization usage timestamp")
 }
 
-fn format_usage_timestamp(at: DateTime<Utc>) -> String {
-    let raw = at.format("%Y-%m-%dT%H:%M:%S%.3f").to_string();
+fn format_usage_timestamp(at: Timestamp) -> String {
+    let raw = at.strftime("%Y-%m-%dT%H:%M:%S%.3f").to_string();
     format!("{}Z", raw.trim_end_matches('0').trim_end_matches('.'))
 }
 

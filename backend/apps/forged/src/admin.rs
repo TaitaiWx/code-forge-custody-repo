@@ -3,9 +3,9 @@ use crate::{
     UserCommand, open_store,
 };
 use anyhow::{Context, Result, bail, ensure};
-use chrono::{DateTime, Local, Utc};
 use forged_git::{ActiveRepository, Layout, RepositoryLayout};
 use forged_store::{AccountChange, BrowserPasswordHash, BrowserSetupError, Repository, Store};
+use jiff::Timestamp;
 use serde::Serialize;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::time::Duration;
@@ -424,10 +424,9 @@ pub async fn audit(config: &Config, command: AuditCommand) -> Result<()> {
     };
     let since = since
         .as_deref()
-        .map(DateTime::parse_from_rfc3339)
+        .map(str::parse::<Timestamp>)
         .transpose()
-        .context("--since must be RFC3339")?
-        .map(|time| time.with_timezone(&Utc));
+        .context("--since must be RFC3339")?;
     let store = open_store(config, Access::ReadOnly).await?;
     let events = store
         .audit_events(
@@ -438,11 +437,13 @@ pub async fn audit(config: &Config, command: AuditCommand) -> Result<()> {
         .await?;
     println!("TIME\tACTOR\tACTION\tTARGET\tIP\tDETAIL");
     for event in events.into_iter().rev() {
-        let ts = DateTime::parse_from_rfc3339(&event.ts)
+        let ts = event
+            .ts
+            .parse::<Timestamp>()
             .map(|value| {
                 value
-                    .with_timezone(&Local)
-                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_zoned_datetime(jiff::tz::TimeZone::system())
+                    .strftime("%Y-%m-%d %H:%M:%S")
                     .to_string()
             })
             .unwrap_or(event.ts);

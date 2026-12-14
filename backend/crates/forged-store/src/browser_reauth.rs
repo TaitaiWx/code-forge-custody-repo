@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
     lfs_write::{UploadTransaction, storage_query},
 };
 
-const RECENT_LOGIN: TimeDelta = TimeDelta::minutes(10);
+const RECENT_LOGIN: SignedDuration = SignedDuration::from_mins(10);
 const SELECT_BROWSER: &str = "SELECT u.id, CAST(u.username AS TEXT) AS username,
     CAST(u.email AS TEXT) AS email, u.email_verified_at, u.is_admin <> 0 AS is_admin,
     u.password_hash, u.totp_secret, u.totp_enabled <> 0 AS totp_enabled, s.created_at
@@ -41,10 +41,10 @@ pub enum BrowserCredentialError {
 
 impl CredentialBrowser {
     pub fn recent(&self) -> bool {
-        let now = Utc::now();
-        DateTime::parse_from_rfc3339(&self.created_at).is_ok_and(|created| {
-            created <= now && now.signed_duration_since(created) <= RECENT_LOGIN
-        })
+        let now = Timestamp::now();
+        self.created_at
+            .parse::<Timestamp>()
+            .is_ok_and(|created| created <= now && now.duration_since(created) <= RECENT_LOGIN)
     }
 
     pub fn credential_proof(
@@ -59,7 +59,7 @@ impl CredentialBrowser {
                     return Err(BrowserCredentialError::PasswordChanged);
                 }
                 if self.totp_enabled
-                    && !verify_code(&self.totp_secret, code.trim(), Utc::now().timestamp())
+                    && !verify_code(&self.totp_secret, code.trim(), Timestamp::now().as_second())
                 {
                     return Err(BrowserCredentialError::InvalidTotp);
                 }

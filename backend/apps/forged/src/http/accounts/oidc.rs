@@ -146,7 +146,7 @@ async fn callback(
         .map_err(login_error)?;
 
     let mut response = redirect_response(safe_return(&pending.return_to))?;
-    let expires = session.expires_at.format("%a, %d %b %Y %H:%M:%S GMT");
+    let expires = session.expires_at.strftime("%a, %d %b %Y %H:%M:%S GMT");
     response.headers_mut().append(
         header::SET_COOKIE,
         session_cookie(&session.token, &format!("Expires={expires}"), info.secure)?,

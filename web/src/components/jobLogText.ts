@@ -101,16 +101,29 @@ export function parseLogText(source: string, style = defaultStyle) {
 const noMatches: readonly number[] = []
 type MatchOffsets = readonly number[] | Uint16Array | Uint32Array
 
+// Keep a one-to-one mapping so offsets still address the original UTF-16 text.
+function foldLogText(text: string): string {
+  if (!/[^\x00-\x7f]/.test(text)) return text.toUpperCase()
+  return text.replace(/\p{Cased}/gu, char => {
+    if (char === 'ı' || char === 'İ') return char
+    const lower = char.toLowerCase()
+    const upper = lower.toUpperCase()
+    return upper.length === char.length ? upper : lower
+  })
+}
+
 export function createLogMatcher(query: string) {
-  const pattern = query && new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu')
+  const needle = foldLogText(query)
   const cache = new WeakMap<{ text: string }, MatchOffsets>()
   return (line: { text: string }): MatchOffsets => {
-    if (!pattern) return noMatches
+    if (!needle || needle.length > line.text.length) return noMatches
     const cached = cache.get(line)
     if (cached) return cached
     const offsets: number[] = []
-    let match: RegExpExecArray | null
-    while ((match = pattern.exec(line.text))) offsets.push(match.index)
+    const text = foldLogText(line.text)
+    for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + needle.length)) {
+      offsets.push(i)
+    }
     let result: MatchOffsets = offsets.length ? offsets : noMatches
     if (offsets.length >= 32) {
       result = offsets[offsets.length - 1] <= 0xffff ? new Uint16Array(offsets) : new Uint32Array(offsets)

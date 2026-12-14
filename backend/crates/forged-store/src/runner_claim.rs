@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use argon2::{Algorithm, Argon2, Params, Version};
-use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::TryStreamExt;
+use jiff::Timestamp;
 use sqlx::{AssertSqlSafe, SqlSafeStr, SqlStr};
 use tokio::sync::Semaphore;
 
@@ -70,7 +70,7 @@ pub struct Runner {
 }
 
 impl Runner {
-    fn last_seen_at(&self) -> Option<DateTime<Utc>> {
+    fn last_seen_at(&self) -> Option<Timestamp> {
         self.last_seen.as_deref()?.parse().ok()
     }
 
@@ -78,13 +78,13 @@ impl Runner {
         self.disabled_reason.is_empty()
             && self
                 .last_seen_at()
-                .is_some_and(|seen| seen + RUNNER_HEARTBEAT_GRACE > Utc::now())
+                .is_some_and(|seen| seen + RUNNER_HEARTBEAT_GRACE > Timestamp::now())
     }
 
     pub fn poll_heartbeat_due(&self) -> bool {
         self.last_seen_at().is_none_or(|seen| {
-            let elapsed = Utc::now() - seen;
-            elapsed < chrono::Duration::zero() || elapsed >= chrono::Duration::seconds(15)
+            let elapsed = Timestamp::now() - seen;
+            elapsed < jiff::SignedDuration::ZERO || elapsed >= jiff::SignedDuration::from_secs(15)
         })
     }
 }
@@ -433,16 +433,15 @@ impl Store {
                     return Ok(None);
                 }
 
-                let claimed_at = Utc::now();
-                let served_at = claimed_at
-                    .timestamp_nanos_opt()
+                let claimed_at = Timestamp::now();
+                let served_at = i64::try_from(claimed_at.as_nanosecond())
                     .context("runner dispatch timestamp out of range")?;
                 let token = new_token("forged_job_")?;
                 let updated = sqlx::query(sqlx::AssertSqlSafe(claim_sql))
                     .bind(runner_id)
-                    .bind(claimed_at.to_rfc3339_opts(SecondsFormat::Nanos, true))
+                    .bind(format!("{claimed_at:.9}"))
                     .bind(runner_job_token_hash(&token))
-                    .bind((claimed_at + RUNNER_JOB_LEASE).timestamp_millis())
+                    .bind((claimed_at + RUNNER_JOB_LEASE).as_millisecond())
                     .bind(job.job_id)
                     .bind(&workspace_id)
                     .bind(limit)
@@ -741,8 +740,7 @@ impl Store {
     }
 
     pub async fn runner_queue_stats(&self) -> Result<(i64, i64)> {
-        let threshold =
-            (Utc::now() - RUNNER_HEARTBEAT_GRACE).to_rfc3339_opts(SecondsFormat::Nanos, true);
+        let threshold = format!("{:.9}", (Timestamp::now() - RUNNER_HEARTBEAT_GRACE));
         let sql = format!(
             "SELECT (SELECT COUNT(*) FROM jobs j JOIN pipelines p ON p.id = j.pipeline_id
                 JOIN repos r ON r.id = p.repo_id

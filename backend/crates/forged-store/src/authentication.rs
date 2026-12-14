@@ -3,7 +3,7 @@ use argon2::{
     Argon2,
     password_hash::{PasswordHash, PasswordVerifier},
 };
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use sha2::{Digest, Sha256};
 
 use crate::{Access, PERSONAL_ACCESS_TOKEN_PREFIX, Pool, Store, TokenScopes};
@@ -13,7 +13,7 @@ pub(crate) const ACTIVE_IDENTITY: &str =
             u.is_admin <> 0 AS is_admin, u.email_verified_at
      FROM users u";
 pub(crate) const ACTIVE_USER: &str = "u.deleted_at = '' AND u.retired_at = ''";
-const USE_UPDATE_INTERVAL: Duration = Duration::minutes(5);
+const USE_UPDATE_INTERVAL: SignedDuration = SignedDuration::from_mins(5);
 const USE_UPDATE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
 
 #[derive(sqlx::FromRow)]
@@ -29,7 +29,7 @@ impl Identity {
     pub fn email_verified(&self) -> bool {
         self.email_verified_at
             .as_deref()
-            .is_some_and(|value| DateTime::parse_from_rfc3339(value).is_ok())
+            .is_some_and(|value| value.parse::<Timestamp>().is_ok())
     }
 }
 
@@ -157,14 +157,14 @@ impl Store {
             Pool::Sqlite(pool) => {
                 sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(&digest)
-                    .bind(Utc::now().timestamp())
+                    .bind(Timestamp::now().as_second())
                     .fetch_optional(pool)
                     .await?
             }
             Pool::Postgres(pool) => {
                 sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(&digest)
-                    .bind(Utc::now().timestamp())
+                    .bind(Timestamp::now().as_second())
                     .fetch_optional(pool)
                     .await?
             }
@@ -212,7 +212,9 @@ impl Store {
             }
         };
         let Some(row) = result.filter(|row| {
-            DateTime::parse_from_rfc3339(&row.expires_at).is_ok_and(|expires| expires >= Utc::now())
+            row.expires_at
+                .parse::<Timestamp>()
+                .is_ok_and(|expires| expires >= Timestamp::now())
         }) else {
             return Ok(None);
         };
@@ -231,8 +233,8 @@ impl Store {
     ) {
         if self.access != Access::ReadWrite
             || previous
-                .and_then(|timestamp| DateTime::parse_from_rfc3339(timestamp).ok())
-                .is_some_and(|timestamp| Utc::now() - timestamp.to_utc() < USE_UPDATE_INTERVAL)
+                .and_then(|timestamp| timestamp.parse::<Timestamp>().ok())
+                .is_some_and(|timestamp| Timestamp::now() - timestamp < USE_UPDATE_INTERVAL)
         {
             return;
         }

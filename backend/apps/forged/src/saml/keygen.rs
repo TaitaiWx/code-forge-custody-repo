@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use clap::Args;
+use jiff::{SignedDuration, Timestamp};
 
 const OPENSSL_CONFIG: &str = "\
 [req]
@@ -49,7 +49,7 @@ pub(crate) struct Options {
 }
 
 pub(crate) fn run(options: Options) -> Result<()> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let expiration = expiration(now, options.years)?;
     ensure!(
         !options.cn.chars().any(char::is_control),
@@ -74,9 +74,8 @@ pub(crate) fn run(options: Options) -> Result<()> {
     let work = stage.path();
     fs::write(work.join("openssl.cnf"), OPENSSL_CONFIG)?;
     fs::write(work.join("index.txt"), b"")?;
-    let serial = now
-        .timestamp_nanos_opt()
-        .context("certificate serial timestamp out of range")?;
+    let serial =
+        i64::try_from(now.as_nanosecond()).context("certificate serial timestamp out of range")?;
     fs::write(work.join("serial"), format!("{serial:016X}\n"))?;
 
     openssl(
@@ -115,7 +114,7 @@ pub(crate) fn run(options: Options) -> Result<()> {
             "-keyfile",
             "saml.key",
             "-startdate",
-            &asn1_time(now - TimeDelta::hours(1)),
+            &asn1_time(now - SignedDuration::from_hours(1)),
             "-enddate",
             &asn1_time(expiration),
             "-in",
@@ -167,30 +166,29 @@ pub(crate) fn run(options: Options) -> Result<()> {
     Ok(())
 }
 
-fn expiration(now: DateTime<Utc>, years: u32) -> Result<DateTime<Utc>> {
+fn expiration(now: Timestamp, years: u32) -> Result<Timestamp> {
     ensure!(years > 0, "--years must be positive");
-    let year = i32::try_from(years)
+    let date = jiff::tz::Offset::UTC.to_datetime(now);
+    let year = i16::try_from(years)
         .ok()
-        .and_then(|years| now.year().checked_add(years))
+        .and_then(|years| date.year().checked_add(years))
         .filter(|year| *year <= 9999)
         .context("certificate expiration year out of range")?;
-    if let Some(same_day) = now.with_year(year) {
-        return Ok(same_day);
-    }
-    // A February 29 anniversary in a common year rolls forward to March 1.
-    now.with_day(28)
-        .and_then(|date| date.with_year(year))
-        .and_then(|date| date.checked_add_signed(TimeDelta::days(1)))
-        .context("calculate certificate expiration")
+    let anniversary = date
+        .with()
+        .year(year)
+        .build()
+        .or_else(|_| date.with().year(year).month(3).day(1).build())?;
+    Ok(jiff::tz::Offset::UTC.to_timestamp(anniversary)?)
 }
 
-fn asn1_time(time: DateTime<Utc>) -> String {
-    let format = if (1950..2050).contains(&time.year()) {
+fn asn1_time(time: Timestamp) -> String {
+    let format = if (1950..2050).contains(&jiff::tz::Offset::UTC.to_datetime(time).year()) {
         "%y%m%d%H%M%SZ"
     } else {
         "%Y%m%d%H%M%SZ"
     };
-    time.format(format).to_string()
+    time.strftime(format).to_string()
 }
 
 fn openssl(directory: &Path, action: &str, args: &[&str]) -> Result<()> {
@@ -246,5 +244,15 @@ fn install_pair(work: &Path, out: &Path, certificate: &Path, private_key: &Path)
         }
         return Err(error).context("install SAML private key");
     }
+    Ok(())
+}
+
+#[test]
+fn leap_day_expiration_and_asn1_century_boundary() -> Result<()> {
+    let at: Timestamp = "2048-02-29T12:34:56Z".parse()?;
+    assert_eq!(asn1_time(expiration(at, 1)?), "490301123456Z");
+    assert_eq!(asn1_time(expiration(at, 2)?), "20500301123456Z");
+    assert_eq!(asn1_time(expiration(at, 4)?), "20520229123456Z");
+    assert!(expiration(at, u32::MAX).is_err());
     Ok(())
 }

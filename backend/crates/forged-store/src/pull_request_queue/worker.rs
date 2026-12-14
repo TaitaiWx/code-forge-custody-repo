@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     Identity, PendingPushJob, Pool, ReadableRepository, Repository, Store,
@@ -23,7 +23,7 @@ const WORK_COLUMNS: &str = "SELECT q.id, q.repo_id, q.pr_id, p.number AS pr_numb
     q.created_at, q.started_at, q.cleanup_pending <> 0 AS cleanup
     FROM merge_queue_entries q JOIN pull_requests p ON p.id = q.pr_id AND p.repo_id = q.repo_id";
 const WORK_LIMIT: i64 = 64;
-const CHECK_TIMEOUT: TimeDelta = TimeDelta::hours(2);
+const CHECK_TIMEOUT: SignedDuration = SignedDuration::from_hours(2);
 
 #[derive(Debug, PartialEq, Eq, sqlx::FromRow)]
 pub struct MergeQueueWork {
@@ -287,14 +287,15 @@ impl Store {
         if pipeline.status != "success" {
             return Err(MergeQueueError::NotReady);
         }
-        let started = DateTime::parse_from_rfc3339(&entry.started_at)
-            .context("read validation pipeline deadline")?
-            .with_timezone(&Utc);
+        let started = entry
+            .started_at
+            .parse::<Timestamp>()
+            .context("read validation pipeline deadline")?;
         let deadline = started + CHECK_TIMEOUT;
         let finished = pipeline
             .finished_at
             .as_deref()
-            .and_then(|value| DateTime::parse_from_rfc3339(value).ok());
+            .and_then(|value| value.parse::<Timestamp>().ok());
         if !finished.is_some_and(|time| time >= started && time <= deadline) {
             return Err(MergeQueueError::MergeBlocked(
                 "merge result pipeline timed out".into(),
@@ -311,7 +312,7 @@ impl Store {
                 dependency_job: &plan.setting.dependency_scan_job,
                 sast_job: &plan.setting.sast_scan_job,
                 advisory_source: plan.advisory_source,
-                now: Utc::now(),
+                now: Timestamp::now(),
                 deadline,
                 rescan_interval: plan.rescan_interval,
             },
