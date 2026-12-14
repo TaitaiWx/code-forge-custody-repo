@@ -51,6 +51,8 @@ curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' 
 
 ### 依赖漏洞报告
 
+构建 `dependency` 目标时，在同一构建目录加入 OSV-Scanner v2.7.1 的 `osv-scanner_linux_amd64`、[官方离线库](https://google.github.io/osv-scanner/usage/offline-mode/)的 `osv-scalibr/crates.io/all.zip` 和 `osv-scalibr/npm/all.zip`。按工作流中的镜像名发布到 Runner。离线作业使用镜像内的数据库快照，更新漏洞库需重新构建镜像。扫描必须覆盖两份锁文件。所有发现都保留在报告中，只有明确标记为停止维护的提示不使独立作业失败。合并队列启用零发现门槛后仍会计算这些提示。
+
 向 `PUT /api/ci/dependency-report` 上传 OSV-Scanner JSON，保留非空依赖清单，可使用扫描器的 `--all-packages` 参数。流水线读取者用 `GET {repo}/pipelines/{id}/dependency-reports` 查看摘要，在末尾加 `/{job_id}` 查看匹配。实例启用 OSV 复扫时，原始扫描和最新复扫结果分别展示。
 
 ### 静态扫描报告

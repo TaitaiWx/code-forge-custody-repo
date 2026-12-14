@@ -27,4 +27,36 @@ jobs:
           curl -fsS --max-time 60 -X PUT -H "Authorization: Bearer $FORGED_JOB_TOKEN" \
             -H "Content-Type: application/json" --data-binary @/tmp/sast.json \
             "$FORGED_API_BASE/api/ci/sast-report" -o /tmp/result.json
-          python3 -c 'import json,sys; r=json.load(open("/tmp/result.json")); print(r); sys.exit(0 if r["complete"] and r["scanned_files"] else 1)'
+          python3 -I -c 'import json,sys; r=json.load(open("/tmp/result.json")); print(r); sys.exit(0 if r["complete"] and r["scanned_files"] else 1)'
+
+  dependencies:
+    name: OSV dependency scan
+    runs-on: [self-hosted, forge-build]
+    image: forged-ci-osv:2.7.1
+    timeout-minutes: 15
+    steps:
+      - name: Check both lockfiles against the offline database
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$FORGED_COMMIT"
+          status=0
+          osv-scanner scan source --offline --all-packages --format json --output-file /tmp/osv.json --lockfile backend/Cargo.lock --lockfile web/pnpm-lock.yaml || status=$?
+          test "$status" -le 1
+          curl -fsS --max-time 60 -X PUT -H "Authorization: Bearer $FORGED_JOB_TOKEN" \
+            -H "Content-Type: application/json" --data-binary @/tmp/osv.json \
+            "$FORGED_API_BASE/api/ci/dependency-report"
+          python3 -I - "$status" <<'PY'
+          import json, sys
+          with open("/tmp/osv.json") as report:
+              packages = [p for r in json.load(report)["results"] for p in r["packages"]]
+          if not {"crates.io", "npm"} <= {p["package"]["ecosystem"] for p in packages}:
+              sys.exit("Incomplete lockfile inventory")
+          findings = [v for p in packages for v in p.get("vulnerabilities", [])]
+          if not findings:
+              sys.exit(int(sys.argv[1]))
+          for advisory in findings:
+              affected = advisory.get("affected", [])
+              if not affected or not all(a.get("database_specific", {}).get("informational") == "unmaintained" for a in affected):
+                  sys.exit("Review dependency vulnerabilities in the Forge report")
+          print("Maintenance advisories:", ", ".join(sorted({v["id"] for v in findings})))
+          PY

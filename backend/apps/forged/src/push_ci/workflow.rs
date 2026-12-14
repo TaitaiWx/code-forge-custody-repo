@@ -7,7 +7,7 @@ use forged_runner::{
 use forged_store::{
     PendingPushJob, RunnerJobGate, RunnerPipelinePlan, RunnerRouting, normalize_runner_label,
 };
-use serde_yaml::Value;
+use yaml_serde::Value;
 
 use super::{MergeQueueWorkflow, MergeQueueWorkflowPlan};
 

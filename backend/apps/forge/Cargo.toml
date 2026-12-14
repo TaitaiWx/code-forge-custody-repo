@@ -8,7 +8,7 @@ version.workspace = true
 anyhow.workspace = true
 base64 = "0.22"
 clap.workspace = true
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "cookies", "json", "rustls-tls-native-roots"] }
+reqwest = { workspace = true, features = ["blocking", "cookies"] }
 rpassword = "7.4"
 serde.workspace = true
 serde_json.workspace = true

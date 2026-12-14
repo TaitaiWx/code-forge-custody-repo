@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use forged_git::ReadRepository;
 use forged_runner::WorkflowYaml;
 use forged_store::WorkflowPlan;
-use serde_yaml::Value;
+use yaml_serde::Value;
 
 use super::{
     PlanBudget, WORKFLOW_PLANNERS, Workflow,

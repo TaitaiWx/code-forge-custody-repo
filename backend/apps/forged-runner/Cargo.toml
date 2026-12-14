@@ -16,14 +16,14 @@ globset = "0.4"
 hex = "0.4"
 libc = "0.2"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["http2", "json", "rustls-tls-native-roots", "stream"] }
+reqwest = { workspace = true, features = ["http2", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
-serde_yaml = "0.9"
+yaml_serde.workspace = true
 sha2 = "0.10"
 shlex = "2.0.1"
 tar = "0.4"
 tempfile = "3"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "time"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }
-unsafe-libyaml = "0.2.11"
+libyaml-rs = "0.3"
