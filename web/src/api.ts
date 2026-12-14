@@ -6,20 +6,18 @@ export class ApiError extends Error {
   }
 }
 
-function readCookie(name: string): string {
-  const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]+)'))
-  return m ? decodeURIComponent(m[1]) : ''
+function csrfCookie(): string {
+  const token = document.cookie.match(/(?:^|;\s*)forged_csrf=([^;]+)/)
+  return token ? decodeURIComponent(token[1]) : ''
 }
 
-// Bootstraps the CSRF cookie on first call by issuing a HEAD/GET that the
-// backend will respond to with a Set-Cookie. Subsequent requests reuse it.
 let csrfBootstrapped = false
 async function ensureCSRF(): Promise<string> {
-  let tok = readCookie('forged_csrf')
+  let tok = csrfCookie()
   if (!tok && !csrfBootstrapped) {
     csrfBootstrapped = true
     try { await fetch('/api/health', { credentials: 'include' }) } catch {}
-    tok = readCookie('forged_csrf')
+    tok = csrfCookie()
   }
   return tok
 }

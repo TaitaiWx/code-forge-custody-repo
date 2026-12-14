@@ -45,6 +45,10 @@ curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' 
 
 运行中的 CI 作业向 `$FORGED_API_BASE` 下的上传接口提交 JSON，使用 `Authorization: Bearer $FORGED_JOB_TOKEN`。每份报告上限 8 MiB。重复上传同一份内容可重试，替换报告返回 HTTP 409，格式无效返回 HTTP 422。
 
+### Forge 扫描作业
+
+`.forge/workflows/security.yaml` 由 Forge Runner 在源码变更时执行。使用 `deploy/security.Dockerfile` 的 `sast` 构建目标，构建目录须提供下载自 `https://semgrep.dev/c/p/default` 的 `rules.yaml`。核对规则变更后同步更新摘要和镜像标签。报告由当前作业令牌上传，流水线详情展示发现。报告缺失或不完整会导致作业失败。独立工作流只报告发现，要求强制拦截时须将扫描作业纳入合并队列使用的工作流并配置对应门槛。
+
 ### 依赖漏洞报告
 
 向 `PUT /api/ci/dependency-report` 上传 OSV-Scanner JSON，保留非空依赖清单，可使用扫描器的 `--all-packages` 参数。流水线读取者用 `GET {repo}/pipelines/{id}/dependency-reports` 查看摘要，在末尾加 `/{job_id}` 查看匹配。实例启用 OSV 复扫时，原始扫描和最新复扫结果分别展示。

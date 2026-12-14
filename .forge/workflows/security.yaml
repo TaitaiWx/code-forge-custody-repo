@@ -1,0 +1,30 @@
+name: Forge security reports
+
+on:
+  push:
+    paths:
+      - .forge/workflows/security.yaml
+      - deploy/security.Dockerfile
+      - backend/apps/**
+      - backend/crates/**
+      - backend/Cargo.lock
+      - web/src/**
+      - web/pnpm-lock.yaml
+  workflow_dispatch:
+
+jobs:
+  sast:
+    name: Semgrep source analysis
+    runs-on: [self-hosted, forge-build]
+    image: forged-ci-semgrep:1.189.0-3be23ae7
+    timeout-minutes: 15
+    steps:
+      - name: Scan the Forge checkout and publish findings
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$FORGED_COMMIT"
+          semgrep scan --config /opt/forge/rules.yaml --metrics off --disable-version-check --jobs 2 --json-output=/tmp/sast.json --quiet backend/apps backend/crates web/src >/dev/null
+          curl -fsS --max-time 60 -X PUT -H "Authorization: Bearer $FORGED_JOB_TOKEN" \
+            -H "Content-Type: application/json" --data-binary @/tmp/sast.json \
+            "$FORGED_API_BASE/api/ci/sast-report" -o /tmp/result.json
+          python3 -c 'import json,sys; r=json.load(open("/tmp/result.json")); print(r); sys.exit(0 if r["complete"] and r["scanned_files"] else 1)'

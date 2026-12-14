@@ -435,7 +435,7 @@ static RULES: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     [
         (
             "private-key",
-            r"(?:-----BEGIN (?:RSA |DSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----|-----BEGIN PGP PRIVATE KEY BLOCK-----)(?:\r?\n|\\n)(?:(?:Proc-Type:[^\r\n]{1,80}|DEK-Info:[^\r\n]{1,120})\r?\n|\r?\n){0,3}[ \t]*[A-Za-z0-9+/=]{20,}",
+            r"-----BEGIN (?:(?:RSA |DSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----(?:\r?\n|\\n)(?:(?:Proc-Type:[^\r\n]{1,80}|DEK-Info:[^\r\n]{1,120})\r?\n|\r?\n){0,3}[ \t]*[A-Za-z0-9+/=]{20,}",
         ),
         (
             "forge-token",
