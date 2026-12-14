@@ -298,6 +298,9 @@ export function TreeView() {
               </nav>}
             </div>
             <div className={viewStyles.sourceCommands}>
+              {canWrite && branchHead && <TextLink asChild><Link to={repositoryFilePage(owner, name, 'edit', ref) + (subpath ? '?dir=' + encodeURIComponent(subpath) : '')}>
+                {t('file.new')}
+              </Link></TextLink>}
               <TextLink asChild className={viewStyles.historyLink}><Link to={repositoryPage(owner, name) + '/commits/branch/' + encodeURIComponent(ref)}>
                 <Icon name="clock" size={14} />{t('work.history')}
               </Link></TextLink>

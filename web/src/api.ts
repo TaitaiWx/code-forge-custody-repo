@@ -1061,9 +1061,35 @@ export type DiscoverRepo = { owner: string; name: string; description: string; s
 export type ImportStatus = { id: number; url: string; status: 'pending' | 'running' | 'success' | 'failure'; error: string; created_at: string; finished_at?: string; target_repo_id?: number }
 
 export const Files = {
-  edit: (o: string, n: string, body: { branch: string; path: string; content: string; message: string }) =>
+  async open(o: string, n: string, ref: string, path: string, signal: AbortSignal) {
+    const r = await fetch(Repos.blobURL(o, n, ref, path), { credentials: 'include', signal })
+    if (!r.ok) throw new ApiError(r.status, 'HTTP ' + r.status)
+    const commit = r.headers.get('X-Forge-Commit')
+    if (!commit || !r.body) throw new ApiError(409, 'Missing file revision')
+    const reader = r.body.getReader()
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+    let size = 0
+    let text = ''
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > 2 * 1024 * 1024 || value.includes(0)) throw new ApiError(415, 'Unsupported file')
+        text += decoder.decode(value, { stream: true })
+      }
+      text += decoder.decode()
+    } catch (error) {
+      if (error instanceof TypeError) throw new ApiError(415, 'Unsupported file')
+      throw error
+    } finally {
+      await reader.cancel()
+    }
+    return { text, commit }
+  },
+  edit: (o: string, n: string, body: { branch: string; path: string; content: string; message: string; expected_commit?: string; create_only: boolean }) =>
     api.put<{ sha: string; branch: string }>(`${repoBase(o, n)}/files`, body),
-  remove: async (o: string, n: string, body: { branch: string; path: string; message: string }) => {
+  remove: async (o: string, n: string, body: { branch: string; path: string; message: string; expected_commit: string }) => {
     const r = await fetch(`${repoBase(o, n)}/files`, {
       method: 'DELETE',
       credentials: 'include',

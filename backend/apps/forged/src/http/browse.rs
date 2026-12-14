@@ -410,7 +410,14 @@ pub(super) async fn blob(repo: &ReadRepository, reference: &str, path: &str) -> 
     };
     let object = format!("{commit}:{path}");
     match blob_body(repo, &object).await {
-        Ok(Some(body)) => ([(CONTENT_TYPE, "application/octet-stream")], body).into_response(),
+        Ok(Some(body)) => (
+            [
+                ("content-type", "application/octet-stream"),
+                ("x-forge-commit", commit.as_str()),
+            ],
+            body,
+        )
+            .into_response(),
         Ok(None) => not_found(),
         Err(error) => browse_failed(error),
     }

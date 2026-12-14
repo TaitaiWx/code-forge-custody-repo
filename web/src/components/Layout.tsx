@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ApiError, Auth, Orgs, type Org, type User } from '../api'
 import { useLang, useT } from '../i18n'
+import { useGlobalShortcuts } from '../hooks/keyboard'
 import { useTheme } from '../theme'
 import { decodeRepositorySegment } from '../repoPaths'
 import { ForgeMark, Icon, type IconName } from './Icon'
@@ -26,6 +27,7 @@ export default function Layout({ user, onLogout, children }: Props) {
   const [commandOpen, setCommandOpen] = useState(false)
   const [organizations, setOrganizations] = useState<Org[]>([])
   const username = user?.username
+  useGlobalShortcuts(username ? { '/': () => setCommandOpen(true) } : {}, [username])
   const organizationPath = pathname.startsWith('/orgs/') ? pathname : ''
 
   useEffect(() => {
@@ -150,7 +152,7 @@ export default function Layout({ user, onLogout, children }: Props) {
       </>}
     >
       {user && <CommandDialog open={commandOpen} onOpenChange={setCommandOpen}
-        shortcut={['/', 'mod+k']} shortcutLabel="/" title={t('workbench.search')}
+        shortcut="mod+k" shortcutLabel="/" title={t('workbench.search')}
         placeholder={t('workbench.searchPrompt')} description={t('workbench.commandHint')}
         items={commands} maxResults={8}
         filter={(items, query) => [
