@@ -101,13 +101,37 @@ class SupervisorTest(unittest.TestCase):
         ):
             drain.return_value.__enter__.return_value = True
             with self.assertRaisesRegex(RuntimeError, "unready"):
-                updater.replace(current, "image", "revision")
+                updater.replace(current, "image", "revision", self.state / "web")
             self.assertEqual([call.args for call in ready.call_args_list], [("new",), ("current",)])
             self.assertEqual([call.args for call in run.call_args_list[-3:]], [
                 ("docker", "rm", "--force", "new"),
                 ("docker", "rename", "current", updater.SERVICE),
                 ("docker", "start", "current"),
             ])
+
+    def test_web_switch_preserves_only_the_last_builds_lazy_chunks(self):
+        web = self.state / "web"
+        for release in ("first", "second", "third"):
+            site = web / release
+            (site / "assets").mkdir(parents=True)
+            (site / "assets" / f"{release}.js").write_text(release)
+            updater.retain_web_assets(web / "current", site)
+            updater.switch_web(web, release)
+        self.assertEqual({file.name for file in (web / "current/assets").iterdir()},
+                         {"second.js", "third.js"})
+        updater.switch_web(web, "second")
+        self.assertEqual((web / "current/assets/first.js").read_text(), "first")
+
+    def test_failed_joint_release_restores_web_before_restarting_server(self):
+        web = self.state / "web"
+        web.mkdir()
+        updater.switch_web(web, "previous")
+        with self.assertRaisesRegex(RuntimeError, "unready"):
+            with updater.activate_web(web, (42, "candidate")):
+                self.assertEqual((web / "current").readlink(), Path("candidate"))
+                raise RuntimeError("unready")
+        self.assertEqual((web / "current").readlink(), Path("previous"))
+        self.assertEqual((self.state / "failed-web-pipeline").read_text().strip(), "42")
 
     def test_recently_started_container_gets_a_grace_period(self):
         self.container["StartedAt"] = updater.datetime.now(updater.timezone.utc).isoformat()

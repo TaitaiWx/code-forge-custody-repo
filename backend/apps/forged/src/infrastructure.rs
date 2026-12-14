@@ -46,10 +46,14 @@ pub(crate) async fn serve_application(
     migrate: bool,
     http: HttpControl,
 ) -> Result<()> {
-    ensure!(
-        crate::http::has_frontend(),
-        "the Forge web bundle is missing; use make rust-build"
-    );
+    if let Some(root) = crate::http::web_root() {
+        ensure!(
+            root.join("index.html")
+                .metadata()
+                .is_ok_and(|file| file.is_file() && file.len() > 0),
+            "FORGED_WEB_DIR must contain a non-empty index.html"
+        );
+    }
     serve_inner(
         config,
         Mode::Ci,

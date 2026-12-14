@@ -50,7 +50,7 @@ pub(crate) use pull_requests::run_merge_queue;
 pub(crate) use registry::{maintain_registry, try_storage_maintenance_lock};
 pub(crate) use releases::recover_release_assets;
 pub(crate) use repo_management::recover_repository_imports;
-pub(crate) use web::has_frontend;
+pub(crate) use web::web_root;
 pub(crate) use write_auth::{BrowserTransport, bootstrap_health_csrf};
 
 use axum::{

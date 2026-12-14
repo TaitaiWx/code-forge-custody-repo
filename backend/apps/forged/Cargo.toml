@@ -12,6 +12,7 @@ async-compression = { version = "0.4", features = ["gzip", "tokio"] }
 aws-lc-rs = { version = "1", default-features = false, features = ["alloc", "aws-lc-sys"] }
 axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.22"
+cap-std = "3"
 chrono.workspace = true
 clap.workspace = true
 forged-backup.workspace = true

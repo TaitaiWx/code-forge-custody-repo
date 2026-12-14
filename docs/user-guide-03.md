@@ -43,7 +43,7 @@ git push -u origin feature/update-readme
 
 ## 配置 CI
 
-在仓库根目录创建 `.forge/workflow.yaml`。提交包含 `.forge/workflow.yaml` 或 `.forge/workflow.yml` 时，Forge 只从原生文件发现推送、PR、手动和定时工作流。没有原生文件时，Forge 读取 `.github/workflows/` 下支持的 Actions YAML。下面的作业使用匹配 `linux` 标签的独立 Runner。
+在仓库根目录创建 `.forge/workflow.yaml`。多个工作流可分别放入 `.forge/workflows/` 下的 `.yaml` 或 `.yml` 文件，使用 `on.push.paths` 按路径触发。Forge 同时读取原生目录和 `.forge/workflow.yaml`、`.forge/workflow.yml`。没有原生文件或目录时，Forge 读取 `.github/workflows/` 下支持的 Actions YAML。下面的作业使用匹配 `linux` 标签的独立 Runner。
 
 ```yaml
 name: ci

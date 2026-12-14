@@ -36,6 +36,8 @@ OWNER = "admin"
 REPOSITORY = "code-forge-custody-repo"
 REPO_API = f"/api/repos/{OWNER}/{REPOSITORY}"
 WORKFLOW = ".forge/workflow.yaml"
+WEB_WORKFLOW = ".forge/workflows/web.yaml"
+WEB_MOUNT = "/srv/forged-web"
 ARTIFACT = "forge-linux-amd64"
 BINARIES = ("forged", "forged-runner", "forge")
 MAX_ARTIFACT_SIZE = 512 << 20
@@ -204,65 +206,117 @@ def main_revision(token):
     return revision
 
 
-def approved_artifact(token, revision):
-    query = urlencode({"owner": OWNER, "repository": REPOSITORY, "commit": revision, "limit": 100})
-    runs = api(f"/api/pipelines?{query}", token)["items"]
-    candidates = (run for run in runs if run["workflow"] == WORKFLOW
-                  and run["commit_sha"] == revision and run["ref"] == "main"
-                  and run["trigger"] == "push")
-    latest = max(candidates, key=lambda run: run["id"], default=None)
+def latest_pushes(token):
+    runs = {}
+    query = {"owner": OWNER, "repository": REPOSITORY, "limit": 10}
+    while len(runs) < 2:
+        page = api("/api/pipelines?" + urlencode(query), token)
+        for run in page["items"]:
+            if (run["workflow"] in (WORKFLOW, WEB_WORKFLOW) and run["ref"] == "main"
+                    and run["trigger"] == "push"):
+                runs.setdefault(run["workflow"], run)
+        if not page["next"]:
+            break
+        query.update(before=page["next"], limit=100)
+    return runs
+
+
+def build_inputs(token, revision, workflow):
+    def tree(directory):
+        return {entry["Name"]: entry["Hash"] for entry in api(
+            f"{REPO_API}/tree/{revision}/{directory}", token)}
+    directory, filename = workflow.rsplit("/", 1)
+    source = tree(directory)[filename]
+    if workflow == WEB_WORKFLOW:
+        files = tree("web")
+        files.pop("e2e", None)
+        return source, files
+    backend = tree("backend")
+    backend.pop("tests", None)
+    resources = tree("resources")
+    return source, backend, resources["api"], resources["systemd"]
+
+
+def approved_artifact(token, head, latest):
     if latest is None or latest["status"] != "success":
         return None
-
+    workflow, revision = latest["workflow"], latest["commit_sha"]
+    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision):
+        raise RuntimeError("Invalid deployment revision")
+    if revision != head and build_inputs(token, head, workflow) != build_inputs(token, revision, workflow):
+        return None
+    web = workflow == WEB_WORKFLOW
+    required = ("web",) if web else ("binaries", "verify")
+    artifact = "forge-web" if web else ARTIFACT
     pipeline_id = latest["id"]
     detail = api(f"{REPO_API}/pipelines/{pipeline_id}", token)
     jobs = {job["name"]: job for job in detail["jobs"]}
     if detail["pipeline"] != {key: latest[key] for key in detail["pipeline"]} or any(
-        jobs.get(name, {}).get("status") != "success" for name in ("web", "binaries", "verify")
+        jobs.get(name, {}).get("status") != "success" for name in required
     ):
         return None
 
     artifacts = [item for item in api(f"{REPO_API}/pipelines/{pipeline_id}/artifacts", token)
-                 if item["name"] == ARTIFACT and item["job_id"] == jobs["binaries"]["id"]]
+                 if item["name"] == artifact and item["job_id"] == jobs[required[0]]["id"]]
     if len(artifacts) != 1:
         raise RuntimeError("Expected one verified Forge deployment artifact")
     return pipeline_id, artifacts[0]
 
 
-def unpack_artifact(archive, directory, revision):
-    expected = {*BINARIES, "COMMIT", "SHA256SUMS"}
+def unpack_artifact(archive, directory, revision, *, web=False):
+    expected = {"COMMIT", "SHA256SUMS"}
+    if not web:
+        expected.update(BINARIES)
     found = set()
     total = 0
     with tarfile.open(archive, mode="r|gz") as bundle:
-        for entry in bundle:
+        for count, entry in enumerate(bundle, 1):
+            if count > 10000:
+                raise RuntimeError("Too many artifact entries")
             name = entry.name.removeprefix("./")
-            if entry.isdir() and name in ("", "."):
+            site = web and re.fullmatch(r"site(?:/[A-Za-z0-9_][A-Za-z0-9._-]*)+", name)
+            if entry.isdir() and (name in ("", ".") or (web and name == "site") or site):
                 continue
             total += entry.size
-            limit = MAX_ARTIFACT_SIZE if name in BINARIES else 1024
-            if (name not in expected or name in found or not entry.isfile()
-                    or not 0 < entry.size <= limit or total > MAX_ARTIFACT_SIZE):
+            if (not (name in expected or site) or name in found or not entry.isfile()
+                    or entry.size < 0 or (not site and entry.size == 0) or total > MAX_ARTIFACT_SIZE
+                    or (name == "COMMIT" and entry.size > 1024)
+                    or (name == "SHA256SUMS" and entry.size > 2 << 20)
+                    or (name == "site/index.html" and entry.size >= 2 << 20)):
                 raise RuntimeError("Invalid Forge deployment archive")
-            with bundle.extractfile(entry) as source, (directory / name).open("xb") as output:
-                shutil.copyfileobj(source, output)
+            output = directory / name
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.extractfile(entry) as source, output.open("xb") as target:
+                shutil.copyfileobj(source, target)
             found.add(name)
-    if found != expected or (directory / "COMMIT").read_text().strip() != revision:
+    if not expected <= found or (directory / "COMMIT").read_text().strip() != revision:
         raise RuntimeError("The artifact does not match the approved Forge revision")
 
-    checksums = {}
+    pending = found - {"SHA256SUMS"}
+    if web:
+        pending.remove("COMMIT")
     for line in (directory / "SHA256SUMS").read_text().splitlines():
-        entry = re.fullmatch(r"([0-9a-f]{64})  (COMMIT|forge|forged|forged-runner)", line)
-        if not entry or entry[2] in checksums:
+        digest, _, name = line.partition("  ")
+        if name not in pending or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise RuntimeError("Invalid Forge artifact checksum manifest")
-        checksums[entry[2]] = entry[1]
-    if checksums.keys() != expected - {"SHA256SUMS"}:
-        raise RuntimeError("Incomplete Forge artifact checksum manifest")
-    for name, expected_hash in checksums.items():
+        pending.remove(name)
         with (directory / name).open("rb") as payload:
-            if hashlib.file_digest(payload, "sha256").hexdigest() != expected_hash:
+            if hashlib.file_digest(payload, "sha256").hexdigest() != digest:
                 raise RuntimeError(f"Forge artifact checksum mismatch: {name}")
         if name in BINARIES:
             (directory / name).chmod(0o755)
+    if pending:
+        raise RuntimeError("Incomplete Forge artifact checksum manifest")
+    if web:
+        site = directory / "site"
+        for name in ("index.html", "api-docs/init.js", "api-docs/swagger-ui-bundle.js", "api-docs/swagger-ui.css"):
+            if not (site / name).is_file() or not (site / name).stat().st_size:
+                raise RuntimeError(f"Missing Web asset: {name}")
+        assets = re.findall(r'(?:src|href)="/(assets/[^"]+)"', (site / "index.html").read_text())
+        if not any(name.endswith(".js") for name in assets) or any("site/" + name not in found for name in assets):
+            raise RuntimeError("Web entry point references missing assets")
+        for path in [site, *site.rglob("*")]:
+            path.chmod(0o755 if path.is_dir() else 0o644)
 
 
 @contextmanager
@@ -329,26 +383,31 @@ def candidate_schema(image, current):
     ))
 
 
-def build(revision, image, artifact, token):
+def download(work, artifact, token):
     size = artifact["size"]
     if not 0 < size <= MAX_ARTIFACT_SIZE:
         raise RuntimeError("Invalid Forge artifact download size")
+    archive = Path(work) / "artifact.tar.gz"
+    with open_request(f"/api/ci/artifacts/download/{artifact['id']}", token, 60) as response:
+        with archive.open("wb") as target:
+            remaining = size
+            while remaining:
+                block = response.read(min(1 << 20, remaining))
+                if not block:
+                    raise RuntimeError("Incomplete Forge artifact download")
+                target.write(block)
+                remaining -= len(block)
+            if response.read(1):
+                raise RuntimeError("Forge artifact download exceeds its recorded size")
+    return archive
+
+
+def build(revision, image, artifact, token):
     run("docker", "image", "inspect", RUNTIME_IMAGE, stdout=subprocess.DEVNULL)
     with tempfile.TemporaryDirectory() as work:
         context = Path(work) / "image"
         context.mkdir()
-        archive = Path(work) / "artifact.tar.gz"
-        with open_request(f"/api/ci/artifacts/download/{artifact['id']}", token, 60) as response:
-            with archive.open("wb") as target:
-                remaining = size
-                while remaining:
-                    block = response.read(min(1 << 20, remaining))
-                    if not block:
-                        raise RuntimeError("Incomplete Forge artifact download")
-                    target.write(block)
-                    remaining -= len(block)
-                if response.read(1):
-                    raise RuntimeError("Forge artifact download exceeds its recorded size")
+        archive = download(work, artifact, token)
         unpack_artifact(archive, context, revision)
         (context / "Dockerfile").write_text(f"FROM {RUNTIME_IMAGE}\n"
             f"COPY {' '.join(BINARIES)} /usr/local/bin/\n")
@@ -363,12 +422,14 @@ def build(revision, image, artifact, token):
     run("docker", "run", "--rm", "--network", "none", image, "self-test")
 
 
-def create_candidate(current, candidate, image):
+def create_candidate(current, candidate, image, web):
     host = current["HostConfig"]
     network = SERVICE + "-net"
     volume = SERVICE + "-data:/data"
+    mount = f"{web}:{WEB_MOUNT}:ro"
     ports = {"2222/tcp": SSH_PORT, "8080/tcp": HTTP_PORT}
-    if (current["Name"] != "/" + SERVICE or host["NetworkMode"] != network or host["Binds"] != [volume]
+    if (current["Name"] != "/" + SERVICE or host["NetworkMode"] != network
+            or sorted(host["Binds"] or []) not in ([volume], sorted([volume, mount]))
             or set(host["PortBindings"]) != ports.keys() or current["Config"]["User"] != "forged"
             or host["RestartPolicy"]["Name"] != "no"):
         raise RuntimeError("The live container's network, ports or storage settings have changed")
@@ -382,19 +443,20 @@ def create_candidate(current, candidate, image):
             raise RuntimeError("Unexpected bind address")
         publish.extend(["--publish", (ip + ":" if ip else "") + f"{external}:{port}"])
     env = container_environment(current)
+    env["FORGED_WEB_DIR"] = WEB_MOUNT + "/current"
     options = [part for key in env for part in ("--env", key)]
     return capture(
         "docker", "create", "--name", candidate, "--restart", "no",
         "--network", network, *publish,
-        "--volume", volume, *options, image, "serve",
+        "--volume", volume, "--volume", mount, *options, image, "serve",
         env={**os.environ, **env},
     )
 
 
-def replace(current, image, revision):
+def replace(current, image, revision, web, web_release=None):
     previous = current["Id"]
     previous_name = SERVICE + "-previous-" + previous[:12]
-    candidate = create_candidate(current, SERVICE + "-candidate-" + revision[:12], image)
+    candidate = create_candidate(current, SERVICE + "-candidate-" + revision[:12], image, web)
     renamed = False
     stopped = False
     try:
@@ -408,8 +470,10 @@ def replace(current, image, revision):
         run("docker", "rename", previous, previous_name)
         renamed = True
         run("docker", "rename", candidate, SERVICE)
-        run("docker", "start", candidate)
-        wait_ready(candidate)
+        with activate_web(web, web_release):
+            run("docker", "start", candidate)
+            wait_ready(candidate)
+            check_web(web)
     except BaseException:
         run("docker", "rm", "--force", candidate)
         if renamed:
@@ -421,20 +485,129 @@ def replace(current, image, revision):
     return True
 
 
+def check_web(web):
+    with open_request("/") as response:
+        if response.read(2 << 20) != (web / "current/index.html").read_bytes():
+            raise RuntimeError("Forge did not serve the expected Web release")
+
+
+def switch_web(web, target):
+    link = web / "next"
+    link.unlink(missing_ok=True)
+    link.symlink_to(target)
+    link.replace(web / "current")
+
+
+def retain_web_assets(current, site):
+    # Pages opened before the switch may still lazy-load chunks from the last build.
+    assets = site / "assets"
+    names = sorted(path.name for path in assets.iterdir() if path.is_file())
+    (site / ".assets").write_text("\n".join(names))
+    old = current / "assets"
+    if not old.is_dir():
+        return
+    manifest = current / ".assets"
+    previous = set(manifest.read_text().splitlines()) if manifest.exists() else None
+    for path in old.iterdir():
+        if previous is not None and path.name not in previous:
+            continue
+        target = assets / path.name
+        if not path.is_symlink() and path.is_file() and not target.exists():
+            try:
+                target.hardlink_to(path)
+            except PermissionError:
+                shutil.copyfile(path, target)
+                target.chmod(0o644)
+
+
+def stage_web(web, token, head, latest):
+    failed = web.parent / "failed-web-pipeline"
+    if failed.exists() and failed.read_text().strip() == str(latest["id"]):
+        return None
+    release = approved_artifact(token, head, latest)
+    if release is None:
+        return None
+    pipeline_id, artifact = release
+    revision = latest["commit_sha"]
+    web.mkdir(exist_ok=True)
+    web.chmod(0o755)
+    with tempfile.TemporaryDirectory(dir=web) as work:
+        unpack_artifact(download(work, artifact, token), Path(work), revision, web=True)
+        site = Path(work) / "site"
+        retain_web_assets(web / "current", site)
+        destination = web / revision
+        if destination.exists():
+            if (web / "current").exists() and destination.samefile(web / "current"):
+                return None
+            shutil.rmtree(destination)
+        site.rename(destination)
+    return pipeline_id, revision
+
+
+@contextmanager
+def activate_web(web, release):
+    if release is None:
+        yield
+        return
+    pipeline_id, revision = release
+    current = web / "current"
+    previous = current.readlink() if current.is_symlink() else None
+    failed = web.parent / "failed-web-pipeline"
+    switch_web(web, revision)
+    try:
+        yield
+    except BaseException:
+        if previous is None:
+            current.unlink()
+        else:
+            switch_web(web, previous)
+        failed.write_text(f"{pipeline_id}\n")
+        raise
+    failed.unlink(missing_ok=True)
+    print(f"Forge Web activated {revision} from pipeline {pipeline_id}.")
+    for old in web.iterdir():
+        if (re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", old.name)
+                and old.name not in (revision, str(previous))):
+            shutil.rmtree(old)
+
+
 def main():
     token = (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "forge-token").read_text().strip()
-    revision = main_revision(token)
-    if revision is None:
+    head = main_revision(token)
+    if head is None:
         return
+    state = Path(os.environ["STATE_DIRECTORY"])
+    web = state / "web"
     current, = json.loads(capture("docker", "inspect", SERVICE))
-    current_labels = current["Config"]["Labels"] or {}
-    if current_labels.get("org.opencontainers.image.revision") == revision:
+    if not current["State"]["Running"]:
         return
-    release = approved_artifact(token, revision)
-    if release is None or not current["State"]["Running"]:
+    runs = latest_pushes(token)
+    latest = runs.get(WORKFLOW)
+    frontend = runs.get(WEB_WORKFLOW)
+    deployed = (current["Config"]["Labels"] or {}).get("org.opencontainers.image.revision")
+    link = web / "current"
+    if frontend and link.is_symlink() and str(link.readlink()) == frontend["commit_sha"]:
+        frontend = None
+    if latest and latest["commit_sha"] == deployed:
+        latest = None
+    paired = frontend and latest and frontend["commit_sha"] == latest["commit_sha"]
+    if frontend and not paired and f"{web}:{WEB_MOUNT}:ro" in (current["HostConfig"]["Binds"] or []):
+        with container_lock(state) as locked:
+            if not locked:
+                return
+            staged = stage_web(web, token, head, frontend)
+            if staged and main_revision(token) == head and latest_pushes(token).get(WEB_WORKFLOW) == frontend:
+                with activate_web(web, staged):
+                    check_web(web)
+    if not latest or (not paired and not (link / "index.html").is_file()):
+        return
+    if paired and frontend["status"] != "success":
+        return
+    revision = latest["commit_sha"]
+    release = approved_artifact(token, head, latest)
+    if release is None:
         return
     pipeline_id, artifact = release
-    state = Path(os.environ["STATE_DIRECTORY"])
     failed = state / "failed-pipeline"
     if failed.exists() and failed.read_text().strip() == str(pipeline_id):
         return
@@ -451,10 +624,13 @@ def main():
             return
         if capture("docker", "inspect", "--format", "{{.Id}}", SERVICE) != current["Id"]:
             raise RuntimeError("The live Forge container changed while building")
-        if main_revision(token) != revision or approved_artifact(token, revision) != release:
+        staged = stage_web(web, token, head, frontend) if paired else None
+        if paired and not staged:
+            return
+        if main_revision(token) != head or latest_pushes(token) != runs:
             return
         try:
-            if replace(current, image, revision):
+            if replace(current, image, revision, web, staged):
                 failed.unlink(missing_ok=True)
                 print(f"Forge deployed {revision} from pipeline {pipeline_id} and passed readiness.")
         except Exception:

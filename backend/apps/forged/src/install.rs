@@ -63,10 +63,6 @@ mod linux {
             unsafe { libc::geteuid() } == 0,
             "run with root privileges to install the systemd service"
         );
-        ensure!(
-            crate::http::has_frontend(),
-            "this Forge binary is missing the embedded web bundle"
-        );
         let executable = std::env::current_exe().context("resolve the current Forge binary")?;
         let binary = unit_path(&options.binary)?;
         let data = unit_path(&data_dir)?;

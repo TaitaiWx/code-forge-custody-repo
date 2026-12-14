@@ -76,7 +76,6 @@ FROM rust-ci AS rust-backend
 COPY backend/ ./backend/
 COPY resources/api/ ./resources/api/
 COPY resources/systemd/ ./resources/systemd/
-COPY --from=web /web/dist/ ./web/dist/
 ARG VERSION=docker
 ARG CARGO_BUILD_JOBS=2
 RUN target="$(rustc -vV | awk '$1 == "host:" { print $2 }')" && \
@@ -84,10 +83,17 @@ RUN target="$(rustc -vV | awk '$1 == "host:" { print $2 }')" && \
       export CARGO_NET_OFFLINE=true; \
     fi && \
     cp -a /opt/forge-target backend/target && \
-    FORGED_VERSION="${VERSION}" FORGED_REQUIRE_WEB_ASSETS=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
+    FORGED_VERSION="${VERSION}" CARGO_PROFILE_RELEASE_STRIP=symbols \
       cargo build --locked --release --workspace --jobs "${CARGO_BUILD_JOBS}" --manifest-path backend/Cargo.toml && \
     install -d /out && \
     install -m 0755 backend/target/release/forged backend/target/release/forged-runner backend/target/release/forge /out/
 
-FROM rust-runtime-base AS rust-runtime
+FROM scratch AS web-assets
+COPY --from=web /web/dist/ /
+
+FROM rust-runtime-base AS rust-api
 COPY --from=rust-backend /out/ /usr/local/bin/
+
+FROM rust-api AS rust-runtime
+ENV FORGED_WEB_DIR=/usr/local/share/forged/web
+COPY --from=web /web/dist/ /usr/local/share/forged/web/

@@ -62,7 +62,7 @@ pub(crate) async fn run() -> Result<()> {
     shutdown.context("temporary Forge instance did not stop within 10 seconds")??;
     data.close()
         .context("remove temporary Forge data directory")?;
-    println!("forged self-test OK: SQLite schema, HTTP and SSH startup, web bundle, and metrics");
+    println!("forged self-test OK: SQLite schema, HTTP and SSH startup, and metrics");
     Ok(())
 }
 
@@ -107,15 +107,21 @@ async fn check_application(address: SocketAddr) -> Result<()> {
         .send()
         .await
         .context("request Forge web frontend")?;
-    ensure!(
-        web.status() == StatusCode::OK
-            && web
-                .headers()
-                .get(header::CONTENT_TYPE)
-                .is_some_and(|value| { value.as_bytes().starts_with(b"text/html") }),
-        "Forge did not serve the web frontend"
-    );
-
+    if crate::http::web_root().is_none() {
+        ensure!(
+            web.status() == StatusCode::NOT_FOUND,
+            "unexpected Web page in API-only mode"
+        );
+    } else {
+        ensure!(
+            web.status() == StatusCode::OK
+                && web
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .is_some_and(|value| { value.as_bytes().starts_with(b"text/html") }),
+            "Forge did not serve the web frontend"
+        );
+    }
     let metrics = client
         .get(format!("{base}/metrics"))
         .send()

@@ -11,7 +11,48 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      rust: ${{ steps.scope.outputs.rust }}
+      web: ${{ steps.scope.outputs.web }}
+      deploy: ${{ steps.scope.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag || -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
+            BASE=$(git hash-object -t tree /dev/null)
+          elif ! git cat-file -e "$BASE" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE" || BASE=$(git hash-object -t tree /dev/null)
+          fi
+          rust=false web=false deploy=false
+          git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/paths"
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              deploy/update-ci-host.py|deploy/tests/*) deploy=true ;;
+              web/*|.forge/workflows/web.yaml) web=true ;;
+              docs/*|*.md) ;;
+              *) rust=true ;;
+            esac
+          done < "$RUNNER_TEMP/paths"
+          printf 'rust=%s\nweb=%s\ndeploy=%s\n' "$rust" "$web" "$deploy" >> "$GITHUB_OUTPUT"
+
+  deployment:
+    needs: changes
+    if: needs.changes.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -B -m unittest discover -s deploy/tests
+
   previous-release:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     name: fetch previous published Forge binary
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -39,16 +80,22 @@ jobs:
           retention-days: 1
 
   rust:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
     name: Rust workspace and integration binaries
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-      - run: npm install --global pnpm@11.23.0
       - uses: actions/cache@v5
+        id: server
+        with:
+          path: |
+            backend/target/debug/forged
+            backend/target/debug/forged-runner
+          key: browser-linux-1.94.1-${{ hashFiles('backend/Cargo.*', 'backend/apps/**', 'backend/crates/**', 'resources/**') }}
+      - uses: actions/cache@v5
+        if: needs.changes.outputs.rust == 'true' || steps.server.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.cargo/registry/index
@@ -59,29 +106,29 @@ jobs:
           key: cargo-linux-1.94.1-debug0-${{ hashFiles('backend/Cargo.lock', 'backend/**/Cargo.toml') }}
           restore-keys: cargo-linux-1.94.1-debug0-
       - name: install native Rust build dependencies
+        if: needs.changes.outputs.rust == 'true' || steps.server.outputs.cache-hit != 'true'
         uses: ./.github/actions/ubuntu-packages
         with:
           packages: libclang-dev libssl-dev
       - name: install Rust toolchain
+        if: needs.changes.outputs.rust == 'true' || steps.server.outputs.cache-hit != 'true'
         run: rustup toolchain install 1.94.1 --profile minimal --component rustfmt,clippy
-      - name: build React assets for the Rust binary
-        run: make web-dist
       - name: Check Rust formatting and Clippy warnings
+        if: needs.changes.outputs.rust == 'true'
         env:
           RUSTUP_TOOLCHAIN: '1.94.1'
-          FORGED_REQUIRE_WEB_ASSETS: '1'
           CARGO_PROFILE_DEV_DEBUG: '0'
         run: make lint
       - name: build Rust workspace
+        if: needs.changes.outputs.rust == 'true' || steps.server.outputs.cache-hit != 'true'
         working-directory: backend
         env:
-          FORGED_REQUIRE_WEB_ASSETS: '1'
           CARGO_PROFILE_DEV_DEBUG: '0'
         run: cargo +1.94.1 build --locked --workspace
       - name: run Rust workspace tests
+        if: needs.changes.outputs.rust == 'true'
         working-directory: backend
         env:
-          FORGED_REQUIRE_WEB_ASSETS: '1'
           CARGO_PROFILE_DEV_DEBUG: '0'
         run: cargo +1.94.1 test --locked --workspace -- --skip migrations::tests
       - uses: actions/upload-artifact@v6
@@ -96,7 +143,8 @@ jobs:
 
   rust-litestream:
     name: SQLite replica restore (Rust, file, S3 and SFTP)
-    needs: rust
+    needs: [rust, changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -128,7 +176,7 @@ jobs:
 
   rust-browser:
     name: browser integration (Rust, SQLite)
-    needs: rust
+    needs: [rust, frontend]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -140,10 +188,15 @@ jobs:
         with:
           name: forged-rust-integration
           path: ${{ runner.temp }}/forged-rust
+      - uses: actions/download-artifact@v7
+        with:
+          name: forge-web
+          path: ${{ runner.temp }}/forge-web
       - name: deploy Forge and run the web and API journeys
         working-directory: web
         env:
           FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
+          FORGED_WEB_DIR: ${{ runner.temp }}/forge-web
           FORGED_DB_DRIVER: sqlite
           FORGED_REPOSITORY_LAYOUT: id
           FORGED_CI_DOCKER: 'false'
@@ -206,7 +259,8 @@ jobs:
 
   rust-runner:
     name: Runner integration (Rust, ${{ matrix.database }})
-    needs: rust
+    needs: [rust, changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -347,7 +401,8 @@ jobs:
 
   rust-postgres-failover:
     name: PostgreSQL primary failover (Rust)
-    needs: rust
+    needs: [rust, changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -380,7 +435,8 @@ jobs:
 
   rust-restore:
     name: Encrypted recovery drill (Rust, ${{ matrix.database }})
-    needs: rust
+    needs: [rust, changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -409,7 +465,8 @@ jobs:
 
   rust-shared-storage:
     name: Shared Git and S3 storage (Rust)
-    needs: rust
+    needs: [rust, changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -471,6 +528,8 @@ jobs:
           python3 backend/tests/acceptance/test-shared-storage.py
 
   lint:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     name: Rust dependency audit
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -484,6 +543,8 @@ jobs:
         run: make vuln
 
   frontend:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.web == 'true'
     name: frontend (tsc + vite build + audit)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -502,15 +563,21 @@ jobs:
       - name: build
         working-directory: web
         run: pnpm build
+      - uses: actions/upload-artifact@v6
+        with:
+          name: forge-web
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 2
 
   docker:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     name: Docker build and Compose (rust)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - name: verify the Forge container supervisor
-        run: python3 -B -m unittest discover -s deploy/tests -p test_update_ci_host.py
       - uses: docker/setup-buildx-action@v4
       - name: docker build
         uses: docker/build-push-action@v7
@@ -536,6 +603,8 @@ jobs:
             test rules /rules/tests/prometheus-alerts.yml
 
   migration:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     name: migration safety
     runs-on: ubuntu-24.04
     timeout-minutes: 15

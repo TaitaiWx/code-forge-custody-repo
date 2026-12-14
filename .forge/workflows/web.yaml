@@ -1,0 +1,42 @@
+name: Build Forge Web
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - web/**
+      - '!web/e2e/**'
+      - .forge/workflows/web.yaml
+  workflow_dispatch:
+
+jobs:
+  web:
+    name: Build web assets
+    runs-on: [self-hosted, forge-build]
+    image: forged-ci-web:node24-pnpm11.23.0
+    timeout-minutes: 20
+    steps:
+      - name: Build from the Forge checkout
+        run: |
+          test "$(git rev-parse HEAD)" = "$FORGED_COMMIT"
+          test -z "$(git remote)"
+          printf 'Building web assets from Forge commit %s\n' "$FORGED_COMMIT"
+          cd web
+          store="$HOME/.pnpm-store"
+          export XDG_CACHE_HOME="$HOME/.cache"
+          mkdir -p "$store" "$XDG_CACHE_HOME/pnpm"
+          cp -R /opt/forge-pnpm/store/. "$store/"
+          cp -R /opt/forge-pnpm/metadata/. "$XDG_CACHE_HOME/pnpm/"
+          pnpm install --frozen-lockfile --prefer-offline --store-dir "$store"
+          pnpm build
+          test -s dist/index.html
+          test -s dist/api-docs/init.js
+          mkdir -p ../dist/forge-web
+          mv dist ../dist/forge-web/site
+          cd ../dist/forge-web
+          printf '%s\n' "$FORGED_COMMIT" > COMMIT
+          find site -type f -exec sha256sum '{}' + > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forge-web
+          path: dist/forge-web

@@ -1,57 +1,42 @@
-name: Build Forge
+name: Build Forge server
 
 on:
   push:
     branches: [main]
+    paths:
+      - backend/apps/**
+      - backend/crates/**
+      - backend/Cargo.*
+      - resources/api/**
+      - resources/systemd/**
+      - .forge/workflow.yaml
   workflow_dispatch:
 
 jobs:
-  web:
-    name: Build web assets
-    runs-on: [self-hosted, forge-build]
-    image: forged-ci-web:node24-pnpm11.23.0
-    timeout-minutes: 20
-    steps:
-      - name: Build from the Forge checkout
-        run: |
-          test "$(git rev-parse HEAD)" = "$FORGED_COMMIT"
-          test -z "$(git remote)"
-          printf 'Building web assets from Forge commit %s\n' "$FORGED_COMMIT"
-          cd web
-          store="$HOME/.pnpm-store"
-          export XDG_CACHE_HOME="$HOME/.cache"
-          mkdir -p "$store" "$XDG_CACHE_HOME/pnpm"
-          cp -R /opt/forge-pnpm/store/. "$store/"
-          cp -R /opt/forge-pnpm/metadata/. "$XDG_CACHE_HOME/pnpm/"
-          pnpm install --frozen-lockfile --prefer-offline --store-dir "$store"
-          pnpm build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: forge-web
-          path: web/dist
-
   binaries:
     name: Build Linux binaries
-    needs: [web]
     runs-on: [self-hosted, forge-build]
     image: forged-ci-rust:1.94.1-bookworm-cached
     timeout-minutes: 90
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: forge-web
-          path: web/dist
-      - name: Compile locked Rust workspace
-        env:
-          FORGED_REQUIRE_WEB_ASSETS: '1'
-          CARGO_PROFILE_RELEASE_STRIP: symbols
+      - name: Prepare isolated Cargo target
         run: |
           test "$(git rev-parse HEAD)" = "$FORGED_COMMIT"
           test -z "$(git remote)"
           test "$(uname -m)" = x86_64
-          export FORGED_VERSION="$FORGED_COMMIT"
           test ! -e backend/target
           cp -a --no-preserve=ownership /opt/forge-target backend/target
+      - uses: actions/cache@v4
+        with:
+          path: backend/target/release/incremental
+          key: rust-release-${{ hashFiles('backend/Cargo.lock') }}-${{ hashFiles('backend/apps/**', 'backend/crates/**', 'backend/Cargo.toml', 'resources/api/**', 'resources/systemd/**') }}
+          restore-keys: rust-release-${{ hashFiles('backend/Cargo.lock') }}-
+      - name: Compile locked Rust workspace
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          CARGO_INCREMENTAL: '1'
+        run: |
+          export FORGED_VERSION="$FORGED_COMMIT"
           target=$(rustc -vV | awk '$1 == "host:" { print $2 }')
           if cargo fetch --locked --offline --target "$target" --manifest-path backend/Cargo.toml >/dev/null 2>&1; then
             export CARGO_NET_OFFLINE=true

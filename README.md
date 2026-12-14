@@ -1,6 +1,6 @@
 # forged
 
-自托管代码平台，默认使用嵌入 React 前端的 Rust 服务端。数据库支持 SQLite 和 PostgreSQL，SQLite 为默认安装选项。
+自托管代码平台，React 前端和 Rust 服务端独立构建、发布。数据库支持 SQLite 和 PostgreSQL，SQLite 为默认安装选项。
 GitLab/Gitee 的轻量替代,定位 30–200 人团队、私有化部署、首选中文 UI、开箱即用。
 
 ---
@@ -68,7 +68,7 @@ systemd、反向代理和其余部署参数见 [部署文档](docs/deploy-01.md)
 | `backend/apps/forged-runner/` | 独立 CI 执行器（`make runner`）及服务端复用的作业执行逻辑 |
 | `backend/crates/` | 按数据库、Git、备份和对象存储拆分的共享实现 |
 | `resources/` | OpenAPI 文档和安装模板 |
-| `web/` | React + Vite 前端和 `web/e2e/` 端到端验收。`make build` 将 `web/dist/` 嵌入 Rust 服务端 |
+| `web/` | React + Vite 前端和 `web/e2e/` 端到端验收。`web/dist/` 可部署至静态服务器或 CDN |
 | `deploy/` | 发行包安装、PostgreSQL 初始化、代理样板和监控配置 |
 | `.github/` | CI 工作流和发行包自动化 |
 | `backend/tests/` | 系统验收和性能测试 |
@@ -77,7 +77,7 @@ systemd、反向代理和其余部署参数见 [部署文档](docs/deploy-01.md)
 容易混淆的几点:
 
 - `backend/apps/forged/` 是默认构建的源码。根目录的 `./forged` 是构建产物。
-- `make web` 生成 `web/dist/`。`make build` 把这份前端产物嵌入 Rust 服务端。
+- `make web` 生成 `web/dist/`，`make backend` 构建 Rust。`make build` 同时生成两份独立产物。
 - SQLite 和 PostgreSQL 的首版基线均为 `0001_initial_schema.sql`。新增迁移时，在两种数据库的目录中使用相同的版本号和描述，文件名格式为 `版本号_变更用途.sql`。 [迁移目录](backend/crates/forged-store/migrations)
 - Rust 持久化代码在 `backend/crates/forged-store/`，通过 SQLx 在两种数据库上使用 `$N` 绑定参数。
 ---
@@ -95,8 +95,8 @@ systemd、反向代理和其余部署参数见 [部署文档](docs/deploy-01.md)
 ## 开发
 
 ```bash
-make dev                                     # 前端 dev server(/api 代理到 :8080)
-make run                                     # 另一个终端启动 Rust 服务端
+make run-api                                 # Rust 开发服务，监听 :8080
+make dev                                     # 另一个终端启动 Vite，/api 代理到 :8080
 
 make test                                    # Rust 工作区测试
 make migration-test                          # SQLite 迁移和双数据库迁移版本校验

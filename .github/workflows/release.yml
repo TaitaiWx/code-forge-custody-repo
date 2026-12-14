@@ -20,6 +20,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v7
         with:
           pattern: forged-rust-linux-*
@@ -32,10 +33,15 @@ jobs:
           path: dist/
           merge-multiple: true
 
-      - name: verify and record Rust binary checksums
+      - uses: actions/download-artifact@v7
+        with:
+          name: forge-web
+          path: web/dist
+      - name: package Web and record Rust binary checksums
         env:
           VERSION: ${{ github.ref_name }}
         run: |
+          make package-web VERSION="$VERSION"
           cd dist
           assets=()
           for os in darwin linux; do
@@ -63,6 +69,8 @@ jobs:
           files: |
             dist/*-rust-*
             dist/SHA256SUMS-rust
+            dist/forged-web-*.tar.gz
+            dist/SHA256SUMS-web
           fail_on_unmatched_files: true
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}   # v1.0.0-rc.1 is prerelease
@@ -164,12 +172,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
       - name: prepare native build tools
         run: |
-          npm install --global pnpm@11.23.0
           rustup toolchain install 1.94.1 --profile minimal
           if [ ! -f "$(brew --prefix openssl@3)/lib/libssl.a" ]; then
             brew install openssl@3

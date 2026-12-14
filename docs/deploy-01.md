@@ -1,6 +1,6 @@
 # 部署 Forge
 
-Forge 以 Rust 单二进制发布，内嵌 Web 界面。单机默认使用 SQLite，可接入 PostgreSQL，多副本部署使用 PostgreSQL。二进制支持 Linux 和 macOS 的 amd64、arm64。
+Forge 分别发布 Rust 二进制和 Web 静态包。单机默认使用 SQLite，可接入 PostgreSQL，多副本部署使用 PostgreSQL。二进制支持 Linux 和 macOS 的 amd64、arm64。
 
 ## 安装
 
@@ -13,6 +13,8 @@ Forge 以 Rust 单二进制发布，内嵌 Web 界面。单机默认使用 SQLit
 ```bash
 export FORGED_BASE_URL=https://releases.example.com/forged
 sudo env FORGED_BASE_URL="$FORGED_BASE_URL" bash ./deploy/install.sh
+sudo env FORGED_BASE_URL="$FORGED_BASE_URL" FORGED_COMPONENT=web bash ./deploy/install.sh
+# 首次同域安装，在 /etc/default/forged 中设置 FORGED_WEB_DIR=/usr/local/share/forged/web/current
 sudo systemctl start forged
 curl -fsS http://127.0.0.1:8080/readyz
 ```
@@ -20,13 +22,16 @@ curl -fsS http://127.0.0.1:8080/readyz
 Linux 上以 root 运行安装脚本会安装并启用 systemd 服务。
 服务默认使用 `/var/lib/forged`，HTTP 监听 `127.0.0.1:8080`，Git SSH 监听 `:2222`。打开 `http://127.0.0.1:8080` 完成管理员设置，远程首装可用 SSH 端口转发。
 
-从私有 GitHub Release 安装时，先用已登录的 `gh` 下载平台对应的二进制和 `SHA256SUMS-rust`，再用 `FORGED_RELEASE_DIR` 指定下载目录。离线安装时可从联网机器复制该目录。以下以 Linux amd64 为例，将 `tag` 改为已发布的版本。
+从私有 GitHub Release 安装时，先用已登录的 `gh` 下载平台对应的二进制、Web 包和两份校验清单，再用 `FORGED_RELEASE_DIR` 指定下载目录。离线安装时可从联网机器复制该目录。以下以 Linux amd64 为例，将 `tag` 改为已发布的版本。
 
 ```bash
 tag=vX.Y.Z
 gh release download "$tag" --repo TaitaiWx/code-forge-custody-repo \
-  --pattern SHA256SUMS-rust --pattern "forged-rust-$tag-linux-amd64" --dir ./release
+  --pattern SHA256SUMS-rust --pattern "forged-rust-$tag-linux-amd64" \
+  --pattern SHA256SUMS-web --pattern "forged-web-$tag.tar.gz" --dir ./release
 sudo env FORGED_RELEASE_DIR="$PWD/release" FORGED_VERSION="$tag" bash ./deploy/install.sh
+sudo env FORGED_RELEASE_DIR="$PWD/release" FORGED_VERSION="$tag" FORGED_COMPONENT=web bash ./deploy/install.sh
+# 同域部署时，在 /etc/default/forged 中设置 FORGED_WEB_DIR=/usr/local/share/forged/web/current
 sudo systemctl start forged
 ```
 
@@ -40,6 +45,13 @@ macOS 或无 root 环境按脚本打印的 `forged serve --migrate` 命令启动
 
 源码构建需 Rust 1.94.1+、OpenSSL 开发库、libclang、Node 24 和 pnpm 11。执行 `make build` 构建 `./forged`，执行 `make run` 在 `./_data` 启动。
 执行 `make forge`、`make runner` 可构建 CLI 和 Runner，`make release` 生成当前平台的发行包及校验清单。
+
+### 独立更新 Web
+
+- `make web` 只生成 `web/dist/`。`make package-web VERSION=v1.0.0` 将已构建的目录打包到 `dist/`，生成 `SHA256SUMS-web`。`make backend` 无需 Node。
+- 单机可把 `FORGED_WEB_DIR` 指向专用的静态目录。首次设置后启动服务。此后使用 `FORGED_COMPONENT=web FORGED_VERSION=版本号 bash deploy/install.sh` 安装或回滚指定版本。安装器校验后原子替换 `current` 链接。自定义发布父目录用 `FORGED_INSTALL_WEB_DIR`。
+- 使用独立静态服务器时留空 `FORGED_WEB_DIR`。同域网关将 API、Git、LFS、归档、发布下载、包仓库和健康检查转发到 Rust。静态源站提供页面、`/assets/` 和 `/api-docs/`，缺失的资源返回 404。页面导航回退到 `index.html`，入口页每次重新验证，`/reset` 和 `/verify-email` 禁止缓存和发送引用来源。仅带内容哈希的资源长期缓存，先上传资源再切换入口，回滚窗口保留旧资源。
+- Docker 的 `rust-api` 目标仅包含后端，`docker build --target web-assets --output type=local,dest=./dist/web .` 导出前端。默认 `rust-runtime` 在独立镜像层附带静态目录，供 Compose 单机使用。
 
 ### Docker Compose
 
@@ -179,7 +191,13 @@ PostgreSQL 演练设置 `FORGED_DB_DRIVER=postgres`，为 `FORGED_DATABASE_URL` 
 
 ### 内网 CI 机更新
 
-把变更合入 Forge 的受保护 `main` 会触发原生流水线。CI 机每 5 秒检查当前 `main` 的最新推送流水线，通过后下载并校验制品，用它组装运行镜像并启动自检。部署复用现有 PostgreSQL、Git 数据卷和 Runner，切换前通过当前容器的 `forged ci-drain` 持有 PostgreSQL 排他事务锁，暂停新领单。有运行中作业或残留作业容器时退出并等待下次检查，进程结束后自动释放锁。首次启用前需在维护窗口装好支持此命令的服务端。新版本启动失败时恢复旧容器，并等待新流水线通过后再部署。结构变更按维护窗口处理。
+CI 机每 5 秒分别检查受保护 `main` 的前端与后端推送流水线。若后续提交只改了其他内容，更新服务会比较该组件的 Git 树和工作流，确认构建输入仍与 `main` 一致。
+
+首次切换先部署支持 `.forge/workflows/` 和路径过滤的服务端，再安装新版 `deploy/update-ci-host.py`。在同一次提交中启用两条工作流。更新器自动将 `StateDirectory/web/` 只读挂载到 `/srv/forged-web`，设置 `FORGED_WEB_DIR=/srv/forged-web/current`。
+
+Web 发布校验提交和文件哈希后原子切换目录，首页探测失败自动回滚。保留上一版的哈希资源，供已打开的页面继续按需加载。更新 Web 无需暂停 CI 或重建服务容器。同一次提交同时改动前后端时，两个制品都通过校验才切换。就绪检查或首页探测失败时恢复上一个容器和页面。
+
+后端制品通过校验后组装运行镜像并启动自检。部署复用现有 PostgreSQL、Git 数据卷和 Runner，切换前通过当前容器的 `forged ci-drain` 持有 PostgreSQL 排他事务锁，暂停新领单。有运行中作业或残留作业容器时退出并等待下次检查，进程结束后自动释放锁。首次启用前需在维护窗口装好支持此命令的服务端。新版本启动失败时恢复旧容器，并等待新流水线通过后再部署。结构变更按维护窗口处理。
 
 在发布机用 `docker build --target rust-runtime-base -t forged-runtime:24.04 .` 准备运行镜像。将仅读取源码仓库的服务账号令牌保存在 `/etc/forged-ci-update/forge-token`，由 systemd 的 `LoadCredential` 提供给更新服务。GitHub Actions 独立运行其 CI。
 
@@ -243,6 +261,6 @@ docker build --target rust-ci --build-arg RUST_REGISTRY_BASE=forged-rust-build-c
   -t forged-ci-rust:1.94.1-bookworm-cached .
 ```
 
-仅用已审核的源码和相同架构的工具链预热依赖。Rust 镜像在复制缓存前清除工作区包，只保留第三方依赖。每个作业使用独立的容器和目标目录，保持镜像内的 `CARGO_HOME` 路径，按锁文件构建。依赖或工具链更新后重新预热。前端可通过 `PNPM_STORE_BASE` 预热 pnpm 缓存。
+仅用已审核的源码和相同架构的工具链预热依赖。Rust 镜像在复制缓存前清除工作区包，只保留第三方依赖。每个作业使用独立的容器和目标目录，保持镜像内的 `CARGO_HOME` 路径，按锁文件构建。依赖或工具链更新后重新预热。自举只缓存工作区的 Rust 增量编译目录，按工具链镜像和锁文件隔离，源码变化时可复用同组缓存。缓存未命中时正常编译，发布前仍逐一核对二进制版本。前端可通过 `PNPM_STORE_BASE` 预热 pnpm 缓存。
 
-推送 `main` 会触发构建，也可在仓库的「流水线」手动运行。各作业由 Runner 从 Forge 获取指定提交。流水线构建前端和三个 Rust 二进制，再下载本次产物核验版本、提交和 SHA-256，执行 `forged self-test`。通过后可从该次流水线下载 `forge-linux-amd64`。CI 作业以普通用户在容器内运行，部署由独立的更新服务负责。 [启动独立 Runner](user-guide-03.md#启动独立-runner)
+推送 `main` 会触发构建，也可在仓库的「流水线」手动运行。各作业由 Runner 从 Forge 获取指定提交。`.forge/workflows/web.yaml` 构建 `forge-web`，忽略 `web/e2e/`。`.forge/workflow.yaml` 构建 `forge-linux-amd64`，下载二进制核验版本、提交和 SHA-256，执行 `forged self-test`。CI 作业以普通用户在容器内运行，部署由独立的更新服务负责。 [启动独立 Runner](user-guide-03.md#启动独立-runner)
