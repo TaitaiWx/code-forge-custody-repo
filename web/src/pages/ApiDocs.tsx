@@ -24,7 +24,7 @@ interface OpenApiSchema {
 
 interface OpenApiParameter {
   name: string
-  in: string
+  'in': string
   required?: boolean
   description?: string
   schema?: OpenApiSchema
