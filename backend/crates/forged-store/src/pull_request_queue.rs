@@ -65,13 +65,20 @@ pub struct OrganizationApprovals {
 
 #[derive(sqlx::FromRow)]
 struct CodeownerApproval {
+    user_id: i64,
     principal: String,
     administrator: bool,
 }
 
+pub struct CodeownerAssignment {
+    pub pattern: String,
+    pub required: usize,
+    pub owners: Vec<String>,
+}
+
 pub struct CodeownerRequirements {
     pub administrator: bool,
-    pub assignments: Vec<(String, Vec<String>)>,
+    pub assignments: Vec<CodeownerAssignment>,
 }
 
 #[derive(Debug)]
@@ -187,8 +194,8 @@ impl Store {
             WHERE r.id = $1 AND p.id = $2 AND v.head_sha_when_decided = $3 AND v.state = 'approved'
                 AND u.id <> p.author_id AND {CODEOWNER_WRITE_ACCESS}
         ), {CODEOWNER_GROUP_SCOPE}
-        SELECT username AS principal, COALESCE(administrator, FALSE) AS administrator FROM eligible
-        UNION SELECT o.path AS principal, FALSE AS administrator FROM eligible e
+        SELECT id AS user_id, username AS principal, COALESCE(administrator, FALSE) AS administrator FROM eligible
+        UNION ALL SELECT e.id AS user_id, o.path AS principal, FALSE AS administrator FROM eligible e
             JOIN org_members m ON m.user_id = e.id JOIN scope s ON s.id = m.org_id
             JOIN orgs o ON o.id = s.id WHERE o.path LIKE '%/%'");
         storage_query!(
@@ -753,23 +760,7 @@ async fn verify_merge_review_gate(
                         .into(),
                 ));
             }
-            let principals = reviewers
-                .into_iter()
-                .map(|reviewer| {
-                    if reviewer.principal.contains('/') {
-                        reviewer.principal
-                    } else {
-                        reviewer.principal.to_ascii_lowercase()
-                    }
-                })
-                .collect::<std::collections::BTreeSet<_>>();
-            for (pattern, owners) in &requirements.assignments {
-                if !owners.iter().any(|owner| principals.contains(owner)) {
-                    return Err(MergeBlocked(format!(
-                        "code owner approval required for {pattern:?}"
-                    )));
-                }
-            }
+            check_codeowner_approvals(&requirements.assignments, reviewers)?;
         }
     }
     if protection.required_approvals > 0 {
@@ -900,4 +891,88 @@ async fn queue_audit(
         .bind(now()).bind(request.actor.id).bind(&request.actor.username).bind(action).bind(repo.id)
         .bind(format!("{}/{}", repo.namespace, repo.name)).bind(request.ip).bind(request.user_agent).bind(detail.to_string()), execute)
         .context("record merge queue audit")
+}
+
+fn check_codeowner_approvals(
+    assignments: &[CodeownerAssignment],
+    reviewers: Vec<CodeownerApproval>,
+) -> Result<(), MergeQueueError> {
+    use std::collections::{HashMap, HashSet};
+    let mut principals = HashMap::<String, Vec<i64>>::new();
+    for reviewer in reviewers {
+        let mut name = reviewer.principal;
+        if !name.contains('/') {
+            name.make_ascii_lowercase();
+        }
+        principals.entry(name).or_default().push(reviewer.user_id);
+    }
+    let mut approved = HashSet::new();
+    for rule in assignments {
+        approved.clear();
+        for owner in &rule.owners {
+            if let Some(ids) = principals.get(owner) {
+                for &id in ids {
+                    approved.insert(id);
+                    if approved.len() >= rule.required {
+                        break;
+                    }
+                }
+            }
+            if approved.len() >= rule.required {
+                break;
+            }
+        }
+        if approved.len() < rule.required {
+            return Err(MergeQueueError::MergeBlocked(format!(
+                "code owner approval required for {:?} ({} of {})",
+                rule.pattern,
+                approved.len(),
+                rule.required
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod codeowner_tests {
+    use super::*;
+
+    #[test]
+    fn each_group_needs_distinct_current_reviewers() {
+        let rule = |required, owners: &[&str]| CodeownerAssignment {
+            pattern: "backend/".into(),
+            required,
+            owners: owners.iter().map(|s| s.to_string()).collect(),
+        };
+        let rules = [rule(2, &["org/dev", "alice"]), rule(1, &["org/security"])];
+        let vote = |user_id, name: &str| CodeownerApproval {
+            user_id,
+            principal: name.into(),
+            administrator: false,
+        };
+        assert!(
+            check_codeowner_approvals(
+                &rules,
+                vec![
+                    vote(1, "Alice"),
+                    vote(1, "org/dev"),
+                    vote(3, "org/security")
+                ]
+            )
+            .is_err()
+        );
+        assert!(
+            check_codeowner_approvals(&rules, vec![vote(1, "Alice"), vote(2, "org/dev")]).is_err()
+        );
+        check_codeowner_approvals(
+            &rules,
+            vec![
+                vote(1, "Alice"),
+                vote(2, "org/dev"),
+                vote(3, "org/security"),
+            ],
+        )
+        .unwrap();
+    }
 }

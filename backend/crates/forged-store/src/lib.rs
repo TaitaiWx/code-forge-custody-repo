@@ -186,8 +186,8 @@ pub use pipeline_read::{
 };
 pub use profiles::{PublicProfile, PublicProfileUser};
 pub use pull_request_queue::{
-    CodeownerRequirements, DirectMergePolicy, DirectMergeReservation, MergeQueueEntry,
-    MergeQueueError, MergeQueueSetting, MergeQueueWork, MergeReviewProtection,
+    CodeownerAssignment, CodeownerRequirements, DirectMergePolicy, DirectMergeReservation,
+    MergeQueueEntry, MergeQueueError, MergeQueueSetting, MergeQueueWork, MergeReviewProtection,
     MergeStorageAdmission, OrganizationApprovals, QueueMergeCandidate, QueuePublication,
     QueueTerminal, QueueValidationPipeline, QueueValidationPlan,
 };
