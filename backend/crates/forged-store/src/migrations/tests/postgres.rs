@@ -123,6 +123,11 @@ async fn with_schema(test: impl AsyncFnOnce(Database) -> Result<()>) -> Result<(
         "migration tests set search_path and default_transaction_isolation"
     );
     let mut admin = PgConnection::connect(&dsn).await?;
+    // citext belongs to the database. Hold the test session lock until DROP SCHEMA
+    // removes it, while allowing concurrent migrations within the same test.
+    sqlx::query("SELECT pg_advisory_lock(hashtextextended('forged.migration_tests.citext', 0))")
+        .execute(&mut admin)
+        .await?;
     let mut entropy = [0u8; 12];
     getrandom::fill(&mut entropy)
         .map_err(|error| anyhow::anyhow!("generate disposable schema name: {error}"))?;
