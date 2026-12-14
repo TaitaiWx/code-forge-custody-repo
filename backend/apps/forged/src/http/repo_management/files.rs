@@ -67,6 +67,8 @@ struct FileInput {
     branch: String,
     path: String,
     content: String,
+    expected_commit: Option<String>,
+    create_only: bool,
     message: String,
 }
 
@@ -132,6 +134,8 @@ async fn change_file(
                 FileChange::Create(WORKFLOW_STARTER)
             } else if delete {
                 FileChange::Delete
+            } else if input.create_only {
+                FileChange::Create(&input.content)
             } else {
                 FileChange::Write(&input.content)
             };
@@ -198,7 +202,7 @@ async fn apply(
         .await
         .map_err(unavailable)?
         .ok_or_else(|| {
-            if matches!(edit, FileChange::Create(_)) {
+            if matches!(edit, FileChange::Create(_)) && !input.create_only {
                 api_error(
                     StatusCode::CONFLICT,
                     "initialize the default branch before adding a workflow",
@@ -207,6 +211,16 @@ async fn apply(
                 api_error(StatusCode::BAD_REQUEST, "branch not found")
             }
         })?;
+    if input
+        .expected_commit
+        .as_ref()
+        .is_some_and(|expected| expected != &before)
+    {
+        return Err(api_error(
+            StatusCode::CONFLICT,
+            "branch changed since file was opened",
+        ));
+    }
     let approval_root = state
         .store
         .push_approval_root(repo.id)
@@ -306,9 +320,7 @@ fn candidate_error(error: anyhow::Error) -> Response {
             StatusCode::BAD_REQUEST,
             "path conflicts with an existing entry",
         ),
-        Some(FileAlreadyExists) => {
-            api_error(StatusCode::CONFLICT, ".forge/workflow.yaml already exists")
-        }
+        Some(FileAlreadyExists) => api_error(StatusCode::CONFLICT, "file already exists"),
         Some(FileUnavailable) => api_error(StatusCode::BAD_REQUEST, "file not found"),
         Some(EmptyTree) => api_error(StatusCode::BAD_REQUEST, "cannot delete the final file"),
         Some(Limit) => api_error(

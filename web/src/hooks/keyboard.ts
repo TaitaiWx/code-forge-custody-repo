@@ -3,12 +3,9 @@ import { useLayoutEffect, type DependencyList } from 'react'
 export function useGlobalShortcuts(bindings: Record<string, () => void>, deps: DependencyList = []) {
   useLayoutEffect(() => {
     function onKey(e: KeyboardEvent) {
-      const t = e.target as HTMLElement | null
-      if (t) {
-        const tag = t.tagName
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
-        if (t.isContentEditable) return
-      }
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return
+      if (e.target instanceof HTMLElement && (e.target.isContentEditable ||
+        e.target.closest('input, textarea, select, [role="textbox"], .monaco-editor'))) return
       let key = e.key
       if (key === 'Escape') key = 'Esc'
       const fn = bindings[key]

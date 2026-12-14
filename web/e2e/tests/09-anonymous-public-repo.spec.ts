@@ -130,6 +130,15 @@ test('readers inspect source and runs, writers edit and dispatch, and group admi
   await request.post(repository + '/releases', { headers, data: {
     tag: 'v0.1.0-preview.1', name: 'Preview build', is_prerelease: true,
   } }).expect(201)
+  const file = { branch: 'main', path: 'README.md', content: '# Verification guide' }
+  const original = await request.get(repository + '/blob/main/README.md', { headers }).expect(200)
+  const expected_commit = original.headers['x-forge-commit']
+  assert.match(expected_commit ?? '', /^[a-f0-9]{40,64}$/)
+  await request.put(repository + '/files', { headers, data: { ...file, create_only: true } }).expect(409)
+  await request.put(repository + '/files', { headers, data: { ...file, path: 'guide.md', create_only: true } }).expect(200)
+  const stale = { headers, data: { ...file, content: 'Stale revision', expected_commit } }
+  await request.put(repository + '/files', stale).expect(409)
+  await request.delete(repository + '/files', stale).expect(409)
   const reader = await signIn(webURL, username, password)
   const viewerHeaders = { Cookie: reader.cookieJar, 'X-CSRF-Token': reader.csrf }
   async function assertRepositoryAccess(canWrite: boolean, canAdmin: boolean) {
@@ -166,7 +175,19 @@ test('readers inspect source and runs, writers edit and dispatch, and group admi
   await page.goto(destination + '/pipelines')
   await assertVisible(page.getByRole('button', { name: /运行工作流|Run workflow/ }))
   await page.goto(destination + '/blob/main/README.md')
-  await assertVisible(page.getByRole('link', { name: /^(编辑|Edit)$/ }))
+  await page.getByRole('link', { name: /^(编辑|Edit)$/ }).click()
+  await page.locator('.monaco-editor .view-lines').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' updated /group? ready')
+  await page.getByRole('button', { name: /^(提交更改|Commit changes)$/ }).click()
+  await assertVisible(page.getByRole('heading', { name: 'Verification guide updated /group? ready' }))
+  await page.goto(destination + '/tree/main/')
+  await page.getByRole('link', { name: /^(新建文件|New file)$/ }).click()
+  await page.locator('input[name="file-path"]').fill('docs/guide.md')
+  await page.locator('.monaco-editor .view-lines').click()
+  await page.keyboard.type('# Getting started')
+  await page.getByRole('button', { name: /^(提交更改|Commit changes)$/ }).click()
+  await assertVisible(page.getByRole('heading', { name: 'Getting started' }))
   await page.goto(destination + '/settings')
   await assertVisible(page.getByText(/仓库管理员可以访问此设置|Repository administrator access is required/))
   await page.goto(destination + '/deployments')

@@ -10,8 +10,10 @@
     "test:e2e": "tsc -p e2e/tsconfig.json && node --test --test-concurrency=1 --test-timeout=60000 e2e/tests/*.spec.ts"
   },
   "dependencies": {
+    "@monaco-editor/react": "4.7.0",
     "highlight.js": "^11.10.0",
     "minerva-design": "1.24.4",
+    "monaco-editor": "0.55.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^9.0.1",
