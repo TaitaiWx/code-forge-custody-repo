@@ -29,7 +29,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: backend/target/release/incremental
-          key: rust-release-${{ hashFiles('backend/Cargo.lock') }}-${{ hashFiles('backend/apps/**', 'backend/crates/**', 'backend/Cargo.toml', 'resources/api/**', 'resources/systemd/**') }}
+          key: rust-release-${{ hashFiles('backend/Cargo.lock') }}-${{ hashFiles('.forge/workflow.yaml', 'backend/apps/**', 'backend/crates/**', 'backend/Cargo.toml', 'resources/api/**', 'resources/systemd/**') }}
           restore-keys: rust-release-${{ hashFiles('backend/Cargo.lock') }}-
       - name: Compile locked Rust workspace
         env:
@@ -42,7 +42,22 @@ jobs:
             export CARGO_NET_OFFLINE=true
             printf 'Using cached Cargo dependencies for %s\n' "$target"
           fi
+          incremental=backend/target/release/incremental
+          # Snapshot restored rustc sessions before the isolated workspace rebuild.
+          set -- "$incremental"/*/s-*
           cargo build --locked --release --workspace --jobs 1 --manifest-path backend/Cargo.toml
+          rm -rf -- "$@"
+          # Prioritize the largest crates within the Runner's expanded cache limit.
+          budget=$((960 * 1024 * 1024))
+          du -sbl "$incremental"/* | sort -rn | while read -r bytes crate; do
+            case "$crate" in "$incremental"/*) ;; *) exit 1 ;; esac
+            if [ "$bytes" -le "$budget" ]; then
+              budget=$((budget - bytes))
+            else
+              rm -rf -- "$crate"
+            fi
+          done
+          du -sh "$incremental"
           install -d dist/forge-linux-amd64
           for component in forged forged-runner forge; do
             install -m 0755 "backend/target/release/$component" "dist/forge-linux-amd64/$component"
