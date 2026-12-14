@@ -1,7 +1,7 @@
 use std::{borrow::Cow, collections::BTreeMap, fmt::Write, ops::Range};
 
 use anyhow::{Result, ensure};
-use serde_yaml::Value;
+use yaml_serde::Value;
 
 use super::yaml::format_float;
 

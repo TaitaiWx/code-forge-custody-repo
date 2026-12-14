@@ -31,14 +31,14 @@ ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls-
 lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "rustls-native-certs", "ring"] }
 libc = "0.2"
 openssl = "0.10"
-opentelemetry = { version = "0.31", default-features = false, features = ["trace"] }
-opentelemetry-otlp = { version = "0.31", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace"] }
-opentelemetry-stdout = { version = "0.31", default-features = false, features = ["trace"] }
-opentelemetry_sdk = { version = "0.31", default-features = false, features = ["trace"] }
+opentelemetry = { version = "0.32", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.32", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace"] }
+opentelemetry-stdout = { version = "0.32", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.32.1", default-features = false, features = ["trace"] }
 percent-encoding = "2"
 rpassword = "7.4"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["http2", "rustls-tls-native-roots"] }
+reqwest = { workspace = true, features = ["blocking", "http2"] }
 ring = "0.17"
 russh = { version = "0.66", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "key-ecdsa", "key-rsa"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
@@ -46,7 +46,7 @@ rustls-native-certs = "0.8"
 saml-rs = { version = "=0.8.0", default-features = false, features = ["crypto-rustcrypto"] }
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml = "0.9"
+yaml_serde.workspace = true
 serde_cbor_2 = "0.13"
 semver = "1"
 sha1 = "0.10"

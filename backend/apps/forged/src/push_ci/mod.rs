@@ -14,8 +14,8 @@ use forged_store::{
     PendingPushJob, PendingPushWorkflow, PushWorkflowEvent, PushWorkflowTrigger,
     RunnerDispatchCandidate, RunnerPipelinePlan, RunnerRouting, Store, WorkflowPlan,
 };
-use serde_yaml::Value;
 use tokio::sync::{OnceCell, Semaphore};
+use yaml_serde::Value;
 
 use filters::TriggerMatch;
 use source::{

@@ -89,7 +89,7 @@ fn samples(exposition: &str) -> BTreeMap<&str, &str> {
 fn alerts_and_dashboard_query_metrics_exported_by_rust() -> anyhow::Result<()> {
     let deploy = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../deploy");
     let alerts: AlertFile =
-        serde_yaml::from_slice(&fs::read(deploy.join("prometheus-alerts.yml"))?)?;
+        yaml_serde::from_slice(&fs::read(deploy.join("prometheus-alerts.yml"))?)?;
     let grafana: Dashboard =
         serde_json::from_slice(&fs::read(deploy.join("grafana-dashboard.json"))?)?;
     let metric_name = Regex::new(r"\bforged_[a-z0-9_]+\b")?;

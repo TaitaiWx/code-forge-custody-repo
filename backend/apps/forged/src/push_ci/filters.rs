@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use serde_yaml::Value;
+use yaml_serde::Value;
 
 use super::{
     glob::ComponentGlob,
@@ -25,7 +25,7 @@ impl From<bool> for TriggerMatch {
 enum TriggerFilter<'a> {
     Unmatched,
     Unfiltered,
-    Filtered(&'a serde_yaml::Mapping),
+    Filtered(&'a yaml_serde::Mapping),
 }
 
 pub(super) struct Triggers<'a>(pub(super) &'a Value);
@@ -128,7 +128,7 @@ impl Triggers<'_> {
 }
 
 fn push_matches(
-    filters: &serde_yaml::Mapping,
+    filters: &yaml_serde::Mapping,
     reference: &str,
     paths: Option<&[u8]>,
     budget: &mut PlanBudget,
@@ -174,7 +174,7 @@ fn push_matches(
 }
 
 fn pull_request_matches(
-    filters: &serde_yaml::Mapping,
+    filters: &yaml_serde::Mapping,
     action: &str,
     target: &str,
     paths: Option<&[u8]>,

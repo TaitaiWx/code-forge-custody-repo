@@ -16,6 +16,8 @@ rust-version = "1.94.1"
 version = "0.1.0"
 
 [workspace.dependencies]
+yaml_serde = "0.10.7"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query"] }
 anyhow = "1"
 argon2 = "0.5"
 chrono = "0.4"

@@ -9,25 +9,25 @@ const MAX_OUTPUT_BYTES: usize = MAX_SCALAR_BYTES * 6 + MAX_NODES * 256;
 
 pub(super) fn normalize(root: &Node) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    let mut storage = MaybeUninit::<unsafe_libyaml::yaml_emitter_t>::uninit();
+    let mut storage = MaybeUninit::<libyaml_rs::yaml_emitter_t>::uninit();
     let pointer = storage.as_mut_ptr();
     // SAFETY: The emitter is initialized at this address and deleted before
     // the output buffer is moved. Only its synchronous handler writes bytes.
     unsafe {
         ensure!(
-            unsafe_libyaml::yaml_emitter_initialize(pointer).ok,
+            libyaml_rs::yaml_emitter_initialize(pointer).ok,
             "could not initialize YAML emitter"
         );
-        unsafe_libyaml::yaml_emitter_set_output(
+        libyaml_rs::yaml_emitter_set_output(
             pointer,
             write_output,
             (&mut bytes as *mut Vec<u8>).cast(),
         );
-        unsafe_libyaml::yaml_emitter_set_unicode(pointer, true);
-        unsafe_libyaml::yaml_emitter_set_width(pointer, -1);
+        libyaml_rs::yaml_emitter_set_unicode(pointer, true);
+        libyaml_rs::yaml_emitter_set_width(pointer, -1);
         let mut emitter = Emitter(pointer);
         let result = emitter.document(root);
-        unsafe_libyaml::yaml_emitter_delete(pointer);
+        libyaml_rs::yaml_emitter_delete(pointer);
         result?;
     }
     Ok(bytes)
@@ -55,11 +55,11 @@ unsafe fn write_output(data: *mut c_void, buffer: *mut u8, size: u64) -> i32 {
     1
 }
 
-struct Emitter(*mut unsafe_libyaml::yaml_emitter_t);
+struct Emitter(*mut libyaml_rs::yaml_emitter_t);
 
 impl Emitter {
     fn document(&mut self, root: &Node) -> Result<()> {
-        use unsafe_libyaml::*;
+        use libyaml_rs::*;
         // SAFETY: Only yaml's event initializers receive the temporary output
         // pointer, and the tag/version directive pointers are null.
         self.event(|event| unsafe {
@@ -81,7 +81,7 @@ impl Emitter {
     }
 
     fn node(&mut self, node: &Node) -> Result<()> {
-        use unsafe_libyaml::*;
+        use libyaml_rs::*;
         match &node.kind {
             Kind::Scalar(scalar) => self.scalar(scalar),
             Kind::Mapping(mapping) => {
@@ -125,7 +125,7 @@ impl Emitter {
     }
 
     fn scalar(&mut self, scalar: &Scalar) -> Result<()> {
-        use unsafe_libyaml::*;
+        use libyaml_rs::*;
         // Let typed string fields read the original lexeme regardless of
         // scalar tag syntax. The matrix renderer retains the original tag.
         let tag = if scalar.emit_as_string {
@@ -166,15 +166,15 @@ impl Emitter {
 
     fn event(
         &mut self,
-        initialize: impl FnOnce(*mut unsafe_libyaml::yaml_event_t) -> bool,
+        initialize: impl FnOnce(*mut libyaml_rs::yaml_event_t) -> bool,
     ) -> Result<()> {
-        let mut storage = MaybeUninit::<unsafe_libyaml::yaml_event_t>::uninit();
+        let mut storage = MaybeUninit::<libyaml_rs::yaml_event_t>::uninit();
         let event = storage.as_mut_ptr();
         ensure!(initialize(event), "could not initialize YAML output event");
         // SAFETY: Initialization succeeded and the emitter takes ownership
         // of the event buffer fields on both success and failure.
         ensure!(
-            unsafe { unsafe_libyaml::yaml_emitter_emit(self.0, event) }.ok,
+            unsafe { libyaml_rs::yaml_emitter_emit(self.0, event) }.ok,
             "could not normalize workflow YAML"
         );
         Ok(())

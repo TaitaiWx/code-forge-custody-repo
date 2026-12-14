@@ -5,7 +5,7 @@ use serde::{
     Deserialize, Deserializer,
     de::{Error, IgnoredAny},
 };
-use serde_yaml::Value;
+use yaml_serde::Value;
 
 use crate::{
     ServiceLevel,

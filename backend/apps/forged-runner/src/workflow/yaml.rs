@@ -10,7 +10,7 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::de::DeserializeOwned;
-use serde_yaml::Value;
+use yaml_serde::Value;
 
 use super::{
     RunnerSelector,
@@ -40,7 +40,7 @@ impl<'a> WorkflowYaml<'a> {
         } else {
             Cow::Borrowed(source)
         };
-        let document = serde_yaml::from_slice(&source).context("parse workflow YAML")?;
+        let document = yaml_serde::from_slice(&source).context("parse workflow YAML")?;
         Ok(Self {
             source,
             root: parsed.root,
@@ -53,7 +53,7 @@ impl<'a> WorkflowYaml<'a> {
     }
 
     pub fn deserialize<T: DeserializeOwned>(&self) -> Result<T> {
-        Ok(serde_yaml::from_slice(&self.source)?)
+        Ok(yaml_serde::from_slice(&self.source)?)
     }
 
     /// Return whether all untyped trigger and job gate values keep their
