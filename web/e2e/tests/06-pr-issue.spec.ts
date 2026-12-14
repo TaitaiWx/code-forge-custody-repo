@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import path from 'path'
 
-test('issues: open + comment + close', async () => {
+test('issues: open, assign, unassign, comment and close', async () => {
   const forge = await signIn(webURL, 'admin', adminPassword)
   const headers = {
     Cookie: forge.cookieJar, 'X-CSRF-Token': forge.csrf, 'Content-Type': 'application/json',
@@ -26,12 +26,38 @@ test('issues: open + comment + close', async () => {
   const issue = r.body as { number: number; state: string }
   assert.equal(issue.number, 1)
   assert.equal(issue.state, 'open')
+  const endpoint = `${forge.baseURL}/api/repos/admin/pr-issue-e2e/issues/${issue.number}`
+  await request.post(endpoint + '/action', { headers, data: { action: 'assign', username: 'admin' } }).expect(200)
+  assert.partialDeepStrictEqual((await request.get(endpoint, { headers })).body, { assignee: 'admin' })
+  await request.post(endpoint + '/action', { headers, data: { action: 'assign', username: '' } }).expect(400)
+  await request.post(endpoint + '/action', { headers, data: { action: 'unassign' } }).expect(200)
+  assert.equal((await request.get(endpoint, { headers })).body.assignee, undefined)
+
+  const username = 'issue-owner'
+  const password = crypto.randomUUID() + 'Aa2!'
+  await request.post(webURL + '/api/admin/users', {
+    headers, data: { username, password, email: username + '@example.test' },
+  }).expect(201)
+  const member = await signIn(webURL, username, password)
+  const memberHeaders = { Cookie: member.cookieJar, 'X-CSRF-Token': member.csrf }
+  const assign = { action: 'assign', username }
+  await request.post(endpoint + '/action', { headers: memberHeaders, data: assign }).expect(403)
+  await request.post(endpoint + '/action', { headers: memberHeaders, data: { action: 'close' } }).expect(403)
+  await request.post(endpoint + '/action', { headers, data: assign }).expect(404)
+  await request.post(webURL + '/api/repos/admin/pr-issue-e2e/collaborators', {
+    headers, data: { username, perm: 'write' },
+  }).expect(201)
+  await request.post(endpoint + '/action', { headers, data: assign }).expect(200)
+  await request.post(endpoint + '/action', { headers, data: assign }).expect(200)
+  const inbox = () => request.get(webURL + '/api/notifications', { headers: memberHeaders }).expect(200)
+  assert.deepEqual((await inbox()).body.map((n: { kind: string }) => n.kind), ['issue.assigned'])
 
   r = await request.post(
     `${forge.baseURL}/api/repos/admin/pr-issue-e2e/issues/${issue.number}/comments`,
     { headers, data: { body: 'Reproduced on Safari iOS 17' } },
   )
   assert.ok(r.ok)
+  assert.deepEqual((await inbox()).body.map((n: { kind: string }) => n.kind), ['issue.comment', 'issue.assigned'])
 
   r = await request.post(
     `${forge.baseURL}/api/repos/admin/pr-issue-e2e/issues/${issue.number}/action`,
@@ -40,6 +66,10 @@ test('issues: open + comment + close', async () => {
   assert.ok(r.ok)
   const closed = r.body as { state: string }
   assert.equal(closed.state, 'closed')
+  await request.post(endpoint + '/action', { headers, data: { action: 'close' } }).expect(200)
+  await request.post(endpoint + '/action', { headers, data: { action: 'reopen' } }).expect(200)
+  assert.deepEqual((await inbox()).body.map((n: { kind: string }) => n.kind),
+    ['issue.reopened', 'issue.closed', 'issue.comment', 'issue.assigned'])
 })
 
 test('PR: review a real patch in unified and split views', async (context) => {

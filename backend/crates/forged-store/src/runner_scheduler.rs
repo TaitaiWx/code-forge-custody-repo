@@ -220,6 +220,9 @@ impl Store {
         )
         .context("cancel unstarted jobs for failed Runner pipeline")?;
         record_workflow_validation_job(&mut tx, id, &timestamp, reason).await?;
+        crate::notifications::Event::Pipeline
+            .notify(&mut tx, id, 0, &timestamp)
+            .await?;
         tx.commit()
             .await
             .context("commit Runner pipeline validation failure")?;
@@ -561,7 +564,7 @@ impl Store {
                     }
                 }
 
-                sqlx::query(
+                let result: String = sqlx::query_scalar(
                     "UPDATE pipelines SET status = outcome.state, started_at = COALESCE(started_at, $1),
                         finished_at = CASE WHEN outcome.state IN ('success', 'failure') THEN $1 ELSE finished_at END,
                         dispatch_ready = 0, dispatch_token = '', dispatch_until = 0
@@ -573,12 +576,16 @@ impl Store {
                          WHEN COUNT(CASE WHEN status IN ('failure', 'canceled') THEN 1 END) > 0 THEN 'failure'
                          ELSE 'success' END AS state
                          FROM jobs WHERE pipeline_id = $2) outcome
-                     WHERE id = $2",
+                     WHERE id = $2 RETURNING status",
                 )
                 .bind(&timestamp)
                 .bind(candidate.id)
-                .execute(&mut *tx)
+                .fetch_one(&mut *tx)
                 .await?;
+                if matches!(result.as_str(),"success"|"failure") {
+                    sqlx::query(crate::notifications::Event::Pipeline.sql())
+                        .bind(candidate.id).bind(0_i64).bind(&timestamp).execute(&mut *tx).await?;
+                }
 
                 let served_at = Utc::now().timestamp_nanos_opt().unwrap_or_default();
                 sqlx::query(

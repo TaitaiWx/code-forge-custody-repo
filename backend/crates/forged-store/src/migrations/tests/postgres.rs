@@ -39,6 +39,9 @@ async fn postgres_concurrent_startup_applies_schema_once() -> Result<()> {
                 false,
             )
             .await?;
+        ensure!(canary_id == 1, "unexpected first account");
+        sqlx::raw_sql(WATCHED_PIPELINE).execute(pool).await?;
+        check_pipeline_notification(&first).await?;
         second.migrate().await?;
         check_schema(&second, &expected).await?;
         let users = second.users().await?;
@@ -146,4 +149,23 @@ async fn with_schema(test: impl AsyncFnOnce(Database) -> Result<()>) -> Result<(
                 .map(|_| ()),
         ),
     }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
+async fn notification_delivery_does_not_replay_old_inbox_entries() -> Result<()> {
+    with_schema(async |dsn| {
+        let store = Store::open(&dsn, Access::ReadWrite).await?;
+        let Pool::Postgres(pool) = &store.pool else {
+            unreachable!()
+        };
+        let mut tx = pool.begin().await?;
+        sqlx::query(CREATE_VERSIONS).execute(&mut *tx).await?;
+        for migration in &files(true)?[..2] {
+            apply_postgres(&mut tx, migration).await?;
+        }
+        tx.commit().await?;
+        verify_inbox_upgrade(&store).await
+    })
+    .await
 }

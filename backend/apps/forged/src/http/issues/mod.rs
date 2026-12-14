@@ -13,7 +13,7 @@ use forged_store::{DiscussionKind, Issue, IssueChange, PullRequestError};
 use serde::Deserialize;
 
 use super::{
-    api_error, discussion_mentions, mention_mail, private_response, read_json,
+    api_error, discussion_mentions, private_response, read_json,
     repository::RepositoryState,
     write_auth::{authorize_repository_read_mutation, repository_discussion_error},
 };
@@ -224,7 +224,7 @@ pub(super) async fn add_comment(
     if body.contains('\0') {
         return Err(api_error(StatusCode::BAD_REQUEST, "invalid issue text"));
     }
-    let (comment, notification_ids) = state
+    let comment = state
         .store
         .add_issue_comment(
             &repo,
@@ -236,12 +236,12 @@ pub(super) async fn add_comment(
         )
         .await
         .map_err(mutation_error)?;
-    mention_mail::schedule(&state, actor.id, notification_ids);
     Ok(json_response(StatusCode::CREATED, comment))
 }
 
 #[derive(Deserialize, Default)]
 struct Action {
+    username: Option<String>,
     action: Option<String>,
 }
 
@@ -258,6 +258,16 @@ async fn act(
         .await?
         .unwrap_or_default();
     let change = match input.action.as_deref() {
+        Some("assign") => {
+            let user = input
+                .username
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= 255)
+                .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "username required"))?;
+            IssueChange::Assign(Some(user))
+        }
+        Some("unassign") => IssueChange::Assign(None),
         Some("close") => IssueChange::Close,
         Some("reopen") => IssueChange::Reopen,
         _ => return Err(api_error(StatusCode::BAD_REQUEST, "unknown action")),

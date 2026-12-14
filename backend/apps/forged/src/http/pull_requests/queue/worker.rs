@@ -47,14 +47,7 @@ pub(crate) fn run(
         source: advisory_source,
         interval: config.osv_rescan_interval,
     };
-    let state = RepositoryState::new(
-        store,
-        config,
-        None,
-        None,
-        Some(receive),
-        crate::mail_tasks::MailDelivery::configure(config, false),
-    );
+    let state = RepositoryState::new(store, config, None, None, Some(receive));
     work(state, advisory, shutdown)
 }
 

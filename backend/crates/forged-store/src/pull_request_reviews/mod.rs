@@ -443,6 +443,9 @@ impl Store {
                 if changed.is_none() {
                     return Err(PullRequestReviewError::ReviewerNotRequested);
                 }
+                crate::notifications::Event::Review
+                    .notify(&mut tx, pr.id, actor.id, &timestamp)
+                    .await?;
                 ReviewChangeResult::Empty
             }
             change => {
@@ -568,6 +571,9 @@ async fn submit_review(
             execute
         )?;
     }
+    crate::notifications::Event::Review
+        .notify(tx, pr.id, actor.id, timestamp)
+        .await?;
     enqueue_webhooks_in_transaction(tx, repo.id, "pr.review.submitted", &serde_json::json!({
         "pr": pr, "review_id": id, "verdict": name, "reviewer": actor.username,
         "comment_ct": comments.len(), "repo": {"id": repo.id, "owner": repo.namespace, "name": repo.name}
@@ -634,8 +640,8 @@ async fn change_reviewer(
             if affected.is_some() {
                 storage_query!(
                     tx,
-                    sqlx::query("INSERT INTO notifications (user_id, repo_id, kind, summary, url, created_at)
-                                 VALUES ($1, $2, 'review_requested', $3, $4, $5)")
+                    sqlx::query("INSERT INTO notifications (user_id, repo_id, kind, summary, url, created_at, mail_due_ms)
+                                 VALUES ($1, $2, 'review_requested', $3, $4, $5, 0)")
                         .bind(reviewer).bind(repo.id).bind(format!("Review requested on PR #{}: {}", pr.number, pr.title))
                         .bind(format!("/{}/{}/prs/{}", repo.namespace, repo.name, pr.number)).bind(timestamp),
                     execute

@@ -15,8 +15,6 @@ use crate::{
     Config,
     git_access::{self, AccessError},
     git_receive::ReceiveSettings,
-    mail::Mailer,
-    mail_tasks::{MailDelivery, MailTasks},
 };
 
 #[derive(Clone)]
@@ -30,9 +28,6 @@ pub(crate) struct RepositoryState {
     pub(super) s3: Option<forged_objectstore::S3>,
     pub(super) uploads: Option<tokio_util::task::TaskTracker>,
     pub(super) receive: Option<Arc<ReceiveSettings>>,
-    pub(super) mailer: Option<Arc<Mailer>>,
-    pub(super) mail_tasks: MailTasks,
-    pub(super) mail_base: url::Url,
     pub(super) ai: Option<crate::ai::Provider>,
     pub(super) ai_auto_review_prs: bool,
     ssh_public_host: Arc<str>,
@@ -46,7 +41,6 @@ impl RepositoryState {
         s3: Option<forged_objectstore::S3>,
         uploads: Option<tokio_util::task::TaskTracker>,
         receive: Option<Arc<ReceiveSettings>>,
-        mail: MailDelivery,
     ) -> Self {
         let ai = if receive.is_some() {
             crate::ai::Provider::configure(config)
@@ -65,9 +59,6 @@ impl RepositoryState {
             s3,
             uploads,
             receive,
-            mailer: mail.mailer,
-            mail_tasks: mail.tasks,
-            mail_base: public_urls::mail_base(config),
             ai,
             ai_auto_review_prs: config.ai_auto_review_prs,
             ssh_public_host: Arc::from(config.ssh_public_host.as_str()),

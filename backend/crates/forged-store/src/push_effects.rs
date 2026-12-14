@@ -1,4 +1,4 @@
-use crate::{Pool, Repository, Store, catalog::now};
+use crate::{Pool, Repository, Store, catalog::now, lfs_write::UploadTransaction};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -136,20 +136,27 @@ impl Store {
 
         let body = go_json(&payload)?;
         let created = now();
-        push_query!(
-            self,
-            sqlx::query(
+        let mut tx = self.begin_storage_transaction().await?;
+        let entry: Option<i64> = crate::lfs_write::storage_query!(
+            &mut tx,
+            sqlx::query_scalar(
                 "INSERT INTO activity_log (repo_id, actor_id, kind, payload, created_at, push_event_key)
-                 VALUES ($1, $2, 'push', $3, $4, $5) ON CONFLICT(push_event_key) DO NOTHING"
+                 VALUES ($1, $2, 'push', $3, $4, $5) ON CONFLICT(push_event_key) DO NOTHING RETURNING id"
             )
             .bind(repo.id)
             .bind(actor_id.filter(|&id| id != 0))
             .bind(&body)
             .bind(&created)
             .bind(&event_key),
-            execute
+            fetch_optional
         )
         .context("record push activity")?;
+        if let Some(id) = entry {
+            crate::notifications::Event::Push
+                .notify(&mut tx, id, actor_id.unwrap_or_default(), &created)
+                .await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 
@@ -161,8 +168,9 @@ impl Store {
     ) -> Result<()> {
         self.require_write_access()?;
         let when = effect.at.format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string();
-        let updated: Option<i64> = push_query!(
-            self,
+        let mut tx = self.begin_storage_transaction().await?;
+        let updated: Option<i64> = crate::lfs_write::storage_query!(
+            &mut tx,
             sqlx::query_scalar(
                 "UPDATE pull_requests SET state = 'merged', merge_commit = $1, merge_event_id = $2,
                     closed_at = $3, updated_at = $3, auto_merge_enabled = 0, auto_merge_style = '',
@@ -179,6 +187,12 @@ impl Store {
             fetch_optional
         )
         .context("finalize recorded pull request merge")?;
+        if updated.is_some() {
+            crate::notifications::Event::Merge
+                .notify(&mut tx, effect.pr_id, 0, &when)
+                .await?;
+        }
+        tx.commit().await?;
         if updated.is_none() {
             // The publication winner can still enqueue the webhook after a
             // request handler committed the PR, or after interruption.

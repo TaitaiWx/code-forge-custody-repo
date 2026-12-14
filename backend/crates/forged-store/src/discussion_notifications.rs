@@ -1,11 +1,15 @@
 use anyhow::{Context, Result};
 
 use crate::{
-    Identity, Pool, ReadableRepository, Store,
+    Identity, ReadableRepository,
     lfs_write::{UploadTransaction, storage_query},
 };
 
-const CAN_READ_DISCUSSION: &str = "u.id > 0 AND u.deleted_at = '' AND u.retired_at = ''
+pub(crate) const CAN_WRITE_DISCUSSION: &str = "u.deleted_at = '' AND u.retired_at = ''
+    AND (u.is_admin <> 0 OR (r.org_id IS NULL AND r.owner_id = u.id)
+        OR m.role IN ('owner','admin','member') OR c.perm IN ('admin','write'))";
+
+pub(crate) const CAN_READ_DISCUSSION: &str = "u.id > 0 AND u.deleted_at = '' AND u.retired_at = ''
     AND (r.is_private = 0 OR u.is_admin <> 0 OR (r.org_id IS NULL AND u.id = r.owner_id)
          OR EXISTS (SELECT 1 FROM org_members m
              WHERE m.org_id = r.org_id AND m.user_id = u.id AND m.role <> '')
@@ -16,7 +20,7 @@ pub(crate) enum CommentDiscussion {
     PullRequest(i64),
 }
 
-pub(crate) async fn notify_comment_mentions(
+pub(crate) async fn notify_comment(
     tx: &mut UploadTransaction,
     repo: &ReadableRepository,
     actor: &Identity,
@@ -24,13 +28,20 @@ pub(crate) async fn notify_comment_mentions(
     body: &str,
     mentions: &[String],
     at: &str,
-) -> Result<Vec<i64>> {
-    if mentions.is_empty() {
-        return Ok(Vec::new());
-    }
-    let (kind, page, number) = match discussion {
-        CommentDiscussion::Issue(number) => ("issue", "issues", number),
-        CommentDiscussion::PullRequest(number) => ("PR", "prs", number),
+) -> Result<()> {
+    let (kind, page, number, subscribers) = match discussion {
+        CommentDiscussion::Issue(number) => (
+            "issue",
+            "issues",
+            number,
+            "SELECT author_id FROM issues WHERE repo_id=$1 AND number=$7 UNION SELECT assignee_id FROM issues WHERE repo_id=$1 AND number=$7",
+        ),
+        CommentDiscussion::PullRequest(number) => (
+            "PR",
+            "prs",
+            number,
+            "SELECT author_id FROM pull_requests WHERE repo_id=$1 AND number=$7",
+        ),
     };
     let mut chars = body.chars();
     let mut excerpt: String = chars.by_ref().take(80).collect();
@@ -48,59 +59,34 @@ pub(crate) async fn notify_comment_mentions(
     );
     let username = tx.locking_sql("names.name", "CAST(names.name AS citext)");
     let sql = format!(
-        "WITH names(name) AS ({recipients})
-         INSERT INTO notifications (user_id, repo_id, kind, summary, url, created_at)
-         SELECT DISTINCT u.id, r.id, 'mention', CAST($3 AS TEXT), CAST($4 AS TEXT), CAST($5 AS TEXT)
-         FROM repos r CROSS JOIN names JOIN users u ON u.username = {username}
-         WHERE r.id = $1 AND u.id <> $2 AND {CAN_READ_DISCUSSION}
-         RETURNING id"
+        "WITH names(name) AS ({recipients}), mentioned(id) AS (
+            SELECT u.id FROM names JOIN users u ON u.username={username}
+         ), interested(id) AS (
+            SELECT id FROM mentioned UNION SELECT user_id FROM watches WHERE repo_id=$1 UNION {subscribers}
+         )
+         INSERT INTO notifications (user_id, repo_id, kind, summary, url, created_at, mail_due_ms, mail_actor_id)
+         SELECT u.id, r.id, CASE WHEN u.id IN (SELECT id FROM mentioned) THEN 'mention' ELSE $8 END, CAST($3 AS TEXT), CAST($4 AS TEXT), CAST($5 AS TEXT), 0, $2
+         FROM repos r CROSS JOIN interested i JOIN users u ON u.id=i.id
+         WHERE r.id = $1 AND u.id <> $2 AND {CAN_READ_DISCUSSION}"
     );
     storage_query!(
         tx,
-        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(repo.id)
             .bind(actor.id)
             .bind(summary)
             .bind(path)
             .bind(at)
-            .bind(serde_json::to_string(mentions)?),
-        fetch_all
+            .bind(serde_json::to_string(mentions)?)
+            .bind(number)
+            .bind(if page == "issues" {
+                "issue.comment"
+            } else {
+                "pr.comment"
+            }),
+        execute
     )
-    .context("record discussion mentions")
-}
-
-impl Store {
-    /// Read the address and content together after checking both accounts' current access.
-    pub async fn mention_email(
-        &self,
-        notification_id: i64,
-        author_id: i64,
-    ) -> Result<Option<(String, String, String)>> {
-        // The two eligible users must be the recipient and the comment author.
-        let sql = format!(
-            "SELECT CAST(recipient.email AS TEXT), n.summary, n.url
-             FROM notifications n
-             JOIN repos r ON r.id = n.repo_id AND r.deleted_at = ''
-             JOIN users recipient ON recipient.id = n.user_id
-             WHERE n.id = $1 AND n.kind = 'mention' AND recipient.email <> ''
-               AND (SELECT COUNT(*) FROM users u
-                    WHERE u.id IN (n.user_id, $2) AND {CAN_READ_DISCUSSION}) = 2"
-        );
-        macro_rules! fetch {
-            ($pool:ident) => {
-                sqlx::query_as(sqlx::AssertSqlSafe(sql))
-                    .bind(notification_id)
-                    .bind(author_id)
-                    .fetch_optional($pool)
-                    .await
-            };
-        }
-        match &self.pool {
-            Pool::Sqlite(pool) => fetch!(pool),
-            Pool::Postgres(pool) => fetch!(pool),
-        }
-        .context("read mention email")
-    }
+    .context("record comment notifications")
 }
 
 pub(crate) fn discussion_path(repo: &ReadableRepository, page: &str, number: i64) -> String {

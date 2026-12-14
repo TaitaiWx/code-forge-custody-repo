@@ -175,7 +175,6 @@ async fn serve_inner(
             s3.clone(),
             storage_writes.then(|| uploads.clone()),
             receive.clone(),
-            mail.clone(),
         );
         app = app.merge(crate::http::router(
             repositories,
@@ -299,6 +298,12 @@ async fn serve_inner(
             advisory_source,
             stop.clone(),
         );
+        let notification_mail = crate::http::deliver_notification_mail(
+            store.clone(),
+            mail.mailer.clone(),
+            config,
+            stop.clone(),
+        );
         let rescan_interval = config.osv_rescan_interval;
         let cache_dir = config.data_dir.clone();
         let storage_maintenance =
@@ -358,6 +363,7 @@ async fn serve_inner(
                     mirror_policy,
                     stop.clone(),
                 ),
+                notification_mail,
                 dispatcher.run(stop.clone()),
                 crate::alerts::run(
                     store.clone(),

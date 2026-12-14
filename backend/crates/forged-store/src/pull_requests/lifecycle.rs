@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     AccountCredential, Identity, PendingPushWorkflow, ReadableRepository, Store,
     catalog::now,
-    discussion_notifications::{CommentDiscussion, discussion_path, notify_comment_mentions},
+    discussion_notifications::{CommentDiscussion, discussion_path, notify_comment},
     lfs_write::{UploadTransaction, storage_query},
     pull_request_reviews::codeowners::request_reviews,
     push_ci::{
@@ -171,7 +171,7 @@ impl Store {
         credential: AccountCredential<'_>,
         body: &str,
         mentions: &[String],
-    ) -> Result<(PullRequestComment, Vec<i64>), PullRequestError> {
+    ) -> Result<PullRequestComment, PullRequestError> {
         let (mut tx, _) = self
             .begin_pull_request_change(repo, actor, credential)
             .await?;
@@ -196,7 +196,7 @@ impl Store {
                 .bind(&created_at),
             execute
         )?;
-        let notification_ids = notify_comment_mentions(
+        notify_comment(
             &mut tx,
             repo,
             actor,
@@ -207,15 +207,12 @@ impl Store {
         )
         .await?;
         tx.commit().await.context("commit pull request comment")?;
-        Ok((
-            PullRequestComment {
-                id,
-                author: actor.username.clone(),
-                body: body.into(),
-                created_at,
-            },
-            notification_ids,
-        ))
+        Ok(PullRequestComment {
+            id,
+            author: actor.username.clone(),
+            body: body.into(),
+            created_at,
+        })
     }
 }
 
@@ -278,15 +275,22 @@ pub(crate) async fn notify_watchers(
 ) -> Result<()> {
     let summary = format!("{} opened PR #{}: {}", actor.username, pr.number, pr.title);
     let url = discussion_path(repo, "prs", pr.number);
-    // A retained watch must not expose a private title to a former member.
-    storage_query!(tx, sqlx::query("INSERT INTO notifications (user_id, repo_id, kind, summary, url, created_at)
-        SELECT w.user_id, r.id, 'pr.opened', $3, $4, $5 FROM watches w JOIN repos r ON r.id = w.repo_id
-        JOIN users u ON u.id = w.user_id WHERE r.id = $1 AND u.id <> $2 AND u.id > 0
-          AND u.deleted_at = '' AND u.retired_at = '' AND (r.is_private = 0 OR u.is_admin <> 0
-            OR (r.org_id IS NULL AND r.owner_id = u.id)
-            OR EXISTS (SELECT 1 FROM org_members m WHERE m.org_id = r.org_id AND m.user_id = u.id AND m.role <> '')
-            OR EXISTS (SELECT 1 FROM repo_collaborators c WHERE c.repo_id = r.id AND c.user_id = u.id))")
-        .bind(repo.id).bind(actor.id).bind(summary).bind(url).bind(at), execute)?;
+    let access = crate::discussion_notifications::CAN_READ_DISCUSSION;
+    let sql = format!(
+        "INSERT INTO notifications(user_id, repo_id, kind, summary, url, created_at, mail_due_ms)
+        SELECT w.user_id,r.id,'pr.opened',$3,$4,$5,0 FROM watches w JOIN repos r ON r.id=w.repo_id
+        JOIN users u ON u.id=w.user_id WHERE r.id=$1 AND u.id<>$2 AND {access}"
+    );
+    storage_query!(
+        tx,
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(repo.id)
+            .bind(actor.id)
+            .bind(summary)
+            .bind(url)
+            .bind(at),
+        execute
+    )?;
     Ok(())
 }
 

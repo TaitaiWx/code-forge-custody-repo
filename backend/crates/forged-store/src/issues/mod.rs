@@ -15,14 +15,17 @@ use serde::Serialize;
 use crate::{
     AccountCredential, Identity, Pool, PullRequestError, ReadableRepository, Store,
     catalog::now,
-    discussion_notifications::{CommentDiscussion, notify_comment_mentions},
+    discussion_notifications::{
+        CAN_WRITE_DISCUSSION, CommentDiscussion, discussion_path, notify_comment,
+    },
     lfs_write::{UploadTransaction, storage_query},
     pull_requests::{optional_seconds, seconds},
     repository_read::VISIBLE_REPOSITORY_BY_ID,
     webhooks::enqueue_webhooks_in_transaction,
 };
 
-const SELECT_ISSUE: &str = "SELECT i.id, i.number, i.title, i.description, i.state,
+const SELECT_ISSUE: &str = "SELECT i.id, i.author_id, i.assignee_id,
+    (SELECT CAST(a.username AS TEXT) FROM users a WHERE a.id=i.assignee_id AND a.deleted_at='' AND a.retired_at='') AS assignee, i.number, i.title, i.description, i.state,
     COALESCE(i.github_author, CAST(u.username AS TEXT)) AS author, i.github_key, i.created_at, i.updated_at, i.closed_at
     FROM issues i JOIN users u ON u.id = i.author_id";
 
@@ -34,6 +37,12 @@ pub struct Issue {
     pub description: String,
     pub state: String,
     pub author: String,
+    #[serde(skip)]
+    author_id: i64,
+    #[serde(skip)]
+    assignee_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub github_key: Option<String>,
     #[serde(serialize_with = "seconds")]
@@ -57,7 +66,8 @@ pub struct IssueComment {
 }
 
 #[derive(Clone, Copy)]
-pub enum IssueChange {
+pub enum IssueChange<'a> {
+    Assign(Option<&'a str>),
     Close,
     Reopen,
 }
@@ -242,16 +252,28 @@ impl Store {
         number: i64,
         actor: &Identity,
         credential: AccountCredential<'_>,
-        change: IssueChange,
+        change: IssueChange<'_>,
     ) -> Result<Issue, PullRequestError> {
-        let (mut tx, _) = self
-            .begin_repository_discussion(repo, actor, credential, true)
+        let (mut tx, writer) = self
+            .begin_repository_discussion(repo, actor, credential, false)
             .await?;
         let mut issue = lock_issue(&mut tx, repo.id, number).await?;
+        if !writer && (actor.id != issue.author_id || matches!(change, IssueChange::Assign(_))) {
+            return Err(PullRequestError::Forbidden);
+        }
         let state = match change {
+            IssueChange::Assign(user) => {
+                let result = assign_issue(&mut tx, repo, actor, issue, user).await?;
+                tx.commit().await.context("commit issue assignment")?;
+                return Ok(result);
+            }
             IssueChange::Close => "closed",
             IssueChange::Reopen => "open",
         };
+        if issue.state == state {
+            tx.commit().await?;
+            return Ok(issue);
+        }
         let at = now();
         let closed_at = matches!(change, IssueChange::Close).then_some(at.as_str());
         storage_query!(
@@ -267,12 +289,18 @@ impl Store {
             .bind(closed_at),
             execute
         )?;
+        crate::notifications::Event::Issue
+            .notify(&mut tx, issue.id, actor.id, &at)
+            .await?;
         issue.state = state.to_owned();
         issue.closed_at = closed_at.map(str::to_owned);
         issue.updated_at = at;
-        if matches!(change, IssueChange::Close) {
-            emit_issue(&mut tx, repo, &issue, "issue.closed").await?;
-        }
+        let event = if issue.closed_at.is_some() {
+            "issue.closed"
+        } else {
+            "issue.reopened"
+        };
+        emit_issue(&mut tx, repo, &issue, event).await?;
         tx.commit().await.context("commit issue state change")?;
         Ok(issue)
     }
@@ -285,7 +313,7 @@ impl Store {
         credential: AccountCredential<'_>,
         body: &str,
         mentions: &[String],
-    ) -> Result<(IssueComment, Vec<i64>), PullRequestError> {
+    ) -> Result<IssueComment, PullRequestError> {
         let (mut tx, _) = self
             .begin_repository_discussion(repo, actor, credential, true)
             .await?;
@@ -311,7 +339,7 @@ impl Store {
                 .bind(&created_at),
             execute
         )?;
-        let notification_ids = notify_comment_mentions(
+        notify_comment(
             &mut tx,
             repo,
             actor,
@@ -322,15 +350,12 @@ impl Store {
         )
         .await?;
         tx.commit().await.context("commit issue comment")?;
-        Ok((
-            IssueComment {
-                id,
-                author: actor.username.clone(),
-                body: body.to_owned(),
-                created_at,
-            },
-            notification_ids,
-        ))
+        Ok(IssueComment {
+            id,
+            author: actor.username.clone(),
+            body: body.to_owned(),
+            created_at,
+        })
     }
 }
 
@@ -354,6 +379,76 @@ pub(crate) async fn allocate_issue_number(tx: &mut UploadTransaction, repo: i64)
         fetch_one
     )
     .context("allocate repository issue number")
+}
+
+async fn assign_issue(
+    tx: &mut UploadTransaction,
+    repo: &ReadableRepository,
+    actor: &Identity,
+    issue: Issue,
+    user: Option<&str>,
+) -> Result<Issue, PullRequestError> {
+    let assignee: Option<i64> = if let Some(username) = user {
+        let name = tx.locking_sql("$2", "CAST($2 AS citext)");
+        let sql = format!(
+            "SELECT u.id FROM repos r JOIN users u ON u.username={name}
+            LEFT JOIN org_members m ON m.org_id=r.org_id AND m.user_id=u.id
+            LEFT JOIN repo_collaborators c ON c.repo_id=r.id AND c.user_id=u.id
+            WHERE r.id=$1 AND u.id>0 AND {CAN_WRITE_DISCUSSION}"
+        );
+        Some(
+            storage_query!(
+                tx,
+                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                    .bind(repo.id)
+                    .bind(username),
+                fetch_optional
+            )?
+            .ok_or(PullRequestError::NotFound)?,
+        )
+    } else {
+        None
+    };
+    if assignee == issue.assignee_id {
+        return Ok(issue);
+    }
+    let at = now();
+    storage_query!(
+        tx,
+        sqlx::query("UPDATE issues SET assignee_id=$1,updated_at=$2 WHERE id=$3")
+            .bind(assignee)
+            .bind(&at)
+            .bind(issue.id),
+        execute
+    )?;
+    if let Some(id) = assignee.filter(|id| *id != actor.id) {
+        storage_query!(
+            tx,
+            sqlx::query(
+                "INSERT INTO notifications(user_id,repo_id,kind,summary,url,created_at,mail_due_ms)
+            VALUES($1,$2,'issue.assigned',$3,$4,$5,0)"
+            )
+            .bind(id)
+            .bind(repo.id)
+            .bind(format!("Assigned issue #{}: {}", issue.number, issue.title))
+            .bind(discussion_path(repo, "issues", issue.number))
+            .bind(&at),
+            execute
+        )?;
+    }
+    let updated = lock_issue(tx, repo.id, issue.number).await?;
+    emit_issue(
+        tx,
+        repo,
+        &updated,
+        if assignee.is_some() {
+            "issue.assigned"
+        } else {
+            "issue.unassigned"
+        },
+    )
+    .await?;
+    Ok(updated)
 }
 
 async fn lock_issue(
