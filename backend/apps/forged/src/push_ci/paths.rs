@@ -72,7 +72,8 @@ async fn diff_paths(repo: &ReadRepository, base: &str, head: &str) -> Result<Opt
         &[
             "diff-tree",
             "--no-commit-id",
-            "-rz",
+            "-r",
+            "-z",
             "--name-only",
             "--no-renames",
             "--ignore-submodules=none",

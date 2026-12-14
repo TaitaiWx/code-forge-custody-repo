@@ -9,6 +9,7 @@ const MAX_WORKFLOW_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_WORKFLOW_DIRECTORY_BYTES: u64 = 512 * 1024;
 const MAX_WORKFLOWS: usize = 128;
 const NATIVE_WORKFLOWS: [&str; 2] = [".forge/workflow.yaml", ".forge/workflow.yml"];
+const FORGE_WORKFLOWS: &str = ".forge/workflows";
 const GITHUB_WORKFLOWS: &str = ".github/workflows";
 const INVALID_DISCOVERY: &str =
     "Workflow discovery exceeded the configured limits or encountered an unsupported path.";
@@ -217,6 +218,7 @@ pub(super) async fn discover_workflow_files(
             "--",
             NATIVE_WORKFLOWS[0],
             NATIVE_WORKFLOWS[1],
+            FORGE_WORKFLOWS,
             GITHUB_WORKFLOWS,
         ],
         MAX_WORKFLOW_DIRECTORY_BYTES,
@@ -243,15 +245,18 @@ pub(super) async fn discover_workflow_files(
             }
         }
     }
-    if native_present {
-        return Ok(result);
-    }
-    if let Some(directory) = entries.iter().find(|entry| entry.name == GITHUB_WORKFLOWS) {
+    let directory_path =
+        if native_present || entries.iter().any(|entry| entry.name == FORGE_WORKFLOWS) {
+            FORGE_WORKFLOWS
+        } else {
+            GITHUB_WORKFLOWS
+        };
+    if let Some(directory) = entries.iter().find(|entry| entry.name == directory_path) {
         if directory.kind != "tree" {
             result.reject(
                 mode,
-                GITHUB_WORKFLOWS,
-                "The GitHub workflows path must be a directory.",
+                directory_path,
+                "The workflows path must be a directory.",
             );
             return Ok(result);
         }
@@ -259,39 +264,39 @@ pub(super) async fn discover_workflow_files(
             repo,
             &["ls-tree", "-zl", directory.object],
             listing_remaining,
-            "list GitHub workflow directory",
+            "list workflow directory",
         )
         .await;
         let contents = match contents {
             Ok(Some(contents)) => contents,
             Err(_) if mode == WorkflowDiscovery::Scheduled => return Ok(result),
             Ok(None) => {
-                result.reject(mode, GITHUB_WORKFLOWS, INVALID_DISCOVERY);
+                result.reject(mode, directory_path, INVALID_DISCOVERY);
                 return Ok(result);
             }
             Err(error) => return Err(error),
         };
         let (entries, invalid_path) = decode_tree_entries(&contents, true)?;
         if invalid_path {
-            result.reject(mode, GITHUB_WORKFLOWS, INVALID_DISCOVERY);
+            result.reject(mode, directory_path, INVALID_DISCOVERY);
         }
-        let first_github_workflow = result.files.len();
+        let directory_start = result.files.len();
         let mut total_size = result.files.iter().map(|file| file.size).sum::<u64>();
-        let mut remaining = MAX_WORKFLOWS - first_github_workflow;
+        let mut remaining = MAX_WORKFLOWS - directory_start;
         for entry in entries {
             if entry.kind == "blob" || mode == WorkflowDiscovery::ReportFailures {
                 if remaining == 0 {
                     result.reject(
                         mode,
-                        GITHUB_WORKFLOWS,
+                        directory_path,
                         "The commit exceeds the maximum number of workflows.",
                     );
                     break;
                 }
                 remaining -= 1;
-                let path = format!("{GITHUB_WORKFLOWS}/{}", entry.name);
+                let path = format!("{directory_path}/{}", entry.name);
                 if !workflow_path(&path) {
-                    result.reject(mode, GITHUB_WORKFLOWS, INVALID_DISCOVERY);
+                    result.reject(mode, directory_path, INVALID_DISCOVERY);
                     continue;
                 }
                 let Some(file) = entry
@@ -309,8 +314,7 @@ pub(super) async fn discover_workflow_files(
                 result.files.push(file);
             }
         }
-        result.files[first_github_workflow..]
-            .sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        result.files[directory_start..].sort_unstable_by(|left, right| left.path.cmp(&right.path));
     }
     Ok(result)
 }

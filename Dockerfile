@@ -50,10 +50,21 @@ RUN mkdir -p /usr/local/cargo/registry/cache /usr/local/cargo/registry/index
 
 FROM ${RUST_REGISTRY_BASE} AS rust-registry-cache
 
+FROM rust-registry-cache AS rust-dependency-cache
+RUN set -eu; cd /src; \
+    if [ -d backend/target/release ]; then \
+      cd backend; \
+      cargo metadata --offline --no-deps --format-version=1 | \
+        python3 -c 'import json,sys; print(" ".join("-p " + p["name"] for p in json.load(sys.stdin)["packages"]))' > /tmp/workspace-packages; \
+      test -s /tmp/workspace-packages; \
+      cargo clean --offline --release $(cat /tmp/workspace-packages); \
+    else mkdir -p backend/target/release; fi
+
 FROM rust-toolchain AS rust-ci
+COPY --from=rust-dependency-cache /src/backend/target/release/ /opt/forge-target/release/
 COPY --from=rust-registry-cache /usr/local/cargo/registry/cache/ /opt/forge-cargo/cache/
 COPY --from=rust-registry-cache /usr/local/cargo/registry/index/ /opt/forge-cargo/index/
-RUN chmod -R a+rX /opt/forge-cargo
+RUN chmod -R a+rX /opt/forge-cargo /opt/forge-target
 
 FROM web-toolchain AS web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
@@ -74,6 +85,7 @@ RUN mkdir -p "${CARGO_HOME}/registry" && \
     if cargo fetch --locked --offline --target "$target" --manifest-path backend/Cargo.toml >/dev/null 2>&1; then \
       export CARGO_NET_OFFLINE=true; \
     fi && \
+    cp -a /opt/forge-target backend/target && \
     FORGED_VERSION="${VERSION}" FORGED_REQUIRE_WEB_ASSETS=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
       cargo build --locked --release --workspace --jobs "${CARGO_BUILD_JOBS}" --manifest-path backend/Cargo.toml && \
     install -d /out && \

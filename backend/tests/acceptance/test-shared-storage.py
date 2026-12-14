@@ -334,7 +334,24 @@ jobs:
         assert [run["workflow"] for run in native_runs] == [native_workflow], native_runs
         finish_valid_job(native_runs[0]["id"])
 
+        original = (checkout / native_workflow).read_text()
+        web_flow = ".forge/workflows/web.yaml"
+        (checkout / web_flow).parent.mkdir()
+        (checkout / web_flow).write_text(original.replace("on: [push]", "on:\n  push:\n    paths: ['.forge/workflows/**']"))
+        (checkout / native_workflow).write_text(original.replace("on: [push]", "on:\n  push:\n    paths: ['backend/**']"))
+        git(checkout, basic, "add", ".forge")
+        git(checkout, basic, "-c", "user.name=Forge test", "-c", "user.email=forge@example.test",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Select a nested native workflow by changed paths")
+        filtered = git(checkout, basic, "rev-parse", "HEAD").stdout.strip()
+        git(checkout, basic, "push", "-q", git_url, "HEAD:refs/heads/native-ci")
+        selected = until(lambda: validation_runs(filtered, "push"))
+        assert [run["workflow"] for run in selected] == [web_flow], selected
+        finish_valid_job(selected[0]["id"])
+
+        git(checkout, basic, "rm", web_flow)
         git(checkout, basic, "mv", native_workflow, ".github/workflows/build.yml")
+        (checkout / ".github/workflows/build.yml").write_text(original)
+        git(checkout, basic, "add", ".github/workflows/build.yml")
         git(checkout, basic, "-c", "user.name=Forge test", "-c", "user.email=forge@example.test",
             "-c", "commit.gpgsign=false", "commit", "-qm", "Exercise GitHub-only CI compatibility")
         commit = git(checkout, basic, "rev-parse", "HEAD").stdout.strip()

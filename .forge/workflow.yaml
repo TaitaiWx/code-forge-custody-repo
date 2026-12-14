@@ -34,7 +34,7 @@ jobs:
     name: Build Linux binaries
     needs: [web]
     runs-on: [self-hosted, forge-build]
-    image: forged-ci-rust:1.94.1-bookworm
+    image: forged-ci-rust:1.94.1-bookworm-warm
     timeout-minutes: 90
     steps:
       - uses: actions/download-artifact@v4
@@ -51,6 +51,8 @@ jobs:
           test "$(uname -m)" = x86_64
           export CARGO_HOME="$HOME/.cargo"
           export FORGED_VERSION="$FORGED_COMMIT"
+          test ! -e backend/target
+          cp -a --no-preserve=ownership /opt/forge-target backend/target
           mkdir -p "$CARGO_HOME/registry"
           cp -R /opt/forge-cargo/. "$CARGO_HOME/registry/"
           target=$(rustc -vV | awk '$1 == "host:" { print $2 }')
@@ -75,7 +77,7 @@ jobs:
     name: Verify downloaded binaries
     needs: [binaries]
     runs-on: [self-hosted, forge-build]
-    image: forged-ci-rust:1.94.1-bookworm
+    image: forged-ci-rust:1.94.1-bookworm-warm
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v4
