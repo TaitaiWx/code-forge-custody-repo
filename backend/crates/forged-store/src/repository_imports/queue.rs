@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
-use chrono::{SecondsFormat, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use sqlx::QueryBuilder;
 
 use crate::{
@@ -26,7 +26,7 @@ pub struct ImportBatch {
     pub admissions: Vec<ImportAdmission>,
 }
 
-const LEASE: TimeDelta = TimeDelta::minutes(3);
+const LEASE: SignedDuration = SignedDuration::from_mins(3);
 const INTERRUPTED: &str =
     "repository import interrupted; submit it again with a valid source token";
 
@@ -50,13 +50,13 @@ impl Store {
         getrandom::fill(&mut entropy)
             .map_err(|_| anyhow::anyhow!("secure randomness unavailable"))?;
         let id = hex::encode(entropy);
-        let at = Utc::now();
-        let created = at.to_rfc3339_opts(SecondsFormat::Nanos, true);
+        let at = Timestamp::now();
+        let created = format!("{at:.9}");
         storage_query!(
             &mut tx,
             sqlx::query("INSERT INTO repository_import_batches (id, lease_until) VALUES ($1, $2)")
                 .bind(&id)
-                .bind((at + LEASE).timestamp_millis()),
+                .bind((at + LEASE).as_millisecond()),
             execute
         )
         .context("create repository import batch")?;
@@ -153,7 +153,7 @@ impl Store {
 
     pub async fn renew_repository_import_batch(&self, batch: &str) -> Result<bool> {
         let mut tx = self.begin_storage_transaction().await?;
-        let at = Utc::now();
+        let at = Timestamp::now();
         let tracked: Option<String> = storage_query!(
             &mut tx,
             sqlx::query_scalar(
@@ -161,8 +161,8 @@ impl Store {
                  WHERE id = $1 AND lease_until > $3 RETURNING id"
             )
             .bind(batch)
-            .bind((at + LEASE).timestamp_millis())
-            .bind(at.timestamp_millis()),
+            .bind((at + LEASE).as_millisecond())
+            .bind(at.as_millisecond()),
             fetch_optional
         )
         .context("extend repository import lease")?;
@@ -184,7 +184,7 @@ impl Store {
         );
         let expired: Vec<String> = storage_query!(
             &mut tx,
-            sqlx::query_scalar(sql).bind(Utc::now().timestamp_millis()),
+            sqlx::query_scalar(sql).bind(Timestamp::now().as_millisecond()),
             fetch_all
         )
         .context("find abandoned repository imports")?;
@@ -238,7 +238,7 @@ impl Store {
         .context("lock active repository import")?;
         active.context("repository import no longer holds the destination")?;
         let (owner, org) = job.destination.ids(actor.id);
-        let at = Utc::now();
+        let at = Timestamp::now();
         let repo = reserve_repository(
             &mut tx,
             owner,
@@ -255,14 +255,7 @@ impl Store {
             reserved_id,
         )
         .await?;
-        record_creation(
-            &mut tx,
-            &repo,
-            &actor,
-            job.request,
-            &at.to_rfc3339_opts(SecondsFormat::Nanos, true),
-        )
-        .await?;
+        record_creation(&mut tx, &repo, &actor, job.request, &format!("{at:.9}")).await?;
         Ok(PendingRepository::new(tx, repo))
     }
 }
@@ -287,7 +280,7 @@ impl UploadTransaction {
             self,
             sqlx::query_scalar(sql)
                 .bind(batch)
-                .bind(Utc::now().timestamp_millis()),
+                .bind(Timestamp::now().as_millisecond()),
             fetch_optional
         )
         .context("verify repository import lease")?;

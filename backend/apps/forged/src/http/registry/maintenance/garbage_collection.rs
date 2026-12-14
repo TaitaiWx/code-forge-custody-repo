@@ -2,8 +2,8 @@ use std::{collections::HashSet, path::Path};
 
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::{DateTime, Utc};
 use forged_store::Store;
+use jiff::Timestamp;
 use tokio_util::sync::CancellationToken;
 
 use super::{JobProgress, PAGE, running};
@@ -20,7 +20,7 @@ use crate::{
 pub(super) async fn collect(
     store: &Store,
     root: &Path,
-    before: DateTime<Utc>,
+    before: Timestamp,
     stop: &CancellationToken,
     progress: &mut JobProgress,
 ) -> Result<()> {

@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
-chrono = { workspace = true, features = ["serde"] }
+jiff.workspace = true
 fs2 = "0.4"
 getrandom.workspace = true
 hex.workspace = true

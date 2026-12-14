@@ -1,5 +1,5 @@
 use anyhow::Context;
-use chrono::{SecondsFormat, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::{
@@ -130,7 +130,7 @@ impl Store {
             return Err(RepositoryForkError::Forbidden);
         }
 
-        let at = Utc::now();
+        let at = Timestamp::now();
         let repo = reserve_repository(
             &mut tx,
             actor.id,
@@ -153,7 +153,7 @@ impl Store {
             &current,
             &actor,
             request,
-            &at.to_rfc3339_opts(SecondsFormat::Nanos, true),
+            &format!("{at:.9}"),
         )
         .await?;
         Ok(PendingRepository::new(tx, repo))

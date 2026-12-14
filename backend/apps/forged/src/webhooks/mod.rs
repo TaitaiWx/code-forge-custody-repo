@@ -4,9 +4,9 @@ mod transform;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::{TimeDelta, Utc};
 use forged_store::{DeliveryWebhook, Store, WebhookDelivery};
 use hmac::{Hmac, Mac};
+use jiff::{SignedDuration, Timestamp};
 use reqwest::{Client, ClientBuilder, header::HeaderValue, redirect::Policy};
 use sha2::Sha256;
 use tokio::{
@@ -82,7 +82,7 @@ impl Dispatcher {
                 _ = poll.tick() => {
                     let free = CONCURRENT_DELIVERIES - tasks.len();
                     if free != 0 {
-                        match timeout(DATABASE_TIMEOUT, self.store.claim_webhook_deliveries(Utc::now(), free as i64)).await {
+                        match timeout(DATABASE_TIMEOUT, self.store.claim_webhook_deliveries(Timestamp::now(), free as i64)).await {
                             Ok(Ok(deliveries)) => {
                                 if shutdown.is_cancelled() {
                                     break;
@@ -103,7 +103,7 @@ impl Dispatcher {
                     }
                 }
                 _ = prune.tick() => {
-                    if let Ok(Err(error)) = timeout(DATABASE_TIMEOUT, self.store.prune_webhook_deliveries(Utc::now() - TimeDelta::days(30))).await {
+                    if let Ok(Err(error)) = timeout(DATABASE_TIMEOUT, self.store.prune_webhook_deliveries(Timestamp::now() - SignedDuration::from_hours(24 * 30))).await {
                         eprintln!("could not prune completed webhooks: {error:#}");
                     }
                 }
@@ -141,7 +141,7 @@ impl Dispatcher {
                     .attempts
                     .clamp(0, RETRY_DELAYS_SECONDS.len() as i64 - 1)
                     as usize;
-                Utc::now() + TimeDelta::seconds(RETRY_DELAYS_SECONDS[index])
+                Timestamp::now() + SignedDuration::from_secs(RETRY_DELAYS_SECONDS[index])
             });
         timeout(
             DATABASE_TIMEOUT,

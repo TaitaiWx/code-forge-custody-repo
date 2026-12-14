@@ -7,11 +7,11 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, put},
 };
-use chrono::{Days, NaiveDate, Utc};
 use forged_store::{
     AccountCredential, CiRequestContext, CiWorkspaceLimits, Identity, OrganizationResourceError,
     OrganizationResourceRead, OrganizationResourceUpdate, OrganizationUsageHistory, Store,
 };
+use jiff::{Span, Timestamp, civil::Date};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -95,11 +95,11 @@ async fn usage_history(
     if !matches!(format.as_deref(), None | Some("" | "json" | "csv")) {
         return Err(bad_request("format must be json or csv"));
     }
-    let tomorrow = Utc::now().date_naive() + Days::new(1);
+    let tomorrow = jiff::tz::Offset::UTC.to_datetime(Timestamp::now()).date() + Span::new().days(1);
     let until = usage_date(param("until").as_deref(), tomorrow)
         .filter(|date| *date <= tomorrow)
         .ok_or_else(|| bad_request("until must be a UTC date at or before tomorrow"))?;
-    let from = usage_date(param("from").as_deref(), until - Days::new(30))
+    let from = usage_date(param("from").as_deref(), until - Span::new().days(30))
         .ok_or_else(|| bad_request("from must be a UTC date in YYYY-MM-DD format"))?;
 
     let unavailable = || {
@@ -178,11 +178,11 @@ async fn finalize_monthly_usage(
     Ok(private_response(Json(report).into_response()))
 }
 
-fn usage_month(input: &str) -> Result<NaiveDate, Response> {
+fn usage_month(input: &str) -> Result<Date, Response> {
     if input.len() == 7
-        && let Ok(date) = NaiveDate::parse_from_str(&format!("{input}-01"), "%Y-%m-%d")
-        && date.format("%Y-%m").to_string() == input
-        && date <= Utc::now().date_naive()
+        && let Ok(date) = format!("{input}-01").parse::<Date>()
+        && date.strftime("%Y-%m").to_string() == input
+        && date <= jiff::tz::Offset::UTC.to_datetime(Timestamp::now()).date()
     {
         return Ok(date);
     }
@@ -370,11 +370,11 @@ fn resource_error(
     }
 }
 
-fn usage_date(value: Option<&str>, fallback: NaiveDate) -> Option<NaiveDate> {
+fn usage_date(value: Option<&str>, fallback: Date) -> Option<Date> {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
         return Some(fallback);
     };
-    let date = NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
+    let date = value.parse::<Date>().ok()?;
     (value.len() == 10 && date.to_string() == value).then_some(date)
 }
 
@@ -444,7 +444,7 @@ pub(crate) async fn run_usage_maintenance(store: Store, stop: CancellationToken)
             if let Err(error) = store.record_organization_storage_samples().await {
                 eprintln!("could not record organization storage samples: {error:#}");
             }
-            if let Err(error) = store.prune_organization_usage(Utc::now()).await {
+            if let Err(error) = store.prune_organization_usage(Timestamp::now()).await {
                 eprintln!("could not prune organization usage: {error:#}");
             }
         };

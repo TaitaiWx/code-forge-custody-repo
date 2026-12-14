@@ -1,17 +1,17 @@
 use std::{path::Path, time::Duration};
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, TimeDelta, Utc};
 use forged_objectstore::S3;
 use forged_store::{
     ArtifactDeletion, ArtifactDeletionState, ExpiringScanReport, StorageMaintenanceJob, Store,
 };
 use futures_util::{StreamExt, TryStreamExt, stream};
+use jiff::{SignedDuration, Timestamp};
 use tokio_util::sync::CancellationToken;
 
 const SWEEP_TIME: Duration = Duration::from_secs(90);
 const DELETE_TIME: Duration = Duration::from_secs(15);
-const RETRY: TimeDelta = TimeDelta::hours(1);
+const RETRY: SignedDuration = SignedDuration::from_hours(1);
 
 pub(super) async fn maintain(
     store: &Store,
@@ -33,13 +33,13 @@ pub(super) async fn maintain(
 }
 
 async fn retire_if_due(store: &Store, days: i64, stop: &CancellationToken) -> Result<()> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let kind = StorageMaintenanceJob::CiArtifactRetention;
     let Some(cutoff) = super::retention_cutoff(now, days) else {
         return Ok(());
     };
     if !store
-        .storage_maintenance_due(kind, now - TimeDelta::days(1))
+        .storage_maintenance_due(kind, now - SignedDuration::from_hours(24))
         .await?
     {
         return Ok(());
@@ -81,7 +81,7 @@ impl Progress {
     async fn retire(
         &mut self,
         store: &Store,
-        cutoff: DateTime<Utc>,
+        cutoff: Timestamp,
         stop: &CancellationToken,
     ) -> Result<()> {
         let mut after = 0;
@@ -129,7 +129,7 @@ impl Progress {
 async fn prune_reports(
     store: &Store,
     kind: ExpiringScanReport,
-    cutoff: DateTime<Utc>,
+    cutoff: Timestamp,
     stop: &CancellationToken,
     count: &mut i64,
 ) -> Result<()> {
@@ -152,25 +152,27 @@ async fn sweep_deletions(
     stop: &CancellationToken,
 ) -> Result<()> {
     while !stop.is_cancelled() {
-        let entries = store.due_ci_artifact_deletions(Utc::now()).await?;
+        let entries = store.due_ci_artifact_deletions(Timestamp::now()).await?;
         if entries.is_empty() {
             break;
         }
         let batch = stream::iter(entries.into_iter().map(|entry| async move {
             let state = store.ci_artifact_deletion_state(&entry).await;
             let retry = match state {
-                Ok(ArtifactDeletionState::Referenced) => Some(Utc::now() + TimeDelta::days(1)),
-                Ok(ArtifactDeletionState::PendingUpload) => Some(Utc::now() + RETRY),
+                Ok(ArtifactDeletionState::Referenced) => {
+                    Some(Timestamp::now() + SignedDuration::from_hours(24))
+                }
+                Ok(ArtifactDeletionState::PendingUpload) => Some(Timestamp::now() + RETRY),
                 Ok(ArtifactDeletionState::Unreferenced) => {
                     match tokio::time::timeout(DELETE_TIME, delete_object(root, s3, &entry)).await {
                         Ok(Ok(())) => None,
                         Ok(Err(error)) => {
                             eprintln!("CI artifact {} object deletion failed: {error:#}", entry.id);
-                            Some(Utc::now() + RETRY)
+                            Some(Timestamp::now() + RETRY)
                         }
                         Err(_) => {
                             eprintln!("CI artifact {} object deletion timed out", entry.id);
-                            Some(Utc::now() + RETRY)
+                            Some(Timestamp::now() + RETRY)
                         }
                     }
                 }
@@ -179,7 +181,7 @@ async fn sweep_deletions(
                         "could not check CI artifact {} references: {error:#}",
                         entry.id
                     );
-                    Some(Utc::now() + RETRY)
+                    Some(Timestamp::now() + RETRY)
                 }
             };
             store.finish_ci_artifact_deletion(&entry, retry).await

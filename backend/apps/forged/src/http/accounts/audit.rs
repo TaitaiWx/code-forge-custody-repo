@@ -9,9 +9,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use chrono::{DateTime, SecondsFormat, Utc};
 use forged_store::{AdminAuditEvent, AuditFilters, Store};
 use futures_util::{StreamExt, TryStreamExt, stream};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 
@@ -115,12 +115,10 @@ async fn write_activity_csv(
     let mut rows = store.export_activity();
     let mut chunk = String::from(ACTIVITY_HEADER);
     while let Some(row) = rows.try_next().await.context("read activity export")? {
-        let timestamp = DateTime::parse_from_rfc3339(&row.created_at)
-            .map(|value| {
-                value
-                    .with_timezone(&Utc)
-                    .to_rfc3339_opts(SecondsFormat::Secs, true)
-            })
+        let timestamp = row
+            .created_at
+            .parse::<Timestamp>()
+            .map(|value| value.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
             .unwrap_or_else(|_| ZERO_TIME.to_owned());
         let repo_id = row.repo_id.map(|id| id.to_string()).unwrap_or_default();
         let payload: Option<Map<String, Value>> =
@@ -219,12 +217,10 @@ fn csv_response(disposition: &'static str, body: Body) -> Response {
 }
 
 fn audit_timestamp(value: &str) -> String {
-    DateTime::parse_from_rfc3339(value)
+    value
+        .parse::<Timestamp>()
         .map(|value| {
-            let value = value
-                .with_timezone(&Utc)
-                .format("%Y-%m-%dT%H:%M:%S%.9f")
-                .to_string();
+            let value = value.strftime("%Y-%m-%dT%H:%M:%S%.9f").to_string();
             format!("{}Z", value.trim_end_matches('0').trim_end_matches('.'))
         })
         .unwrap_or_else(|_| ZERO_TIME.to_owned())
@@ -295,12 +291,8 @@ impl<'a> AuditQuery<'a> {
         })
     }
 
-    fn time(&self, name: &str) -> Result<Option<DateTime<Utc>>, Response> {
-        self.parse(name, |value| {
-            DateTime::parse_from_rfc3339(value)
-                .ok()
-                .map(|value| value.with_timezone(&Utc))
-        })
+    fn time(&self, name: &str) -> Result<Option<Timestamp>, Response> {
+        self.parse(name, |value| value.parse::<Timestamp>().ok())
     }
 
     fn parse<T>(

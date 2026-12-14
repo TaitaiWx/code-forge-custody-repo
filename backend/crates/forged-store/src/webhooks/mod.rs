@@ -11,9 +11,9 @@ use crate::{
     push_effects::{subscribes, webhook_body},
 };
 use anyhow::{Context, Result, anyhow};
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
-const DELIVERY_LEASE: TimeDelta = TimeDelta::seconds(30);
+const DELIVERY_LEASE: SignedDuration = SignedDuration::from_secs(30);
 
 #[derive(sqlx::FromRow)]
 pub struct WebhookDelivery {
@@ -67,7 +67,7 @@ pub(crate) async fn enqueue_webhooks_in_transaction(
     if hooks.is_empty() {
         return Ok(());
     }
-    let at = Utc::now();
+    let at = Timestamp::now();
     let body = webhook_body(event, payload, at)?;
     let created = fixed_utc(at);
     for (hook_id, subscriptions) in hooks {
@@ -97,7 +97,7 @@ impl Store {
     /// Claims due deliveries atomically. Any worker may reclaim an expired lease.
     pub async fn claim_webhook_deliveries(
         &self,
-        at: DateTime<Utc>,
+        at: Timestamp,
         limit: i64,
     ) -> Result<Vec<WebhookDelivery>> {
         if limit <= 0 {
@@ -124,9 +124,9 @@ impl Store {
             self,
             sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(&token)
-                .bind((at + DELIVERY_LEASE).timestamp_millis())
+                .bind((at + DELIVERY_LEASE).as_millisecond())
                 .bind(fixed_utc(at))
-                .bind(at.timestamp_millis())
+                .bind(at.as_millisecond())
                 .bind(limit),
             fetch_all
         )
@@ -164,7 +164,7 @@ impl Store {
         delivery: &WebhookDelivery,
         status: i64,
         message: &str,
-        retry_at: Option<DateTime<Utc>>,
+        retry_at: Option<Timestamp>,
     ) -> Result<bool> {
         self.require_write_access()?;
         let (state, finished_at, next_run_at) = match retry_at {
@@ -219,7 +219,7 @@ impl Store {
     }
 
     /// Removes completed deliveries before the retention cutoff.
-    pub async fn prune_webhook_deliveries(&self, cutoff: DateTime<Utc>) -> Result<u64> {
+    pub async fn prune_webhook_deliveries(&self, cutoff: Timestamp) -> Result<u64> {
         self.require_write_access()?;
         delivery_query!(
             self,
@@ -234,8 +234,8 @@ impl Store {
     }
 }
 
-fn fixed_utc(at: DateTime<Utc>) -> String {
-    at.format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string()
+fn fixed_utc(at: Timestamp) -> String {
+    format!("{at:.9}")
 }
 
 fn truncate_error(message: &str) -> std::borrow::Cow<'_, str> {

@@ -2,7 +2,7 @@ pub(crate) mod codeowners;
 mod policy;
 
 use anyhow::{Context, Result};
-use chrono::DateTime;
+use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::{
@@ -215,8 +215,9 @@ fn is_false(value: &bool) -> bool {
 }
 
 fn normalize_time(value: &str) -> String {
-    DateTime::parse_from_rfc3339(value)
-        .map(|time| time.to_utc().format("%Y-%m-%dT%H:%M:%SZ").to_string())
+    value
+        .parse::<Timestamp>()
+        .map(|time| format!("{time:.0}"))
         .unwrap_or_else(|_| value.to_owned())
 }
 

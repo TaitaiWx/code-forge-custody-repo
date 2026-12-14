@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::{TimeDelta, Utc};
 use forged_store::{DEPENDENCY_RESCAN_TIMEOUT, DependencyRescanPackage, Store};
+use jiff::{SignedDuration, Timestamp};
 use tokio::time::{MissedTickBehavior, interval, timeout};
 use tokio_util::sync::CancellationToken;
 
@@ -47,7 +47,7 @@ async fn process(
 ) -> Result<()> {
     let source = client.source();
     let Some(claim) = store
-        .claim_dependency_rescan(source, Utc::now(), interval)
+        .claim_dependency_rescan(source, Timestamp::now(), interval)
         .await?
     else {
         return Ok(());
@@ -65,11 +65,11 @@ async fn process(
         }
         result = timeout(DEPENDENCY_RESCAN_TIMEOUT, scan) => result,
     };
-    let now = Utc::now();
+    let now = Timestamp::now();
     match result {
         Ok(Ok(report)) => {
             let next = now
-                .checked_add_signed(TimeDelta::from_std(interval)?)
+                .checked_add(SignedDuration::try_from(interval)?)
                 .context("dependency rescan interval is too large")?;
             store
                 .complete_dependency_rescan(&claim, source, now, next, &report)
@@ -77,7 +77,7 @@ async fn process(
         }
         _ => {
             store
-                .fail_dependency_rescan(&claim, source, now, now + TimeDelta::minutes(1))
+                .fail_dependency_rescan(&claim, source, now, now + SignedDuration::from_mins(1))
                 .await
         }
     }

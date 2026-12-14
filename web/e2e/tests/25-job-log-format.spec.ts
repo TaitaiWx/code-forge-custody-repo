@@ -45,3 +45,12 @@ test('dense log searches keep compact offsets without wrapping long lines', () =
   assert.equal(offsets.at(-1), 16383)
   assert.equal(match({ text: 'x'.repeat(65537) }).at(-1), 65536)
 })
+
+test('literal log search preserves Unicode case pairs, offsets and non-overlapping matches', () => {
+  assert.deepEqual(createLogMatcher('s')({ text: 'ſs S' }), [0, 1, 3])
+  assert.deepEqual(createLogMatcher('i')({ text: 'İıIi' }), [2, 3])
+  assert.deepEqual(createLogMatcher('σ')({ text: 'Σςσ' }), [0, 1, 2])
+  assert.deepEqual(createLogMatcher('ß')({ text: 'ẞSSß' }), [0, 3])
+  assert.deepEqual(createLogMatcher('aa')({ text: 'İ😀AaAaA' }), [3, 5])
+  assert.deepEqual(createLogMatcher('[(a+)+]')({ text: '[(a+)+]' }), [0])
+})

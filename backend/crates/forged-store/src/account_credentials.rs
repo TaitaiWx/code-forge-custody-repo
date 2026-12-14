@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
 
@@ -398,7 +398,7 @@ async fn account_credential_matches(
                 sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
                     .bind(user_id)
                     .bind(&hash)
-                    .bind(Utc::now().timestamp()),
+                    .bind(Timestamp::now().as_second()),
                 fetch_optional
             )
         }
@@ -410,8 +410,9 @@ async fn account_credential_matches(
 const ZERO_TIME: &str = "0001-01-01T00:00:00Z";
 
 fn format_seconds(value: &str) -> String {
-    DateTime::parse_from_rfc3339(value)
-        .map(|value| value.to_rfc3339_opts(SecondsFormat::Secs, true))
+    value
+        .parse::<Timestamp>()
+        .map(|value| format!("{value:.0}"))
         .unwrap_or_else(|_| ZERO_TIME.to_owned())
 }
 
@@ -427,13 +428,10 @@ fn optional_seconds<S: Serializer>(
 }
 
 fn login_timestamp<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
-    let Ok(value) = DateTime::parse_from_rfc3339(value) else {
+    let Ok(value) = value.parse::<Timestamp>() else {
         return serializer.serialize_str(ZERO_TIME);
     };
-    let value = value
-        .with_timezone(&Utc)
-        .format("%Y-%m-%dT%H:%M:%S%.9f")
-        .to_string();
+    let value = value.strftime("%Y-%m-%dT%H:%M:%S%.9f").to_string();
     serializer.serialize_str(&format!(
         "{}Z",
         value.trim_end_matches('0').trim_end_matches('.')

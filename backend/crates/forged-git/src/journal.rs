@@ -1,7 +1,7 @@
 use crate::{git, nofollow_options};
 use anyhow::{Context, Result, bail, ensure};
-use chrono::{DateTime, Utc};
 use fs2::FileExt;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -52,7 +52,7 @@ pub struct ReceivedPush {
     #[serde(rename = "RepoID")]
     pub repo_id: i64,
     pub pusher: String,
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     pub updates: Vec<ReceiveUpdate>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub prepared: bool,
@@ -438,12 +438,12 @@ pub(crate) fn new_event(
     pusher: &str,
     updates: Vec<ReceiveUpdate>,
 ) -> Result<ReceivedPush> {
-    let at = Utc::now();
+    let at = Timestamp::now();
     let mut entropy = [0; 16];
     getrandom::fill(&mut entropy).map_err(|error| anyhow::anyhow!("journal entropy: {error}"))?;
     let id = format!(
         "{}-{}",
-        at.format("%Y%m%dT%H%M%S%.9fZ"),
+        at.strftime("%Y%m%dT%H%M%S%.9fZ"),
         hex::encode(entropy)
     );
     Ok(ReceivedPush {

@@ -6,9 +6,9 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, TimeDelta, Utc};
 use forged_git::ReadRepository;
 use forged_store::{Repository, ScheduleCheckpoint, ScheduledPipeline, Store};
+use jiff::{SignedDuration, Timestamp};
 use sha2::{Digest, Sha256};
 use tokio::time::{self, Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
@@ -20,8 +20,8 @@ use crate::{
 
 const STARTUP_DELAY: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_secs(60);
-const MINUTE: TimeDelta = TimeDelta::minutes(1);
-const MAX_LOOKBACK: TimeDelta = TimeDelta::hours(24);
+const MINUTE: SignedDuration = SignedDuration::from_mins(1);
+const MAX_LOOKBACK: SignedDuration = SignedDuration::from_hours(24);
 
 pub(crate) async fn run(root: PathBuf, store: Store, shutdown: CancellationToken) {
     let start = Instant::now();
@@ -48,8 +48,8 @@ pub(crate) async fn run(root: PathBuf, store: Store, shutdown: CancellationToken
 }
 
 async fn scan(store: &Store, root: &Path) -> Result<()> {
-    let now = Utc::now().timestamp();
-    let minute = DateTime::from_timestamp(now.div_euclid(60) * 60, 0)
+    let now = Timestamp::now().as_second();
+    let minute = Timestamp::from_second(now.div_euclid(60) * 60)
         .context("determine current CI schedule minute")?;
     let mut after = 0;
     loop {
@@ -66,7 +66,7 @@ async fn scan(store: &Store, root: &Path) -> Result<()> {
     }
 }
 
-async fn scan_repository(store: &Store, root: &Path, id: i64, minute: DateTime<Utc>) -> Result<()> {
+async fn scan_repository(store: &Store, root: &Path, id: i64, minute: Timestamp) -> Result<()> {
     let Some((repository, git)) = repository_storage::open_repository(store, root, id).await?
     else {
         return Ok(());
@@ -107,7 +107,7 @@ async fn evaluate_workflow(
     head: &str,
     path: &str,
     workflow: ScheduledWorkflow,
-    minute: DateTime<Utc>,
+    minute: Timestamp,
 ) -> Result<()> {
     let mut first = minute;
     let configuration = if workflow.catch_up {

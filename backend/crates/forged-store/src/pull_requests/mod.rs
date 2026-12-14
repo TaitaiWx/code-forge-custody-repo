@@ -3,7 +3,7 @@ mod cross_fork;
 pub(crate) mod lifecycle;
 
 use anyhow::{Context, Result};
-use chrono::DateTime;
+use jiff::Timestamp;
 use serde::{Serialize, Serializer};
 
 use crate::{
@@ -302,8 +302,9 @@ pub(crate) async fn lock_pull_request(
 }
 
 fn formatted_seconds(value: &str) -> String {
-    DateTime::parse_from_rfc3339(value)
-        .map(|ts| ts.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+    value
+        .parse::<Timestamp>()
+        .map(|ts| format!("{ts:.0}"))
         .unwrap_or_else(|_| "0001-01-01T00:00:00Z".into())
 }
 

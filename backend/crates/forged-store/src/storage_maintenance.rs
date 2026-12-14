@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::{
     Pool, Store,
@@ -39,7 +39,7 @@ impl Store {
     pub async fn storage_maintenance_due(
         &self,
         job: StorageMaintenanceJob,
-        not_before: DateTime<Utc>,
+        not_before: Timestamp,
     ) -> Result<bool> {
         let sql =
             "SELECT status, started_at FROM storage_jobs WHERE kind = $1 ORDER BY id DESC LIMIT 1";
@@ -68,7 +68,7 @@ impl Store {
                             | StorageMaintenanceJob::CiLogRetention
                             | StorageMaintenanceJob::CiArtifactRetention
                     ));
-            !finished || !DateTime::parse_from_rfc3339(&at).is_ok_and(|at| at >= not_before)
+            !finished || !at.parse::<Timestamp>().is_ok_and(|at| at >= not_before)
         }))
     }
 

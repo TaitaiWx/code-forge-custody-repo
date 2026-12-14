@@ -1,4 +1,3 @@
-use chrono::SecondsFormat;
 use serde::{Serialize, Serializer};
 
 use crate::{
@@ -46,7 +45,7 @@ pub struct OrganizationMember {
 }
 
 fn serialize_joined_at<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(&timestamp(value, SecondsFormat::Secs))
+    serializer.serialize_str(&timestamp(value, false))
 }
 
 impl Store {

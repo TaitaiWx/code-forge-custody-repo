@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, SecondsFormat};
+use jiff::Timestamp;
 use serde::Serialize;
 use tokio::time::timeout;
 
@@ -133,7 +133,7 @@ fn decode_blame(output: &[u8], oid_length: usize) -> Result<Vec<BlameLine>> {
                 author = Some(String::from_utf8_lossy(value).into_owned());
             } else if let Some(value) = entry.strip_prefix(b"author-time ") {
                 let seconds = std::str::from_utf8(value)?.parse()?;
-                date = DateTime::from_timestamp(seconds, 0);
+                date = Timestamp::from_second(seconds).ok();
             }
         }
         result.push(BlameLine {
@@ -142,7 +142,8 @@ fn decode_blame(output: &[u8], oid_length: usize) -> Result<Vec<BlameLine>> {
             author: author.context("missing Git blame author")?,
             timestamp: date
                 .context("missing or invalid Git blame date")?
-                .to_rfc3339_opts(SecondsFormat::Secs, true),
+                .strftime("%Y-%m-%dT%H:%M:%SZ")
+                .to_string(),
             text: text.context("missing Git blame line content")?,
         });
     }

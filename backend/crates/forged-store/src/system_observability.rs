@@ -2,7 +2,7 @@ mod metrics;
 
 pub use metrics::{AuditSinkMetrics, DatabaseMetrics, MetricCounts};
 
-use chrono::{SecondsFormat, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::{
@@ -122,8 +122,7 @@ impl Store {
         credential: AccountCredential<'_>,
     ) -> Result<SystemQueues, StorageAdminError> {
         let mut tx = self.begin_storage_admin_read(actor, credential).await?;
-        let cutoff =
-            (Utc::now() - RUNNER_HEARTBEAT_GRACE).to_rfc3339_opts(SecondsFormat::Nanos, true);
+        let cutoff = format!("{:.9}", (Timestamp::now() - RUNNER_HEARTBEAT_GRACE));
         let sql = format!(
             "SELECT
                COUNT(CASE WHEN j.status IN ('queued-external', 'queued-local', 'queued-shell') THEN 1 END),

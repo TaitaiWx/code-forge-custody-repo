@@ -8,10 +8,10 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use chrono::DateTime;
 use forged_objectstore::{OpenedObject, S3};
 use forged_store::ArtifactDownload;
 use futures_util::StreamExt;
+use jiff::Timestamp;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
 use tokio_util::task::TaskTracker;
@@ -238,8 +238,10 @@ async fn list_artifacts(
             name: artifact.name,
             size: artifact.size,
             job_id: artifact.job_id,
-            created_at: DateTime::parse_from_rfc3339(&artifact.created_at)
-                .map(|timestamp| timestamp.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+            created_at: artifact
+                .created_at
+                .parse::<Timestamp>()
+                .map(|timestamp| format!("{timestamp:.0}"))
                 .unwrap_or_else(|_| "0001-01-01T00:00:00Z".to_owned()),
             url: format!("/api/ci/artifacts/download/{}", artifact.id),
         })

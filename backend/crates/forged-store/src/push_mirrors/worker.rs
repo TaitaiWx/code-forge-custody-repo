@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use std::collections::BTreeMap;
 
 use super::{PushMirror, PushMirrorConfig, PushMirrorSource, PushMirrorWork};
@@ -55,7 +55,7 @@ impl Store {
         &self,
         repo_id: i64,
         event_id: &str,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<()> {
         let mut tx = self.begin_storage_transaction().await?;
         let scheduled: Option<i64> = storage_query!(
@@ -72,7 +72,7 @@ impl Store {
         )
         .context("reserve push mirror scheduling receipt")?;
         if scheduled.is_some() {
-            let due = at.timestamp_millis() + 2_000;
+            let due = at.as_millisecond() + 2_000;
             storage_query!(
                 &mut tx,
                 sqlx::query(

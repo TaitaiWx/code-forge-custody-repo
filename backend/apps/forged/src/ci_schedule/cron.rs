@@ -1,12 +1,12 @@
-use chrono::{DateTime, Datelike, Timelike, Utc};
+use jiff::Timestamp;
 
 const BOUNDS: [(i64, i64); 5] = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 6)];
 
 pub(super) fn latest(
     expressions: &[String],
-    first: DateTime<Utc>,
-    mut last: DateTime<Utc>,
-) -> Option<DateTime<Utc>> {
+    first: Timestamp,
+    mut last: Timestamp,
+) -> Option<Timestamp> {
     let schedules = expressions
         .iter()
         .filter_map(|expression| Cron::parse(expression))
@@ -42,13 +42,14 @@ impl Cron {
         fields.next().is_none().then_some(Self(masks))
     }
 
-    fn matches(&self, at: DateTime<Utc>) -> bool {
+    fn matches(&self, at: Timestamp) -> bool {
+        let at = jiff::tz::Offset::UTC.to_datetime(at);
         let values = [
             at.minute(),
             at.hour(),
             at.day(),
             at.month(),
-            at.weekday().num_days_from_sunday(),
+            at.weekday().to_sunday_zero_offset(),
         ];
         self.0
             .iter()
@@ -93,4 +94,12 @@ fn unsigned_decimal(value: &str) -> Option<i64> {
                 .wrapping_add(i64::from(digit - b'0'))
         })
     })
+}
+
+#[test]
+fn schedules_use_utc_across_sunday_and_month_boundaries() {
+    let at = "2026-02-01T08:00:00+08:00".parse().unwrap();
+    let start = at - super::MINUTE;
+    assert_eq!(latest(&["0 0 1 2 0".into()], start, at), Some(at));
+    assert_eq!(latest(&["59 23 31 1 6".into()], start, at), Some(start));
 }

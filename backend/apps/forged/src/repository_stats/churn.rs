@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use forged_git::ReadRepository;
+use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::Serialize;
 
 use super::{STATS_SLOTS, git_output, tree};
@@ -13,14 +13,14 @@ pub(crate) struct RiskFile {
     commits: usize,
     authors: usize,
     has_test_pair: bool,
-    last_modified: NaiveDate,
+    last_modified: Date,
 }
 
 #[derive(Default)]
 struct Changes {
     commits: usize,
     authors: HashSet<usize>,
-    last_modified: Option<DateTime<Utc>>,
+    last_modified: Option<Timestamp>,
 }
 
 pub(crate) async fn risk_files(
@@ -34,7 +34,7 @@ pub(crate) async fn risk_files(
     let Some(head) = repo.resolve_branch_commit(branch).await? else {
         return Ok(Vec::new());
     };
-    let cutoff = Utc::now() - TimeDelta::days(days);
+    let cutoff = Timestamp::now() - SignedDuration::from_hours(24 * days);
     let args = [
         "log",
         "--raw",
@@ -70,7 +70,9 @@ pub(crate) async fn risk_files(
                 has_test_pair: test_candidates(path)
                     .iter()
                     .any(|candidate| tree.contains_key(candidate)),
-                last_modified: change.last_modified?.date_naive(),
+                last_modified: jiff::tz::Offset::UTC
+                    .to_datetime(change.last_modified?)
+                    .date(),
             })
         })
         .collect())
@@ -78,7 +80,7 @@ pub(crate) async fn risk_files(
 
 fn churn<'a>(
     history: &'a [u8],
-    cutoff: DateTime<Utc>,
+    cutoff: Timestamp,
     tree: &HashMap<String, u64>,
 ) -> Result<HashMap<&'a str, Changes>> {
     let mut fields = history.split(|byte| *byte == 0).peekable();
@@ -100,7 +102,7 @@ fn churn<'a>(
                 break;
             };
             let seconds = std::str::from_utf8(timestamp)?.parse::<i64>()?;
-            let time = DateTime::from_timestamp(seconds, 0).context("invalid Git author time")?;
+            let time = Timestamp::from_second(seconds).context("invalid Git author time")?;
             let email = fields.next().context("missing Git author address")?;
             let next_author = authors.len();
             let author = *authors.entry(email).or_insert(next_author);

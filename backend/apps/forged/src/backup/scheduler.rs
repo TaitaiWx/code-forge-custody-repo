@@ -4,9 +4,9 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use chrono::Utc;
 use forged_backup::{SnapshotDatabase, create_scheduled_archive};
 use forged_store::copy_sqlite_for_backup;
+use jiff::Timestamp;
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
@@ -202,7 +202,7 @@ fn check_schedule(path: &Path, interval: Duration) -> Result<Schedule> {
 fn prepare_snapshot(volume: BackupDirectory, encrypted: bool) -> Result<PendingSnapshot> {
     volume.clear_abandoned_work()?;
     let workspace = volume.work()?;
-    let timestamp = Utc::now().format("%Y%m%d-%H%M%S%.9f");
+    let timestamp = Timestamp::now().strftime("%Y%m%d-%H%M%S%.9f");
     let extension = if encrypted { "tar.gz.enc" } else { "tar.gz" };
     let name = format!("forged-{timestamp}.{extension}");
     let output = volume.root.join(&name);

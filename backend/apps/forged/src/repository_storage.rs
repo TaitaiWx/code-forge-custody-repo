@@ -5,11 +5,11 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use forged_git::{ReadRepository, RepositoryPublication};
 use forged_store::{
     PendingRepository, ReadableRepository, Repository, StorageMaintenanceJob, Store,
 };
+use jiff::{SignedDuration, Timestamp};
 use tokio::{io::AsyncReadExt, sync::mpsc};
 use tokio_util::sync::CancellationToken;
 
@@ -145,7 +145,7 @@ async fn inspect(store: &Store, root: &Path, id: i64) -> Result<()> {
     {
         eprintln!("repository {id} size measurement unavailable: {error:#}");
     }
-    let started = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+    let started = format!("{:.0}", Timestamp::now());
     let (ok, note) = match tokio::time::timeout(Duration::from_secs(120), fsck(&git)).await {
         Ok(result) => result?,
         Err(_) => (false, "Git integrity check timed out".into()),
@@ -169,12 +169,12 @@ async fn reconcile_size(
 pub(crate) async fn refresh_sizes_if_due(
     store: &Store,
     root: &Path,
-    at: DateTime<Utc>,
+    at: Timestamp,
     stop: &CancellationToken,
 ) -> Result<()> {
     let kind = StorageMaintenanceJob::RepositorySize;
     if !store
-        .storage_maintenance_due(kind, at - TimeDelta::hours(6))
+        .storage_maintenance_due(kind, at - SignedDuration::from_hours(6))
         .await?
     {
         return Ok(());

@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::{
     PendingRepositoryDeletion, Pool, Store, TrashedRepository,
@@ -24,8 +24,10 @@ impl TrashResource {
     }
 }
 
-pub(crate) fn expired(deleted_at: &str, cutoff: DateTime<Utc>) -> bool {
-    DateTime::parse_from_rfc3339(deleted_at).is_ok_and(|timestamp| timestamp < cutoff)
+pub(crate) fn expired(deleted_at: &str, cutoff: Timestamp) -> bool {
+    deleted_at
+        .parse::<Timestamp>()
+        .is_ok_and(|timestamp| timestamp < cutoff)
 }
 
 impl Store {
@@ -33,7 +35,7 @@ impl Store {
         &self,
         resource: TrashResource,
         after: i64,
-        cutoff: DateTime<Utc>,
+        cutoff: Timestamp,
     ) -> Result<Vec<i64>> {
         // Existing writers use UTC with varying fractional precision. The SQL
         // is a prefilter and every removal checks the timestamp again.
@@ -46,7 +48,7 @@ impl Store {
             "SELECT id FROM {table} WHERE id > $1 AND deleted_at <> ''
                 AND rtrim(deleted_at, 'Z') < $2 {additional} ORDER BY id LIMIT 128"
         );
-        let before = cutoff.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
+        let before = cutoff.strftime("%Y-%m-%dT%H:%M:%S%.9f").to_string();
         match &self.pool {
             Pool::Sqlite(pool) => {
                 sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
@@ -70,7 +72,7 @@ impl Store {
     pub async fn prepare_repository_purge(
         &self,
         id: i64,
-        cutoff: DateTime<Utc>,
+        cutoff: Timestamp,
     ) -> Result<Option<(TrashedRepository, PendingRepositoryDeletion)>> {
         let mut tx = self.begin_storage_transaction().await?;
         let statement = tx.locking_sql(
@@ -96,7 +98,7 @@ impl Store {
         Ok(Some((repo, PendingRepositoryDeletion::new(tx, park_wiki))))
     }
 
-    pub async fn purge_expired_package(&self, id: i64, cutoff: DateTime<Utc>) -> Result<bool> {
+    pub async fn purge_expired_package(&self, id: i64, cutoff: Timestamp) -> Result<bool> {
         let mut tx = self.begin_storage_transaction().await?;
         let sql = tx.locking_sql(
             "SELECT deleted_at FROM packages WHERE id = $1",

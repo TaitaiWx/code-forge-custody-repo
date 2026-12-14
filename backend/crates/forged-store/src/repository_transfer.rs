@@ -419,7 +419,7 @@ async fn check_workspace_transfer(
             (EXISTS (SELECT 1 FROM storage_upload_reservations WHERE repo_id = $1 AND expires_at > $2)
              OR EXISTS (SELECT 1 FROM ci_artifact_pending_objects u JOIN pipelines p ON p.id = u.pipeline_id
                  WHERE p.repo_id = $1 AND u.expires_at > $2))")
-            .bind(id).bind(chrono::Utc::now().timestamp_millis()),
+            .bind(id).bind(jiff::Timestamp::now().as_millisecond()),
         fetch_one
     )?;
     if active {

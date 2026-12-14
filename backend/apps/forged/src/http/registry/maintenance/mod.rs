@@ -5,16 +5,16 @@ mod uploads;
 use std::{fs::File, path::Path};
 
 use anyhow::{Result, ensure};
-use chrono::{TimeDelta, Utc};
 use forged_store::{StorageMaintenanceJob, Store};
+use jiff::{SignedDuration, Timestamp};
 use tokio_util::sync::CancellationToken;
 
 use super::fs;
 
 const PAGE: i64 = 256;
-const BLOB_AGE: TimeDelta = TimeDelta::hours(24);
-const GC_PERIOD: TimeDelta = TimeDelta::hours(6);
-const SCRUB_PERIOD: TimeDelta = TimeDelta::days(7);
+const BLOB_AGE: SignedDuration = SignedDuration::from_hours(24);
+const GC_PERIOD: SignedDuration = SignedDuration::from_hours(6);
+const SCRUB_PERIOD: SignedDuration = SignedDuration::from_hours(24 * 7);
 
 struct JobProgress {
     seen: i64,
@@ -43,7 +43,7 @@ pub(crate) async fn maintain_registry(
     root: &Path,
     stop: &CancellationToken,
 ) -> Result<()> {
-    let at = Utc::now();
+    let at = Timestamp::now();
     if let Err(error) = uploads::expire(store, root, at - BLOB_AGE, stop).await
         && !stop.is_cancelled()
     {

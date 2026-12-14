@@ -5,8 +5,8 @@ pub(crate) mod telemetry;
 
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
 use forged_store::{SystemRepositorySizes, SystemStorageUsage};
+use jiff::Timestamp;
 use serde::Serialize;
 use tokio::sync::Mutex;
 
@@ -16,7 +16,7 @@ pub(crate) const STORAGE_CACHE_TTL: Duration = Duration::from_secs(30);
 
 pub(crate) struct SystemObservability {
     started: Instant,
-    started_at: DateTime<Utc>,
+    started_at: Timestamp,
     pub(crate) usage: Mutex<Option<(Instant, SystemStorageUsage)>>,
     pub(crate) repositories: Mutex<Option<(Instant, SystemRepositorySizes)>>,
 }
@@ -25,7 +25,7 @@ impl SystemObservability {
     pub(crate) fn new() -> Self {
         Self {
             started: Instant::now(),
-            started_at: Utc::now(),
+            started_at: Timestamp::now(),
             usage: Mutex::new(None),
             repositories: Mutex::new(None),
         }
@@ -47,7 +47,7 @@ impl SystemObservability {
 pub(crate) struct SystemStats {
     runtime: &'static str,
     version: &'static str,
-    started_at: DateTime<Utc>,
+    started_at: Timestamp,
     uptime_sec: u64,
     #[serde(flatten)]
     host: host::HostStats,

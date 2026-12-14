@@ -7,8 +7,8 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
-use chrono::{DateTime, Utc};
 use forged_store::{Identity, StorageAdminError};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -49,24 +49,25 @@ struct BackupRecord {
     name: String,
     bytes: i64,
     entries: usize,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     encrypted: bool,
     healthy: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
 
-impl From<BackupFile> for BackupRecord {
-    fn from(file: BackupFile) -> Self {
-        Self {
+impl TryFrom<BackupFile> for BackupRecord {
+    type Error = jiff::Error;
+    fn try_from(file: BackupFile) -> Result<Self, Self::Error> {
+        Ok(Self {
             encrypted: file.name.ends_with(".enc"),
             name: file.name,
             bytes: file.bytes,
             entries: 0,
-            created_at: file.modified.into(),
+            created_at: file.modified.try_into()?,
             healthy: true,
             error: None,
-        }
+        })
     }
 }
 
@@ -110,7 +111,7 @@ fn list_archives(
     let files = archives(root)?;
     let mut records = Vec::with_capacity(files.len());
     for file in files {
-        let mut record = BackupRecord::from(file);
+        let mut record = BackupRecord::try_from(file)?;
         if verify {
             let result = open_backup(root, &record.name)
                 .and_then(|file| {
@@ -119,7 +120,7 @@ fn list_archives(
                 .and_then(|(file, info)| {
                     anyhow::ensure!(
                         info.bytes == record.bytes
-                            && DateTime::<Utc>::from(info.modified) == record.created_at,
+                            && Timestamp::try_from(info.modified)? == record.created_at,
                         "backup archive changed during verification"
                     );
                     forged_backup::verify_backup(file, passphrase)
@@ -152,8 +153,9 @@ async fn download(
         .map_err(backup_unavailable)?
         .ok_or_else(backup_missing)?;
     recheck_admin(&state, &actor, auth, &headers).await?;
-    let modified = DateTime::<Utc>::from(metadata.modified)
-        .format("%a, %d %b %Y %H:%M:%S GMT")
+    let modified = Timestamp::try_from(metadata.modified)
+        .map_err(backup_unavailable)?
+        .strftime("%a, %d %b %Y %H:%M:%S GMT")
         .to_string();
     let stamp = metadata
         .modified
@@ -274,7 +276,7 @@ async fn apply_change(
                 .create(volume, None, stop)
                 .await
                 .map_err(backup_unavailable)?;
-            let record = BackupRecord::from(backup);
+            let record = BackupRecord::try_from(backup).map_err(backup_unavailable)?;
             let target = record.name.clone();
             let detail = json!({"bytes": record.bytes, "encrypted": record.encrypted});
             (

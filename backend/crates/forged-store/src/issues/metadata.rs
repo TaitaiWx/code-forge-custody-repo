@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::{
@@ -284,7 +284,7 @@ impl Store {
         credential: AccountCredential<'_>,
         title: &str,
         description: &str,
-        due_at: Option<DateTime<Utc>>,
+        due_at: Option<Timestamp>,
     ) -> Result<i64, IssueMetadataError> {
         let mut tx = self
             .begin_issue_metadata_change(repo, actor, credential)
@@ -292,7 +292,7 @@ impl Store {
         if title.is_empty() {
             return Err(IssueMetadataError::TitleRequired);
         }
-        let due_at = due_at.map(|time| time.to_rfc3339_opts(SecondsFormat::AutoSi, true));
+        let due_at = due_at.map(|time| time.to_string());
         let created: Option<i64> = storage_query!(
             &mut tx,
             sqlx::query_scalar(
@@ -331,7 +331,8 @@ impl Store {
 }
 
 fn display_timestamp(value: &str) -> String {
-    DateTime::parse_from_rfc3339(value)
-        .map(|time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+    value
+        .parse::<Timestamp>()
+        .map(|time| format!("{time:.0}"))
         .unwrap_or_else(|_| "0001-01-01T00:00:00Z".to_owned())
 }

@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, anyhow, ensure};
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     AdminAuditEvent, Pool, Store,
@@ -8,7 +8,7 @@ use crate::{
     lfs_write::{UploadTransaction, storage_query},
 };
 
-const LEASE: TimeDelta = TimeDelta::seconds(45);
+const LEASE: SignedDuration = SignedDuration::from_secs(45);
 const MAX_ATTEMPTS: i64 = 5;
 
 #[derive(sqlx::FromRow)]
@@ -77,7 +77,7 @@ impl Store {
 
     pub async fn claim_audit_deliveries(
         &self,
-        at: DateTime<Utc>,
+        at: Timestamp,
         limit: i64,
     ) -> Result<Vec<AuditDelivery>> {
         self.require_write_access()?;
@@ -102,8 +102,8 @@ impl Store {
             ($pool:ident) => {
                 sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(&token)
-                    .bind((at + LEASE).timestamp_millis())
-                    .bind(at.timestamp_millis())
+                    .bind((at + LEASE).as_millisecond())
+                    .bind(at.as_millisecond())
                     .bind(limit)
                     .fetch_all($pool)
                     .await
@@ -127,7 +127,7 @@ impl Store {
             JOIN audit_events e ON e.id = d.event_id WHERE d.id = $1 AND d.lease_token = $2
               AND d.lease_until_ms > $3 AND s.enabled <> 0 AND d.generation = s.delivery_generation
               AND (SELECT engine FROM audit_delivery_control WHERE id = 1) = 'rust'";
-        let at = Utc::now().timestamp_millis();
+        let at = Timestamp::now().as_millisecond();
         macro_rules! payload {
             ($pool:ident) => {
                 sqlx::query_as(sql)
@@ -172,19 +172,19 @@ impl Store {
             return Ok(());
         }
 
-        let at = Utc::now();
+        let at = Timestamp::now();
         let result = if matches!(outcome, AuditDeliveryOutcome::Retry(_)) && delivery.attempts < MAX_ATTEMPTS {
-            let retry_at = (at + TimeDelta::seconds(5 << (delivery.attempts - 1).clamp(0, 4))).timestamp_millis();
+            let retry_at = (at + SignedDuration::from_secs(5 << (delivery.attempts - 1).clamp(0, 4))).as_millisecond();
             storage_query!(&mut tx, sqlx::query_scalar::<_, i64>(
                 "UPDATE audit_sink_deliveries SET available_at_ms = $3, lease_until_ms = 0, lease_token = ''
                  WHERE id = $1 AND lease_token = $2 AND lease_until_ms > $4
                    AND (SELECT engine FROM audit_delivery_control WHERE id = 1) = 'rust' RETURNING id"
-            ).bind(delivery.id).bind(&delivery.lease_token).bind(retry_at).bind(at.timestamp_millis()), fetch_optional)
+            ).bind(delivery.id).bind(&delivery.lease_token).bind(retry_at).bind(at.as_millisecond()), fetch_optional)
         } else {
             storage_query!(&mut tx, sqlx::query_scalar::<_, i64>(
                 "DELETE FROM audit_sink_deliveries WHERE id = $1 AND lease_token = $2 AND lease_until_ms > $3
                    AND (SELECT engine FROM audit_delivery_control WHERE id = 1) = 'rust' RETURNING id"
-            ).bind(delivery.id).bind(&delivery.lease_token).bind(at.timestamp_millis()), fetch_optional)
+            ).bind(delivery.id).bind(&delivery.lease_token).bind(at.as_millisecond()), fetch_optional)
         }.context("finish leased audit delivery")?;
         if result.is_some() {
             match outcome {

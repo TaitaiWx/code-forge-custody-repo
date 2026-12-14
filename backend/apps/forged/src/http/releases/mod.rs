@@ -9,11 +9,11 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use chrono::DateTime;
 use forged_store::{
     AccountCredential, Identity, PipelineControlError, ReadableRepository, Release, ReleaseAsset,
     ReleaseMutationError, ReleaseNotes,
 };
+use jiff::Timestamp;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 
@@ -112,8 +112,9 @@ impl AssetDto {
 }
 
 fn timestamp(value: &str) -> String {
-    DateTime::parse_from_rfc3339(value)
-        .map(|timestamp| timestamp.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+    value
+        .parse::<Timestamp>()
+        .map(|timestamp| format!("{timestamp:.0}"))
         .unwrap_or_else(|_| "0001-01-01T00:00:00Z".to_owned())
 }
 

@@ -1,8 +1,8 @@
 use std::{path::PathBuf, time::Duration};
 
 use anyhow::{Context, Result, ensure};
-use chrono::{SecondsFormat, TimeDelta, Utc};
 use forged_store::{AlertDelivery, AlertDeliveryPayload, AlertRule, Store};
+use jiff::{SignedDuration, Timestamp};
 use reqwest::redirect::Policy;
 use serde_json::json;
 use tokio::{
@@ -49,7 +49,7 @@ async fn evaluate(store: &Store, data_dir: PathBuf, stop: &CancellationToken) {
         }
         match timeout(
             DATABASE_TIMEOUT,
-            store.acquire_alert_evaluator(&evaluator, Utc::now()),
+            store.acquire_alert_evaluator(&evaluator, Timestamp::now()),
         )
         .await
         {
@@ -103,7 +103,7 @@ async fn evaluate_once(
         }
     };
     let (disk, samples) = tokio::join!(disk, samples);
-    let at = Utc::now();
+    let at = Timestamp::now();
     for rule in rules {
         if stop.is_cancelled() {
             break;
@@ -157,7 +157,7 @@ async fn deliver(store: &Store, public_only: bool, stop: &CancellationToken) {
             }
             _ = schedule.tick(), if tasks.len() < CONCURRENT_DELIVERIES => {
                 let free = (CONCURRENT_DELIVERIES - tasks.len()) as i64;
-                match timeout(DATABASE_TIMEOUT, store.claim_alert_deliveries(Utc::now(), free)).await {
+                match timeout(DATABASE_TIMEOUT, store.claim_alert_deliveries(Timestamp::now(), free)).await {
                     Ok(Ok(deliveries)) => {
                         for delivery in deliveries {
                             let store = store.clone();
@@ -191,7 +191,7 @@ async fn dispatch(store: &Store, public_only: bool, delivery: AlertDelivery) -> 
         if let Err(error) = send(public_only, &payload, Some((store, &delivery))).await {
             let retry_at = RETRY_DELAYS
                 .get((delivery.attempts - 1) as usize)
-                .map(|delay| Utc::now() + TimeDelta::seconds(*delay));
+                .map(|delay| Timestamp::now() + SignedDuration::from_secs(*delay));
             if retry_at.is_none() {
                 eprintln!(
                     "alert delivery {} exhausted retries: {error:#}",
@@ -237,7 +237,7 @@ pub(crate) async fn send_test(public_only: bool, rule: AlertRule) -> Result<()> 
             transformer: rule.transformer,
             state: "test".into(),
             value: rule.last_value,
-            fired_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+            fired_at: format!("{:.0}", Timestamp::now()),
         },
         None,
     )

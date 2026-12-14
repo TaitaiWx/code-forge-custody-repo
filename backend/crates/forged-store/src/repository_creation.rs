@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use sqlx::{Postgres, SqlStr, Sqlite, SqlitePool, Transaction};
 
 use crate::{
@@ -130,7 +130,7 @@ impl Store {
         let namespace = organization
             .map(|organization| organization.name)
             .unwrap_or_else(|| actor.username.clone());
-        let at = Utc::now();
+        let at = Timestamp::now();
         let repo = reserve_repository(
             &mut tx,
             actor.id,
@@ -147,14 +147,7 @@ impl Store {
             reserved_id,
         )
         .await?;
-        record_creation(
-            &mut tx,
-            &repo,
-            &actor,
-            input.request,
-            &at.to_rfc3339_opts(SecondsFormat::Nanos, true),
-        )
-        .await?;
+        record_creation(&mut tx, &repo, &actor, input.request, &format!("{at:.9}")).await?;
         Ok(PendingRepository::new(tx, repo))
     }
 
@@ -307,13 +300,13 @@ pub(crate) async fn reserve_repository(
     tx: &mut UploadTransaction,
     actor_id: i64,
     entry: RepositoryReservation<'_>,
-    at: DateTime<Utc>,
+    at: Timestamp,
     reserved_id: Option<i64>,
 ) -> Result<ReadableRepository, RepositoryCreationError> {
     if let (Some(id), UploadTransaction::Postgres(db)) = (reserved_id, &mut *tx) {
         lock_repository_publication(db, id).await?;
     }
-    let timestamp = at.to_rfc3339_opts(SecondsFormat::Nanos, true);
+    let timestamp = format!("{at:.9}");
     let (id_column, id_value) = if reserved_id.is_some() {
         (", id", ", $9")
     } else {
@@ -363,7 +356,7 @@ pub(crate) async fn reserve_repository(
         wiki_enabled: true,
         parent_id: entry.parent_id,
         default_branch: entry.default_branch.into(),
-        updated_at: at.to_rfc3339_opts(SecondsFormat::Secs, true),
+        updated_at: format!("{at:.0}"),
         can_write: true,
         can_admin,
     })

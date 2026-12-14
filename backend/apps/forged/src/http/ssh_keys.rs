@@ -5,7 +5,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get},
 };
-use chrono::{DateTime, SecondsFormat};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::ssh::registered_fingerprint;
@@ -158,8 +158,9 @@ async fn identify_writer<'a>(
 }
 
 fn timestamp(value: &str) -> String {
-    DateTime::parse_from_rfc3339(value)
-        .map(|value| value.to_utc().to_rfc3339_opts(SecondsFormat::Secs, true))
+    value
+        .parse::<Timestamp>()
+        .map(|value| format!("{value:.0}"))
         .unwrap_or_else(|_| "0001-01-01T00:00:00Z".into())
 }
 

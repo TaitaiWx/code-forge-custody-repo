@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
 use futures_util::stream::BoxStream;
+use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::{AuditEvent, Pool, Store};
@@ -11,8 +11,8 @@ pub struct AuditFilters<'a> {
     pub actor_id: Option<i64>,
     pub target_type: Option<&'a str>,
     pub target_id: Option<i64>,
-    pub since: Option<DateTime<Utc>>,
-    pub until: Option<DateTime<Utc>>,
+    pub since: Option<Timestamp>,
+    pub until: Option<Timestamp>,
     pub cursor: Option<i64>,
     pub limit: i64,
 }
@@ -72,7 +72,7 @@ impl Store {
     pub async fn audit_events(
         &self,
         action: Option<&str>,
-        since: Option<DateTime<Utc>>,
+        since: Option<Timestamp>,
         limit: i64,
     ) -> Result<Vec<AuditEvent>> {
         Ok(self
@@ -141,9 +141,9 @@ impl Store {
     }
 }
 
-fn time_bounds(at: DateTime<Utc>) -> (String, String) {
-    let second = at.format("%Y-%m-%dT%H:%M:%S").to_string();
-    let timestamp = at.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
+fn time_bounds(at: Timestamp) -> (String, String) {
+    let second = at.strftime("%Y-%m-%dT%H:%M:%S").to_string();
+    let timestamp = at.strftime("%Y-%m-%dT%H:%M:%S%.9f").to_string();
     let exact = timestamp
         .trim_end_matches('0')
         .trim_end_matches('.')

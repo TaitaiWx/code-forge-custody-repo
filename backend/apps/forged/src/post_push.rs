@@ -4,9 +4,9 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use chrono::Utc;
 use forged_git::{ReceivedPush, drain_push_journal};
 use forged_store::{InitialBranchEffect, PushRefEffect, RecordedMergeEffect, Store};
+use jiff::Timestamp;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -142,7 +142,7 @@ async fn apply(
         })
     {
         store
-            .schedule_push_mirrors(repo.id, &event.id, Utc::now())
+            .schedule_push_mirrors(repo.id, &event.id, Timestamp::now())
             .await?;
     }
     if let Some(merge) = event.merge.as_ref() {

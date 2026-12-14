@@ -1,12 +1,12 @@
-use chrono::{TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     Store,
     lfs_write::{UploadTransaction, storage_query},
 };
 
-const RESERVATION_TTL: TimeDelta = TimeDelta::minutes(30);
-const STAGE_TTL: TimeDelta = TimeDelta::hours(1);
+const RESERVATION_TTL: SignedDuration = SignedDuration::from_mins(30);
+const STAGE_TTL: SignedDuration = SignedDuration::from_hours(1);
 
 #[derive(sqlx::FromRow)]
 pub struct CiCacheEntry {
@@ -145,7 +145,7 @@ pub(crate) async fn reserve_cache_blob(
     growth: i64,
     blob: PendingCacheBlob,
 ) -> Result<CacheStaging, CiCacheUploadError> {
-    let at = Utc::now().timestamp_millis();
+    let at = Timestamp::now().as_millisecond();
     if blob.repo_id != upload.repo_id || blob.location != upload.location || at >= blob.expires_at {
         return Err(CiCacheUploadError::InvalidLease);
     }
@@ -196,7 +196,7 @@ pub(crate) async fn consume_cache_blob(
     staging: &CacheStaging,
     workspace: &CacheWorkspace,
 ) -> Result<(), CiCacheUploadError> {
-    let at = Utc::now().timestamp_millis();
+    let at = Timestamp::now().as_millisecond();
     if workspace != &staging.workspace || at >= staging.blob.expires_at {
         return Err(CiCacheUploadError::InvalidLease);
     }
@@ -245,12 +245,12 @@ impl Store {
         if ci_cache_blob_key(repo_id, &location).is_none() {
             return Err(CiCacheUploadError::Forbidden);
         }
-        let at = Utc::now();
+        let at = Timestamp::now();
         let blob = PendingCacheBlob {
             repo_id,
             location,
-            expires_at: (at + RESERVATION_TTL).timestamp_millis(),
-            cleanup_at: (at + STAGE_TTL).timestamp_millis(),
+            expires_at: (at + RESERVATION_TTL).as_millisecond(),
+            cleanup_at: (at + STAGE_TTL).as_millisecond(),
         };
         let mut tx = self
             .begin_storage_transaction()

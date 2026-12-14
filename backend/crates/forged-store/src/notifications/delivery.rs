@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, Datelike, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use super::{Pool, Store};
 use crate::{
@@ -24,15 +24,15 @@ pub enum MailOutcome {
 }
 
 impl Store {
-    pub async fn claim_notification_mail(
-        &self,
-        at: DateTime<Utc>,
-    ) -> Result<Vec<NotificationMail>> {
+    pub async fn claim_notification_mail(&self, at: Timestamp) -> Result<Vec<NotificationMail>> {
         self.require_write_access()?;
-        let midnight = at.date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc();
-        let next_day = midnight + TimeDelta::days(1);
-        let next_week =
-            midnight + TimeDelta::days(7 - i64::from(at.weekday().num_days_from_monday()));
+        let date = jiff::tz::Offset::UTC.to_datetime(at).date();
+        let midnight = jiff::tz::Offset::UTC.to_timestamp(date.at(0, 0, 0, 0))?;
+        let next_day = midnight + SignedDuration::from_hours(24);
+        let next_week = midnight
+            + SignedDuration::from_hours(
+                24 * (7 - i64::from(date.weekday().to_monday_zero_offset())),
+            );
         let mut tx = self.begin_storage_transaction().await?;
         storage_query!(
             &mut tx,
@@ -47,8 +47,8 @@ impl Store {
                  mail_status='digest', mail_due_ms=(SELECT boundary FROM fresh WHERE fresh.id=notifications.id)
              WHERE mail_due_ms=0 AND id IN (SELECT id FROM fresh)"
         )
-            .bind(next_week.timestamp_millis())
-            .bind(next_day.timestamp_millis()),
+            .bind(next_week.as_millisecond())
+            .bind(next_day.as_millisecond()),
             execute
         )?;
         let lock = match self.pool {
@@ -68,8 +68,8 @@ impl Store {
         let batch = storage_query!(
             &mut tx,
             sqlx::query_as(sqlx::AssertSqlSafe(sql))
-                .bind(at.timestamp_millis())
-                .bind((at + TimeDelta::seconds(60)).timestamp_millis()),
+                .bind(at.as_millisecond())
+                .bind((at + SignedDuration::from_secs(60)).as_millisecond()),
             fetch_all
         )
         .context("claim notification emails")?;
@@ -116,18 +116,22 @@ impl Store {
                  WHEN 'deployment.success' THEN COALESCE(prefs.ci_succeeded,0)
                  ELSE 0 END <> 0 ORDER BY n.id DESC LIMIT 51"
         );
-        let now = Utc::now();
+        let now = Timestamp::now();
         notification_query!(
             self,
             sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(delivery.id)
                 .bind(delivery.attempts)
-                .bind(now.timestamp_millis())
+                .bind(now.as_millisecond())
                 .bind(delivery.user_id)
                 .bind(
-                    (now - TimeDelta::days(if delivery.digest_ms.is_some() { 8 } else { 1 }))
-                        .format("%Y-%m-%dT%H:%M:%S%.9fZ")
-                        .to_string()
+                    (now - SignedDuration::from_hours(if delivery.digest_ms.is_some() {
+                        8 * 24
+                    } else {
+                        24
+                    }))
+                    .strftime("%Y-%m-%dT%H:%M:%S%.9fZ")
+                    .to_string()
                 ),
             fetch_all
         )
@@ -146,7 +150,7 @@ impl Store {
             MailOutcome::Retry if delivery.attempts >= MAX_ATTEMPTS => ("failed", None),
             MailOutcome::Retry => (
                 "retry",
-                Some(Utc::now().timestamp_millis() + (30_000_i64 << (delivery.attempts - 1))),
+                Some(Timestamp::now().as_millisecond() + (30_000_i64 << (delivery.attempts - 1))),
             ),
         };
         let mut tx = self.begin_storage_transaction().await?;

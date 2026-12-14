@@ -5,11 +5,11 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, put},
 };
-use chrono::{DateTime, Utc};
 use forged_store::{
     AccountCredential, Identity, IssueMetadataError, LabelTarget, PipelineControlError,
     ReadableRepository,
 };
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -215,8 +215,7 @@ async fn create_milestone(
     let due_at = input
         .due_at
         .as_deref()
-        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-        .map(|time| time.with_timezone(&Utc));
+        .and_then(|value| value.parse::<Timestamp>().ok());
     let id = state
         .store
         .create_repository_milestone(

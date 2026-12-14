@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use chrono::{SecondsFormat, Utc};
+use jiff::Timestamp;
 
 use crate::{
     Pool, Store,
@@ -62,12 +62,12 @@ impl Store {
 
     pub async fn delay_secret_history(&self, repo_id: i64, delay: Duration) -> Result<()> {
         self.require_write_access()?;
-        let current = Utc::now();
+        let current = Timestamp::now();
         let due = current
-            .checked_add_signed(chrono::Duration::from_std(delay)?)
+            .checked_add(jiff::SignedDuration::try_from(delay)?)
             .context("historical secret scan retry date exceeds range")?;
-        let current = current.to_rfc3339_opts(SecondsFormat::Nanos, true);
-        let due = due.to_rfc3339_opts(SecondsFormat::Nanos, true);
+        let current = format!("{current:.9}");
+        let due = format!("{due:.9}");
         let sql = "UPDATE secret_history_scans SET updated_at = $1 WHERE repo_id = $2
                    AND (status IN ('queued', 'running') OR cleanup_pending = 1) AND updated_at <= $3";
         for_pool!(self, |pool| sqlx::query(sql)

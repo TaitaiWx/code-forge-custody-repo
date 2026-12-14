@@ -7,9 +7,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use chrono::{DateTime, Utc};
 use forged_git::CommitDiff;
 use forged_store::{PullRequest, ReadableRepository, ReviewCommentInput};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -252,7 +252,7 @@ async fn nudge(
         tokio::join!(activity, reviewers, compare(&state, &repo, &pull, actor.id));
     let activity = activity.map_err(context_error)?;
     let mut reviewers = reviewers.map_err(context_error)?;
-    let now = Utc::now();
+    let now = Timestamp::now();
     let created = parse_time(&pull.created_at).unwrap_or(now);
     let mut last = created;
     let mut last_activity = "PR opened";
@@ -273,8 +273,8 @@ async fn nudge(
         }
     }
     let mut stats = NudgeStats {
-        days_open: (now - created).num_days().max(0),
-        days_idle: (now - last).num_days().max(0),
+        days_open: (now - created).as_hours().max(0) / 24,
+        days_idle: (now - last).as_hours().max(0) / 24,
         comment_count: activity.comment_count,
         ..NudgeStats::default()
     };
@@ -504,10 +504,8 @@ fn patch_lines(patch: &str) -> impl Iterator<Item = (i64, u8)> + '_ {
     })
 }
 
-fn parse_time(value: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|time| time.with_timezone(&Utc))
+fn parse_time(value: &str) -> Option<Timestamp> {
+    value.parse::<Timestamp>().ok()
 }
 
 pub(super) fn language_name(value: &str) -> &str {

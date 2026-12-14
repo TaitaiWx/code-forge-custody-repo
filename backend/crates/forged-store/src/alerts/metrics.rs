@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{Pool, Store, catalog::now};
 
@@ -25,9 +25,9 @@ impl AlertMetrics {
 
 impl Store {
     pub async fn alert_metrics(&self) -> Result<AlertMetrics> {
-        let at = Utc::now();
-        let cutoff = (at - TimeDelta::minutes(5))
-            .format("%Y-%m-%dT%H:%M:%S")
+        let at = Timestamp::now();
+        let cutoff = (at - SignedDuration::from_mins(5))
+            .strftime("%Y-%m-%dT%H:%M:%S")
             .to_string();
         let sql = "SELECT
                 (SELECT COUNT(*) FROM webhook_deliveries WHERE status = 'pending'),

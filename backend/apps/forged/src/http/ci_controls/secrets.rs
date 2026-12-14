@@ -5,7 +5,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get},
 };
-use chrono::{DateTime, SecondsFormat};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
@@ -51,8 +51,10 @@ async fn list(
         .map(|secret| Secret {
             id: secret.id,
             name: secret.name,
-            updated_at: DateTime::parse_from_rfc3339(&secret.updated_at)
-                .map(|time| time.to_utc().to_rfc3339_opts(SecondsFormat::Secs, true))
+            updated_at: secret
+                .updated_at
+                .parse::<Timestamp>()
+                .map(|time| format!("{time:.0}"))
                 .unwrap_or_else(|_| "0001-01-01T00:00:00Z".into()),
         })
         .collect::<Vec<_>>();

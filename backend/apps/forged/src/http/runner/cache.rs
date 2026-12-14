@@ -6,13 +6,13 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use chrono::{Days, TimeDelta, Utc};
 use forged_objectstore::S3;
 use forged_store::{
     CiCacheUpload, CiCacheUploadError, HOST_SHELL_CACHE_PREFIX, Store, WorkflowCacheDeletion,
     WorkflowCacheScope, ci_cache_blob_key,
 };
 use futures_util::{StreamExt, TryStreamExt, stream};
+use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -43,11 +43,12 @@ pub(crate) async fn recover_workflow_cache(
     retention_days: i64,
     shutdown: CancellationToken,
 ) {
-    let retention = Days::new(if retention_days > 0 {
-        retention_days as u64
+    let retention = if retention_days > 0 {
+        retention_days
     } else {
         7
-    });
+    };
+    let retention = retention.checked_mul(86400).map(SignedDuration::from_secs);
     let mut tick = tokio::time::interval(SWEEP_INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -77,17 +78,19 @@ async fn sweep_cache(
     store: &Store,
     data_dir: &std::path::Path,
     s3: Option<&S3>,
-    retention: Days,
+    retention: Option<SignedDuration>,
 ) -> anyhow::Result<()> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     store.expire_storage_reservations(now).await?;
-    let cutoff = now.checked_sub_days(retention);
+    let cutoff = retention.and_then(|age| now.checked_sub(age).ok());
     loop {
         let expired = match cutoff {
             Some(cutoff) => store.prune_workflow_cache_entries(cutoff).await?,
             None => 0,
         };
-        let due = store.claim_workflow_cache_deletions(Utc::now()).await?;
+        let due = store
+            .claim_workflow_cache_deletions(Timestamp::now())
+            .await?;
         if due.is_empty() && expired == 0 {
             return Ok(());
         }
@@ -96,7 +99,7 @@ async fn sweep_cache(
             let retry = if used || delete_blob(data_dir, s3, &deletion).await {
                 None
             } else {
-                Some(Utc::now() + TimeDelta::hours(1))
+                Some(Timestamp::now() + SignedDuration::from_hours(1))
             };
             store.finish_workflow_cache_deletion(&deletion, retry).await
         }))

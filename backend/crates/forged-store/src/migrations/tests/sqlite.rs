@@ -98,7 +98,7 @@ async fn sqlite_fresh_install_and_repeated_migration_keep_canary_data() -> Resul
     let owner = store.identity_for_token(token.as_bytes()).await?.unwrap();
     assert_eq!(owner.username, "canary");
     sqlx::query("UPDATE tokens SET expires_at = $1 WHERE user_id = $2")
-        .bind(chrono::Utc::now().timestamp())
+        .bind(jiff::Timestamp::now().as_second())
         .bind(owner.id)
         .execute(pool)
         .await?;
@@ -261,7 +261,7 @@ async fn notification_mail_lease_prevents_replay_and_rechecks_access() -> Result
     .await?;
     sqlx::query("INSERT INTO notifications(user_id,repo_id,kind,summary,url,created_at,mail_due_ms) VALUES(1,1,'review_requested','Review','/review',$1,0)")
         .bind(crate::catalog::now()).execute(db).await?;
-    let at = chrono::Utc::now();
+    let at = jiff::Timestamp::now();
     let first = store.claim_notification_mail(at).await?.pop().unwrap();
     assert!(store.claim_notification_mail(at).await?.is_empty());
     assert!(!store.notification_mail_payload(&first).await?.is_empty());
@@ -270,7 +270,7 @@ async fn notification_mail_lease_prevents_replay_and_rechecks_access() -> Result
         .await?;
     assert!(store.claim_notification_mail(at).await?.is_empty());
     let next = store
-        .claim_notification_mail(at + chrono::TimeDelta::minutes(1))
+        .claim_notification_mail(at + jiff::SignedDuration::from_mins(1))
         .await?
         .pop()
         .unwrap();
@@ -287,7 +287,7 @@ async fn notification_mail_lease_prevents_replay_and_rechecks_access() -> Result
         .await?;
     assert!(
         store
-            .claim_notification_mail(at + chrono::TimeDelta::hours(1))
+            .claim_notification_mail(at + jiff::SignedDuration::from_hours(1))
             .await?
             .is_empty()
     );

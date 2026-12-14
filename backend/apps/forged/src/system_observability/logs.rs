@@ -10,7 +10,7 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 
 const CAPACITY: usize = 500;
@@ -28,7 +28,7 @@ pub(crate) enum Level {
 #[derive(Clone, Serialize)]
 pub(crate) struct LogLine {
     seq: u64,
-    time: DateTime<Utc>,
+    time: Timestamp,
     level: Level,
     msg: &'static str,
     attrs: String,
@@ -42,7 +42,7 @@ struct LogBuffer {
 fn buffer() -> &'static Mutex<LogBuffer> {
     LOGS.get_or_init(|| {
         Mutex::new(LogBuffer {
-            seq: u64::try_from(Utc::now().timestamp_micros()).unwrap_or_default(),
+            seq: u64::try_from(Timestamp::now().as_microsecond()).unwrap_or_default(),
             entries: VecDeque::with_capacity(CAPACITY),
         })
     })
@@ -61,7 +61,7 @@ pub(crate) fn record(level: Level, msg: &'static str, attrs: fmt::Arguments<'_>)
     buffer.seq += 1;
     let entry = LogLine {
         seq: buffer.seq,
-        time: Utc::now(),
+        time: Timestamp::now(),
         level,
         msg,
         attrs,

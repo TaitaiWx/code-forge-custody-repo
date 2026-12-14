@@ -252,7 +252,7 @@ mod local {
         let lock = pending_lock(root, key, libc::LOCK_SH)?.ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "invalid reserved object key")
         })?;
-        if chrono::Utc::now().timestamp_millis() >= expires_at {
+        if jiff::Timestamp::now().as_millisecond() >= expires_at {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "object reservation expired",

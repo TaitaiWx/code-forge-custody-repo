@@ -1,6 +1,6 @@
 use crate::{Pool, Repository, Store, catalog::now, lfs_write::UploadTransaction};
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 pub struct PushRefEffect<'a> {
     pub event_id: &'a str,
     pub pusher: &'a str,
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     pub reference: &'a str,
     pub before: &'a str,
     pub after: &'a str,
@@ -18,7 +18,7 @@ pub struct RecordedMergeEffect<'a> {
     pub event_id: &'a str,
     pub pr_id: i64,
     pub commit: &'a str,
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     pub auto: bool,
     pub pusher: &'a str,
     pub queue_entry: i64,
@@ -167,7 +167,7 @@ impl Store {
         effect: RecordedMergeEffect<'_>,
     ) -> Result<()> {
         self.require_write_access()?;
-        let when = effect.at.format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string();
+        let when = format!("{:.9}", effect.at);
         let mut tx = self.begin_storage_transaction().await?;
         let updated: Option<i64> = crate::lfs_write::storage_query!(
             &mut tx,
@@ -234,7 +234,7 @@ impl Store {
         event: &str,
         event_key: Option<&str>,
         payload: &impl Serialize,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<()> {
         let hooks: Vec<(i64, String)> = push_query!(
             self,
@@ -287,10 +287,10 @@ impl Store {
         &self,
         repo_id: i64,
         source: &str,
-        pushed_at: DateTime<Utc>,
+        pushed_at: Timestamp,
     ) -> Result<Vec<String>> {
         // Both runtimes store PR creation times as fixed-width UTC timestamps.
-        let pushed_at = pushed_at.format("%Y-%m-%dT%H:%M:%S%.9fZ").to_string();
+        let pushed_at = format!("{pushed_at:.9}");
         push_query!(
             self,
             sqlx::query_scalar(
@@ -331,12 +331,8 @@ pub(crate) fn subscribes(subscriptions: &str, event: &str) -> bool {
     })
 }
 
-pub(crate) fn webhook_body(
-    event: &str,
-    payload: &impl Serialize,
-    at: DateTime<Utc>,
-) -> Result<String> {
-    let timestamp = at.format("%Y-%m-%dT%H:%M:%S%.9f").to_string();
+pub(crate) fn webhook_body(event: &str, payload: &impl Serialize, at: Timestamp) -> Result<String> {
+    let timestamp = at.strftime("%Y-%m-%dT%H:%M:%S%.9f").to_string();
     go_json(&WebhookBody {
         data: payload,
         event,

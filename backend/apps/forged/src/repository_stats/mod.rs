@@ -3,8 +3,8 @@ mod churn;
 use std::{collections::HashMap, path::Path, time::Duration};
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, Datelike, Days, NaiveDate, Utc};
 use forged_git::ReadRepository;
+use jiff::{Span, Timestamp, civil::Date};
 use serde::Serialize;
 use tokio::{io::AsyncReadExt, sync::Semaphore, time::timeout};
 
@@ -16,7 +16,7 @@ static STATS_SLOTS: Semaphore = Semaphore::const_new(4);
 
 #[derive(Serialize)]
 pub(crate) struct Week {
-    week_start: NaiveDate,
+    week_start: Date,
     count: usize,
 }
 
@@ -127,24 +127,25 @@ async fn git_output(repo: &ReadRepository, args: &[&str], limit: usize) -> Resul
 }
 
 fn weeks(history: &[u8]) -> Result<(usize, Vec<Week>)> {
-    let today = Utc::now().date_naive();
-    let monday = today - Days::new(u64::from(today.weekday().num_days_from_monday()));
-    let start = monday - Days::new((WEEKS as u64 - 1) * 7);
+    let today = jiff::tz::Offset::UTC.to_datetime(Timestamp::now()).date();
+    let monday = today - Span::new().days(today.weekday().to_monday_zero_offset());
+    let start = monday - Span::new().days((WEEKS as i64 - 1) * 7);
     let mut buckets: Vec<_> = (0..WEEKS)
         .map(|week| Week {
-            week_start: start + Days::new(week as u64 * 7),
+            week_start: start + Span::new().days(week as i64 * 7),
             count: 0,
         })
         .collect();
     let mut count = 0;
     for line in std::str::from_utf8(history)?.lines() {
         let timestamp = line.parse::<i64>()?;
-        let date = DateTime::from_timestamp(timestamp, 0)
+        let date = Timestamp::from_second(timestamp)
             .context("invalid Git author time")?
-            .date_naive();
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .date();
         count += 1;
         if date >= start && date <= today {
-            let week = (date - start).num_days() as usize / 7;
+            let week = (date.duration_since(start).as_hours() / 24) as usize / 7;
             buckets[week].count += 1;
         }
     }

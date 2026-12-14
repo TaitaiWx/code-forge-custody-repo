@@ -5,7 +5,7 @@ pub use destination::{ImportDestination, ImportPreview};
 pub use queue::{ImportAdmission, ImportBatch, ImportedRepository};
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, SecondsFormat};
+use jiff::Timestamp;
 
 use crate::{
     PendingRepository, Pool, Store,
@@ -30,8 +30,9 @@ pub struct RepositoryImport {
 impl RepositoryImport {
     fn format_timestamps(mut self) -> Self {
         fn seconds(timestamp: &str) -> String {
-            DateTime::parse_from_rfc3339(timestamp)
-                .map(|timestamp| timestamp.to_rfc3339_opts(SecondsFormat::Secs, true))
+            timestamp
+                .parse::<Timestamp>()
+                .map(|timestamp| format!("{timestamp:.0}"))
                 .unwrap_or_else(|_| "0001-01-01T00:00:00Z".into())
         }
         self.created_at = seconds(&self.created_at);

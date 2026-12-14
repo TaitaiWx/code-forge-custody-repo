@@ -1,5 +1,5 @@
 use anyhow::Context;
-use chrono::Utc;
+use jiff::Timestamp;
 
 use crate::{
     SamlRequestState, SsoKind, SsoProviderVersion, Store,
@@ -82,7 +82,7 @@ impl Store {
             )
             .bind(PENDING)
             .bind(sha256_hex(link_token))
-            .bind(Utc::now().timestamp_millis()),
+            .bind(Timestamp::now().as_millisecond()),
             fetch_optional
         ).context("consume SAML link request")?;
         let (user, binding, payload) = claimed.ok_or(IdentityLinkError::NotFound)?;

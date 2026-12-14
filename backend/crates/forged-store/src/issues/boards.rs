@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Serialize, Serializer};
 
 use crate::{
@@ -511,13 +511,10 @@ async fn lock_board(
 }
 
 fn timestamp<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
-    let Ok(value) = DateTime::parse_from_rfc3339(value) else {
+    let Ok(value) = value.parse::<Timestamp>() else {
         return serializer.serialize_str("0001-01-01T00:00:00Z");
     };
-    let value = value
-        .with_timezone(&Utc)
-        .format("%Y-%m-%dT%H:%M:%S%.9f")
-        .to_string();
+    let value = value.strftime("%Y-%m-%dT%H:%M:%S%.9f").to_string();
     serializer.serialize_str(&format!(
         "{}Z",
         value.trim_end_matches('0').trim_end_matches('.')

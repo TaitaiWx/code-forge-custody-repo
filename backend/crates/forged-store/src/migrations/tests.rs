@@ -82,7 +82,9 @@ async fn check_pipeline_notification(store: &Store) -> Result<()> {
         .notify(&mut tx, 7, 0, &at)
         .await?;
     tx.commit().await?;
-    let pending = store.claim_notification_mail(chrono::Utc::now()).await?;
+    let pending = store
+        .claim_notification_mail(jiff::Timestamp::now())
+        .await?;
     assert_eq!(pending.len(), 1);
     let (_, summary, path) = store
         .notification_mail_payload(&pending[0])
@@ -109,9 +111,9 @@ async fn check_pipeline_notification(store: &Store) -> Result<()> {
             .await?;
     }
     tx.commit().await?;
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     assert!(store.claim_notification_mail(now).await?.is_empty());
-    let due = now + chrono::TimeDelta::days(7);
+    let due = now + jiff::SignedDuration::from_hours(24 * 7);
     let batch = store.claim_notification_mail(due).await?;
     assert_eq!(batch.len(), 1);
     assert!(store.claim_notification_mail(due).await?.is_empty());
@@ -145,7 +147,7 @@ async fn verify_inbox_upgrade(store: &Store) -> Result<()> {
     assert_eq!(store.unread_notification_count(user).await?, 1);
     assert!(
         store
-            .claim_notification_mail(chrono::Utc::now())
+            .claim_notification_mail(jiff::Timestamp::now())
             .await?
             .is_empty()
     );

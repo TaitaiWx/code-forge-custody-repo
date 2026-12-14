@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, anyhow};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -90,8 +90,10 @@ impl Store {
             .context("authenticate registry token")?;
         let Some(viewer) = viewer.filter(|viewer| {
             (viewer.expires_at.is_empty()
-                || DateTime::parse_from_rfc3339(&viewer.expires_at)
-                    .is_ok_and(|expires| expires > Utc::now()))
+                || viewer
+                    .expires_at
+                    .parse::<Timestamp>()
+                    .is_ok_and(|expires| expires > Timestamp::now()))
                 && RegistryScope(viewer.scope.clone()).allows(write)
         }) else {
             return Ok(None);

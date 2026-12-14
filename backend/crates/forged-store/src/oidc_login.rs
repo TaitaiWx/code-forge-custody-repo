@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::{Pool, Store, browser_totp::sha256_hex};
@@ -25,7 +25,7 @@ impl Store {
         let token = sha256_hex(state);
         let binding = oidc_binding(name, browser);
         let payload = serde_json::to_string(pending)?;
-        let expires = (Utc::now() + TimeDelta::minutes(5)).timestamp_millis();
+        let expires = (Timestamp::now() + SignedDuration::from_mins(5)).as_millisecond();
         let sql = "INSERT INTO auth_challenges (token_hash, kind, binding, payload, expires_at_ms)
             VALUES ($1, 'oidc-login-rust', $2, $3, $4)
             ON CONFLICT(kind, binding) DO UPDATE SET token_hash = excluded.token_hash,
@@ -58,7 +58,7 @@ impl Store {
         self.require_write_access()?;
         let token = sha256_hex(state);
         let binding = oidc_binding(name, browser);
-        let cutoff = Utc::now().timestamp_millis();
+        let cutoff = Timestamp::now().as_millisecond();
         let sql = "DELETE FROM auth_challenges WHERE token_hash = $1 AND kind = 'oidc-login-rust'
             AND binding = $2 AND expires_at_ms > $3 RETURNING payload";
         macro_rules! claim {

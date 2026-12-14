@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, Datelike, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 
 use crate::{
@@ -63,18 +63,15 @@ impl Store {
         tx.commit().await?;
 
         let days = if retain_days > 0 { retain_days } else { 30 };
-        let retention = TimeDelta::try_days(days);
+        let retention = days.checked_mul(86400).map(SignedDuration::from_secs);
         let mut dated: Vec<_> = entries
             .into_iter()
             .map(|mut entry| {
-                let removed_at = DateTime::parse_from_rfc3339(&entry.deleted_at)
-                    .ok()
-                    .map(|date| date.with_timezone(&Utc));
+                let removed_at = entry.deleted_at.parse::<Timestamp>().ok();
                 if let Some(date) = removed_at {
                     entry.purge_at = retention
-                        .and_then(|retention| date.checked_add_signed(retention))
-                        .filter(|date| date.year() <= 9999)
-                        .map_or_else(|| "9999-12-31T23:59:59Z".into(), |date| date.to_rfc3339());
+                        .and_then(|retention| date.checked_add(retention).ok())
+                        .map_or_else(|| "9999-12-31T23:59:59Z".into(), |date| date.to_string());
                 }
                 (removed_at, entry)
             })

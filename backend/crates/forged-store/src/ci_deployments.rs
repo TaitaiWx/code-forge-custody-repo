@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result, anyhow};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Serialize, Serializer};
 use serde_json::json;
 
@@ -123,11 +123,8 @@ pub struct CiRequestContext<'a> {
 }
 
 fn timestamp<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
-    let normalized = DateTime::parse_from_rfc3339(value).map(|time| {
-        let raw = time
-            .with_timezone(&Utc)
-            .format("%Y-%m-%dT%H:%M:%S%.9f")
-            .to_string();
+    let normalized = value.parse::<Timestamp>().map(|time| {
+        let raw = time.strftime("%Y-%m-%dT%H:%M:%S%.9f").to_string();
         format!("{}Z", raw.trim_end_matches('0').trim_end_matches('.'))
     });
     serializer.serialize_str(normalized.as_deref().unwrap_or("0001-01-01T00:00:00Z"))

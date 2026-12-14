@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, anyhow};
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{
     Identity, Pool, Store, VerifiedPassword,
@@ -9,7 +9,7 @@ use crate::{
     lfs_write::{UploadTransaction, storage_query},
 };
 
-const SESSION_TTL: Duration = Duration::days(30);
+const SESSION_TTL: SignedDuration = SignedDuration::from_hours(24 * 30);
 
 #[derive(Clone, Copy)]
 pub struct LoginContext<'a> {
@@ -19,7 +19,7 @@ pub struct LoginContext<'a> {
 
 pub struct BrowserSession {
     pub token: String,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     pub identity: Identity,
 }
 
@@ -108,25 +108,24 @@ impl Store {
 
     pub async fn purge_expired_browser_auth(&self) -> Result<()> {
         let mut tx = self.begin_storage_transaction().await?;
-        let now = Utc::now();
+        let now = Timestamp::now();
         storage_query!(
             &mut tx,
-            sqlx::query("DELETE FROM sessions WHERE expires_at < $1")
-                .bind(now.to_rfc3339_opts(SecondsFormat::Nanos, true)),
+            sqlx::query("DELETE FROM sessions WHERE expires_at < $1").bind(format!("{now:.9}")),
             execute
         )
         .context("expire browser sessions")?;
         storage_query!(
             &mut tx,
             sqlx::query("DELETE FROM auth_challenges WHERE expires_at_ms <= $1")
-                .bind(now.timestamp_millis()),
+                .bind(now.as_millisecond()),
             execute
         )
         .context("expire authentication challenges")?;
         storage_query!(
             &mut tx,
             sqlx::query("DELETE FROM saml_login_state WHERE expires_at <= $1")
-                .bind(now.timestamp_millis()),
+                .bind(now.as_millisecond()),
             execute
         )
         .context("expire SAML request and assertion state")?;
@@ -218,10 +217,10 @@ pub(crate) async fn issue_session(
     let mut random = [0; 32];
     getrandom::fill(&mut random).map_err(|error| anyhow!("generate session token: {error}"))?;
     let token = hex::encode(random);
-    let at = Utc::now();
+    let at = Timestamp::now();
     let expires_at = at + SESSION_TTL;
-    let timestamp = at.to_rfc3339_opts(SecondsFormat::Nanos, true);
-    let expires = expires_at.to_rfc3339_opts(SecondsFormat::Nanos, true);
+    let timestamp = format!("{at:.9}");
+    let expires = format!("{expires_at:.9}");
     storage_query!(
         &mut *tx,
         sqlx::query(

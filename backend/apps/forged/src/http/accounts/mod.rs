@@ -180,7 +180,7 @@ fn session_response(
     context: &RequestLoginContext,
     session: BrowserSession,
 ) -> Result<Response, Response> {
-    let expires = session.expires_at.format("%a, %d %b %Y %H:%M:%S GMT");
+    let expires = session.expires_at.strftime("%a, %d %b %Y %H:%M:%S GMT");
     let cookie = session_cookie(
         &session.token,
         &format!("Expires={expires}"),
