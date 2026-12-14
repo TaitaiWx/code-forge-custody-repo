@@ -737,7 +737,7 @@ const dict = {
     'prs.closed': '已关闭',
     'prs.all': '全部',
     'prs.empty': '当前没有合并请求。',
-    'pipelines.help': '工作流文件: .github/workflows/*.yml 或 .forge/workflow.yaml',
+    'pipelines.help': '原生工作流使用 .forge/workflow.yaml 或 .forge/workflows/*.yaml。未配置时读取 .github/workflows/。',
     'common.edit': '编辑',
 
     'deploy.title': '部署',
@@ -1694,7 +1694,7 @@ const dict = {
     'prs.closed': 'Closed',
     'prs.all': 'All',
     'prs.empty': 'No pull requests in this view.',
-    'pipelines.help': 'Workflow files: .github/workflows/*.yml or .forge/workflow.yaml',
+    'pipelines.help': 'Use .forge/workflow.yaml or .forge/workflows/*.yaml. Without native workflows, Forge reads .github/workflows/.',
     'common.edit': 'Edit',
 
     'deploy.title': 'Deployments',
