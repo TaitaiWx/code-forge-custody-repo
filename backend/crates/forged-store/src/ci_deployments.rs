@@ -440,6 +440,11 @@ impl Store {
                 json!({"id": id, "state": state}),
             )
             .await?;
+            if state != "in_progress" && updated.finished_at == at {
+                crate::notifications::Event::Deployment
+                    .notify(&mut tx, id, 0, &at)
+                    .await?;
+            }
             queue_deployment_event(&mut tx, repo, &format!("deployment.{state}"), updated).await?;
         }
         tx.commit().await?;

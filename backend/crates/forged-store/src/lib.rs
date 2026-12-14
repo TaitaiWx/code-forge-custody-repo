@@ -157,7 +157,9 @@ pub use ldap_accounts::LdapIdentityClaim;
 pub use lfs_read::LfsObject;
 pub use lfs_write::{LfsUploadError, LfsUploadReservation};
 pub use migrations::SchemaStatus;
-pub use notifications::{InboxNotification, NotificationPreferences};
+pub use notifications::{
+    InboxNotification, MailOutcome, NotificationMail, NotificationPreferences,
+};
 pub use object_migration::{ObjectCollection, StoredObject, lfs_object_key};
 pub use oidc_login::OidcLoginState;
 pub use org_resources::{

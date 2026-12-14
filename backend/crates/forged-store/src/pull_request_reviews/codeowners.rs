@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 
 use crate::{
     PullRequest, ReadableRepository,
-    discussion_notifications::discussion_path,
+    discussion_notifications::{CAN_WRITE_DISCUSSION, discussion_path},
     lfs_write::{UploadTransaction, storage_query},
     push_policy::APPROVAL_SCOPE,
 };
@@ -11,10 +11,6 @@ pub(crate) const CODEOWNER_GROUP_SCOPE: &str = "scope(id) AS (
     SELECT id FROM approval_groups WHERE parent_id IS NULL
     UNION SELECT o.id FROM orgs o JOIN scope s ON o.parent_id = s.id
 )";
-
-pub(crate) const CODEOWNER_WRITE_ACCESS: &str = "u.deleted_at = '' AND u.retired_at = ''
-    AND (u.is_admin <> 0 OR (r.org_id IS NULL AND r.owner_id = u.id)
-        OR m.role IN ('owner','admin','member') OR c.perm IN ('admin','write'))";
 
 pub(crate) async fn request_reviews(
     tx: &mut UploadTransaction,
@@ -45,7 +41,7 @@ pub(crate) async fn request_reviews(
         JOIN pull_requests p ON p.id = $2 JOIN repos r ON r.id = p.repo_id
         LEFT JOIN org_members m ON m.org_id = r.org_id AND m.user_id = u.id
         LEFT JOIN repo_collaborators c ON c.repo_id = r.id AND c.user_id = u.id
-        WHERE r.id = $1 AND u.id <> p.author_id AND {CODEOWNER_WRITE_ACCESS}
+        WHERE r.id = $1 AND u.id <> p.author_id AND {CAN_WRITE_DISCUSSION}
         ORDER BY u.id
         ON CONFLICT (pr_id, user_id) DO UPDATE SET required_by_codeowners = 1
             WHERE pr_reviewers.required_by_codeowners = 0
@@ -71,9 +67,9 @@ pub(crate) async fn request_reviews(
     );
     let sql = format!(
         "WITH recipients(id) AS ({recipients})
-        INSERT INTO notifications (user_id, repo_id, kind, summary, url, created_at)
+        INSERT INTO notifications (user_id, repo_id, kind, summary, url, created_at, mail_due_ms)
         SELECT CAST(id AS BIGINT), CAST($1 AS BIGINT), 'review_requested',
-            CAST($3 AS TEXT), CAST($4 AS TEXT), CAST($5 AS TEXT) FROM recipients"
+            CAST($3 AS TEXT), CAST($4 AS TEXT), CAST($5 AS TEXT), 0 FROM recipients"
     );
     storage_query!(
         tx,

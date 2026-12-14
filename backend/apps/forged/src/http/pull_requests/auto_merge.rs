@@ -169,14 +169,7 @@ pub(crate) fn run(
     receive: Arc<ReceiveSettings>,
     shutdown: CancellationToken,
 ) -> impl Future<Output = ()> + Send + 'static {
-    let state = RepositoryState::new(
-        store,
-        config,
-        None,
-        None,
-        Some(receive),
-        crate::mail_tasks::MailDelivery::configure(config, false),
-    );
+    let state = RepositoryState::new(store, config, None, None, Some(receive));
     reconcile(state, shutdown)
 }
 

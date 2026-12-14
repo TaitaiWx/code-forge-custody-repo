@@ -361,6 +361,7 @@ export type PR = {
 export type PullRequestDetail = PR & { labels: Label[] }
 
 export type Issue = {
+  assignee?: string
   github_key?: string
   id: number
   number: number
@@ -630,6 +631,8 @@ export const Issues = {
     api.get<Comment[]>(`${repoBase(o, n)}/issues/${num}/comments`),
   addComment: (o: string, n: string, num: number, body: string) =>
     api.post<Comment>(`${repoBase(o, n)}/issues/${num}/comments`, { body }),
+  assign: (o: string, n: string, num: number, username: string | null) =>
+    api.post<Issue>(`${repoBase(o, n)}/issues/${num}/action`, username === null ? { action: 'unassign' } : { action: 'assign', username }),
   action: (o: string, n: string, num: number, action: 'close' | 'reopen') =>
     api.post<Issue>(`${repoBase(o, n)}/issues/${num}/action`, { action }),
 }

@@ -100,6 +100,7 @@ function IssueThread({ owner, name, num }: { owner: string; name: string; num: n
   const [lang] = useLang()
   const { canContribute, canWrite, viewer } = useRepositoryAccess()
   const [busy, setBusy] = useState(false)
+  const [assignee, setAssignee] = useState('')
   const [issue, setIssue] = useState<Issue | null>(null)
   const [comments, setComments] = useState<Comment[] | null>(null)
   const [body, setBody] = useState('')
@@ -130,6 +131,19 @@ function IssueThread({ owner, name, num }: { owner: string; name: string; num: n
       await refresh()
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : t('common.failed'))
+    } finally { setBusy(false) }
+  }
+
+  async function assign(username: string | null) {
+    if (busy || username === '') return
+    setBusy(true)
+    try {
+      setIssue(await IssueApi.assign(owner, name, num, username))
+      setAssignee('')
+    } catch (e) {
+      toast.error(e instanceof ApiError && e.status === 404
+        ? (lang === 'zh' ? '找不到有仓库写权限的用户' : 'No matching repository writer')
+        : t('common.failed'))
     } finally { setBusy(false) }
   }
 
@@ -170,6 +184,25 @@ function IssueThread({ owner, name, num }: { owner: string; name: string; num: n
                 {lang === 'zh' ? `${comments.length} 条回复` : `${comments.length} ${comments.length === 1 ? 'reply' : 'replies'}`}
               </span>
             </>
+          )}
+        </div>
+        <div className={viewStyles['issue-detail-row-small']}>
+          <span className="muted-copy">{lang === 'zh' ? '负责人' : 'Assignee'}</span>
+          {issue.assignee ? <strong>@{issue.assignee}</strong> : (lang === 'zh' ? '未指派' : 'Unassigned')}
+          {canWrite && (
+            <form className={viewStyles['issue-detail-row-small']} onSubmit={(event) => { event.preventDefault(); void assign(assignee.trim()) }}>
+              <Input size="small" aria-label={lang === 'zh' ? '负责人用户名' : 'Assignee username'}
+                value={assignee} onChange={(event) => setAssignee(event.target.value)}
+                placeholder={lang === 'zh' ? '用户名' : 'Username'} />
+              <Button type="submit" size="small" disabled={busy || !assignee.trim()}>
+                {lang === 'zh' ? '指派' : 'Assign'}
+              </Button>
+              {issue.assignee && (
+                <Button type="button" size="small" variant="ghost" disabled={busy} onClick={() => void assign(null)}>
+                  {lang === 'zh' ? '取消指派' : 'Unassign'}
+                </Button>
+              )}
+            </form>
           )}
         </div>
       </div>

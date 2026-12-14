@@ -104,17 +104,26 @@ macro_rules! record_result {
             } else {
                 "failed"
             };
-            sqlx::query(
+            let at = now();
+            let updated = sqlx::query(
                 "UPDATE deployments SET state = $1, updated_at = $2, finished_at = $2
                  WHERE id = $3 AND pipeline_id = $4 AND state = 'in_progress'",
             )
             .bind(deployment_state)
-            .bind(now())
+            .bind(&at)
             .bind(deployment_id)
             .bind($pipeline_id)
             .execute(&mut *$tx)
             .await
             .context("record runner deployment result")?;
+            if updated.rows_affected() > 0 {
+                sqlx::query(crate::notifications::Event::Deployment.sql())
+                    .bind(deployment_id)
+                    .bind(0_i64)
+                    .bind(&at)
+                    .execute(&mut *$tx)
+                    .await?;
+            }
         }
         let sql = format!(
             "UPDATE pipelines AS p SET dispatch_ready = 1

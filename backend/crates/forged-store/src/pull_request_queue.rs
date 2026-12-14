@@ -7,8 +7,9 @@ use crate::{
     ReadableRepository, Repository, SecretProtectionMode, Store,
     account_credentials::lock_account_credential,
     catalog::now,
+    discussion_notifications::CAN_WRITE_DISCUSSION,
     lfs_write::{UploadTransaction, storage_query},
-    pull_request_reviews::codeowners::{CODEOWNER_GROUP_SCOPE, CODEOWNER_WRITE_ACCESS},
+    pull_request_reviews::codeowners::CODEOWNER_GROUP_SCOPE,
     pull_requests::lock_pull_request,
     push_policy::{APPROVAL_SCOPE, branch_pattern_matches, quarantined_write_policy_matches},
 };
@@ -192,7 +193,7 @@ impl Store {
             LEFT JOIN org_members m ON m.org_id = r.org_id AND m.user_id = u.id
             LEFT JOIN repo_collaborators c ON c.repo_id = r.id AND c.user_id = u.id
             WHERE r.id = $1 AND p.id = $2 AND v.head_sha_when_decided = $3 AND v.state = 'approved'
-                AND u.id <> p.author_id AND {CODEOWNER_WRITE_ACCESS}
+                AND u.id <> p.author_id AND {CAN_WRITE_DISCUSSION}
         ), {CODEOWNER_GROUP_SCOPE}
         SELECT id AS user_id, username AS principal, COALESCE(administrator, FALSE) AS administrator FROM eligible
         UNION ALL SELECT e.id AS user_id, o.path AS principal, FALSE AS administrator FROM eligible e

@@ -102,6 +102,11 @@ macro_rules! notification_query {
     };
 }
 
+mod delivery;
+mod events;
+pub use delivery::{MailOutcome, NotificationMail};
+pub(crate) use events::Event;
+
 impl Store {
     pub async fn list_notifications(
         &self,

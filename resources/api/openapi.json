@@ -173,6 +173,14 @@
       "get": {"tags":["issues"], "summary": "List issues", "parameters":[{"in":"query","name":"state","schema":{"type":"string","default":"open"}},{"in":"query","name":"view","schema":{"type":"string","enum":["summary"]}},{"in":"query","name":"before","schema":{"type":"integer","minimum":1}},{"in":"query","name":"limit","schema":{"type":"integer","minimum":1,"maximum":200,"default":50}}],"responses":{"200":{"description":"Array by default. view=summary returns {items,next} without descriptions, newest number first. Pass next as before for the following page."},"400":{"description":"Invalid summary cursor or limit"}}},
       "post": {"tags":["issues"], "summary": "Open issue", "responses": {"201": {"description":"issue"}}}
     },
+    "/api/repos/{owner}/{name}/issues/{number}/action": {
+      "post":{"tags":["issues"],"summary":"Change issue state or assign a repository writer",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"oneOf":[
+          {"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["close","reopen","unassign"]}}},
+          {"type":"object","required":["action","username"],"properties":{"action":{"type":"string","enum":["assign"]},"username":{"type":"string","minLength":1}}}
+        ]}}}},
+        "responses":{"200":{"description":"Updated issue with optional assignee username"},"403":{"description":"Insufficient permission"},"404":{"description":"Issue or eligible assignee not found"}}}
+    },
     "/api/pipelines": {
       "get":{"tags":["ci"],"summary":"List runs in repositories readable by the signed-in user","parameters":[
         {"name":"owner","in":"query","schema":{"type":"string"}},{"name":"repository","in":"query","schema":{"type":"string"}},

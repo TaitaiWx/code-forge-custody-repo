@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use crate::{git_access::LOCK_TIMEOUT, push_ci::plan_pull_request_lifecycle};
 
-use super::super::{api_error, mention_mail, private_response, read_json, write_auth};
+use super::super::{api_error, private_response, read_json, write_auth};
 use super::{
     RepositoryState, Summary, codeowners::automatic_reviewers, load_from, merge, mutation_error,
     unavailable,
@@ -245,7 +245,7 @@ pub(in crate::http) async fn comment(
     if input.body.trim().is_empty() || input.body.contains('\0') {
         return Err(api_error(StatusCode::BAD_REQUEST, "body required"));
     }
-    let (comment, notification_ids) = state
+    let comment = state
         .store
         .add_pull_request_comment(
             &mutation.repository,
@@ -257,7 +257,6 @@ pub(in crate::http) async fn comment(
         )
         .await
         .map_err(mutation_error)?;
-    mention_mail::schedule(&state, mutation.actor.id, notification_ids);
     Ok(private_response(
         (StatusCode::CREATED, Json(comment)).into_response(),
     ))

@@ -15,6 +15,8 @@ Compose 用 `docker compose logs -f forged` 和带项目配置的 `docker compos
 
 ## 账号与审计
 
+启用 SMTP 后，通知按收件人偏好投递，发送前复核邮箱验证状态和仓库权限。日报按 UTC 零点、周报按周一 UTC 零点汇总，最多列出最近 50 条。投递失败最多尝试 5 次，可按 notifications.mail_status 查询失败记录。SMTP 超时后重试可能重复投递。
+
 新实例默认关闭自助注册。配置 SMTP 并验证密码重置邮件后，可在「管理后台 → 系统 → 站点设置」开启注册，用户须验证邮箱。
 
 ```bash

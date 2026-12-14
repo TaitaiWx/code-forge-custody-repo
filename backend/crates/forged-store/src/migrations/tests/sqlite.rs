@@ -231,3 +231,76 @@ async fn sqlite_fresh_schema_reads_explicit_npm_dist_tags() -> Result<()> {
     assert_eq!(state.tags.get("beta").map(String::as_str), Some("2.0.0"));
     Ok(())
 }
+
+#[tokio::test]
+async fn notification_delivery_does_not_replay_old_inbox_entries() -> Result<()> {
+    let dir = TempDir::new()?;
+    let store = open_sqlite(&dir).await?;
+    let migrations = files(false)?;
+    let mut db = sqlite_pool(&store).acquire().await?;
+    for migration in &migrations[..2] {
+        run_sqlite_migration(&mut db, &migrations, migration).await?;
+    }
+    drop(db);
+    verify_inbox_upgrade(&store).await
+}
+
+#[tokio::test]
+async fn notification_mail_lease_prevents_replay_and_rechecks_access() -> Result<()> {
+    use crate::MailOutcome;
+    let dir = TempDir::new()?;
+    let store = open_sqlite(&dir).await?;
+    store.migrate().await?;
+    let db = sqlite_pool(&store);
+    sqlx::raw_sql(CANARY_USER).execute(db).await?;
+    sqlx::raw_sql(
+        "UPDATE users SET email_verified_at=created_at;
+        INSERT INTO repos (id,owner_id,name,created_at,updated_at) VALUES (1,1,'test','t','t');",
+    )
+    .execute(db)
+    .await?;
+    sqlx::query("INSERT INTO notifications(user_id,repo_id,kind,summary,url,created_at,mail_due_ms) VALUES(1,1,'review_requested','Review','/review',$1,0)")
+        .bind(crate::catalog::now()).execute(db).await?;
+    let at = chrono::Utc::now();
+    let first = store.claim_notification_mail(at).await?.pop().unwrap();
+    assert!(store.claim_notification_mail(at).await?.is_empty());
+    assert!(!store.notification_mail_payload(&first).await?.is_empty());
+    store
+        .finish_notification_mail(&first, MailOutcome::Retry)
+        .await?;
+    assert!(store.claim_notification_mail(at).await?.is_empty());
+    let next = store
+        .claim_notification_mail(at + chrono::TimeDelta::minutes(1))
+        .await?
+        .pop()
+        .unwrap();
+    store
+        .finish_notification_mail(&first, MailOutcome::Sent)
+        .await?;
+    assert!(!store.notification_mail_payload(&next).await?.is_empty());
+    sqlx::query("UPDATE repos SET deleted_at='gone'")
+        .execute(db)
+        .await?;
+    assert!(store.notification_mail_payload(&next).await?.is_empty());
+    store
+        .finish_notification_mail(&next, MailOutcome::Skipped)
+        .await?;
+    assert!(
+        store
+            .claim_notification_mail(at + chrono::TimeDelta::hours(1))
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn pipeline_completion_notifies_current_watchers_once() -> Result<()> {
+    let dir = TempDir::new()?;
+    let store = open_sqlite(&dir).await?;
+    store.migrate().await?;
+    let db = sqlite_pool(&store);
+    sqlx::raw_sql(CANARY_USER).execute(db).await?;
+    sqlx::raw_sql(WATCHED_PIPELINE).execute(db).await?;
+    check_pipeline_notification(&store).await
+}
