@@ -1,3 +1,5 @@
 allowBuilds:
   '@scarf/scarf': false
   esbuild: true
+overrides:
+  'monaco-editor>dompurify': 3.5.1
