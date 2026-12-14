@@ -62,9 +62,9 @@ RUN set -eu; cd /src; \
 
 FROM rust-toolchain AS rust-ci
 COPY --from=rust-dependency-cache /src/backend/target/release/ /opt/forge-target/release/
-COPY --from=rust-registry-cache /usr/local/cargo/registry/cache/ /opt/forge-cargo/cache/
-COPY --from=rust-registry-cache /usr/local/cargo/registry/index/ /opt/forge-cargo/index/
-RUN chmod -R a+rX /opt/forge-cargo /opt/forge-target
+COPY --from=rust-registry-cache /usr/local/cargo/registry/cache/ /usr/local/cargo/registry/cache/
+COPY --from=rust-registry-cache /usr/local/cargo/registry/index/ /usr/local/cargo/registry/index/
+RUN chmod 1777 "$CARGO_HOME" && chmod -R a+rwX "$CARGO_HOME/registry"
 
 FROM web-toolchain AS web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
@@ -79,9 +79,7 @@ COPY resources/systemd/ ./resources/systemd/
 COPY --from=web /web/dist/ ./web/dist/
 ARG VERSION=docker
 ARG CARGO_BUILD_JOBS=2
-RUN mkdir -p "${CARGO_HOME}/registry" && \
-    cp -R /opt/forge-cargo/. "${CARGO_HOME}/registry/" && \
-    target="$(rustc -vV | awk '$1 == "host:" { print $2 }')" && \
+RUN target="$(rustc -vV | awk '$1 == "host:" { print $2 }')" && \
     if cargo fetch --locked --offline --target "$target" --manifest-path backend/Cargo.toml >/dev/null 2>&1; then \
       export CARGO_NET_OFFLINE=true; \
     fi && \

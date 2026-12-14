@@ -238,9 +238,11 @@ forge repo import-history acme/app --github acme/app
 
 ```bash
 docker build --target web-ci -t forged-ci-web:node24-pnpm11.23.0 .
-docker build --target rust-ci -t forged-ci-rust:1.94.1-bookworm .
+docker build --target rust-backend -t forged-rust-build-cache:locked .
+docker build --target rust-ci --build-arg RUST_REGISTRY_BASE=forged-rust-build-cache:locked \
+  -t forged-ci-rust:1.94.1-bookworm-cached .
 ```
 
-可用 `PNPM_STORE_BASE` 和 `RUST_REGISTRY_BASE` 构建参数从已审核的镜像预热依赖。工具链只复制包管理器缓存。Runner 仍按锁文件验证依赖，缺包时连接注册源。
+仅用已审核的源码和相同架构的工具链预热依赖。Rust 镜像在复制缓存前清除工作区包，只保留第三方依赖。每个作业使用独立的容器和目标目录，保持镜像内的 `CARGO_HOME` 路径，按锁文件构建。依赖或工具链更新后重新预热。前端可通过 `PNPM_STORE_BASE` 预热 pnpm 缓存。
 
 推送 `main` 会触发构建，也可在仓库的「流水线」手动运行。各作业由 Runner 从 Forge 获取指定提交。流水线构建前端和三个 Rust 二进制，再下载本次产物核验版本、提交和 SHA-256，执行 `forged self-test`。通过后可从该次流水线下载 `forge-linux-amd64`。CI 作业以普通用户在容器内运行，部署由独立的更新服务负责。 [启动独立 Runner](user-guide-03.md#启动独立-runner)
