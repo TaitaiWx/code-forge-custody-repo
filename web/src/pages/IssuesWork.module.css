@@ -1,4 +1,4 @@
-.report, .issue, .expanded, .entries {
+.report, .issue, .timeLog, .entries {
   display: grid;
   gap: var(--space-4);
   min-width: 0;
@@ -33,12 +33,12 @@
 .line > span, .entries time, .metrics > div > span, .title small { color: rgb(var(--c-fg-muted)); }
 .line strong { color: rgb(var(--c-fg)); }
 .entries { margin: 0; padding: 0; list-style: none; max-height: 18rem; overflow: auto; gap: var(--space-2); }
-.metrics, .expanded {
+.timeLog { gap: var(--space-2); }
+.issue h3, .report h3 { font-size: .875rem; font-weight: 600; }
+.metrics {
   background: rgb(var(--c-bg-subtle));
   padding: clamp(.875rem, 2vw, 1.25rem);
   border-radius: var(--radius-lg);
-}
-.metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
   gap: var(--space-5);

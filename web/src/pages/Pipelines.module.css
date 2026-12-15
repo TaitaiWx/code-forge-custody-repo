@@ -35,9 +35,9 @@
 }
 @media (max-width: 48rem) {
   .detail { grid-template-columns: minmax(0,1fr); }
-  .jobNavigation { display: flex; align-items: center; gap: .35rem; flex-wrap: wrap; }
+  .jobNavigation { gap: .35rem; }
   .jobNavigation h3 { margin: 0 .3rem; }
-  .jobLinks { display: flex; flex-wrap: wrap; }
+  .jobLinks { max-height: 14rem; overflow-y: auto; }
   .jobLinks a, .jobNavigation .overviewLink { padding: .4rem; }
   .run { gap: var(--space-5); }
 }
@@ -55,13 +55,14 @@
 .jobId { color: var(--text-muted-color); font: .8rem var(--font-mono); }
 
 .facts { display: grid; gap: .55rem; min-width: 0; }
-.facts dl { display: flex; flex-wrap: wrap; gap: .4rem 1.6rem; }
-.facts [data-part="row"] { display: flex; flex-wrap: wrap; align-items: baseline; gap: .18rem .45rem; max-width: 100%; padding: 0; }
+.facts dl { gap: .4rem .75rem; }
+.facts [data-part="row"] { align-items: baseline; padding: 0; }
 .facts [data-part="row"]::after { content: none; }
 .facts dt, .relationships > span { color: var(--text-muted-color); font-size: .8rem; line-height: 1.5; }
 .facts dd { color: var(--text-color); font-size: .84rem; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
 .facts dd code { font: .8rem/1.5 var(--font-mono); }
-.relationships, .relationships > div { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; min-width: 0; }
+.relationships { display: grid; gap: .4rem; min-width: 0; }
+.relationships > div { justify-items: start; }
 .relationships button { max-width: 100%; white-space: normal; height: auto; min-height: 1.8rem; overflow-wrap: anywhere; }
 
 @media (max-width: 48rem) {

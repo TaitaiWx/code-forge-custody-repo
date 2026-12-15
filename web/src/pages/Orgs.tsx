@@ -652,7 +652,7 @@ function GroupSecretProtectionPanel({ name, subgroups }: { name: string; subgrou
           {subgroups.length > 0 && (
             <div className={styles.subgroupLinks}>
               <h3 className={styles.subgroupLinksTitle}>{t('secret_protection.subgroups')}</h3>
-              <ul className={styles.subgroupLinksList}>
+              <ul className="record-list">
                 {subgroups.map((group) => (
                   <li key={group.id}>
                     <Link className="accent-link" to={`/orgs/${encodeURIComponent(group.name)}?view=settings&section=secrets`}>{group.name}</Link>
@@ -717,7 +717,7 @@ function CICapacityPanel({ name, editable }: { name: string; editable: boolean }
       {!capacity && busy && <p role="status" className="quiet-copy">{t('common.loading')}</p>}
       {capacity && (
         <>
-          <dl className={styles.capacityGrid}>
+          <dl className={`record-pairs ${styles.capacityGrid}`}>
             <div><dt className="muted-copy">{t('org.ci_reserved')}</dt><dd>{capacity.reserved_pipelines} / {capacity.pipeline_limit}</dd></div>
             <div><dt className="muted-copy">{t('org.ci_queued')}</dt><dd>{capacity.queued_pipelines}</dd></div>
             <div><dt className="muted-copy">{t('org.ci_runner_running')}</dt><dd>{capacity.running_runner_jobs} / {capacity.runner_job_limit}</dd></div>

@@ -66,9 +66,12 @@ export default function PagesSettings({ repo }: { repo: Repo }) {
       <TextLink href={'/-/pages/' + repo.id + '/'} target="_blank" rel="noopener noreferrer">{zh ? '打开站点' : 'Open site'}</TextLink>
       <code>{page.branch} · /{page.directory} · {page.commit_sha.slice(0, 8)}</code>
       <RelativeTime date={page.published_at} />
-      {page.public_access && !repo.is_private && domains.map(host =>
-        <TextLink key={host} href={'https://' + host + '/'} target="_blank" rel="noopener noreferrer">{host}</TextLink>)}
     </div>}
+    {page?.public_access && !repo.is_private && domains.length > 0 && <ul className="record-list">
+      {domains.map(host => <li key={host}>
+        <TextLink href={'https://' + host + '/'} target="_blank" rel="noopener noreferrer">{host}</TextLink>
+      </li>)}
+    </ul>}
     {page !== undefined && <form onSubmit={submit} className="inline-controls">
       <FormField label={zh ? '来源分支' : 'Source branch'}>
         <Input size="small" required value={branch} onChange={e => setBranch(e.target.value)} />

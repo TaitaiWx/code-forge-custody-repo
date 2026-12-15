@@ -282,8 +282,8 @@ function SiteSettingsPanel() {
   }
   if (!s) return null
   return (
-    <details className={`panel ${viewStyles['create-user-form-form']}`}>
-      <summary className={viewStyles['site-settings-panel-expander']}>{t('sitesettings.title')}</summary>
+    <section className={`panel ${viewStyles['create-user-form-form']}`}>
+      <h2 className={viewStyles['site-settings-panel-title']}>{t('sitesettings.title')}</h2>
       <div className={viewStyles['site-settings-panel-section']}>
         <div className={viewStyles['create-user-form-grid']}>
           <div>
@@ -309,7 +309,7 @@ function SiteSettingsPanel() {
           </div>
         </div>
       </div>
-    </details>
+    </section>
   )
 }
 

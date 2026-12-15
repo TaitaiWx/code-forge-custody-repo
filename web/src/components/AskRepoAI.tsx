@@ -18,7 +18,6 @@ export default function AskRepoAI({ owner, name }: { owner: string; name: string
   const t = useT()
   const toast = useToast()
   const [enabled, setEnabled] = useState<boolean | null>(null)
-  const [open, setOpen] = useState(false)
   const [question, setQuestion] = useState('')
   const [busy, setBusy] = useState(false)
   const [resp, setResp] = useState<AskAnswer | null>(null)
@@ -60,19 +59,18 @@ export default function AskRepoAI({ owner, name }: { owner: string; name: string
   }
 
   return (
-    <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)} className={`panel ${viewStyles['details']}`}>
-      <summary className={viewStyles['expander']}>
+    <section className={`panel ${viewStyles.ask}`}>
+      <h3 className={viewStyles.title}>
         <span>✦ {t('ai.ask.title')}</span>
         <span className={viewStyles['caption']}>{t('ai.ask.help')}</span>
-      </summary>
+      </h3>
       <form onSubmit={ask} className={viewStyles['form']}>
         <Input
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
+          aria-label={t('ai.ask.title')}
           placeholder={t('ai.ask.placeholder')}
-
           maxLength={1000}
-          autoFocus
         />
         <div className={viewStyles['content']}>
           <Button variant="solid" size="small" type="submit" disabled={busy || !question.trim()} className={viewStyles['action']}>
@@ -106,6 +104,6 @@ export default function AskRepoAI({ owner, name }: { owner: string; name: string
           {resp.model && <div className={viewStyles['detail-model']}>model: {resp.model}</div>}
         </div>
       )}
-    </details>
+    </section>
   )
 }

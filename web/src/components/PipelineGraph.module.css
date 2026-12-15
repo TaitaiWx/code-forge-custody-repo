@@ -46,7 +46,7 @@
 .singleFrame .nodeText { grid-template-columns: 1.3rem minmax(0,1fr) auto 1rem; gap: .45rem; }
 .singleFrame .state { grid-column: 3; grid-row: 1; }
 .singleFrame .enter { display: block; grid-column: 4; grid-row: 1; }
-.list { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%, 12rem),1fr)); padding: var(--space-2-5); gap: var(--space-2); }
+.list { padding: var(--space-2-5); }
 .list .node { min-height: 3.5rem; height: auto; }
 @media (forced-colors: active) {
   .edges path, .edges polygon { forced-color-adjust: none; }

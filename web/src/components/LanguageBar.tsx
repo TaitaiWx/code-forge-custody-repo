@@ -23,15 +23,23 @@ export default function LanguageBar({ languages, total }: Props) {
           <div key={l.name} style={{ width: `${l.pct}%`, backgroundColor: l.color }} title={`${l.name}: ${l.pct.toFixed(1)}%`} />
         ))}
       </div>
-      <div className={viewStyles['row']}>
-        {top.slice(0, 6).map((l) => (
-          <span key={l.name} className={viewStyles['detail']}>
-            <span className={viewStyles['swatch']} style={{ backgroundColor: l.color }} />
-            <span className={viewStyles['label']}>{l.name}</span>
-            <span>{l.pct.toFixed(1)}%</span>
-          </span>
-        ))}
-      </div>
+      <LanguageLegend items={top.slice(0, 6)} />
     </div>
+  )
+}
+
+export function LanguageLegend({ items }: { items: { name: string; color: string; pct: number }[] }) {
+  return (
+    <ul className={`record-pairs ${viewStyles.legend}`}>
+      {items.map(item => (
+        <li key={item.name}>
+          <span className={viewStyles.label}>
+            <span className={viewStyles.swatch} style={{ backgroundColor: item.color }} />
+            {item.name}
+          </span>
+          <span>{item.pct.toFixed(1)}%</span>
+        </li>
+      ))}
+    </ul>
   )
 }

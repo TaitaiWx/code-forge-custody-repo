@@ -426,24 +426,8 @@
   color: rgb(var(--c-fg-subtle));
 }
 
-.subgroupLinksList {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.capacityGrid {
-  margin: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9.375rem, 1fr));
-  gap: var(--space-3);
-}
-
 .capacityGrid dd {
-  margin: var(--space-1) 0 0;
+  margin: 0;
   font-family: var(--font-mono);
   font-size: .875rem;
   font-weight: 600;
@@ -470,5 +454,4 @@
   .inviteRow { flex-wrap: wrap; }
   .policyLabel, .policyLabelCompact { min-width: 0; max-width: 100%; }
   .policyRuleRow { flex-wrap: wrap; }
-  .capacityGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

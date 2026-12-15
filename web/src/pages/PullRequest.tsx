@@ -667,7 +667,7 @@ function MergeQueuePanel({ owner, name, branch, entry }: {
       {rows && rows.length > 0 && (
         <div>
           <h3 className="supporting-caption">{t('merge_queue.history')}</h3>
-          <ul className={viewStyles['merge-queue-panel-list']}>
+          <ul className={`record-pairs ${viewStyles['merge-queue-panel-list']}`}>
             {rows.map(row => (
               <li key={row.id}>
                 <TextLink asChild><Link to={`${path}/prs/${row.pr_number}`}>#{row.pr_number}</Link></TextLink>
@@ -860,22 +860,24 @@ function ReviewersPanel({ owner, name, num, reviewers, onChange }: { owner: stri
   return (
     <div className={viewStyles['reviewers-panel-row-spaced']}>
       <span className="muted-copy">{t('work.reviewers')}</span>
-      {reviewers.map((r) => (
-        <span key={r.user_id} className={viewStyles['reviewers-panel-detail']}>
-          <strong className={viewStyles['emphasis']}>{r.username}</strong>
-          <span className={
-            r.state === 'approved' ? viewStyles['reviewers-panel-success'] :
-            r.state === 'changes_requested' ? viewStyles['reviewers-panel-error'] : "secondary-copy"
-          }>· {r.stale ? t('work.reviewRequired') : t(r.state === 'pending' ? 'work.requested' : `work.${r.state}`)}</span>
-          {canWrite && <Button variant="ghost" color="neutral" size="small"
-            aria-label={t('work.removeReviewer', { name: r.username })}
-            onClick={async () => {
-              try { await Reviewers.remove(owner, name, num, r.user_id); onChange() }
-              catch (e) { toast.error(e instanceof ApiError ? e.message : t('common.failed')) }
-            }}
-            className={viewStyles['reviewers-panel-action']}>×</Button>}
-        </span>
-      ))}
+      {reviewers.length > 0 && <ul className="record-list">
+        {reviewers.map((r) => (
+          <li key={r.user_id} className={viewStyles['reviewers-panel-detail']}>
+            <strong className={viewStyles['emphasis']}>{r.username}</strong>
+            <span className={
+              r.state === 'approved' ? viewStyles['reviewers-panel-success'] :
+              r.state === 'changes_requested' ? viewStyles['reviewers-panel-error'] : "secondary-copy"
+            }>· {r.stale ? t('work.reviewRequired') : t(r.state === 'pending' ? 'work.requested' : `work.${r.state}`)}</span>
+            {canWrite && <Button variant="ghost" color="neutral" size="small"
+              aria-label={t('work.removeReviewer', { name: r.username })}
+              onClick={async () => {
+                try { await Reviewers.remove(owner, name, num, r.user_id); onChange() }
+                catch (e) { toast.error(e instanceof ApiError ? e.message : t('common.failed')) }
+              }}
+              className={viewStyles['reviewers-panel-action']}>×</Button>}
+          </li>
+        ))}
+      </ul>}
       {canWrite && (adding ? (
         <form
           className={viewStyles['reviewers-panel-form']}

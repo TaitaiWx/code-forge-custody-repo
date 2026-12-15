@@ -54,9 +54,11 @@ function CommitContent({ owner, name, hash }: { owner: string; name: string; has
           </p>
           {detail.parents.length > 0 && <div className={viewStyles.parents}>
             {t('revision.parents')}
-            {detail.parents.map(parent => <TextLink key={parent} asChild>
-              <Link to={repositoryPage(owner, name) + '/commits/' + parent}><code>{parent.slice(0, 8)}</code></Link>
-            </TextLink>)}
+            <ul className="record-list">
+              {detail.parents.map(parent => <li key={parent}><TextLink asChild>
+                <Link to={repositoryPage(owner, name) + '/commits/' + parent}><code>{parent.slice(0, 8)}</code></Link>
+              </TextLink></li>)}
+            </ul>
           </div>}
         </header>
         {viewer && <RevisionRuns owner={owner} name={name} sha={detail.commit.Hash} context="commit" />}

@@ -186,18 +186,10 @@
   color: rgb(var(--c-fg-muted));
 }
 .merge-queue-panel-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
-  max-height: 8rem;
+  max-height: 16rem;
   overflow-y: auto;
   margin-top: var(--space-2);
   color: rgb(var(--c-fg-muted));
-}
-.merge-queue-panel-list li {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 .reviewable-file-section {
   margin: var(--space-2);
@@ -254,6 +246,7 @@
   color: rgb(var(--c-fg-subtle));
 }
 .reviewers-panel-row-spaced {
+  max-width: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -262,17 +255,9 @@
   line-height: 1rem;
 }
 .reviewers-panel-detail {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--space-1);
-  border-radius: .375rem;
-  border-width: 1px;
-  border-color: rgb(var(--c-line));
-  background-color: rgb(var(--c-bg-panel));
-  padding-left: var(--space-2);
-  padding-right: var(--space-2);
-  padding-top: var(--space-0-5);
-  padding-bottom: var(--space-0-5);
 }
 .reviewers-panel-action { margin-left: var(--space-1); color: rgb(var(--c-danger)); }
 .reviewers-panel-action:hover { color: rgb(var(--c-danger)); }

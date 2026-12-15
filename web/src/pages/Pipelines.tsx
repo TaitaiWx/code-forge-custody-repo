@@ -278,10 +278,10 @@ function JobFacts({ job, jobs, onSelect }: { job: Job; jobs: Job[]; onSelect: (i
     { key: 'exit', label: t('execution.exitCode'), value: job.finished_at && ['failure', 'success'].includes(job.status) ? String(job.exit_code) : null },
   ]
   return <aside className={runStyles.facts} aria-label={t('execution.context')}>
-    <DescriptionList items={facts.filter(item => item.value)} />
+    <DescriptionList className="record-pairs" items={facts.filter(item => item.value)} />
     {[{ key: 'execution.upstream', related: parents }, { key: 'execution.downstream', related: children }].map(({ key, related }) =>
       related.length > 0 && <div key={key} role="group" aria-label={t(key)} className={runStyles.relationships}>
-        <span>{t(key)}</span><div>{related.map(item => <Button variant="outline" color="neutral" size="small" key={item.id}
+        <span>{t(key)}</span><div className="record-list">{related.map(item => <Button variant="outline" color="neutral" size="small" key={item.id}
           onClick={() => onSelect(item.id)}>{item.name}</Button>)}</div>
       </div>)}
   </aside>

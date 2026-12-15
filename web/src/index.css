@@ -536,6 +536,25 @@ body {
 }
 
 
+:where(.record-list, .record-pairs) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:where(.record-list, .record-pairs) > * { min-width: 0; }
+:where(.record-pairs) {
+  grid-template-columns: fit-content(45%) minmax(0, 1fr);
+  font-variant-numeric: tabular-nums;
+}
+:where(.record-pairs) > * {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
 :where(.rows, .rows-inset) { display: flex; flex-direction: column; gap: var(--space-0-5); }
 :where(.rows) { overflow: hidden; padding: var(--space-1); }
 :where(.rows-inset) { margin-inline: -var(--space-2); }
