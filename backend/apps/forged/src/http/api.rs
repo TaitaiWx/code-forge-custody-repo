@@ -178,7 +178,7 @@ fn browse_path(operation: BrowsePath) -> MethodRouter<RepositoryState> {
                 Ok((repo, git)) => private_response(match operation {
                     BrowsePath::Tree => match Query::try_from_uri(&uri) {
                         Ok(Query(query)) => {
-                            browse::tree(&git, repo.id, &reference, &path, query).await
+                            browse::tree(git, repo.id, &reference, &path, query).await
                         }
                         Err(error) => error.into_response(),
                     },
@@ -212,7 +212,7 @@ async fn root_tree(
 ) -> Response {
     match state.open_browse(&headers, &namespace, &name).await {
         Ok((repo, git)) => {
-            private_response(browse::tree(&git, repo.id, &reference, "", query).await)
+            private_response(browse::tree(git, repo.id, &reference, "", query).await)
         }
         Err(response) => response,
     }

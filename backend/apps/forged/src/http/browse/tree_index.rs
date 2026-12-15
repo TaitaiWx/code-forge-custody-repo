@@ -33,30 +33,92 @@ pub(super) fn slot((repo, tree): (i64, &str)) -> Slot {
 
 #[derive(Default)]
 pub(super) struct Builder {
-    file: Option<BufWriter<File>>,
-    buffer: Vec<u8>,
-    offsets: Vec<u64>,
+    directories: SectionBuilder,
+    files: SectionBuilder,
     focus: Option<Vec<u8>>,
-    bytes: u64,
 }
 
 impl Builder {
-    pub(super) async fn append(
-        &mut self,
-        number: u64,
-        record: &[u8],
-        focus: bool,
-    ) -> io::Result<()> {
-        if number.is_multiple_of(STRIDE) {
-            self.offsets.push(self.bytes);
-        }
-        self.bytes += record.len() as u64 + 1;
-        if self.bytes > MAX_BYTES {
+    pub(super) async fn append(&mut self, record: &[u8], focus: bool) -> io::Result<()> {
+        if self.directories.bytes + self.files.bytes + record.len() as u64 + 1 > MAX_BYTES {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
         if focus {
             self.focus = Some(record.to_vec());
         }
+        if super::is_blob(record) {
+            self.files.append(record).await
+        } else {
+            self.directories.append(record).await
+        }
+    }
+
+    pub(super) async fn finish(self) -> io::Result<Index> {
+        Ok(Index {
+            directories: self.directories.finish().await?,
+            files: self.files.finish().await?,
+            focus: self.focus,
+        })
+    }
+}
+
+pub(super) struct Index {
+    directories: Section,
+    files: Section,
+    focus: Option<Vec<u8>>,
+}
+
+impl Index {
+    pub(super) async fn page<T>(
+        &self,
+        range: Range<u64>,
+        parse: fn(&[u8]) -> Result<T>,
+    ) -> Result<Listing<T>> {
+        let mut listing = Listing {
+            total: self.directories.total + self.files.total,
+            focus: self.focus.as_deref().map(parse).transpose()?,
+            items: Vec::new(),
+        };
+        self.directories
+            .read(range.clone(), parse, &mut listing.items)
+            .await?;
+        self.append_files(range, parse, &mut listing.items).await?;
+        Ok(listing)
+    }
+
+    pub(super) async fn append_files<T>(
+        &self,
+        range: Range<u64>,
+        parse: fn(&[u8]) -> Result<T>,
+        items: &mut Vec<T>,
+    ) -> Result<()> {
+        let split = self.directories.total;
+        self.files
+            .read(
+                range.start.saturating_sub(split)..range.end.saturating_sub(split),
+                parse,
+                items,
+            )
+            .await
+    }
+}
+
+#[derive(Default)]
+struct SectionBuilder {
+    file: Option<BufWriter<File>>,
+    buffer: Vec<u8>,
+    offsets: Vec<u64>,
+    bytes: u64,
+    total: u64,
+}
+
+impl SectionBuilder {
+    async fn append(&mut self, record: &[u8]) -> io::Result<()> {
+        if self.total.is_multiple_of(STRIDE) {
+            self.offsets.push(self.bytes);
+        }
+        self.total += 1;
+        self.bytes += record.len() as u64 + 1;
         if self.bytes > 64 * 1024 && self.file.is_none() {
             let file = tokio::task::spawn_blocking(tempfile::tempfile).await??;
             let mut writer = BufWriter::with_capacity(128 * 1024, File::from_std(file));
@@ -74,7 +136,7 @@ impl Builder {
         Ok(())
     }
 
-    pub(super) async fn finish(mut self, total: u64) -> io::Result<Index> {
+    async fn finish(mut self) -> io::Result<Section> {
         self.offsets.push(self.bytes);
         let file = if let Some(mut writer) = self.file {
             writer.flush().await?;
@@ -82,37 +144,31 @@ impl Builder {
         } else {
             None
         };
-        Ok(Index {
+        Ok(Section {
             file,
             buffer: self.buffer,
             offsets: self.offsets,
-            focus: self.focus,
-            total,
+            total: self.total,
         })
     }
 }
 
-pub(super) struct Index {
+struct Section {
     file: Option<Arc<std::fs::File>>,
     buffer: Vec<u8>,
     offsets: Vec<u64>,
-    focus: Option<Vec<u8>>,
     total: u64,
 }
 
-impl Index {
-    pub(super) async fn page<T>(
+impl Section {
+    async fn read<T>(
         &self,
         range: Range<u64>,
         parse: fn(&[u8]) -> Result<T>,
-    ) -> Result<Listing<T>> {
-        let mut listing = Listing {
-            total: self.total,
-            focus: self.focus.as_deref().map(parse).transpose()?,
-            items: Vec::new(),
-        };
-        if range.start >= self.total {
-            return Ok(listing);
+        items: &mut Vec<T>,
+    ) -> Result<()> {
+        if range.is_empty() || range.start >= self.total {
+            return Ok(());
         }
         let start = self.offsets[(range.start / STRIDE) as usize];
         let end = self.offsets[range.end.min(self.total).div_ceil(STRIDE) as usize];
@@ -130,15 +186,19 @@ impl Index {
             &self.buffer[start as usize..end as usize]
         };
         let count = (range.end.min(self.total) - range.start) as usize;
+        let previous = items.len();
         for entry in bytes
             .split(|b| *b == 0)
             .skip((range.start % STRIDE) as usize)
             .take(count)
         {
-            listing.items.push(parse(entry)?);
+            items.push(parse(entry)?);
         }
-        ensure!(listing.items.len() == count, "incomplete Git listing index");
-        Ok(listing)
+        ensure!(
+            items.len() == previous + count,
+            "incomplete Git listing index"
+        );
+        Ok(())
     }
 }
 
@@ -148,22 +208,45 @@ mod tests {
 
     #[tokio::test]
     async fn sparse_pages_preserve_order_count_and_focus() -> Result<()> {
-        for total in [0, 64, 257, 34000] {
+        for total in [0_u64, 1, 64, 257, 34000] {
             let mut builder = Builder::default();
             for n in 0..total {
-                builder.append(n, n.to_string().as_bytes(), n == 17).await?;
+                let kind = if n % 2 == 0 {
+                    "100644 blob"
+                } else {
+                    "040000 tree"
+                };
+                builder
+                    .append(format!("{kind} {n}").as_bytes(), n == 16)
+                    .await?;
             }
-            let index = builder.finish(total).await?;
-            assert_eq!(index.file.is_some(), total == 34000);
-            for start in [0, 63, 64, 65, total.saturating_sub(100), total, total + 1] {
+            let index = builder.finish().await?;
+            assert_eq!(index.files.file.is_some(), total == 34000);
+            let split = total / 2;
+            for start in [
+                0,
+                63,
+                64,
+                65,
+                split.saturating_sub(1),
+                split,
+                total.saturating_sub(100),
+                total,
+                total + 1,
+            ] {
                 let page = index
                     .page(start..start + 100, |b| {
-                        Ok(std::str::from_utf8(b)?.parse::<u64>()?)
+                        Ok(std::str::from_utf8(&b[12..])?.parse::<u64>()?)
                     })
                     .await?;
                 assert_eq!(page.total, total);
-                assert_eq!(page.focus, (total > 17).then_some(17));
-                assert!(page.items.into_iter().eq(start..total.min(start + 100)));
+                assert_eq!(page.focus, (total > 16).then_some(16));
+                let expected = (1..total).step_by(2).chain((0..total).step_by(2));
+                assert!(
+                    page.items
+                        .into_iter()
+                        .eq(expected.skip(start as usize).take(100))
+                );
             }
         }
         Ok(())

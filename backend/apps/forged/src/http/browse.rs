@@ -4,7 +4,7 @@ use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::http::{StatusCode, header::CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
-use forged_git::{Commit, CompareError, ReadRepository};
+use forged_git::{Commit, CompareError, GitProcess, ReadRepository};
 use forged_store::ReadableRepository;
 use futures_util::{TryStreamExt, stream};
 use serde::{Deserialize, Serialize};
@@ -37,7 +37,7 @@ pub(super) async fn branches(repo: &ReadRepository, query: ListingQuery) -> Resp
         .map(|page| Json(page).into_response())
         .unwrap_or_else(|err| err);
     }
-    stream_listing(repo, args, b'\n', parse_branch)
+    stream_listing(repo.spawn_read(args), b'\n', parse_branch, Pass::All)
         .await
         .unwrap_or_else(browse_failed)
 }
@@ -76,6 +76,17 @@ struct Listing<T> {
     items: Vec<T>,
     total: u64,
     focus: Option<T>,
+}
+
+fn is_blob(record: &[u8]) -> bool {
+    record.get(6..12) == Some(b" blob ")
+}
+
+async fn listing_reader(process: GitProcess) -> Result<impl tokio::io::AsyncBufRead + Unpin> {
+    let body = stream_git_body(process).await?.unwrap_or_else(Body::empty);
+    Ok(StreamReader::new(
+        body.into_data_stream().map_err(std::io::Error::other),
+    ))
 }
 
 async fn next_record(
@@ -129,35 +140,48 @@ async fn listing_page<T>(
             total: 0,
             focus: None,
         };
-        if let Some(body) = stream_git_body(repo.spawn_read(args)?).await? {
-            let mut reader =
-                StreamReader::new(body.into_data_stream().map_err(std::io::Error::other));
-            let mut record = Vec::new();
-            while next_record(&mut reader, delimiter, &mut record).await? {
-                if range.contains(&listing.total) {
-                    listing.items.push(parse(&record)?);
-                }
-                let is_focus = listing.focus.is_none() && focus(&record);
-                if let Some(index) = &mut builder
-                    && index
-                        .append(listing.total, &record, is_focus)
-                        .await
-                        .is_err()
-                {
-                    builder = None;
-                }
-                if is_focus {
-                    listing.focus = Some(parse(&record)?);
-                }
-                listing.total += 1;
+        let mut reader = listing_reader(repo.spawn_read(args)?).await?;
+        let mut record = Vec::new();
+        let mut file_count = 0;
+        while next_record(&mut reader, delimiter, &mut record).await? {
+            let is_focus = listing.focus.is_none() && focus(&record);
+            if is_focus {
+                listing.focus = Some(parse(&record)?);
             }
+            if let Some(index) = &mut builder
+                && index.append(&record, is_focus).await.is_err()
+            {
+                builder = None;
+            }
+            if cache_key.is_some() && is_blob(&record) {
+                file_count += 1;
+            } else if range.contains(&(listing.total - file_count)) {
+                listing.items.push(parse(&record)?);
+            }
+            listing.total += 1;
         }
-        if let (Some(slot), Some(index)) = (cache.as_deref_mut(), builder) {
-            *slot = index
-                .finish(listing.total)
-                .await
-                .ok()
-                .map(std::sync::Arc::new);
+        if let (Some(slot), Some(builder)) = (cache.as_deref_mut(), builder)
+            && let Ok(index) = builder.finish().await
+        {
+            let index = std::sync::Arc::new(index);
+            *slot = Some(index.clone());
+            drop(cache);
+            index.append_files(range, parse, &mut listing.items).await?;
+            return Ok(listing);
+        }
+        // If the tree outgrows the index, only the file offset needs a second pass.
+        let directories = listing.total - file_count;
+        if file_count > 0 && range.end > directories && range.start < listing.total {
+            let mut reader = listing_reader(repo.spawn_read(args)?).await?;
+            let mut position = directories;
+            while position < range.end && next_record(&mut reader, delimiter, &mut record).await? {
+                if is_blob(&record) {
+                    if position >= range.start {
+                        listing.items.push(parse(&record)?);
+                    }
+                    position += 1;
+                }
+            }
         }
         Ok(listing)
     }
@@ -165,31 +189,51 @@ async fn listing_page<T>(
     .map_err(browse_failed)
 }
 
+enum Pass {
+    All,
+    Directories(ReadRepository, String),
+    Files,
+}
+
 async fn stream_listing<T: Serialize + 'static>(
-    repo: &ReadRepository,
-    args: &[&str],
+    process: Result<GitProcess>,
     delimiter: u8,
     parse: fn(&[u8]) -> Result<T>,
+    pass: Pass,
 ) -> Result<Response> {
-    let Some(body) = stream_git_body(repo.spawn_read(args)?).await? else {
-        return Ok(Json(Vec::<T>::new()).into_response());
-    };
-    let reader = StreamReader::new(body.into_data_stream().map_err(std::io::Error::other));
-    let chunks = stream::try_unfold(Some((reader, Vec::new(), true)), move |state| async move {
-        let Some((mut reader, mut record, mut first)) = state else {
+    let reader = listing_reader(process?).await?;
+    let state = (reader, Vec::new(), true, pass);
+    let chunks = stream::try_unfold(Some(state), move |state| async move {
+        let Some((mut reader, mut record, mut first, mut pass)) = state else {
             return Ok::<_, anyhow::Error>(None);
         };
         let mut bytes = Vec::with_capacity(32 * 1024);
         while bytes.len() < 32 * 1024 {
             if !next_record(&mut reader, delimiter, &mut record).await? {
+                if let Pass::Directories(source, tree) = pass {
+                    reader = listing_reader(source.spawn_read(&["ls-tree", "-zl", &tree])?).await?;
+                    pass = Pass::Files;
+                    continue;
+                }
+                if first {
+                    bytes.push(b'[');
+                }
                 bytes.push(b']');
                 return Ok(Some((Bytes::from(bytes), None)));
+            }
+            match pass {
+                Pass::Directories(..) if is_blob(&record) => continue,
+                Pass::Files if !is_blob(&record) => continue,
+                _ => {}
             }
             bytes.push(if first { b'[' } else { b',' });
             first = false;
             serde_json::to_writer(&mut bytes, &parse(&record)?)?;
         }
-        Ok(Some((Bytes::from(bytes), Some((reader, record, first)))))
+        Ok(Some((
+            Bytes::from(bytes),
+            Some((reader, record, first, pass)),
+        )))
     });
     Ok((
         [(CONTENT_TYPE, "application/json")],
@@ -247,7 +291,7 @@ pub(super) struct TreeEntry {
 }
 
 pub(super) async fn tree(
-    repo: &ReadRepository,
+    repo: ReadRepository,
     repo_id: i64,
     reference: &str,
     subpath: &str,
@@ -260,13 +304,13 @@ pub(super) async fn tree(
     };
     let subpath = subpath.trim_matches('/');
     if query.paged() {
-        let tree = match validated_tree(repo, &commit, subpath).await {
+        let tree = match validated_tree(&repo, &commit, subpath).await {
             Ok(Some(tree)) => tree,
             Ok(None) => return not_found(),
             Err(error) => return browse_failed(error),
         };
         let mut listing = match listing_page(
-            repo,
+            &repo,
             Some((repo_id, &tree)),
             &["ls-tree", "-z", &tree],
             0,
@@ -274,7 +318,7 @@ pub(super) async fn tree(
             |entry| parse_entry(entry, false),
             |record| {
                 subpath.is_empty()
-                    && record.get(6..12) == Some(b" blob ")
+                    && is_blob(record)
                     && record
                         .splitn(2, |b| *b == b'\t')
                         .nth(1)
@@ -311,14 +355,19 @@ pub(super) async fn tree(
         }
         return Json(listing).into_response();
     }
-    match list_tree(repo, &commit, subpath).await {
+    match list_tree(&repo, &commit, subpath).await {
         Ok(Some(entries)) => Json(entries).into_response(),
         Ok(None) => not_found(),
         Err(error) if matches!(error.downcast_ref(), Some(CompareError::TooLarge)) => {
             let tree = tree_spec(&commit, subpath);
-            stream_listing(repo, &["ls-tree", "-zl", &tree], 0, parse_tree_entry)
-                .await
-                .unwrap_or_else(browse_failed)
+            stream_listing(
+                repo.spawn_read(&["ls-tree", "-z", &tree]),
+                0,
+                parse_tree_entry,
+                Pass::Directories(repo, tree),
+            )
+            .await
+            .unwrap_or_else(browse_failed)
         }
         Err(error) => browse_failed(error),
     }
@@ -355,12 +404,7 @@ pub(super) async fn list_tree(
         .filter(|entry| !entry.is_empty())
         .map(parse_tree_entry)
         .collect::<Result<Vec<_>>>()?;
-    entries.sort_by(|left, right| {
-        right
-            .kind
-            .cmp(left.kind)
-            .then_with(|| left.name.cmp(&right.name))
-    });
+    entries.sort_by_key(|entry| entry.kind == "blob");
     Ok(Some(entries))
 }
 
@@ -380,7 +424,7 @@ fn parse_entry(entry: &[u8], with_size: bool) -> Result<TreeEntry> {
         _ => anyhow::bail!("unrecognized tree entry type"),
     };
     let hash = fields.next().context("missing tree entry ID")?;
-    let size = if with_size {
+    let size = if with_size && kind == "blob" {
         fields.next().context("missing tree entry size")?
     } else {
         "0"
