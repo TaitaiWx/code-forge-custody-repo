@@ -21,6 +21,7 @@ pub(crate) static COMPARE_SLOTS: Semaphore = Semaphore::const_new(4);
 #[derive(Clone, Copy)]
 pub enum CompareMode {
     Repository,
+    Snapshot,
     PullRequest { source_repo_id: Option<i64> },
 }
 
@@ -90,6 +91,15 @@ struct ComparedFile {
     new_hash: String,
 }
 
+pub(crate) const PULL_REFS: &str = "refs/forged/pulls/";
+
+pub(crate) fn pull_refs(id: i64) -> [String; 2] {
+    [
+        format!("{PULL_REFS}{id}/base"),
+        format!("{PULL_REFS}{id}/head"),
+    ]
+}
+
 impl ReadRepository {
     /// Resolve the exact head of a local branch, with no tag or revision fallback.
     pub async fn resolve_branch_commit(&self, name: &str) -> Result<Option<String>> {
@@ -112,6 +122,15 @@ impl ReadRepository {
     pub async fn branch_tips(&self, source: &str, target: &str) -> Result<Option<[String; 2]>> {
         let source = stored_branch_ref(source).ok_or(CompareError::InvalidRef)?;
         let target = stored_branch_ref(target).ok_or(CompareError::InvalidRef)?;
+        self.ref_tips(source, target).await
+    }
+
+    pub async fn merged_pull_tips(&self, id: i64) -> Result<Option<[String; 2]>> {
+        let [base, head] = pull_refs(id);
+        self.ref_tips(base, head).await
+    }
+
+    async fn ref_tips(&self, source: String, target: String) -> Result<Option<[String; 2]>> {
         let args = [
             "for-each-ref",
             "--count=2",
@@ -268,18 +287,25 @@ impl ReadRepository {
         head: &str,
         mode: CompareMode,
     ) -> Result<CommitDiff> {
+        if matches!(mode, CompareMode::Snapshot)
+            && (!valid_oid(base, base.len()) || !valid_oid(head, base.len()))
+        {
+            return Err(CompareError::InvalidRef.into());
+        }
         let head_commit = async {
             match mode {
                 CompareMode::PullRequest { source_repo_id } => {
                     self.resolve_pull_request_comparison_head(head, source_repo_id)
                         .await
                 }
+                CompareMode::Snapshot => Ok(Some(head.to_owned())),
                 CompareMode::Repository => self.resolve_compare_ref(head).await,
             }
         };
         let base_commit = async {
             match mode {
                 CompareMode::PullRequest { .. } => self.resolve_stored_comparison(base).await,
+                CompareMode::Snapshot => Ok(Some(base.to_owned())),
                 CompareMode::Repository => self.resolve_compare_ref(base).await,
             }
         };

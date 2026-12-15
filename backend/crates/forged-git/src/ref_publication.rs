@@ -6,7 +6,7 @@ use tokio::{io::AsyncWriteExt, task::spawn_blocking, time::timeout};
 
 use crate::{
     ReadRepository, ReceiveUpdate, ReceivedPush, RecordedMerge,
-    compare::{stored_branch_ref, valid_branch_name},
+    compare::{pull_refs, stored_branch_ref, valid_branch_name},
     fork_snapshot::verify_fork_branch,
     journal::{
         JOURNAL_REFS, confirm_direct_publication, new_event, persist_direct_intent, persist_locked,
@@ -371,7 +371,14 @@ impl ReadRepository {
         // Git's prepared hook records actual updates in the shared per-ref
         // journal. It emits no ref change for a verify-only merge.
         let receipt = (!fenced).then(|| format!("{JOURNAL_REFS}{}", event.id));
-        let transaction = publication_command(update, receipt.as_deref(), pin);
+        // Queue entries retain both tips as parents of the published candidate.
+        // Direct merges also need to retain the original commits after squash or rebase.
+        let direct_pull = event
+            .merge
+            .as_ref()
+            .filter(|m| m.queue_entry == 0)
+            .map(|m| m.pr_id);
+        let transaction = publication_command(update, receipt.as_deref(), pin, direct_pull);
         let mut hooks_config = OsString::from("core.hooksPath=");
         hooks_config.push(hooks.path());
         let mut command = command_for_path(&self.path);
@@ -579,7 +586,19 @@ async fn finish_direct_intent(
     }
 }
 
-fn publication_command(update: &ReceiveUpdate, receipt: Option<&str>, pin: Option<&str>) -> String {
+fn publication_command(
+    update: &ReceiveUpdate,
+    receipt: Option<&str>,
+    pin: Option<&str>,
+    direct_pull: Option<i64>,
+) -> String {
+    let snapshot = direct_pull.map_or_else(String::new, |id| {
+        let [base, head] = pull_refs(id);
+        format!(
+            "option no-deref\ncreate {base} {}\noption no-deref\ncreate {head} {}\n",
+            update.before, update.verify_sha
+        )
+    });
     let verify_source = if update.verify_ref.is_empty() {
         String::new()
     } else {
@@ -600,6 +619,6 @@ fn publication_command(update: &ReceiveUpdate, receipt: Option<&str>, pin: Optio
         format!("option no-deref\ncreate {receipt} {}\n", update.after)
     });
     format!(
-        "start\n{verify_source}{verify_candidate}option no-deref\n{target}\n{create_receipt}prepare\ncommit\n",
+        "start\n{verify_source}{verify_candidate}option no-deref\n{target}\n{create_receipt}{snapshot}prepare\ncommit\n",
     )
 }

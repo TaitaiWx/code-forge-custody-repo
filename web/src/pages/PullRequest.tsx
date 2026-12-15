@@ -190,15 +190,24 @@ function ReviewWorkspace({ owner, name, num }: { owner: string; name: string; nu
   useEffect(() => {
     if (!queueActive) return
     let stopped = false
-    const timer = setInterval(async () => {
+    let timer: ReturnType<typeof setTimeout>
+    async function poll() {
       try {
         const latest = await PRApi.get(owner, name, num)
-        if (!stopped) setPr(latest)
+        if (stopped) return
+        if (latest.state === 'merged' && latest.merge_queue_entry?.status === 'merged') {
+          const snapshot = await PRApi.diff(owner, name, num).catch(() => null)
+          if (stopped) return
+          setDiff(snapshot)
+        }
+        setPr(latest)
       } catch {
         // Keep the last visible state through a transient connection loss.
       }
-    }, 2000)
-    return () => { stopped = true; clearInterval(timer) }
+      if (!stopped) timer = setTimeout(poll, 2000)
+    }
+    timer = setTimeout(poll, 2000)
+    return () => { stopped = true; clearTimeout(timer) }
   }, [owner, name, num, queueActive])
 
   async function postComment(e: FormEvent) {
@@ -526,7 +535,7 @@ function ReviewWorkspace({ owner, name, num }: { owner: string; name: string; nu
             </section>
           )}
 
-          {(pr.merge_queue_required || pr.merge_queue_entry) && (
+          {tab === 'conversation' && (pr.merge_queue_required || pr.merge_queue_entry) && (
             <MergeQueuePanel owner={owner} name={name} branch={pr.target_branch} entry={pr.merge_queue_entry} />
           )}
 
@@ -609,7 +618,7 @@ function ReviewWorkspace({ owner, name, num }: { owner: string; name: string; nu
       {viewer && <TabPanel value="checks">
         <div className={viewStyles.checks}>
           {diff?.head_sha && <RevisionRuns owner={owner} name={name} sha={diff.head_sha} context="review" />}
-          {(pr.merge_queue_entry || pr.merge_queue_required) && <MergeQueuePanel owner={owner} name={name}
+          {tab === 'checks' && (pr.merge_queue_entry || pr.merge_queue_required) && <MergeQueuePanel owner={owner} name={name}
             branch={pr.target_branch} entry={pr.merge_queue_entry} />}
         </div>
       </TabPanel>}
@@ -626,15 +635,17 @@ function MergeQueuePanel({ owner, name, branch, entry }: {
 }) {
   const t = useT()
   const [rows, setRows] = useState<MergeQueueEntry[] | null>(null)
-  const [error, setError] = useState('')
-  async function load() {
-    setError('')
-    try {
-      setRows(await MergeQueue.history(owner, name, branch))
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : t('common.failed'))
-    }
-  }
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let active = true
+    setFailed(false)
+    setRows(null)
+    MergeQueue.history(owner, name, branch).then(
+      history => { if (active) setRows(history.filter(row => row.id !== entry?.id)) },
+      () => { if (active) setFailed(true) },
+    )
+    return () => { active = false }
+  }, [owner, name, branch, entry?.id, entry?.status])
   const path = `/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
   return (
     <Card as="section" padding="none" className={viewStyles['merge-queue-panel-title-section']} aria-label={t('merge_queue.title')}>
@@ -651,21 +662,21 @@ function MergeQueuePanel({ owner, name, branch, entry }: {
       {!!entry?.pipeline_id && (
         <SASTReports key={entry.pipeline_id} owner={owner} name={name} pipelineID={entry.pipeline_id} status={entry.status} />
       )}
-      <details onToggle={(e) => { if (e.currentTarget.open) void load() }}>
-        <summary className={viewStyles['merge-queue-panel-expander']}>{t('merge_queue.history')}</summary>
-        {error && <p role="alert">{error}</p>}
-        {rows?.length === 0 && <p className={viewStyles['merge-queue-panel-description']}>{t('merge_queue.empty')}</p>}
-        {rows && rows.length > 0 && (
+      {failed && <p role="alert">{t('common.failed')}</p>}
+      {!entry && rows?.length === 0 && <p className="muted-copy">{t('merge_queue.empty')}</p>}
+      {rows && rows.length > 0 && (
+        <div>
+          <h3 className="supporting-caption">{t('merge_queue.history')}</h3>
           <ul className={viewStyles['merge-queue-panel-list']}>
-            {rows.map((row) => (
-              <li key={row.id} className={viewStyles['row']}>
-                <Link className={`link ${viewStyles['identifier-mono']}`} to={`${path}/prs/${row.pr_number}`}>#{row.pr_number}</Link>
+            {rows.map(row => (
+              <li key={row.id}>
+                <TextLink asChild><Link to={`${path}/prs/${row.pr_number}`}>#{row.pr_number}</Link></TextLink>
                 <span>{t(`merge_queue.status.${row.status}`)}</span>
               </li>
             ))}
           </ul>
-        )}
-      </details>
+        </div>
+      )}
     </Card>
   )
 }

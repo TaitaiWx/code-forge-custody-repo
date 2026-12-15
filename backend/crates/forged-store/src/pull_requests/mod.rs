@@ -18,7 +18,7 @@ pub use lifecycle::{NewPullRequest, PullRequestChange, PullRequestWorkflows};
 
 const SELECT_PR: &str = "SELECT p.id, p.repo_id, p.number, p.title, p.description, p.source_branch,
     p.source_repo_id, p.target_branch, p.state, p.is_draft <> 0 AS is_draft, p.author_id,
-    COALESCE(p.github_author, CAST(u.username AS TEXT)) AS author, p.github_key, p.github_base_sha, p.github_head_sha, NULLIF(p.merge_commit, '') AS merge_commit,
+    COALESCE(p.github_author, CAST(u.username AS TEXT)) AS author, p.github_key, p.github_base_sha, p.github_head_sha, p.merge_event_id, NULLIF(p.merge_commit, '') AS merge_commit,
     p.created_at, p.updated_at, p.closed_at FROM pull_requests p JOIN users u ON u.id = p.author_id";
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -44,6 +44,8 @@ pub struct PullRequest {
     pub github_base_sha: Option<String>,
     #[serde(skip)]
     pub github_head_sha: Option<String>,
+    #[serde(skip)]
+    pub merge_event_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge_commit: Option<String>,
     #[serde(serialize_with = "seconds")]

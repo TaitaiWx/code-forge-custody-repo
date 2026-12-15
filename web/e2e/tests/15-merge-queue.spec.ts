@@ -106,6 +106,7 @@ test('require dependency and static analysis reports in a merge queue and view t
   await page.getByRole('button', { name: /加入合并队列|Add to merge queue/ }).click()
   const pipelineLink = queue.getByRole('link', { name: /查看验证流水线|View validation pipeline/ })
   await assertVisible(pipelineLink, 15_000)
+  assert.equal(await queue.getByText(/^(查看队列|View queue)$/).count(), 0)
   const runID = (await pipelineLink.attribute('href'))?.split('/').pop()
   assert.ok(runID)
   const runURL = api + '/pipelines/' + runID
@@ -251,5 +252,11 @@ test('refresh a fork pull request and queue its current commit', async (context)
   await eventually(async () => assert.partialDeepStrictEqual(await ((await request.get(pr, { headers })).body), {
     merge_queue_entry: { head_sha: refreshed.head_sha },
   }))
-  await eventually(async () => assert.equal(await ((await request.delete(pr + '/merge-queue', { headers })).status), 204))
+  await request.delete(pr + '/merge-queue', { headers }).expect(204)
+  await request.put(pr + '/merge-queue', { headers, data: {} }).expect(202)
+  await page.reload()
+  const queue = page.getByRole('region', { name: /^合并队列$|^Merge queue$/ })
+  await assertVisible(queue.getByRole('link', { name: '#' + number, exact: true }))
+  await assertVisible(queue.getByText(/已移出队列|Removed from the queue/))
+  await request.delete(pr + '/merge-queue', { headers }).expect(204)
 })
