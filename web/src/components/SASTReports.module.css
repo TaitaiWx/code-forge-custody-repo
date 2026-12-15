@@ -6,16 +6,13 @@
   color: rgb(var(--c-fg-muted));
 }
 .sast-report-card-details { padding: var(--space-4); }
-.sast-report-card-expander {
-  cursor: pointer;
+.sast-report-card-detail {
   font-size: 0.875rem;
   line-height: 1.25rem;
-}
-.sast-report-card-detail {
-  display: inline-flex;
+  display: flex;
+  overflow-wrap: anywhere;
   flex-wrap: wrap;
   align-items: center;
-  -moz-column-gap: var(--space-3);
   column-gap: var(--space-3);
   row-gap: var(--space-1);
 }
@@ -42,7 +39,6 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  -moz-column-gap: var(--space-3);
   column-gap: var(--space-3);
   row-gap: var(--space-1);
   border-radius: .625rem;

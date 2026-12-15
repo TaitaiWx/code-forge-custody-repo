@@ -6,22 +6,20 @@
   border-radius: 624.9375rem;
   background-color: rgb(var(--c-bg-panel));
 }
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
+.legend {
   font-size: 0.75rem;
   line-height: 1rem;
   color: rgb(var(--c-fg-muted));
 }
-.detail {
+.label {
+  color: rgb(var(--c-fg));
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
 }
 .swatch {
+  flex-shrink: 0;
   height: 0.5rem;
   width: 0.5rem;
   border-radius: 624.9375rem;
 }
-.label { color: rgb(var(--c-fg)); }

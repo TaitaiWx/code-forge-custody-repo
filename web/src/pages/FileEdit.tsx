@@ -239,7 +239,9 @@ function Workspace({ owner, name, branch, commit, path, directory }: WorkspacePr
     </div>
     {dirty && <section className={styles.summary}>
       <strong>{t('pending', { count: changes.length })}</strong>
-      {changes.map((change, i) => <span key={i}><b>{t(change.action)}</b> <code>{change.path || t('file.new')}</code></span>)}
+      <ul className="record-pairs">
+        {changes.map((change, i) => <li key={i}><b>{t(change.action)}</b><code>{change.path || t('file.new')}</code></li>)}
+      </ul>
     </section>}
     {invalid && <Alert color="warning" size="small">{t('invalid')}</Alert>}
     {commitError && <Alert color="danger" size="small">{commitError}</Alert>}

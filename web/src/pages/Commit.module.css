@@ -46,7 +46,8 @@
   font: .875rem/1.6 var(--font-sans);
   color: rgb(var(--c-fg-muted));
 }
-.sha, .byline, .parents, .files { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .65rem; }
+.parents { display: flex; align-items: baseline; gap: .65rem; }
+.sha, .byline, .files { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .65rem; }
 .sha, .byline, .parents { color: rgb(var(--c-fg-muted)); font-size: .83rem; }
 .sha code, .parents code {
   padding: .12rem .48rem;

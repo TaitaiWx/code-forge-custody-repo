@@ -167,7 +167,7 @@ export default function PipelineGraph({ jobs, selected, onSelect }: {
             className={edge.from === selected || edge.to === selected ? styles.related : undefined} />)}
         </svg>
         {[...chart.points.values()].map(({ job, x, y }) => node(job, { left: x, top: y, width: chart.nodeWidth, height: chart.nodeHeight }))}
-      </div> : <div className={styles.list}>{jobs.map(job => node(job))}</div>}
+      </div> : <div className={`record-list ${styles.list}`}>{jobs.map(job => node(job))}</div>}
     </div>
   </section>
 }

@@ -1,5 +1,5 @@
 import { Button, FormField, Input, ProgressIndicator, TableBody, TableCell, TableHead, TableHeader, TableRoot, TableRow, TextLink } from 'minerva-design'
-import { type FormEvent, type ReactNode, useEffect, useId, useState } from 'react'
+import { type FormEvent, useEffect, useState } from 'react'
 import { Orgs, type OrgStorageUsage, type OrgUsageHistory, type OrgUsageStatement } from '../api'
 import { confirm } from '../components/Confirm'
 import { Icon } from '../components/Icon'
@@ -27,7 +27,6 @@ export function OrgStoragePanel({ name, editable }: { name: string; editable: bo
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(true)
   const [version, setVersion] = useState(0)
-  const [report, setReport] = useState<'history' | 'monthly' | null>(null)
   const refresh = () => setVersion(current => current + 1)
 
   useEffect(() => {
@@ -84,7 +83,7 @@ export function OrgStoragePanel({ name, editable }: { name: string; editable: bo
           })}</strong>
           {usage.quota_bytes > 0 && <ProgressIndicator variant="bar" size="xsmall" decorative full value={usage.used_bytes} max={usage.quota_bytes} />}
         </div>
-        <dl className={styles.metrics}>
+        <dl className="record-pairs">
           {breakdown.map(([label, amount]) => <div key={label}><dt>{label}</dt><dd>{formatStorage(amount)}</dd></div>)}
         </dl>
         {editable && <form key={usage.quota_bytes} onSubmit={save} className={styles.controls}>
@@ -92,30 +91,19 @@ export function OrgStoragePanel({ name, editable }: { name: string; editable: bo
           <Button size="small" type="submit" disabled={busy}>{t('common.save')}</Button>
         </form>}
       </>}
-      <div className={styles.reports}>
-        <Report title={t('org.usage_history')} open={report === 'history'} onToggle={() => setReport(report === 'history' ? null : 'history')}>
-          <UsageHistory name={name} version={version} open={report === 'history'} />
-        </Report>
-        <Report title={t('org.usage_statement')} open={report === 'monthly'} onToggle={() => setReport(report === 'monthly' ? null : 'monthly')}>
-          <MonthlyUsage name={name} editable={editable} version={version} open={report === 'monthly'} />
-        </Report>
-      </div>
+      <section className={styles.reportBody} aria-label={t('org.usage_history')}>
+        <h3>{t('org.usage_history')}</h3>
+        <UsageHistory name={name} version={version} />
+      </section>
+      <section className={styles.reportBody} aria-label={t('org.usage_statement')}>
+        <h3>{t('org.usage_statement')}</h3>
+        <MonthlyUsage name={name} editable={editable} version={version} />
+      </section>
     </section>
   )
 }
 
-function Report({ title, open, onToggle, children }: { title: string; open: boolean; onToggle: () => void; children: ReactNode }) {
-  const id = useId()
-  return <div>
-    <h3 className={styles.reportTitle}>
-      <Button type="button" variant="ghost" color="neutral" size="small" aria-expanded={open} aria-controls={id} onClick={onToggle}
-        startIcon={<Icon name={open ? 'chevronDown' : 'chevron'} size={14} />}>{title}</Button>
-    </h3>
-    <section id={id} aria-label={title} hidden={!open} className={styles.reportBody}>{children}</section>
-  </div>
-}
-
-function MonthlyUsage({ name, editable, version, open }: { name: string; editable: boolean; version: number; open: boolean }) {
+function MonthlyUsage({ name, editable, version }: { name: string; editable: boolean; version: number }) {
   const t = useT()
   const currentMonth = new Date().toISOString().slice(0, 7)
   const [month, setMonth] = useState(currentMonth)
@@ -124,7 +112,6 @@ function MonthlyUsage({ name, editable, version, open }: { name: string; editabl
   const [error, setError] = useState('')
 
   useEffect(() => {
-    if (!open) return
     let active = true
     setStatement(null)
     setError('')
@@ -134,7 +121,7 @@ function MonthlyUsage({ name, editable, version, open }: { name: string; editabl
       if (active) setError(err instanceof Error ? err.message : String(err))
     })
     return () => { active = false }
-  }, [name, month, version, open])
+  }, [name, month, version])
 
   async function finalize() {
     if (!statement || statement.month !== month || !(await confirm(t('org.usage_statement_confirm')))) return
@@ -150,7 +137,6 @@ function MonthlyUsage({ name, editable, version, open }: { name: string; editabl
   }
 
   const shown = statement?.month === month ? statement : null
-  if (!open) return null
   return <>
     <div className={styles.controls}>
       <FormField className={styles.field} label={t('org.usage_month')}><Input type="month" size="small" value={month} max={currentMonth} disabled={saving}
@@ -163,7 +149,7 @@ function MonthlyUsage({ name, editable, version, open }: { name: string; editabl
       <p className="supporting-caption">{shown.finalized_at
         ? t('org.usage_statement_saved', { time: new Date(shown.finalized_at).toLocaleString() })
         : t('org.usage_statement_preview')}</p>
-      <dl className={styles.metrics}>
+      <dl className="record-pairs">
         <div><dt>{t('org.usage_storage_byte_days')}</dt><dd>{BigInt(shown.storage_byte_days).toLocaleString()}</dd></div>
         <div><dt>{t('org.usage_storage_days')}</dt><dd>{shown.storage_sample_days}</dd></div>
         <div><dt>{t('org.usage_ci_days')}</dt><dd>{shown.ci_covered_days}</dd></div>
@@ -183,14 +169,13 @@ function shiftDate(value: string, days: number) {
   return date.toISOString().slice(0, 10)
 }
 
-function UsageHistory({ name, version, open }: { name: string; version: number; open: boolean }) {
+function UsageHistory({ name, version }: { name: string; version: number }) {
   const t = useT()
   const [history, setHistory] = useState<OrgUsageHistory | null>(null)
   const [error, setError] = useState('')
   const [range, setRange] = useState<{ from: string; until: string }>()
 
   useEffect(() => {
-    if (!open) return
     let active = true
     setError('')
     Orgs.usageHistory(name, range).then(result => {
@@ -199,7 +184,7 @@ function UsageHistory({ name, version, open }: { name: string; version: number; 
       if (active) setError(err instanceof Error ? err.message : String(err))
     })
     return () => { active = false }
-  }, [name, range, version, open])
+  }, [name, range, version])
 
   const days = history?.days.filter(day => day.storage || day.ci).reverse() ?? []
   const download = history && new URLSearchParams({ format: 'csv', from: history.from, until: history.until })
@@ -212,7 +197,6 @@ function UsageHistory({ name, version, open }: { name: string; version: number; 
     setRange({ from, until: shiftDate(through, 1) })
   }
 
-  if (!open) return null
   return <>
     {error && <p role="alert" className="validation-message">{error}</p>}
     {!history && !error && <p role="status" className="supporting-caption">{t('common.loading')}</p>}

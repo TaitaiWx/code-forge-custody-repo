@@ -69,7 +69,7 @@ test('issue details and the epic report reflect saved estimates and logged minut
   }))
   const list = webURL + '/admin/' + slug + '/issues'
   await page.goto(list + '/1')
-  await page.getByRole('button', { name: /工时记录|Time tracking/ }).click()
+  await assertVisible(page.getByRole('heading', { name: /工时记录|Time tracking/ }))
   await page.getByLabel(/预估工时|Estimate in minutes/).fill('90')
   await page.getByRole('button', { name: /保存预估|Save estimate/ }).click()
   await assertVisible(page.getByText('1h 30m', { exact: true }))
@@ -84,7 +84,7 @@ test('issue details and the epic report reflect saved estimates and logged minut
   await page.locator('form').getByRole('button', { name: /^(新建|Create)$/ }).click()
   await page.getByLabel(/关联本仓库|Link an issue/).fill('#1')
   await page.getByRole('button', { name: /^(关联 Issue|Link issue)$/ }).click()
-  await assertVisible(page.getByText('@admin · 25m', { exact: true }))
+  await assertVisible(page.getByText(/^@admin\s*25m$/))
   await page.getByRole('link', { name: /Prepare release notes/ }).click()
   await assertVisible(page.getByRole('link', { name: 'Epic · Documentation' }))
 })

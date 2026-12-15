@@ -1,6 +1,7 @@
 import { Card } from 'minerva-design'
 import { useEffect, useState } from 'react'
-import { ApiError, Pipelines, type SASTReport, type SASTReportSummary } from '../api'
+import { Pipelines, type SASTReportSummary } from '../api'
+import { useReportDetail } from '../hooks/useReportDetail'
 import { useT } from '../i18n'
 import { PipelineStatusBadge } from './StatusBadge'
 import viewStyles from './SASTReports.module.css'
@@ -35,37 +36,20 @@ export default function SASTReports({ owner, name, pipelineID, status }: Pipelin
 
 function SASTReportCard({ owner, name, pipelineID, report }: PipelineRef & { report: SASTReportSummary }) {
   const t = useT()
-  const [detail, setDetail] = useState<SASTReport | null>(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
-
-  async function load() {
-    if (detail || loading) return
-    setLoading(true)
-    setError('')
-    try {
-      setDetail(await Pipelines.sastReport(owner, name, pipelineID, report.job_id))
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : t('common.failed'))
-    } finally {
-      setLoading(false)
-    }
-  }
+  const { ref, detail, loading, error } = useReportDetail({ owner, name, pipelineID, report }, Pipelines.sastReport)
 
   return (
-    <details className={viewStyles['sast-report-card-details']} onToggle={(event) => { if (event.currentTarget.open) void load() }}>
-      <summary className={viewStyles['sast-report-card-expander']}>
-        <span className={viewStyles['sast-report-card-detail']}>
-          <span className={viewStyles['sast-report-card-job-name']}>{report.job_name}</span>
-          <PipelineStatusBadge status={report.job_status} />
-          <span className="muted-copy">{report.scanner}</span>
-          <span className="muted-copy">{t('sast_reports.files', { count: report.scanned_files })}</span>
-          <span className={report.finding_count > 0 ? viewStyles['sast-report-card-warning'] : "muted-copy"}>
-            {t('sast_reports.findings', { count: report.finding_count })}
-          </span>
-          {!report.complete && <span className={viewStyles['sast-report-card-warning']}>{t('sast_reports.incomplete')}</span>}
+    <article ref={ref} className={viewStyles['sast-report-card-details']}>
+      <header className={viewStyles['sast-report-card-detail']}>
+        <span className={viewStyles['sast-report-card-job-name']}>{report.job_name}</span>
+        <PipelineStatusBadge status={report.job_status} />
+        <span className="muted-copy">{report.scanner}</span>
+        <span className="muted-copy">{t('sast_reports.files', { count: report.scanned_files })}</span>
+        <span className={report.finding_count > 0 ? viewStyles['sast-report-card-warning'] : "muted-copy"}>
+          {t('sast_reports.findings', { count: report.finding_count })}
         </span>
-      </summary>
+        {!report.complete && <span className={viewStyles['sast-report-card-warning']}>{t('sast_reports.incomplete')}</span>}
+      </header>
       {loading && <p className={viewStyles['sast-report-card-description']}>{t('common.loading')}</p>}
       {error && <p className={viewStyles['sast-report-card-status']} role="alert">{error}</p>}
       {detail?.findings.length === 0 && <p className={viewStyles['sast-report-card-description']}>{t('sast_reports.empty')}</p>}
@@ -89,6 +73,6 @@ function SASTReportCard({ owner, name, pipelineID, report }: PipelineRef & { rep
       {detail && detail.finding_count > detail.findings.length && (
         <p className={viewStyles['sast-report-card-description-flow']}>{t('sast_reports.limited', { count: detail.findings.length })}</p>
       )}
-    </details>
+    </article>
   )
 }

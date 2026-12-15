@@ -2,6 +2,7 @@ import { Button, Card, Select, SelectItem } from 'minerva-design'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AI, ApiError, RepoInsightsAPI, type AIRiskReport, type RepoInsights } from '../api'
+import { LanguageLegend } from '../components/LanguageBar'
 import { useLang, useT } from '../i18n'
 import { repositoryFilePage } from '../repoPaths'
 import viewStyles from './Insights.module.css'
@@ -71,15 +72,7 @@ export default function InsightsView() {
                 style={{ width: `${l.pct}%`, backgroundColor: langColor(i) }} />
             ))}
           </div>
-          <div className={viewStyles['insights-view-row-flow']}>
-            {languages.map((l, i) => (
-              <div key={l.lang} className={viewStyles['insights-view-legend-row']}>
-                <span className={viewStyles['insights-view-legend-swatch']} style={{ backgroundColor: langColor(i) }} />
-                <span className="muted-copy">{l.lang}</span>
-                <span className="secondary-copy">{l.pct}%</span>
-              </div>
-            ))}
-          </div>
+          <LanguageLegend items={languages.map((l, i) => ({ name: l.lang, color: langColor(i), pct: l.pct }))} />
         </Card>
       )}
 

@@ -38,26 +38,9 @@
 .insights-view-viewport {
   display: flex;
   height: 0.5rem;
+  margin-bottom: var(--space-2);
   overflow: hidden;
   border-radius: .375rem;
-}
-.insights-view-row-flow {
-  margin-top: var(--space-2);
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  font-size: 0.75rem;
-  line-height: 1rem;
-}
-.insights-view-legend-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-}
-.insights-view-legend-swatch {
-  height: 0.5rem;
-  width: 0.5rem;
-  border-radius: 624.9375rem;
 }
 .insights-view-detail-small { font-size: 0.875rem; line-height: 1.25rem; }
 .insights-view-contributor-row {

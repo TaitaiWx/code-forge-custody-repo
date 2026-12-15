@@ -1,6 +1,7 @@
 import { Card } from 'minerva-design'
 import { useEffect, useState } from 'react'
-import { ApiError, Pipelines, type DependencyFinding, type DependencyReport, type DependencyReportSummary } from '../api'
+import { ApiError, Pipelines, type DependencyFinding, type DependencyReportSummary } from '../api'
+import { useReportDetail } from '../hooks/useReportDetail'
 import { useT } from '../i18n'
 import RelativeTime from './RelativeTime'
 import { PipelineStatusBadge } from './StatusBadge'
@@ -52,44 +53,24 @@ export default function DependencyReports({ owner, name, pipelineID, status }: P
 
 function DependencyReportCard({ owner, name, pipelineID, report }: PipelineRef & { report: DependencyReportSummary }) {
   const t = useT()
-  const [detail, setDetail] = useState<DependencyReport | null>(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [open, setOpen] = useState(false)
-
-  useEffect(() => {
-    if (!open) return
-    let canceled = false
-    setLoading(true)
-    setError('')
-    Pipelines.dependencyReport(owner, name, pipelineID, report.job_id).then((next) => {
-      if (!canceled) setDetail(next)
-    }).catch((err: unknown) => {
-      if (!canceled) setError(err instanceof ApiError ? err.message : t('common.failed'))
-    }).finally(() => {
-      if (!canceled) setLoading(false)
-    })
-    return () => { canceled = true }
-  }, [open, owner, name, pipelineID, report.job_id, report.created_at, report.rescan?.status, report.rescan?.checked_at, t])
+  const { ref, detail, loading, error } = useReportDetail({ owner, name, pipelineID, report }, Pipelines.dependencyReport)
 
   return (
-    <details className={viewStyles['dependency-report-card-details']} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className={viewStyles['dependency-report-card-expander']}>
-        <span className={viewStyles['dependency-report-card-detail']}>
-          <span className={viewStyles['dependency-report-card-job-name']}>{report.job_name}</span>
-          <PipelineStatusBadge status={report.job_status} />
-          <span className="muted-copy">{t('dependency_reports.packages', { count: report.package_count })}</span>
-          <span className={report.finding_count ? viewStyles['dependency-report-card-warning'] : "muted-copy"}>
-            {t('dependency_reports.findings', { count: report.finding_count })}
-          </span>
-          <span className="quiet-caption"><RelativeTime date={report.created_at} /></span>
-          {report.rescan && (
-            <span className={report.rescan.finding_count || report.rescan.status === 'unavailable' ? viewStyles['dependency-report-card-warning'] : "muted-copy"}>
-              {t(`dependency_reports.rescan.${report.rescan.status}`, { count: report.rescan.finding_count })}
-            </span>
-          )}
+    <article ref={ref} className={viewStyles['dependency-report-card-details']}>
+      <header className={viewStyles['dependency-report-card-detail']}>
+        <span className={viewStyles['dependency-report-card-job-name']}>{report.job_name}</span>
+        <PipelineStatusBadge status={report.job_status} />
+        <span className="muted-copy">{t('dependency_reports.packages', { count: report.package_count })}</span>
+        <span className={report.finding_count ? viewStyles['dependency-report-card-warning'] : "muted-copy"}>
+          {t('dependency_reports.findings', { count: report.finding_count })}
         </span>
-      </summary>
+        <span className="quiet-caption"><RelativeTime date={report.created_at} /></span>
+        {report.rescan && (
+          <span className={report.rescan.finding_count || report.rescan.status === 'unavailable' ? viewStyles['dependency-report-card-warning'] : "muted-copy"}>
+            {t(`dependency_reports.rescan.${report.rescan.status}`, { count: report.rescan.finding_count })}
+          </span>
+        )}
+      </header>
       {loading && <p className={viewStyles['dependency-report-card-description']}>{t('dependency_reports.loading')}</p>}
       {error && <p className={viewStyles['dependency-report-card-status']} role="alert">{error}</p>}
       {detail && (
@@ -107,7 +88,7 @@ function DependencyReportCard({ owner, name, pipelineID, report }: PipelineRef &
           )}
         </>
       )}
-    </details>
+    </article>
   )
 }
 

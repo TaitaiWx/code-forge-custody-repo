@@ -67,21 +67,21 @@ git push -u origin ${state.default_branch}`
           <Button variant="ghost" color="neutral" size="small" onClick={() => copy(pushExisting)}>{t('common.copy')}</Button>
         </div>
       </section>
-      <details>
-        <summary>{t('emptyrepo.clone.title')}</summary>
+      <section>
+        <h3>{t('emptyrepo.clone.title')}</h3>
         <CloneRow label={t('emptyrepo.clone.http')} value={httpClone} onCopy={copy} />
         <CloneRow label={t('emptyrepo.clone.ssh')} value={sshClone} onCopy={copy} />
-      </details>
+      </section>
       {fp?.fingerprint && (
-        <details>
-          <summary>{t('emptyrepo.fingerprint.title')}</summary>
+        <section>
+          <h3>{t('emptyrepo.fingerprint.title')}</h3>
           <p>{t('emptyrepo.fingerprint.help')}</p>
           <div className={viewStyles.command}>
             <code>{fp.fingerprint}</code>
             <Button variant="ghost" color="neutral" size="small" onClick={() => copy(fp.fingerprint)}>{t('emptyrepo.fingerprint.copy')}</Button>
           </div>
-          {fp.public_key && <details><summary>authorized_keys</summary><code>{fp.public_key}</code></details>}
-        </details>
+          {fp.public_key && <CloneRow label="authorized_keys" value={fp.public_key} onCopy={copy} />}
+        </section>
       )}
     </section>
   )

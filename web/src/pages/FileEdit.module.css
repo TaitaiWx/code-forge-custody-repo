@@ -1,10 +1,10 @@
 .form, .pane { min-width: 0; display: grid; align-content: start; gap: var(--space-3); }
-.header, .header h2, .header span, .explorer header, .tabs, .tabs > div, .summary, .summary span {
+.header, .header h2, .header span, .explorer header, .tabs, .tabs > div {
   display: flex;
   align-items: center;
   gap: var(--space-2);
 }
-.header, .summary { flex-wrap: wrap; }
+.header { flex-wrap: wrap; }
 .header h2 {
   font: var(--heading-section-weight) var(--heading-section-size)/var(--heading-section-line) var(--font-display);
   letter-spacing: var(--heading-section-tracking);
@@ -57,9 +57,9 @@
 .pane > *, .commit > * { min-width: 0; }
 .pane label, .summary { overflow-wrap: anywhere; }
 .commit { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space-3); }
-.summary { gap: .4rem 1.1rem; font-size: .85rem; color: var(--text-secondary-color); }
+.summary { display: grid; min-width: 0; gap: var(--space-2); font-size: .85rem; color: var(--text-secondary-color); }
 .summary b { font-weight: 550; }
-.summary code { font: .82rem var(--font-mono); }
+.summary code { white-space: normal; font: .82rem var(--font-mono); }
 @container (max-width: 45rem) {
   .workspace, .commit { grid-template-columns: minmax(0, 1fr); }
   .scroll { max-height: 10rem; }

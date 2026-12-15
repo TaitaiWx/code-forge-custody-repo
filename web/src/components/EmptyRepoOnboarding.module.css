@@ -1,13 +1,12 @@
-.section { display: grid; gap: var(--space-5); max-width: 55rem; }
+.section { display: grid; gap: var(--space-5); max-width: 55rem; grid-template-columns: minmax(0, 1fr); }
 .section header { display: flex; flex-wrap: wrap; gap: .875rem; align-items: center; justify-content: space-between; }
 .section h2 {
   font: var(--heading-title-weight) var(--heading-title-size)/var(--heading-title-line) var(--font-display);
   letter-spacing: var(--heading-title-tracking);
 }
-.section h3, .section summary { font-size: .875rem; font-weight: 600; }
-.section summary { cursor: pointer; width: fit-content; }
+.section h3 { font-size: .875rem; font-weight: 600; }
 .section p, .section small { color: rgb(var(--c-fg-muted)); font-size: .8125rem; margin-top: .3125rem; }
-.section details > :not(summary) { margin-top: var(--space-2-5); }
+.section section > div + div { margin-top: var(--space-2-5); }
 .section pre, .section code { overflow-wrap: anywhere; white-space: pre-wrap; font: .75rem/1.65 var(--font-mono); user-select: all; }
 .command { display: flex; align-items: start; justify-content: space-between; gap: var(--space-1-5); padding: .6875rem; background: rgb(var(--c-bg-subtle)); border-radius: .4375rem; margin-top: .4375rem; }
 .command pre { margin: 0; }

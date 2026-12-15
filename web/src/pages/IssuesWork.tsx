@@ -77,7 +77,6 @@ export function IssueWork({ owner, name, number }: IssueRef) {
   const project = repositoryPage(owner, name)
   const base = `/api/repos${project}/issues/${number}`
   const { data, status, busy, update } = useWorkData<IssueTime>(base + '/time')
-  const [expanded, setExpanded] = useState(false)
   const [estimate, setEstimate] = useState<string>()
   const [minutes, setMinutes] = useState('')
   const [day, setDay] = useState(localDate)
@@ -86,17 +85,16 @@ export function IssueWork({ owner, name, number }: IssueRef) {
 
   return <section className={styles.issue}>
     <div className={styles.line}>
-      <Button size="small" variant="ghost" color="neutral" aria-expanded={expanded}
-        startIcon={<Icon name="clock" size={15} />} onClick={() => setExpanded(!expanded)}>
-        {zh ? '工时记录' : 'Time tracking'}
-      </Button>
+      <h3>{zh ? '工时记录' : 'Time tracking'}</h3>
       <span>{zh ? '已用' : 'Logged'} <strong>{duration(data.spent_minutes)}</strong></span>
       <span>{zh ? '预估' : 'Estimate'} <strong>{data.estimate_minutes ? duration(data.estimate_minutes) : '—'}</strong></span>
-      {data.epics.map(epic => <Link key={epic.id} to={`${repositoryPage(epic.owner, epic.name)}/issues?view=work&epic_id=${epic.id}`}>
-        Epic · {epic.title}
-      </Link>)}
     </div>
-    {expanded && <div className={styles.expanded}>
+    {data.epics.length > 0 && <ul className="record-list">
+      {data.epics.map(epic => <li key={epic.id}>
+        <Link to={`${repositoryPage(epic.owner, epic.name)}/issues?view=work&epic_id=${epic.id}`}>Epic · {epic.title}</Link>
+      </li>)}
+    </ul>}
+    <div className={styles.timeLog}>
       {canWrite && <>
         <form className={styles.controls} onSubmit={event => {
           event.preventDefault()
@@ -149,7 +147,7 @@ export function IssueWork({ owner, name, number }: IssueRef) {
             }}>{t('common.delete')}</Button>}
         </li>)}
       </ul>}
-    </div>}
+    </div>
   </section>
 }
 
@@ -257,10 +255,14 @@ export function WorkReport({ owner, name }: Project) {
         <div><span>{zh ? '预估总工时' : 'Total estimate'}</span><strong>{duration(data.estimate_minutes)}</strong></div>
         <div><span>{zh ? '实际用时' : 'Time logged'}</span><strong>{duration(data.spent_minutes)}</strong></div>
       </div>
-      {data.contributors.length > 0 && <div className={styles.line}>
-        <strong>{zh ? '成员工时' : 'Time by contributor'}</strong>
-        {data.contributors.map(c => <span key={c.author}>@{c.author} · {duration(c.spent_minutes)}</span>)}
-      </div>}
+      {data.contributors.length > 0 && <section className="record-list">
+        <h3>{zh ? '成员工时' : 'Time by contributor'}</h3>
+        <ul className="record-pairs">
+          {data.contributors.map(c => <li key={c.author}>
+            <span>@{c.author}</span><strong>{duration(c.spent_minutes)}</strong>
+          </li>)}
+        </ul>
+      </section>}
       <DataTable<ReportRow> aria-label={zh ? 'Issue 工时' : 'Time by issue'} size="small" scroll={{ x: 650 }}
         data={data.issues} rowKey={row => `${row.owner}/${row.name}#${row.number}`}
         emptyText={zh ? '此范围内暂无可见的 Issue' : 'No visible issues in this scope'}
