@@ -90,6 +90,39 @@ macro_rules! push_query {
 }
 
 impl Store {
+    /// Recover the published range when a direct merge has no retained review refs.
+    pub async fn published_merge_range(
+        &self,
+        pull: &crate::PullRequest,
+    ) -> Result<Option<[String; 2]>> {
+        #[derive(serde::Deserialize)]
+        struct Range {
+            old_sha: String,
+            new_sha: String,
+        }
+        if pull.merge_event_id.is_empty() {
+            return Ok(None);
+        }
+        let key = push_event_key(
+            &pull.merge_event_id,
+            &format!("refs/heads/{}", pull.target_branch),
+            "push",
+        );
+        let payload: Option<String> = push_query!(
+            self,
+            sqlx::query_scalar("SELECT payload FROM activity_log WHERE repo_id = $1 AND push_event_key = $2 AND kind = 'push'")
+                .bind(pull.repo_id).bind(key),
+            fetch_optional
+        )?;
+        let Some(payload) = payload else {
+            return Ok(None);
+        };
+        let range: Range = serde_json::from_str(&payload)?;
+        Ok((!range.old_sha.is_empty()
+            && Some(range.new_sha.as_str()) == pull.merge_commit.as_deref())
+        .then_some([range.old_sha, range.new_sha]))
+    }
+
     /// Resolves a journal pusher for historical activity attribution.
     pub async fn push_effect_actor(&self, pusher: &str) -> Result<Option<i64>> {
         if pusher.is_empty() {

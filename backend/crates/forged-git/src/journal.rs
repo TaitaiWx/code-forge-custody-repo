@@ -214,6 +214,7 @@ fn parse_updates(mut input: impl BufRead, ref_transaction: bool) -> Result<Vec<R
             && (before == after
                 || !name.starts_with("refs/")
                 || name.starts_with(JOURNAL_REFS)
+                || name.starts_with(crate::compare::PULL_REFS)
                 || before.starts_with("ref:")
                 || after.starts_with("ref:"))
         {

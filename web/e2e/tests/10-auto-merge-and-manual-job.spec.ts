@@ -170,6 +170,7 @@ test('all PR workflows must pass before an armed pull request merges', { timeout
     }, 12_000)
   }
 
+  const original = await request.get(pull + '/diff', { headers }).expect(200)
   const armed = await request.put(pull + '/auto-merge', { headers, data: { style: 'squash' } })
   assert.equal(armed.status, 200)
   await run(newer)
@@ -184,6 +185,10 @@ test('all PR workflows must pass before an armed pull request merges', { timeout
     const result = response.body as { state: string }
     assert.equal(result.state, 'merged')
   }, 15_000)
+  const { head_sha, commits, files } = original.body
+  assert.partialDeepStrictEqual((await request.get(pull + '/diff', { headers }).expect(200)).body,
+    { head_sha, commits, files, ahead: 1 })
+  assert.deepEqual((await request.get(pull + '/head', { headers }).expect(200)).body, { head_sha })
   const pipelines = await request.get(api + '/pipelines', { headers })
   assert.ok(pipelines.ok)
   const runs = pipelines.body as { id: number; status: string }[]

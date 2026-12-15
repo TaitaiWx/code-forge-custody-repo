@@ -5,7 +5,7 @@ import { openBrowser } from '../browser.ts'
 import { assertVisible, eventually } from '../assertions.ts'
 import { request, signIn } from '../request.ts'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import path from 'path'
 
@@ -83,28 +83,30 @@ test('PR: review a real patch in unified and split views', async (context) => {
   assert.equal(create.status, 201)
   const repository = `${forge.baseURL}/api/repos/admin/pr-diff-e2e`
   const tmp = mkdtempSync(path.join(tmpdir(), 'forged-e2e-git-'))
-  try {
-    const git = (args: string[]) => execFileSync('git', args, { cwd: tmp })
-    git(['init', '-q', '-b', 'main'])
-    git(['config', 'user.email', 'e2e@example.test'])
-    git(['config', 'user.name', 'Forge E2E'])
-    git(['config', 'commit.gpgsign', 'false'])
-    writeFileSync(path.join(tmp, 'README.md'), '# pr-e2e\n')
-    git(['add', '.'])
-    git(['commit', '-qm', 'initial'])
-    const remote = new URL('/admin/pr-diff-e2e.git', webURL)
-    remote.username = 'admin'
-    remote.password = adminPassword
-    git(['push', '-q', remote.href, 'main'])
-    git(['checkout', '-qb', 'feature/x'])
-    writeFileSync(path.join(tmp, 'README.md'), '# Proposed release notes\n')
-    writeFileSync(path.join(tmp, 'feature.txt'), 'feature content\n')
-    git(['add', '.'])
-    git(['commit', '-qm', 'add feature'])
-    git(['push', '-q', remote.href, 'feature/x'])
-  } finally {
-    rmSync(tmp, { recursive: true, force: true })
-  }
+  context.after(() => rmSync(tmp, { recursive: true, force: true }))
+  const git = (args: string[]) => execFileSync('git', args, { cwd: tmp })
+  git(['init', '-q', '-b', 'main'])
+  git(['config', 'user.email', 'e2e@example.test'])
+  git(['config', 'user.name', 'Forge E2E'])
+  git(['config', 'commit.gpgsign', 'false'])
+  writeFileSync(path.join(tmp, 'README.md'), '# pr-e2e\n')
+  git(['add', '.'])
+  const workflow = '.forge/workflow.yaml'
+  mkdirSync(path.join(tmp, '.forge'))
+  writeFileSync(path.join(tmp, workflow), 'on: [merge_queue]\njobs:\n  check:\n    steps:\n      - run: echo validated\n')
+  git(['add', workflow])
+  git(['commit', '-qm', 'initial'])
+  const remote = new URL('/admin/pr-diff-e2e.git', webURL)
+  remote.username = 'admin'
+  remote.password = adminPassword
+  git(['push', '-q', remote.href, 'main'])
+  git(['checkout', '-qb', 'feature/x'])
+  writeFileSync(path.join(tmp, 'README.md'), '# Proposed release notes\n')
+  git(['commit', '-qam', 'Update notes'])
+  writeFileSync(path.join(tmp, 'feature.txt'), 'feature content\n')
+  git(['add', '.'])
+  git(['commit', '-qm', 'add feature'])
+  git(['push', '-q', remote.href, 'feature/x'])
 
   const r = await request.post(repository + '/prs', {
     headers,
@@ -119,8 +121,9 @@ test('PR: review a real patch in unified and split views', async (context) => {
     headers: { Cookie: forge.cookieJar },
   })
   assert.ok(d.ok)
-  const diff = d.body as { ahead: number }
-  assert.ok(diff.ahead > 0)
+  const diff = d.body as { ahead: number; files: unknown[]; commits: unknown[]; head_sha: string }
+  assert.equal(diff.ahead, 2)
+  assert.equal(diff.files.length, 2)
 
   const labelURL = repository + '/labels'
   async function createLabel(name: string) {
@@ -183,4 +186,23 @@ test('PR: review a real patch in unified and split views', async (context) => {
 
   await request.put(detailURL + '/labels', { headers, data: { label_ids: [] } }).expect(204)
   assert.deepEqual(await assignedLabels(), [])
+
+  await request.put(repository + '/merge-queue', { headers, data: { branch: 'main', workflow } }).expect(200)
+  await request.put(detailURL + '/merge-queue', { headers, data: {} }).expect(202)
+  await eventually(async () => {
+    const current = await request.get(detailURL, { headers }).expect(200)
+    assert.partialDeepStrictEqual(current.body, { state: 'merged' })
+  }, 20_000)
+  git(['push', '-q', remote.href, '--delete', 'feature/x'])
+  const merged = await request.get(`${repository}/pulls/${pr.number}/diff`, { headers }).expect(200)
+  assert.partialDeepStrictEqual(merged.body, {
+    ahead: 2, head_sha: diff.head_sha, commits: diff.commits, files: diff.files,
+  })
+  await page.reload()
+  await assertVisible(page.getByText(/^(提交|Commits)\s*2$/))
+  await assertVisible(page.getByText(/^(文件|Files)\s*2$/))
+  await assertVisible(file)
+  await page.getByText(/^(提交|Commits)\s*2$/).click()
+  await assertVisible(page.getByText('Update notes', { exact: true }))
+  await assertVisible(page.getByText('add feature', { exact: true }))
 })
