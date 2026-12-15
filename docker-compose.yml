@@ -71,13 +71,13 @@ services:
       FORGED_OTEL_HEADERS: "${FORGED_OTEL_HEADERS:-}"
       FORGED_OTEL_SAMPLE: "${FORGED_OTEL_SAMPLE:-}"
 
-      # Optional SMTP for password reset / email verify / mention emails.
-      # FORGED_SMTP_HOST: smtp.example.com
-      # FORGED_SMTP_PORT: "587"
-      # FORGED_SMTP_USERNAME: noreply@example.com
-      # FORGED_SMTP_PASSWORD: change-me
-      # FORGED_SMTP_FROM: forged@example.com
-      # FORGED_SMTP_TLS: "true"
+      FORGED_PAGES_DOMAINS: "${FORGED_PAGES_DOMAINS:-}"
+      FORGED_SMTP_HOST: "${FORGED_SMTP_HOST:-}"
+      FORGED_SMTP_PORT: "${FORGED_SMTP_PORT:-587}"
+      FORGED_SMTP_USERNAME: "${FORGED_SMTP_USERNAME:-}"
+      FORGED_SMTP_PASSWORD: "${FORGED_SMTP_PASSWORD:-}"
+      FORGED_SMTP_FROM: "${FORGED_SMTP_FROM:-}"
+      FORGED_SMTP_TLS: "${FORGED_SMTP_TLS:-false}"
 
       # Optional AI provider (OpenAI-compatible, e.g. DeepSeek).
       # FORGED_AI_BASE_URL: https://api.deepseek.com/v1

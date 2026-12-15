@@ -116,17 +116,6 @@ impl Store {
         if setup_occupied(&mut tx).await? {
             return Err(BrowserSetupError::SetupComplete);
         }
-        // Initial setup selects the durable audit dispatcher unless audit
-        // sinks are already configured.
-        storage_query!(
-            &mut tx,
-            sqlx::query(
-                "UPDATE audit_delivery_control SET engine = 'rust'
-                 WHERE id = 1 AND engine = 'go' AND NOT EXISTS (SELECT 1 FROM audit_sinks)"
-            ),
-            execute
-        )
-        .context("select initial audit delivery engine")?;
         let identity = insert_account(&mut tx, username, email, password, true).await?;
         let sql = "INSERT INTO audit_events (ts, action, target_type, target_id, target_name, ip, user_agent, detail)
             VALUES ($1, 'site.setup', 'user', $2, $3, $4, $5, '{\"admin\":true}')";

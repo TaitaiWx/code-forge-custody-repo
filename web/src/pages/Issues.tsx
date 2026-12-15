@@ -1,6 +1,6 @@
 import { Alert, Button, LoadingState, SegmentedControl, Input, Textarea } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, Issues as IssueApi, type Comment, type Issue } from '../api'
 import StatusBadge from '../components/StatusBadge'
 import { GitHubDiscussion, ThreadEntry, ThreadStream } from '../components/ThreadTimeline'
@@ -13,16 +13,29 @@ import Markdown from '../components/Markdown'
 import ReactionsPicker from '../components/ReactionsPicker'
 import { toast } from '../components/Toast'
 import { useLang, useT } from '../i18n'
+import { IssueWork, WorkReport } from './IssuesWork'
+import { repositoryPage } from '../repoPaths'
 import viewStyles from './Issues.module.css'
 
 export default function IssueList() {
-  const { canContribute } = useRepositoryAccess()
+  const [params] = useSearchParams()
+  const { viewer } = useRepositoryAccess()
+  const { owner = '', name = '' } = useParams()
+  if (viewer && params.get('view') === 'work') {
+    return <WorkReport key={`${owner}/${name}`} owner={owner} name={name} />
+  }
+  return <DiscussionList />
+}
+
+function DiscussionList() {
+  const { canContribute, viewer } = useRepositoryAccess()
+  const [lang] = useLang()
   const t = useT()
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   const states = ['open', 'closed', 'all']
   const { state, setSearch, items, error, onRetry, pager } = useDiscussionPage(owner, name, 'issues', states)
   const navigate = useNavigate()
-  const path = `/${owner}/${name}/issues`
+  const path = `${repositoryPage(owner, name)}/issues`
 
   return (
     <WorkflowList title={t('issues.title')} icon="issue" loading={items === null} empty={!items?.length}
@@ -30,9 +43,11 @@ export default function IssueList() {
       filters={<SegmentedControl size="small" aria-label={t('work.status')} value={state}
         onChange={(value) => setSearch({ state: value })}
         options={states.map((value) => ({ value, label: t(`issues.tab.${value}`) }))} />}
-      actions={canContribute && <>
-        <Button variant="solid" size="small" startIcon={<Icon name="plus" size={14} />}
-          onClick={() => navigate(`${path}/new`)}>{t('issues.new')}</Button>
+      actions={<>
+        {viewer && <Button variant="outline" color="neutral" size="small" startIcon={<Icon name="clock" size={14} />}
+          onClick={() => setSearch({ view: 'work' })}>{lang === 'zh' ? 'Epic 与工时报表' : 'Epics & time report'}</Button>}
+        {canContribute && <Button variant="solid" size="small" startIcon={<Icon name="plus" size={14} />}
+          onClick={() => navigate(`${path}/new`)}>{t('issues.new')}</Button>}
       </>}>
       {items?.map((item) => (
         <WorkflowRow key={item.id} to={`${path}/${item.number}`} number={item.number} title={item.title} state={item.state}
@@ -205,6 +220,7 @@ function IssueThread({ owner, name, num }: { owner: string; name: string; num: n
             </form>
           )}
         </div>
+        {viewer && <IssueWork owner={owner} name={name} number={issue.number} />}
       </div>
 
       <div className={viewStyles.headerDivider} aria-hidden="true" />

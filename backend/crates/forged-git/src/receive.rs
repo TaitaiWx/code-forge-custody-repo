@@ -1,10 +1,9 @@
 use crate::read_process::{command_for_path, lock_git_shared};
 use crate::{GitProcess, PackTransport, ReadRepository, nofollow_options};
 use anyhow::{Context, Result, ensure};
-use sha2::{Digest, Sha256};
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File, Permissions};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -24,16 +23,6 @@ if [ "$1" = prepared ] && [ -n "${FORGED_LITERAL_REF:-}" ]; then
 fi
 exec "$FORGED_REF_EXECUTABLE" git-record-ref-transaction "$@"
 "#;
-
-// SHA-256 fingerprints of previously installed Forge-managed hook scripts
-// that are safe to upgrade in place without clobbering custom hooks.
-const GO_PRE_RECEIVE: &[&str] = &[
-    "8f3f7a527a3c46e90f424c00a191df64284cb777bb36eb89078e87a711c918ab",
-    "e1ce19307c46931084aa9725c9f3065755ad8226c83fb088e61d0d5fa0affb25",
-    "8a6cd8bdcc2429cd289e23b770b8c8c346cca6fab2b9ccbb45aebfd271133938",
-];
-const GO_REFERENCE_TRANSACTION: &[&str] =
-    &["57a9e6bfc334aa15e70b5e6cdc50f33b8b214fc776036ee5192e41162876ebe6"];
 
 pub struct ReceiveEnvironment<'a> {
     pub data_dir: &'a Path,
@@ -319,16 +308,16 @@ fn check_repository_hooks(directory: &Path) -> Result<()> {
         Err(error) => return Err(error).context("inspect repository Git hooks directory"),
     }
 
-    for (name, managed) in [
-        ("pre-receive", GO_PRE_RECEIVE),
-        ("reference-transaction", GO_REFERENCE_TRANSACTION),
-        ("update", &[][..]),
-        ("proc-receive", &[][..]),
-        ("post-receive", &[][..]),
-        ("post-update", &[][..]),
-        ("push-to-checkout", &[][..]),
-        ("post-index-change", &[][..]),
-        ("pre-auto-gc", &[][..]),
+    for name in [
+        "pre-receive",
+        "reference-transaction",
+        "update",
+        "proc-receive",
+        "post-receive",
+        "post-update",
+        "push-to-checkout",
+        "post-index-change",
+        "pre-auto-gc",
     ] {
         let path = directory.join(name);
         let metadata = match fs::symlink_metadata(&path) {
@@ -336,25 +325,8 @@ fn check_repository_hooks(directory: &Path) -> Result<()> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error).with_context(|| format!("inspect Git hook {name}")),
         };
-        ensure!(metadata.is_file(), "unsupported repository Git hook {name}");
-        if metadata.permissions().mode() & 0o111 == 0 {
-            continue;
-        }
-
         ensure!(
-            !managed.is_empty(),
-            "unsupported repository Git hook {name}"
-        );
-        let mut content = Vec::new();
-        nofollow_options()
-            .read(true)
-            .open(path)
-            .with_context(|| format!("open Git hook {name}"))?
-            .take(4096)
-            .read_to_end(&mut content)?;
-        let digest = hex::encode(Sha256::digest(content));
-        ensure!(
-            managed.contains(&digest.as_str()),
+            metadata.is_file() && metadata.permissions().mode() & 0o111 == 0,
             "unsupported repository Git hook {name}"
         );
     }

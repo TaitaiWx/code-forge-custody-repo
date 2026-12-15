@@ -62,33 +62,33 @@ tests:
             exp_annotations:
               summary: Forge has more than 20 queued pipelines or Runner jobs for 15 minutes
 
-  - name: The local worker alert distinguishes Rust scheduler and executor queues
+  - name: The local worker alert distinguishes scheduler and executor queues
     interval: 1m
     input_series:
-      - series: 'forged_ci_workers{job="forged",instance="go"}'
+      - series: 'forged_ci_workers{job="forged",instance="queue-only"}'
         values: '0+0x8'
-      - series: 'forged_ci_queue_depth{job="forged",instance="go"}'
+      - series: 'forged_ci_queue_depth{job="forged",instance="queue-only"}'
         values: '3+0x8'
-      - series: 'forged_ci_workers{job="forged",instance="rust-external"}'
+      - series: 'forged_ci_workers{job="forged",instance="external"}'
         values: '0+0x8'
-      - series: 'forged_ci_queue_depth{job="forged",instance="rust-external"}'
+      - series: 'forged_ci_queue_depth{job="forged",instance="external"}'
         values: '3+0x8'
-      - series: 'forged_ci_local_queued_jobs{job="forged",instance="rust-external"}'
+      - series: 'forged_ci_local_queued_jobs{job="forged",instance="external"}'
         values: '0+0x8'
-      - series: 'forged_ci_workers{job="forged",instance="rust-local"}'
+      - series: 'forged_ci_workers{job="forged",instance="local"}'
         values: '0+0x8'
-      - series: 'forged_ci_queue_depth{job="forged",instance="rust-local"}'
+      - series: 'forged_ci_queue_depth{job="forged",instance="local"}'
         values: '0+0x8'
-      - series: 'forged_ci_local_queued_jobs{job="forged",instance="rust-local"}'
+      - series: 'forged_ci_local_queued_jobs{job="forged",instance="local"}'
         values: '3+0x8'
     alert_rule_test:
       - eval_time: 6m
         alertname: ForgedCINoWorkers
         exp_alerts:
-          - exp_labels: {job: forged, instance: go, severity: critical}
+          - exp_labels: {job: forged, instance: queue-only, severity: critical}
             exp_annotations:
               summary: Forge has queued CI work with no available workers or online runners
-          - exp_labels: {job: forged, instance: rust-local, severity: critical}
+          - exp_labels: {job: forged, instance: local, severity: critical}
             exp_annotations:
               summary: Forge has queued CI work with no available workers or online runners
 

@@ -55,7 +55,7 @@ CREATE FUNCTION queue_audit_sink_delivery() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-    IF NEW.action <> '' AND (SELECT engine FROM audit_delivery_control WHERE id = 1) = 'rust' THEN
+    IF NEW.action <> '' THEN
         INSERT INTO audit_sink_deliveries (sink_id, event_id, generation)
         SELECT sink.id, NEW.id, sink.delivery_generation
         FROM audit_sinks AS sink
@@ -249,10 +249,8 @@ ALTER SEQUENCE alert_deliveries_id_seq OWNED BY alert_deliveries.id;
 
 CREATE TABLE alert_evaluator (
     id bigint NOT NULL,
-    engine text DEFAULT 'go'::text NOT NULL,
     lease_token text DEFAULT ''::text NOT NULL,
     lease_until_ms bigint DEFAULT 0 NOT NULL,
-    CONSTRAINT alert_evaluator_engine_check CHECK ((engine = ANY (ARRAY['go'::text, 'rust'::text]))),
     CONSTRAINT alert_evaluator_id_check CHECK ((id = 1))
 );
 
@@ -282,13 +280,6 @@ CREATE SEQUENCE alerts_id_seq
     CACHE 1;
 
 ALTER SEQUENCE alerts_id_seq OWNED BY alerts.id;
-
-CREATE TABLE audit_delivery_control (
-    id bigint NOT NULL,
-    engine text NOT NULL,
-    CONSTRAINT audit_delivery_control_engine_check CHECK ((engine = ANY (ARRAY['go'::text, 'rust'::text]))),
-    CONSTRAINT audit_delivery_control_id_check CHECK ((id = 1))
-);
 
 CREATE TABLE audit_events (
     id bigint NOT NULL,
@@ -794,7 +785,9 @@ CREATE TABLE issue_comments (
     issue_id bigint NOT NULL,
     author_id bigint NOT NULL,
     body text NOT NULL,
-    created_at text NOT NULL
+    created_at text NOT NULL,
+    github_key TEXT,
+    github_author TEXT
 );
 
 CREATE SEQUENCE issue_comments_id_seq
@@ -822,7 +815,11 @@ CREATE TABLE issues (
     created_at text NOT NULL,
     updated_at text NOT NULL,
     closed_at text,
-    milestone_id bigint
+    milestone_id bigint,
+    github_key TEXT,
+    github_author TEXT,
+    assignee_id bigint,
+    estimate_minutes BIGINT NOT NULL DEFAULT 0 CHECK (estimate_minutes BETWEEN 0 AND 5256000)
 );
 
 CREATE SEQUENCE issues_id_seq
@@ -1075,7 +1072,12 @@ CREATE TABLE notifications (
     summary text NOT NULL,
     url text DEFAULT ''::text NOT NULL,
     created_at text NOT NULL,
-    read_at text
+    read_at text,
+    mail_due_ms BIGINT,
+    mail_attempts BIGINT NOT NULL DEFAULT 0,
+    mail_status TEXT NOT NULL DEFAULT 'off',
+    mail_actor_id BIGINT,
+    mail_digest_ms BIGINT
 );
 
 CREATE SEQUENCE notifications_id_seq
@@ -1298,7 +1300,9 @@ CREATE TABLE pr_comments (
     pr_id bigint NOT NULL,
     author_id bigint NOT NULL,
     body text NOT NULL,
-    created_at text NOT NULL
+    created_at text NOT NULL,
+    github_key TEXT,
+    github_author TEXT
 );
 
 CREATE SEQUENCE pr_comments_id_seq
@@ -1413,7 +1417,11 @@ CREATE TABLE pull_requests (
     auto_merge_body text DEFAULT ''::text NOT NULL,
     auto_merge_armed_at text,
     auto_merge_armed_head_sha text DEFAULT ''::text NOT NULL,
-    merge_event_id text DEFAULT ''::text NOT NULL
+    merge_event_id text DEFAULT ''::text NOT NULL,
+    github_key TEXT,
+    github_author TEXT,
+    github_base_sha TEXT,
+    github_head_sha TEXT
 );
 
 CREATE SEQUENCE pull_requests_id_seq
@@ -1520,7 +1528,9 @@ CREATE TABLE releases (
     is_prerelease bigint DEFAULT 0 NOT NULL,
     author_id bigint NOT NULL,
     created_at text NOT NULL,
-    updated_at text NOT NULL
+    updated_at text NOT NULL,
+    github_key TEXT,
+    github_author TEXT
 );
 
 CREATE SEQUENCE releases_id_seq
@@ -1789,6 +1799,8 @@ CREATE TABLE site_settings (
     site_name text DEFAULT ''::text NOT NULL,
     require_2fa_global bigint DEFAULT 0 NOT NULL,
     backup_encrypted bigint DEFAULT 0 NOT NULL,
+    smtp_config TEXT NOT NULL DEFAULT '',
+    smtp_revision BIGINT NOT NULL DEFAULT 0,
     CONSTRAINT site_settings_id_check CHECK ((id = 1))
 );
 
@@ -2148,9 +2160,6 @@ ALTER TABLE ONLY alerts
 
 ALTER TABLE ONLY alerts
     ADD CONSTRAINT alerts_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY audit_delivery_control
-    ADD CONSTRAINT audit_delivery_control_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY audit_events
     ADD CONSTRAINT audit_events_pkey PRIMARY KEY (id);
@@ -2572,6 +2581,39 @@ ALTER TABLE ONLY webhook_deliveries
 ALTER TABLE ONLY webhooks
     ADD CONSTRAINT webhooks_pkey PRIMARY KEY (id);
 
+CREATE TABLE epics (
+    id BIGSERIAL PRIMARY KEY,
+    repo_id BIGINT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (repo_id, title)
+);
+
+CREATE TABLE epic_issues (
+    epic_id BIGINT NOT NULL REFERENCES epics(id) ON DELETE CASCADE,
+    issue_id BIGINT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    PRIMARY KEY (epic_id, issue_id)
+);
+
+CREATE TABLE issue_time_entries (
+    id BIGSERIAL PRIMARY KEY,
+    issue_id BIGINT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES users(id),
+    minutes BIGINT NOT NULL CHECK (minutes BETWEEN 1 AND 1440),
+    worked_on TEXT NOT NULL,
+    note TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE repository_pages (
+    repo_id BIGINT PRIMARY KEY REFERENCES repos(id) ON DELETE CASCADE,
+    branch TEXT NOT NULL,
+    directory TEXT NOT NULL,
+    commit_sha TEXT NOT NULL,
+    public_access BIGINT NOT NULL CHECK (public_access IN (0, 1)),
+    published_at TEXT NOT NULL
+);
+
 -- Search and namespace maintenance functions
 
 CREATE FUNCTION rebuild_account_namespace_claims() RETURNS void
@@ -2595,6 +2637,24 @@ CREATE FUNCTION rebuild_entity_search() RETURNS void
 $$;
 
 -- Indexes
+
+CREATE UNIQUE INDEX idx_issues_github ON issues (repo_id, github_key) WHERE github_key IS NOT NULL;
+
+CREATE UNIQUE INDEX idx_pull_requests_github ON pull_requests (repo_id, github_key) WHERE github_key IS NOT NULL;
+
+CREATE UNIQUE INDEX idx_issue_comments_github ON issue_comments (issue_id, github_key) WHERE github_key IS NOT NULL;
+
+CREATE UNIQUE INDEX idx_pr_comments_github ON pr_comments (pr_id, github_key) WHERE github_key IS NOT NULL;
+
+CREATE UNIQUE INDEX idx_releases_github ON releases (repo_id, github_key) WHERE github_key IS NOT NULL;
+
+CREATE INDEX idx_notifications_delivery ON notifications(mail_due_ms, id) WHERE mail_due_ms IS NOT NULL;
+
+CREATE INDEX idx_notifications_digest ON notifications(user_id, mail_digest_ms, id) WHERE mail_digest_ms IS NOT NULL;
+
+CREATE INDEX idx_epic_issues_issue ON epic_issues(issue_id);
+
+CREATE INDEX idx_issue_time_entries_issue ON issue_time_entries(issue_id, worked_on, id);
 
 CREATE INDEX alert_deliveries_alert_idx ON alert_deliveries USING btree (alert_id, id);
 
@@ -2915,6 +2975,9 @@ CREATE TRIGGER search_user_change AFTER INSERT OR DELETE OR UPDATE OF username, 
 CREATE TRIGGER search_user_namespace AFTER UPDATE OF username ON users FOR EACH ROW WHEN (((new.username)::text IS DISTINCT FROM (old.username)::text)) EXECUTE FUNCTION sync_search_namespace();
 
 -- Foreign keys
+
+ALTER TABLE ONLY issues
+    ADD CONSTRAINT issues_assignee_id_fkey FOREIGN KEY (assignee_id) REFERENCES users(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY activity_log
     ADD CONSTRAINT activity_log_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE SET NULL;
@@ -3347,9 +3410,7 @@ ALTER TABLE ONLY webhooks
 
 -- Initial application state
 
-INSERT INTO alert_evaluator (id, engine, lease_token, lease_until_ms) VALUES (1, 'go', '', 0);
-
-INSERT INTO audit_delivery_control (id, engine) VALUES (1, 'go');
+INSERT INTO alert_evaluator (id, lease_token, lease_until_ms) VALUES (1, '', 0);
 
 INSERT INTO organization_usage_state (id, tracked_since_ms)
 VALUES (1, CAST(FLOOR(EXTRACT(EPOCH FROM clock_timestamp()) * 1000) AS BIGINT));

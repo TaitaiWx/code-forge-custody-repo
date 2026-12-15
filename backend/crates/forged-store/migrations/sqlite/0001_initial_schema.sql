@@ -26,7 +26,6 @@ CREATE TABLE alert_deliveries (
 
 CREATE TABLE alert_evaluator (
     id INTEGER PRIMARY KEY CHECK (id = 1),
-    engine TEXT NOT NULL DEFAULT 'go' CHECK (engine IN ('go', 'rust')),
     lease_token TEXT NOT NULL DEFAULT '',
     lease_until_ms INTEGER NOT NULL DEFAULT 0
 );
@@ -50,11 +49,6 @@ CREATE TABLE alerts (
     created_at      TEXT    NOT NULL,
     updated_at      TEXT    NOT NULL,
     evaluation_revision INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE audit_delivery_control (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    engine TEXT NOT NULL CHECK (engine IN ('go', 'rust'))
 );
 
 CREATE TABLE audit_events (
@@ -420,7 +414,9 @@ CREATE TABLE issue_comments (
     issue_id   INTEGER NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
     author_id  INTEGER NOT NULL REFERENCES users(id),
     body       TEXT    NOT NULL,
-    created_at TEXT    NOT NULL
+    created_at TEXT    NOT NULL,
+    github_key TEXT,
+    github_author TEXT
 );
 
 CREATE TABLE issue_labels (
@@ -441,6 +437,10 @@ CREATE TABLE issues (
     updated_at  TEXT    NOT NULL,
     closed_at   TEXT,
     milestone_id INTEGER REFERENCES milestones(id) ON DELETE SET NULL,
+    github_key TEXT,
+    github_author TEXT,
+    assignee_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    estimate_minutes BIGINT NOT NULL DEFAULT 0 CHECK (estimate_minutes BETWEEN 0 AND 5256000),
     UNIQUE (repo_id, number)
 );
 
@@ -580,7 +580,12 @@ CREATE TABLE notifications (
     summary    TEXT    NOT NULL,
     url        TEXT    NOT NULL DEFAULT '',
     created_at TEXT    NOT NULL,
-    read_at    TEXT
+    read_at    TEXT,
+    mail_due_ms BIGINT,
+    mail_attempts BIGINT NOT NULL DEFAULT 0,
+    mail_status TEXT NOT NULL DEFAULT 'off',
+    mail_actor_id BIGINT,
+    mail_digest_ms BIGINT
 );
 
 CREATE TABLE npm_dist_tags (
@@ -767,7 +772,9 @@ CREATE TABLE pr_comments (
     pr_id      INTEGER NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,
     author_id  INTEGER NOT NULL REFERENCES users(id),
     body       TEXT    NOT NULL,
-    created_at TEXT    NOT NULL
+    created_at TEXT    NOT NULL,
+    github_key TEXT,
+    github_author TEXT
 );
 
 CREATE TABLE pr_labels (
@@ -861,6 +868,10 @@ CREATE TABLE pull_requests (
     auto_merge_armed_at TEXT,
     auto_merge_armed_head_sha TEXT NOT NULL DEFAULT '',
     merge_event_id TEXT NOT NULL DEFAULT '',
+    github_key TEXT,
+    github_author TEXT,
+    github_base_sha TEXT,
+    github_head_sha TEXT,
     UNIQUE (repo_id, number)
 );
 
@@ -925,6 +936,8 @@ CREATE TABLE releases (
     author_id   INTEGER NOT NULL REFERENCES users(id),
     created_at  TEXT    NOT NULL,
     updated_at  TEXT    NOT NULL,
+    github_key TEXT,
+    github_author TEXT,
     UNIQUE (repo_id, tag)
 );
 
@@ -1132,7 +1145,9 @@ CREATE TABLE site_settings (
     default_repo_private INTEGER NOT NULL DEFAULT 1,
     site_name TEXT NOT NULL DEFAULT '',
     require_2fa_global INTEGER NOT NULL DEFAULT 0,
-    backup_encrypted   INTEGER NOT NULL DEFAULT 0
+    backup_encrypted   INTEGER NOT NULL DEFAULT 0,
+    smtp_config TEXT NOT NULL DEFAULT '',
+    smtp_revision BIGINT NOT NULL DEFAULT 0
 );
 
 CREATE TABLE ssh_keys (
@@ -1295,6 +1310,39 @@ CREATE TABLE webhooks (
     transformer TEXT NOT NULL DEFAULT 'raw'
 );
 
+CREATE TABLE epics (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo_id BIGINT NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (repo_id, title)
+);
+
+CREATE TABLE epic_issues (
+    epic_id BIGINT NOT NULL REFERENCES epics(id) ON DELETE CASCADE,
+    issue_id BIGINT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    PRIMARY KEY (epic_id, issue_id)
+);
+
+CREATE TABLE issue_time_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    issue_id BIGINT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES users(id),
+    minutes BIGINT NOT NULL CHECK (minutes BETWEEN 1 AND 1440),
+    worked_on TEXT NOT NULL,
+    note TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE repository_pages (
+    repo_id BIGINT PRIMARY KEY REFERENCES repos(id) ON DELETE CASCADE,
+    branch TEXT NOT NULL,
+    directory TEXT NOT NULL,
+    commit_sha TEXT NOT NULL,
+    public_access BIGINT NOT NULL CHECK (public_access IN (0, 1)),
+    published_at TEXT NOT NULL
+);
+
 -- Full-text search
 
 CREATE VIRTUAL TABLE entity_index USING fts5(
@@ -1343,6 +1391,24 @@ UNION ALL
 SELECT 'user', id, username, '' FROM users WHERE deleted_at = '' AND retired_at = '';
 
 -- Indexes
+
+CREATE UNIQUE INDEX idx_issues_github ON issues (repo_id, github_key) WHERE github_key IS NOT NULL;
+
+CREATE UNIQUE INDEX idx_pull_requests_github ON pull_requests (repo_id, github_key) WHERE github_key IS NOT NULL;
+
+CREATE UNIQUE INDEX idx_issue_comments_github ON issue_comments (issue_id, github_key) WHERE github_key IS NOT NULL;
+
+CREATE UNIQUE INDEX idx_pr_comments_github ON pr_comments (pr_id, github_key) WHERE github_key IS NOT NULL;
+
+CREATE UNIQUE INDEX idx_releases_github ON releases (repo_id, github_key) WHERE github_key IS NOT NULL;
+
+CREATE INDEX idx_notifications_delivery ON notifications(mail_due_ms, id) WHERE mail_due_ms IS NOT NULL;
+
+CREATE INDEX idx_notifications_digest ON notifications(user_id, mail_digest_ms, id) WHERE mail_digest_ms IS NOT NULL;
+
+CREATE INDEX idx_epic_issues_issue ON epic_issues(issue_id);
+
+CREATE INDEX idx_issue_time_entries_issue ON issue_time_entries(issue_id, worked_on, id);
 
 CREATE INDEX idx_activity_repo ON activity_log(repo_id, created_at DESC);
 
@@ -1717,7 +1783,7 @@ BEGIN
 END;
 
 CREATE TRIGGER audit_sink_enqueue AFTER INSERT ON audit_events
-WHEN NEW.action <> '' AND (SELECT engine FROM audit_delivery_control WHERE id = 1) = 'rust'
+WHEN NEW.action <> ''
 BEGIN
     INSERT INTO audit_sink_deliveries (sink_id, event_id, generation)
     SELECT id, NEW.id, delivery_generation FROM audit_sinks WHERE enabled <> 0 ORDER BY id;
@@ -1818,8 +1884,6 @@ INSERT INTO site_settings (id, maintenance, maintenance_msg, updated_at)
 VALUES (1, 0, 'The site is undergoing maintenance.', '');
 
 INSERT INTO alert_evaluator (id) VALUES (1);
-
-INSERT INTO audit_delivery_control (id, engine) VALUES (1, 'go');
 
 INSERT INTO organization_usage_state (id, tracked_since_ms)
 VALUES (1, CAST(ROUND(unixepoch('now', 'subsec') * 1000) AS BIGINT));

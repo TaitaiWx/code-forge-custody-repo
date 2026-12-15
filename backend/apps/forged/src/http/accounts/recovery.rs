@@ -50,9 +50,9 @@ async fn forgot_password(
         .await
         .map_err(|_| api_error(StatusCode::BAD_REQUEST, "invalid json"))?
         .unwrap_or_default();
-    if let Some(mailer) = state.mailer {
+    if let Ok(Some(mailer)) = state.mailer.current(&state.store).await {
         let store = state.store;
-        let base = state.mail_base;
+        let base = mailer.base.clone();
         state.mail_tasks.try_spawn(async move {
             let mail = store
                 .issue_browser_password_reset(
@@ -96,12 +96,11 @@ async fn send_verification(
         .ok_or_else(unauthorized)?;
     write_auth::require_mutation(&state.store, &actor, credential, &headers).await?;
     let credential = credential.account(&headers).ok_or_else(unauthorized)?;
-    if state.mailer.is_none() && Mailer::configured(&state.config) {
-        return Err(api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "could not send verification email",
-        ));
-    }
+    let current = state
+        .mailer
+        .current(&state.store)
+        .await
+        .map_err(super::unavailable)?;
 
     let mail = state
         .store
@@ -123,8 +122,12 @@ async fn send_verification(
                 }
             },
         )?;
-    let link = recovery_link(state.mail_base, "verify-email", &mail.token);
-    let body = if let Some(mailer) = state.mailer {
+    let link = recovery_link(
+        current.as_ref().map_or(state.mail_base, |m| m.base.clone()),
+        "verify-email",
+        &mail.token,
+    );
+    let body = if let Some(mailer) = current {
         deliver_verification(&mailer, &mail.email, &link)
             .await
             .map_err(|_| {
@@ -141,12 +144,15 @@ async fn send_verification(
     Ok(private_response(Json(body).into_response()))
 }
 
-pub(super) fn queue_registration_verification(state: &AccountState, session: &BrowserSession) {
-    let Some(mailer) = state.mailer.clone() else {
+pub(super) async fn queue_registration_verification(
+    state: &AccountState,
+    session: &BrowserSession,
+) {
+    let Ok(Some(mailer)) = state.mailer.current(&state.store).await else {
         return;
     };
     let store = state.store.clone();
-    let base = state.mail_base.clone();
+    let base = mailer.base.clone();
     let id = session.identity.id;
     let email = session.identity.email.clone();
     let session_token = Zeroizing::new(session.token.clone());

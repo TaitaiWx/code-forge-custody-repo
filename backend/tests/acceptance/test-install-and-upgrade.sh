@@ -457,8 +457,8 @@ if [[ "$PREVIOUS_BINARY" != "$BINARY" ]]; then
   echo "==> start the candidate on data created by the previous version"
   start_server "$DATA_DIR" "${FORGED_DATABASE_URL:-}" "$BINARY"
   verify_persisted_data
-  assert_eq rust "$("$BINARY" --data-dir "$DATA_DIR" audit delivery | jq -er .engine)" \
-    "Rust owns audit delivery after upgrade"
+  "$BINARY" --data-dir "$DATA_DIR" audit delivery | jq -e '.sinks | type == "array"' >/dev/null
+  "$BINARY" --data-dir "$DATA_DIR" alerts status | jq -e '.pending >= 0 and (.active | type == "boolean")' >/dev/null
   verify_repository_cli "$DATA_DIR"
   probe_id="$(api POST /api/repos '{"name":"upgrade-probe","is_private":true}' | jq -er '.id | numbers')"
   if [[ "${FORGED_REPOSITORY_LAYOUT:-id}" == id ]]; then

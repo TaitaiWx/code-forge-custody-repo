@@ -3,8 +3,7 @@ mod metadata;
 mod reactions;
 
 pub use boards::{
-    IssueBoard, IssueBoardCardPlacement, IssueBoardColumn, IssueBoardDetail, IssueBoardError,
-    NewIssueBoardColumn,
+    IssueBoard, IssueBoardCardPlacement, IssueBoardColumn, IssueBoardDetail, NewIssueBoardColumn,
 };
 pub use metadata::{IssueMetadataError, LabelTarget, RepositoryLabel, RepositoryMilestone};
 pub use reactions::{ReactionError, ReactionSummary, ReactionTarget, ReactionUpdate};
@@ -13,7 +12,8 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 
 use crate::{
-    AccountCredential, Identity, Pool, PullRequestError, ReadableRepository, Store,
+    AccountCredential, Identity, PipelineControlError, Pool, PullRequestError, ReadableRepository,
+    Store,
     catalog::now,
     discussion_notifications::{
         CAN_WRITE_DISCUSSION, CommentDiscussion, discussion_path, notify_comment,
@@ -103,7 +103,41 @@ pub struct DiscussionSummary {
     target_branch: Option<String>,
 }
 
+pub mod work_tracking;
+pub use IssuePlanningError as IssueBoardError;
+
+#[derive(Debug)]
+pub enum IssuePlanningError {
+    Repository(PipelineControlError),
+    CredentialChanged,
+    NotFound(&'static str),
+    Invalid(&'static str),
+    Unavailable(anyhow::Error),
+}
+
+impl From<anyhow::Error> for IssuePlanningError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Unavailable(error)
+    }
+}
+
+impl From<sqlx::Error> for IssuePlanningError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Unavailable(error.into())
+    }
+}
+
 impl Store {
+    async fn issue_snapshot(&self) -> Result<UploadTransaction> {
+        Ok(match &self.pool {
+            Pool::Sqlite(pool) => UploadTransaction::Sqlite(pool.begin().await?),
+            Pool::Postgres(pool) => UploadTransaction::Postgres(
+                pool.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                    .await?,
+            ),
+        })
+    }
+
     pub async fn discussion_summaries(
         &self,
         kind: DiscussionKind,

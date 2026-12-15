@@ -86,12 +86,21 @@ FORGED_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
 ```
 
 `FORGED_PUBLIC_URL` 用于外部链接、CI、LFS 和登录回调。所有副本使用同一公开地址。通行密钥绑定该地址的主机名，更换主机名后需要重新注册。
+仅在本机使用时可设为 `http://localhost:8080` 并通过同一地址访问。局域网共享时使用客户端信任的 HTTPS 站点和稳定主机名。通行密钥不接受 IP 地址。
 `FORGED_TRUSTED_PROXY_CIDRS` 填 Forge 实际看到的受信任代理地址。上例适用于直接通过回环地址连接的代理，Compose 网桥环境使用实际地址。
 
 systemd 和 Compose 默认由独立 Runner 执行作业。注册作用域和标签匹配的 Runner，并确保 Runner 和 Docker 作业容器能访问 Forge。沿用发行镜像环境变量，执行 `FORGED_COMPONENT=forged-runner bash ./deploy/install.sh` 安装。 [启动独立 Runner](user-guide-03.md#启动独立-runner)
 
 仅可信自托管环境可用 `FORGED_CI_REQUIRE_EXTERNAL_RUNNER=false` 和 `FORGED_CI_LOCAL_RUNNER_DIR` 启用本机执行。目录由服务账号持有且每节点独立。
 `FORGED_CI_DOCKER=false` 以服务账号在宿主环境执行 shell 作业，基础 Compose 使用该模式。使用 Docker 时，守护进程须能以同一路径访问工作目录。作业可达地址可通过 `FORGED_CI_LOCAL_JOB_API_URL` 指定。
+
+### 邮件与静态站点
+
+在可信 HTTPS 或本机连接中进入「管理后台 → 系统 → 邮件投递」。填写 SMTP 地址、加密方式、端口、发件地址及用户可访问的 Forge 链接地址。需要认证时填写用户名和授权码。启用并保存后可给当前管理员发送测试邮件。更换服务器、端口、加密方式或账号需重新输入密码，清空用户名可移除密码。
+
+后台保存的配置优先于环境变量，停用也会生效，无需重启。邮件链接地址不改变通行密钥绑定。备份时妥善保存数据库和数据目录中的 `.internal_token`，所有副本共用密钥。
+
+Pages 站内预览禁用脚本。需要脚本时，给公开站点分配独立域名，在各副本设置 `FORGED_PUBLIC_URL` 和 `FORGED_PAGES_DOMAINS=docs.example.net=42`，其中 42 为仓库 ID，多组用逗号分隔。配置 DNS、HTTPS 和保留 Host 的反向代理，重启后在仓库设置允许匿名访问。站点域名仅服务该仓库的静态文件，与 Forge 主机名不能相同或互为父子域。建议使用独立的注册域，避免共享 Cookie。
 
 ### 常用配置
 
@@ -169,7 +178,7 @@ forged --data-dir /var/lib/forged migrate-objects --to=s3
 
 ## 升级与回退
 
-全新安装使用独立的数据目录和空的 SQLite 数据库或 PostgreSQL schema。首版从 `0001_initial_schema.sql` 初始化。升级前运行 `forged schema status` 查看迁移记录，确认记录从 `0001` 开始并与目标版本的顺序一致。开发库版本记录不同、缺少 `tokens.expires_at` 或缺少覆盖全部 Runner 的令牌唯一索引 `idx_runners_token` 时，停止自动升级。先做联合备份，隔离恢复后核对表结构、令牌、Git 和制品。禁止仅改迁移记录跳过结构变更。
+首版只包含一份 `0001_initial_schema.sql`。使用独立数据目录和空的 SQLite 数据库或 PostgreSQL schema 初始化。`forged schema status` 显示的是结构迁移记录，产品版本由发布标签标识。开发库不支持原地升级。需要保留的仓库、账号和制品先做联合备份，在隔离环境导入并核对后再切换，禁止直接改写迁移记录。
 
 1. 记录原版本、镜像摘要、服务配置、卷路径和容器 UID/GID。排空或取消在途 CI，在维护窗口停止所有 Forge 副本、Runner、镜像同步及外部写入。
 2. 保留原二进制或镜像，备份数据库、完整数据目录和对象桶。PostgreSQL 使用目标一致的数据库转储或 PITR 恢复点。将快照保存到独立存储。 [备份与恢复](operate-02.md#备份与恢复)

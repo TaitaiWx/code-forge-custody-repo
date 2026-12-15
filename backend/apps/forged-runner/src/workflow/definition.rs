@@ -52,7 +52,7 @@ pub struct WorkflowJob {
     pub environment: Value,
     strategy: Option<Strategy>,
     #[serde(skip)]
-    go_axes: Option<RenderedAxes>,
+    axes: RenderedAxes,
     #[serde(deserialize_with = "string_values")]
     pub env: Values,
     pub steps: Vec<Step>,
@@ -144,13 +144,11 @@ impl WorkflowDefinition {
         for (name, job) in &mut definition.jobs {
             job.timeout_minutes = yaml.timeout_minutes(name)?;
             job.runs_on = yaml.runner_selector(name).ok();
-            job.go_axes = yaml.legacy_matrix_axes(name).ok();
+            job.axes = yaml.matrix_axes(name)?;
         }
         Ok(definition)
     }
 
-    /// Preserve extensions understood by this planner. A Runner may also
-    /// receive older jobs whose schedulers ignored extra YAML fields.
     pub fn supports_planning(&self) -> bool {
         self.extra
             .keys()
@@ -243,16 +241,7 @@ impl WorkflowDefinition {
 
 impl WorkflowJob {
     pub fn plan_matrix(&self, limit: usize) -> Result<Matrix<'_>> {
-        let axes = self
-            .go_axes
-            .as_ref()
-            .context("matrix values cannot be represented")?;
-        Matrix::expand(axes, limit)
-    }
-
-    pub fn rust_matrix(&self, limit: usize) -> Result<Matrix<'_>> {
-        let axes = self.strategy.as_ref().map(|strategy| &strategy.matrix);
-        Matrix::from_rust_values(axes, limit)
+        Matrix::expand(&self.axes, limit)
     }
 
     pub fn manual(&self) -> bool {
@@ -287,14 +276,7 @@ impl WorkflowJob {
     }
 
     pub(super) fn matrix(&self, claimed: &str) -> Result<Values> {
-        if let Ok(matrix) = self.plan_matrix(MAX_WORKFLOW_JOBS)
-            && let Some(values) = matrix.find(claimed)
-        {
-            return Ok(values);
-        }
-        // Fall back to stringified matrix keys using the same bounded source
-        // and axis order.
-        self.rust_matrix(MAX_WORKFLOW_JOBS)?
+        self.plan_matrix(MAX_WORKFLOW_JOBS)?
             .find(claimed)
             .context("claimed matrix variant is missing from its workflow")
     }

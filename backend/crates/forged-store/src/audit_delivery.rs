@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::{
@@ -41,40 +41,6 @@ pub enum AuditDeliveryOutcome<'a> {
 }
 
 impl Store {
-    pub async fn audit_delivery_engine(&self) -> Result<String> {
-        let sql = "SELECT engine FROM audit_delivery_control WHERE id = 1";
-        match &self.pool {
-            Pool::Sqlite(pool) => sqlx::query_scalar(sql).fetch_one(pool).await,
-            Pool::Postgres(pool) => sqlx::query_scalar(sql).fetch_one(pool).await,
-        }
-        .context("read audit delivery engine")
-    }
-
-    pub async fn set_audit_delivery_engine(&self, engine: &str) -> Result<()> {
-        self.require_write_access()?;
-        ensure!(
-            matches!(engine, "go" | "rust"),
-            "invalid audit delivery engine"
-        );
-        let sql = "UPDATE audit_delivery_control SET engine = $1 WHERE id = 1 RETURNING id";
-        match &self.pool {
-            Pool::Sqlite(pool) => {
-                sqlx::query_scalar::<_, i64>(sql)
-                    .bind(engine)
-                    .fetch_one(pool)
-                    .await
-            }
-            Pool::Postgres(pool) => {
-                sqlx::query_scalar::<_, i64>(sql)
-                    .bind(engine)
-                    .fetch_one(pool)
-                    .await
-            }
-        }
-        .context("choose audit delivery engine")?;
-        Ok(())
-    }
-
     pub async fn claim_audit_deliveries(
         &self,
         at: Timestamp,
@@ -94,7 +60,6 @@ impl Store {
              WHERE id IN (
                  SELECT id FROM audit_sink_deliveries
                  WHERE available_at_ms <= $3 AND lease_until_ms <= $3
-                   AND (SELECT engine FROM audit_delivery_control WHERE id = 1) = 'rust'
                  ORDER BY available_at_ms, id LIMIT $4{lock}
              ) RETURNING id, sink_id, attempts, lease_token"
         );
@@ -125,8 +90,7 @@ impl Store {
             e.target_id, e.target_name, e.ip, e.user_agent, e.detail
             FROM audit_sink_deliveries d JOIN audit_sinks s ON s.id = d.sink_id
             JOIN audit_events e ON e.id = d.event_id WHERE d.id = $1 AND d.lease_token = $2
-              AND d.lease_until_ms > $3 AND s.enabled <> 0 AND d.generation = s.delivery_generation
-              AND (SELECT engine FROM audit_delivery_control WHERE id = 1) = 'rust'";
+              AND d.lease_until_ms > $3 AND s.enabled <> 0 AND d.generation = s.delivery_generation";
         let at = Timestamp::now().as_millisecond();
         macro_rules! payload {
             ($pool:ident) => {
@@ -177,13 +141,11 @@ impl Store {
             let retry_at = (at + SignedDuration::from_secs(5 << (delivery.attempts - 1).clamp(0, 4))).as_millisecond();
             storage_query!(&mut tx, sqlx::query_scalar::<_, i64>(
                 "UPDATE audit_sink_deliveries SET available_at_ms = $3, lease_until_ms = 0, lease_token = ''
-                 WHERE id = $1 AND lease_token = $2 AND lease_until_ms > $4
-                   AND (SELECT engine FROM audit_delivery_control WHERE id = 1) = 'rust' RETURNING id"
+                 WHERE id = $1 AND lease_token = $2 AND lease_until_ms > $4 RETURNING id"
             ).bind(delivery.id).bind(&delivery.lease_token).bind(retry_at).bind(at.as_millisecond()), fetch_optional)
         } else {
             storage_query!(&mut tx, sqlx::query_scalar::<_, i64>(
-                "DELETE FROM audit_sink_deliveries WHERE id = $1 AND lease_token = $2 AND lease_until_ms > $3
-                   AND (SELECT engine FROM audit_delivery_control WHERE id = 1) = 'rust' RETURNING id"
+                "DELETE FROM audit_sink_deliveries WHERE id = $1 AND lease_token = $2 AND lease_until_ms > $3 RETURNING id"
             ).bind(delivery.id).bind(&delivery.lease_token).bind(at.as_millisecond()), fetch_optional)
         }.context("finish leased audit delivery")?;
         if result.is_some() {

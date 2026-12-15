@@ -105,21 +105,25 @@ pub fn scan_file_content(content: &str) -> PushSecretScan {
     scan_texts(&[("", "blob", content.as_bytes())])
 }
 
-pub(crate) fn scan_file_commit(
-    file: Option<(&str, &[u8])>,
+pub(crate) fn scan_file_commit<'a>(
+    files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
     commit: &str,
     message: &str,
 ) -> PushSecretScan {
-    let message = (commit, "message", message.as_bytes());
-    if let Some((blob, content)) = file {
-        scan_texts(&[(blob, "blob", content), message])
-    } else {
-        scan_texts(&[message])
-    }
+    let mut inputs = files
+        .into_iter()
+        .map(|(oid, text)| (oid, "blob", text))
+        .collect::<Vec<_>>();
+    inputs.push((commit, "message", message.as_bytes()));
+    scan_texts(&inputs)
 }
 
 fn scan_texts(inputs: &[(&str, &'static str, &[u8])]) -> PushSecretScan {
-    if inputs.iter().map(|(_, _, text)| text.len()).sum::<usize>() > MAX_OBJECT_BYTES {
+    if inputs
+        .iter()
+        .any(|(_, _, text)| text.len() > MAX_OBJECT_BYTES)
+        || inputs.iter().map(|(_, _, text)| text.len()).sum::<usize>() > MAX_SCAN_BYTES
+    {
         return PushSecretScan {
             findings: None,
             failure: Some(ScanFailure::ScanLimit),

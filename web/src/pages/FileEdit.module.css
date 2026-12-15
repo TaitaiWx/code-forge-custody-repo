@@ -1,34 +1,67 @@
-.form > :not([hidden]) ~ :not([hidden]) { margin-top: var(--space-4); margin-bottom: 0; }
-.split {
+.form, .pane { min-width: 0; display: grid; align-content: start; gap: var(--space-3); }
+.header, .header h2, .header span, .explorer header, .tabs, .tabs > div, .summary, .summary span {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
 }
-.subheading {
+.header, .summary { flex-wrap: wrap; }
+.header h2 {
   font: var(--heading-section-weight) var(--heading-section-size)/var(--heading-section-line) var(--font-display);
   letter-spacing: var(--heading-section-tracking);
 }
-.identifier {
-  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  color: rgb(var(--c-accent));
+.header h2 svg, .tree [aria-expanded] svg:nth-of-type(2), .summary b { color: var(--primary-color-text); }
+.header span { color: var(--text-secondary-color); font: .86rem var(--font-mono); overflow-wrap: anywhere; }
+.header code { color: var(--text-muted-color); }
+.header > button { margin-inline-start: auto; }
+.workspace {
+  display: grid;
+  grid-template-columns: clamp(13rem, 22%, 19rem) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
 }
-.identifier-mono { font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-.status {
-  border-radius: .5rem;
-  border-width: 1px;
-  border-color: rgb(var(--c-danger) / .4);
-  background-color: rgb(var(--c-danger) / .3);
-  padding-left: var(--space-3);
-  padding-right: var(--space-3);
-  padding-top: var(--space-2);
-  padding-bottom: var(--space-2);
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-  color: rgb(var(--c-danger));
+.explorer {
+  min-width: 0;
+  background: rgb(var(--c-bg-subtle) / .55);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2);
 }
-.split-spaced {
+.explorer header { justify-content: space-between; padding-inline-start: var(--space-2); font-size: .9rem; font-weight: 620; }
+.scroll { overflow: auto; max-height: 33rem; overscroll-behavior: contain; margin-top: var(--space-2); }
+.tree { min-width: max-content; list-style: none; padding: 0; margin: 0; }
+.tree .tree { padding-inline-start: 1rem; }
+.tree button, .tabs button {
+  cursor: pointer;
   display: flex;
-  justify-content: space-between;
-  gap: var(--space-2);
+  align-items: center;
+  gap: .4rem;
+  padding: .45rem .5rem;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary-color);
+  font: 480 .85rem/1.4 var(--font-sans);
+  text-align: start;
+  white-space: nowrap;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
 }
-.action { color: rgb(var(--c-danger)); }
+.tree button { width: 100%; }
+.tree button:not([aria-expanded]) { padding-inline-start: 1.7rem; }
+.tree button:disabled, .tabs button:disabled { opacity: .65; cursor: default; }
+.tree button:enabled:hover, .tabs button:enabled:hover { background: rgb(var(--c-bg-hover)); color: var(--text-color); }
+.tree button[aria-current], .tabs > div[data-selected="true"] { background: rgb(var(--c-accent) / .12); }
+.tree button[aria-current], .tabs button[aria-pressed="true"] { color: var(--primary-color-text); font-weight: 620; }
+.tabs { position: relative; min-width: 0; overflow-x: auto; }
+.tabs:empty { display: none; }
+.tabs > div { gap: 0; border-radius: var(--radius-md); flex-shrink: 0; }
+.tabs span { max-width: 17rem; overflow: hidden; text-overflow: ellipsis; }
+.tabs strong { color: var(--primary-color-text); font-size: .75rem; }
+.pane > *, .commit > * { min-width: 0; }
+.pane label, .summary { overflow-wrap: anywhere; }
+.commit { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space-3); }
+.summary { gap: .4rem 1.1rem; font-size: .85rem; color: var(--text-secondary-color); }
+.summary b { font-weight: 550; }
+.summary code { font: .82rem var(--font-mono); }
+@container (max-width: 45rem) {
+  .workspace, .commit { grid-template-columns: minmax(0, 1fr); }
+  .scroll { max-height: 10rem; }
+  .tabs span { max-width: 11rem; }
+}

@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 
-use super::legacy_scalar;
+use super::scalar;
 
 const MAX_EVENTS: usize = 65_536;
 pub(super) const MAX_NODES: usize = 32_768;
@@ -156,7 +156,7 @@ impl Builder {
             Some(tag) if tag == STRING_TAG || tag == MERGE_TAG => false,
             Some(tag) => {
                 let tag = tag.to_str()?;
-                legacy_scalar::render(text, Some(tag), plain)?;
+                scalar::render(text, Some(tag), plain)?;
                 let value = format!("!<{tag}> {}", serde_json::to_string(text)?);
                 yaml_serde::from_str::<yaml_serde::Value>(&value).is_err()
                     || tag == "tag:yaml.org,2002:timestamp"

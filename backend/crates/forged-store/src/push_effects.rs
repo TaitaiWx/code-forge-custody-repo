@@ -134,7 +134,7 @@ impl Store {
         self.enqueue_repository_webhooks(repo.id, "push", Some(&event_key), &payload, effect.at)
             .await?;
 
-        let body = go_json(&payload)?;
+        let body = serde_json::to_string(&payload)?;
         let created = now();
         let mut tx = self.begin_storage_transaction().await?;
         let entry: Option<i64> = crate::lfs_write::storage_query!(
@@ -333,30 +333,14 @@ pub(crate) fn subscribes(subscriptions: &str, event: &str) -> bool {
 
 pub(crate) fn webhook_body(event: &str, payload: &impl Serialize, at: Timestamp) -> Result<String> {
     let timestamp = at.strftime("%Y-%m-%dT%H:%M:%S%.9f").to_string();
-    go_json(&WebhookBody {
+    Ok(serde_json::to_string(&WebhookBody {
         data: payload,
         event,
         timestamp: format!("{}Z", timestamp.trim_end_matches('0').trim_end_matches('.')),
-    })
+    })?)
 }
 
 pub(crate) fn push_event_key(event_id: &str, scope: &str, event: &str) -> String {
     // Compute the stable SHA-256 deduplication key for a push event.
     hex::encode(Sha256::digest(format!("{event_id}\0{scope}\0{event}")))
-}
-
-fn go_json(value: &impl Serialize) -> Result<String> {
-    let encoded = serde_json::to_string(value)?;
-    let mut escaped = String::with_capacity(encoded.len());
-    for character in encoded.chars() {
-        match character {
-            '<' => escaped.push_str("\\u003c"),
-            '>' => escaped.push_str("\\u003e"),
-            '&' => escaped.push_str("\\u0026"),
-            '\u{2028}' => escaped.push_str("\\u2028"),
-            '\u{2029}' => escaped.push_str("\\u2029"),
-            other => escaped.push(other),
-        }
-    }
-    Ok(escaped)
 }

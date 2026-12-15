@@ -1,57 +1,54 @@
-use crate::{Config, mail::Mailer};
+use crate::mail::{MailProvider, Mailer};
 use forged_store::{MailOutcome, NotificationMail, Store};
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-pub(crate) fn run(
-    store: Store,
-    mailer: Option<Arc<Mailer>>,
-    config: &Config,
-    stop: CancellationToken,
-) -> impl Future<Output = ()> + Send + 'static {
-    let base = super::public_urls::mail_base(config);
-    async move {
-        let Some(mailer) = mailer else { return };
-        loop {
-            if stop.is_cancelled() {
-                break;
+pub(crate) async fn run(store: Store, provider: MailProvider, stop: CancellationToken) {
+    loop {
+        if stop.is_cancelled() {
+            break;
+        }
+        let Ok(Some(mailer)) = provider.current(&store).await else {
+            tokio::select! {
+                _=stop.cancelled()=>break,
+                _=tokio::time::sleep(Duration::from_secs(3))=>continue,
             }
-            let mut busy = false;
-            match store.claim_notification_mail(jiff::Timestamp::now()).await {
-                Ok(batch) => {
-                    busy = batch.len() == 4;
-                    let mut tasks = tokio::task::JoinSet::new();
-                    for mail in batch {
-                        let (store, mailer, base) = (store.clone(), mailer.clone(), base.clone());
-                        tasks.spawn(async move {
-                            let id = mail.id;
-                            let outcome = deliver(&store, &mailer, &base, &mail).await;
-                            if matches!(outcome, MailOutcome::Retry) {
-                                eprintln!("notification email {id} could not be delivered");
-                            }
-                            if store
-                                .finish_notification_mail(&mail, outcome)
-                                .await
-                                .is_err()
-                            {
-                                eprintln!("could not persist notification email result {id}");
-                            }
-                        });
-                    }
-                    while let Some(result) = tasks.join_next().await {
-                        if result.is_err() {
-                            eprintln!("notification email worker stopped unexpectedly");
+        };
+        let mut busy = false;
+        match store.claim_notification_mail(jiff::Timestamp::now()).await {
+            Ok(batch) => {
+                busy = batch.len() == 4;
+                let mut tasks = tokio::task::JoinSet::new();
+                for mail in batch {
+                    let (store, mailer) = (store.clone(), mailer.clone());
+                    tasks.spawn(async move {
+                        let id = mail.id;
+                        let outcome = deliver(&store, &mailer, &mailer.base, &mail).await;
+                        if matches!(outcome, MailOutcome::Retry) {
+                            eprintln!("notification email {id} could not be delivered");
                         }
+                        if store
+                            .finish_notification_mail(&mail, outcome)
+                            .await
+                            .is_err()
+                        {
+                            eprintln!("could not persist notification email result {id}");
+                        }
+                    });
+                }
+                while let Some(result) = tasks.join_next().await {
+                    if result.is_err() {
+                        eprintln!("notification email worker stopped unexpectedly");
                     }
                 }
-                Err(_) => eprintln!("could not claim notification emails"),
             }
-            if !busy {
-                tokio::select! {
-                    _=stop.cancelled()=>break,
-                    _=tokio::time::sleep(Duration::from_secs(3))=>{}
-                }
+            Err(_) => eprintln!("could not claim notification emails"),
+        }
+        if !busy {
+            tokio::select! {
+                _=stop.cancelled()=>break,
+                _=tokio::time::sleep(Duration::from_secs(3))=>{}
             }
         }
     }

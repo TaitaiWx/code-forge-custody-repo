@@ -230,7 +230,7 @@ async fn remove_card(
     Ok(private_response(StatusCode::NO_CONTENT.into_response()))
 }
 
-async fn identify(
+pub(super) async fn identify(
     state: &RepositoryState,
     headers: &HeaderMap,
 ) -> Result<(Identity, write_auth::Credential), Response> {
@@ -239,7 +239,7 @@ async fn identify(
         .ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "unauthorized"))
 }
 
-async fn authorize_write<'a>(
+pub(super) async fn authorize_write<'a>(
     state: &RepositoryState,
     headers: &'a HeaderMap,
     owner: &str,
@@ -273,6 +273,13 @@ fn positive_id(value: &str, message: &'static str) -> Result<i64, Response> {
 }
 
 fn mutation_error(error: IssueBoardError) -> Response {
+    planning_error(error, unavailable)
+}
+
+pub(super) fn planning_error(
+    error: IssueBoardError,
+    unavailable: fn(anyhow::Error) -> Response,
+) -> Response {
     match error {
         IssueBoardError::CredentialChanged => api_error(StatusCode::UNAUTHORIZED, "unauthorized"),
         IssueBoardError::Invalid(message) => api_error(StatusCode::BAD_REQUEST, message),
@@ -291,10 +298,7 @@ fn mutation_error(error: IssueBoardError) -> Response {
                 "Forge is in maintenance mode",
             ),
             PipelineControlError::Unavailable(error) => unavailable(error),
-            error => {
-                eprintln!("issue board mutation failed: {error:?}");
-                api_error(StatusCode::INTERNAL_SERVER_ERROR, "issue board unavailable")
-            }
+            error => unavailable(anyhow::anyhow!("{error:?}")),
         },
     }
 }

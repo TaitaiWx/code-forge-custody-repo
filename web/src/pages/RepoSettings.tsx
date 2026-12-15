@@ -29,6 +29,7 @@ import {
 import { toast } from '../components/Toast'
 import UserPicker from '../components/UserPicker'
 import SecretProtectionSettings from '../components/SecretProtectionSettings'
+import PagesSettings from '../components/PagesSettings'
 import PushMirrorSettings from '../components/PushMirrorSettings'
 import { confirm } from '../components/Confirm'
 import { useT } from '../i18n'
@@ -110,6 +111,7 @@ export default function RepoSettings() {
       <ProtectionsSection owner={owner} name={name} />
       <MergeQueueSettings owner={owner} name={name} defaultBranch={repo.default_branch} />
       <TagProtectionsSection owner={owner} name={name} />
+      <PagesSettings key={repo.id} repo={repo} />
       <PushMirrorSettings key={repo.id} owner={owner} name={name} archived={repo.is_archived} />
       <WebhooksSection owner={owner} name={name} />
       <ArchiveSection owner={owner} name={name} repo={repo} onChange={(r) => setRepo(r)} />

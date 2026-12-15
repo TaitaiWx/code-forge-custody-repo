@@ -14,9 +14,10 @@ use tokio::process::Command;
 use tokio::time::{Instant, sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
-use crate::cache::Cache;
-use crate::client::{Client, Job, LogLine, Values, lease_lost};
+use crate::cache::{Cache, Pod};
+use crate::client::{Client, Job, LogLine, Values, claim_expired, lease_lost};
 use crate::docker::DockerExecutor;
+use crate::kubernetes::KubernetesExecutor;
 use crate::shell::ShellJob;
 use crate::state::{JobDirectory, State};
 use crate::steps::StepTarget;
@@ -32,6 +33,7 @@ pub struct Worker {
 
 pub enum Executor {
     Docker(DockerExecutor),
+    Kubernetes(KubernetesExecutor),
     Shell,
 }
 
@@ -52,11 +54,16 @@ impl Worker {
             };
             let state = State::open(&self.work_dir, &self.client.state_key())
                 .context("open runner state")?;
-            if let Executor::Docker(docker) = &self.executor {
-                docker
+            match &self.executor {
+                Executor::Docker(docker) => docker
                     .cleanup(&state.owner)
                     .await
-                    .context("recover runner Docker resources")?;
+                    .context("recover runner Docker resources")?,
+                Executor::Kubernetes(kube) => kube
+                    .recover(&state.owner)
+                    .await
+                    .context("recover runner Kubernetes Pods")?,
+                Executor::Shell => {}
             }
             state.recover_workspaces()?;
             Ok::<_, anyhow::Error>((state, service_level))
@@ -159,8 +166,8 @@ impl Worker {
                 error = self.maintain_lease(job) => (Err(error), true, false),
                 result = async {
                     let result = self.execute((&state.owner, scope), directory, job).await;
-                    self.cleanup_claim(scope, job).await;
-                    result
+                    let cleanup = self.cleanup_claim(&state.owner, scope, job).await;
+                    result.and_then(|outcome| cleanup.map(|()| outcome))
                 } => (result, false, true),
             },
             Err(error) => (
@@ -170,9 +177,13 @@ impl Worker {
             ),
         };
 
-        // A remote Docker exec can survive cancellation of the local CLI.
+        // A remote exec can survive cancellation of the local CLI.
         if !cleaned && let Ok((_, scope)) = &directory {
-            self.cleanup_claim(scope, job).await;
+            self.cleanup_claim(&state.owner, scope, job).await?;
+            if result.as_ref().is_err_and(claim_expired) {
+                // A revoked lease cannot accept another terminal status.
+                return Ok(());
+            }
         }
 
         let (status, code, cache) = match result {
@@ -210,6 +221,7 @@ impl Worker {
                     }
                     return Ok(());
                 }
+                Err(error) if claim_expired(&error) => return Ok(()),
                 Err(error) if lease_lost(&error) => return Err(error),
                 Err(error) => last_error = Some(error),
             }
@@ -218,17 +230,24 @@ impl Worker {
         Err(last_error.expect("at least one status report was attempted"))
     }
 
-    async fn cleanup_claim(&self, scope: &str, job: &Job) {
-        if let Executor::Docker(docker) = &self.executor
-            && let Err(error) = docker.cleanup_claim(scope).await
-        {
+    async fn cleanup_claim(&self, owner: &str, scope: &str, job: &Job) -> Result<()> {
+        let result = match &self.executor {
+            Executor::Docker(docker) => docker.cleanup_claim(scope).await,
+            Executor::Kubernetes(kube) => kube.cleanup(owner, Some(scope)).await,
+            Executor::Shell => Ok(()),
+        };
+        if let Err(error) = result {
             let redactor = Redactor::new(&job.token, &Values::new());
             eprintln!(
-                "runner Docker cleanup failed for job {}: {}",
+                "runner cleanup failed for job {}: {}",
                 job.id,
                 redactor.mask(&format!("{error:#}")),
             );
+            if matches!(self.executor, Executor::Kubernetes(_)) {
+                bail!("Kubernetes Pod cleanup failed");
+            }
         }
+        Ok(())
     }
 
     async fn maintain_lease(&self, job: &Job) -> anyhow::Error {
@@ -260,7 +279,7 @@ impl Worker {
         directory: &JobDirectory,
         job: &Job,
     ) -> Result<(i32, Option<(Cache, Redactor)>)> {
-        let container = matches!(&self.executor, Executor::Docker(_));
+        let container = !matches!(&self.executor, Executor::Shell);
         ensure!(
             container || job.trigger != "merge_queue",
             "merge queue jobs cannot run in a host shell"
@@ -285,8 +304,10 @@ impl Worker {
                 None
             };
             let plan = workflow::load(&workspace, job, alternate.as_deref())?;
-            if let Executor::Docker(docker) = &self.executor {
-                docker.policy.check_job(job, &plan)?;
+            match &self.executor {
+                Executor::Docker(docker) => docker.policy.check_job(job, &plan)?,
+                Executor::Kubernetes(kube) => kube.check_job(job, &plan)?,
+                Executor::Shell => {}
             }
             let secrets = self
                 .client
@@ -304,6 +325,37 @@ impl Worker {
         let mut cache = Cache::new(&workspace, job, &plan.steps, container);
         let result = timeout(plan.timeout, async {
             match &self.executor {
+                Executor::Kubernetes(kube) => {
+                    let deadline = Instant::now() + plan.timeout;
+                    let pod = kube
+                        .prepare(owner, &workspace, job, &plan, &mut logger)
+                        .await?;
+                    let code = self
+                        .run_steps(
+                            StepTarget::Kubernetes(kube, &pod),
+                            job,
+                            &plan,
+                            &secrets,
+                            &mut logger,
+                            &mut cache,
+                        )
+                        .await?;
+                    if code == 0
+                        && let Some(cache) = &mut cache
+                    {
+                        let budget = deadline
+                            .saturating_duration_since(Instant::now())
+                            .saturating_sub(Duration::from_secs(12));
+                        if let Err(error) = cache.capture(Pod(kube, &pod), budget).await {
+                            eprintln!(
+                                "runner job {}: {}",
+                                job.id,
+                                redactor.mask(&format!("Kubernetes cache skipped: {error:#}"))
+                            );
+                        }
+                    }
+                    Ok(code)
+                }
                 Executor::Docker(docker) => {
                     let container = docker
                         .prepare(owner, &workspace, job, &plan, &secrets, cache.as_ref())

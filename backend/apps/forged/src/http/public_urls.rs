@@ -2,7 +2,7 @@ use axum::http::{HeaderMap, Uri, header, uri::Authority};
 use forged_store::ReadableRepository;
 use url::Url;
 
-pub(super) fn mail_base(config: &crate::Config) -> Url {
+pub(crate) fn mail_base(config: &crate::Config) -> Url {
     if let Some(base) = http_url(&config.public_url) {
         return base;
     }

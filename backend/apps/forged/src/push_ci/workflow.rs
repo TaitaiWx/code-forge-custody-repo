@@ -174,37 +174,29 @@ impl Workflow {
         merge_queue: bool,
         stored: &[PendingPushJob],
     ) -> Option<RunnerPipelinePlan> {
-        let verify = |rust_key_format| {
-            let jobs = self.plan_jobs_with_keys(
-                &mut PlanBudget::default(),
-                Some(stored),
-                rust_key_format,
-            )?;
-            if jobs.len() != stored.len() {
+        let jobs = self.plan_jobs(&mut PlanBudget::default())?;
+        if jobs.len() != stored.len() {
+            return None;
+        }
+        for (job, saved) in jobs.iter().zip(stored) {
+            let self_hosted = RunnerRouting::self_hosted(&job.labels);
+            if !routing.accepts_all_jobs() && !self_hosted {
                 return None;
             }
-            for (job, saved) in jobs.iter().zip(stored) {
-                let self_hosted = RunnerRouting::self_hosted(&job.labels);
-                if !routing.accepts_all_jobs() && !self_hosted {
-                    return None;
-                }
-                if merge_queue {
-                    let base = job
-                        .name
-                        .split_once(" (")
-                        .map_or(job.name.as_str(), |(base, _)| base);
-                    let level = self.service_levels.get(base).copied().flatten()?;
-                    if level == ServiceLevel::HostPorts {
-                        return None;
-                    }
-                }
-                if !job.matches_stored(saved) {
+            if merge_queue {
+                let base = job
+                    .name
+                    .split_once(" (")
+                    .map_or(job.name.as_str(), |(base, _)| base);
+                let level = self.service_levels.get(base).copied().flatten()?;
+                if level == ServiceLevel::HostPorts {
                     return None;
                 }
             }
-            Some(jobs)
-        };
-        let jobs = verify(false).or_else(|| verify(true))?;
+            if !job.matches_stored(saved) {
+                return None;
+            }
+        }
         Some(RunnerPipelinePlan {
             jobs,
             gates: self.gates,
@@ -213,15 +205,6 @@ impl Workflow {
     }
 
     pub(super) fn plan_jobs(&self, budget: &mut PlanBudget) -> Option<Vec<PendingPushJob>> {
-        self.plan_jobs_with_keys(budget, None, false)
-    }
-
-    fn plan_jobs_with_keys(
-        &self,
-        budget: &mut PlanBudget,
-        stored: Option<&[PendingPushJob]>,
-        rust_key_format: bool,
-    ) -> Option<Vec<PendingPushJob>> {
         let mut jobs = Vec::new();
         for (name, job) in &self.definition.jobs {
             if name.contains('\0') {
@@ -258,21 +241,12 @@ impl Workflow {
                 .unwrap_or_default();
             let labels = labels.join(",");
             let remaining = (MAX_WORKFLOW_JOBS - jobs.len()).min(budget.jobs);
-            let matrix = if rust_key_format {
-                job.rust_matrix(remaining).ok()?
-            } else {
-                job.plan_matrix(remaining).ok()?
-            };
+            let matrix = job.plan_matrix(remaining).ok()?;
             for index in 0..matrix.variants() {
-                let (matrix_key, values) = if let Some(stored) = stored {
-                    let key = &stored.get(jobs.len())?.matrix_key;
-                    (key.clone(), matrix.matching_values(index, key)?)
-                } else {
-                    (matrix.key(index)?, matrix.values(index).collect())
-                };
-                let mut image = substitute_matrix(&job.image, values.iter().copied())?;
+                let matrix_key = matrix.key(index)?;
+                let mut image = substitute_matrix(&job.image, matrix.values(index))?;
                 if image.is_empty() {
-                    let runs_on = substitute_matrix(default_image, values.iter().copied())?;
+                    let runs_on = substitute_matrix(default_image, matrix.values(index))?;
                     image = match runs_on.as_str() {
                         "ubuntu-latest" | "ubuntu-22.04" | "ubuntu-24.04" => {
                             "ubuntu:24.04".to_owned()

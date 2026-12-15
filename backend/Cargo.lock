@@ -2230,7 +2230,6 @@ dependencies = [
  "saml-rs",
  "semver",
  "serde",
- "serde_cbor_2",
  "serde_json",
  "sha1 0.10.7",
  "sha2 0.10.9",

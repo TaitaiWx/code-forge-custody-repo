@@ -3,30 +3,20 @@ use std::{future::Future, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 use tokio_util::task::TaskTracker;
 
-use crate::{Config, mail::Mailer};
+use crate::{Config, mail::MailProvider};
 
 const MAX_BACKGROUND_JOBS: usize = 32;
 const JOB_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub(crate) struct MailDelivery {
-    pub(crate) mailer: Option<Arc<Mailer>>,
+    pub(crate) mailer: MailProvider,
     pub(crate) tasks: MailTasks,
 }
 
 impl MailDelivery {
     pub(crate) fn configure(config: &Config, writes: bool) -> Self {
-        let mailer = if writes {
-            match Mailer::new(config) {
-                Ok(mailer) => mailer.map(Arc::new),
-                Err(_) => {
-                    eprintln!("SMTP configuration is unavailable");
-                    None
-                }
-            }
-        } else {
-            None
-        };
+        let mailer = MailProvider::new(config, writes);
         Self {
             mailer,
             tasks: MailTasks {

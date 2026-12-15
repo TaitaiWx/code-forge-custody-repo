@@ -37,11 +37,27 @@ pub struct SiteSettingsPatch {
 
 pub enum SiteSettingsChange {
     Patch(SiteSettingsPatch),
-    Maintenance { enabled: bool, message: String },
+    Maintenance {
+        enabled: bool,
+        message: String,
+    },
     RequireTwoFactor(bool),
+    Smtp {
+        encrypted: String,
+        revision: i64,
+        enabled: bool,
+    },
 }
 
 impl Store {
+    pub async fn smtp_settings(&self) -> Result<(i64, String)> {
+        const QUERY: &str = "SELECT smtp_revision, smtp_config FROM site_settings WHERE id=1";
+        Ok(match &self.pool {
+            Pool::Sqlite(pool) => sqlx::query_as(QUERY).fetch_one(pool).await?,
+            Pool::Postgres(pool) => sqlx::query_as(QUERY).fetch_one(pool).await?,
+        })
+    }
+
     pub async fn admin_site_settings(&self) -> Result<AdminSiteSettings> {
         let sql = format!("SELECT {SITE_FIELDS} FROM site_settings WHERE id = 1");
         match &self.pool {
@@ -71,6 +87,16 @@ impl Store {
             return Ok(None);
         };
 
+        if let SiteSettingsChange::Smtp { revision, .. } = &change {
+            let current: i64 = storage_query!(
+                &mut tx,
+                sqlx::query_scalar("SELECT smtp_revision FROM site_settings WHERE id=1"),
+                fetch_one
+            )?;
+            if current != *revision {
+                return Ok(None);
+            }
+        }
         let settings = apply_site_change(&mut tx, change, actor_id, &admin, request).await?;
         tx.commit().await.context("commit site settings")?;
         Ok(Some(settings))
@@ -178,6 +204,17 @@ async fn apply_site_change(
             )
             .context("update site maintenance")?;
             ("site.maintenance.set", json!({ "enabled": enabled }))
+        }
+        SiteSettingsChange::Smtp {
+            encrypted, enabled, ..
+        } => {
+            storage_query!(
+                tx,
+                sqlx::query("UPDATE site_settings SET smtp_config=$1, smtp_revision=smtp_revision+1, updated_at=$2 WHERE id=1")
+                    .bind(encrypted).bind(&timestamp),
+                execute
+            )?;
+            ("site.smtp.set", json!({"enabled":enabled}))
         }
         SiteSettingsChange::RequireTwoFactor(required) => {
             storage_query!(

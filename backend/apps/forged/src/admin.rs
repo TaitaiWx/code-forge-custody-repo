@@ -1,6 +1,6 @@
 use crate::{
-    Access, AlertsCommand, AuditCommand, AuditEngine, Config, RepositoryCommand, SchemaCommand,
-    UserCommand, open_store,
+    Access, AlertsCommand, AuditCommand, Config, RepositoryCommand, SchemaCommand, UserCommand,
+    open_store,
 };
 use anyhow::{Context, Result, bail, ensure};
 use forged_git::{ActiveRepository, Layout, RepositoryLayout};
@@ -379,18 +379,13 @@ struct LayoutRow<'a> {
 }
 
 pub async fn alerts(config: &Config, command: AlertsCommand) -> Result<()> {
-    let store = match command {
-        AlertsCommand::Status => open_store(config, Access::ReadOnly).await?,
-        AlertsCommand::HandOffToGo => {
-            let store = open_store(config, Access::ReadWrite).await?;
-            ensure!(
-                store.hand_off_alerts_to_go().await?,
-                "an alert evaluator is active or deliveries are still queued"
-            );
-            store
+    match command {
+        AlertsCommand::Status => {
+            let store = open_store(config, Access::ReadOnly).await?;
+            let (active, pending) = store.alert_delivery_status().await?;
+            write_json(&serde_json::json!({"active": active, "pending": pending}))
         }
-    };
-    write_json(&serde_json::json!({"engine": store.alert_evaluation_engine().await?}))
+    }
 }
 
 pub async fn audit(config: &Config, command: AuditCommand) -> Result<()> {
@@ -400,26 +395,9 @@ pub async fn audit(config: &Config, command: AuditCommand) -> Result<()> {
             action,
             since,
         } => (limit, action, since),
-        AuditCommand::Delivery { engine, offline } => {
-            let store = if let Some(engine) = engine {
-                ensure!(
-                    offline,
-                    "stop all Forge instances and audit workers before changing delivery engine"
-                );
-                let store = open_store(config, Access::ReadWrite).await?;
-                store
-                    .set_audit_delivery_engine(match engine {
-                        AuditEngine::Go => "go",
-                        AuditEngine::Rust => "rust",
-                    })
-                    .await?;
-                store
-            } else {
-                open_store(config, Access::ReadOnly).await?
-            };
-            return write_json(
-                &serde_json::json!({"engine": store.audit_delivery_engine().await?}),
-            );
+        AuditCommand::Delivery => {
+            let store = open_store(config, Access::ReadOnly).await?;
+            return write_json(&serde_json::json!({"sinks": store.audit_sink_metrics().await?}));
         }
     };
     let since = since

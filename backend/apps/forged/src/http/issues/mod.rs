@@ -1,6 +1,7 @@
 mod boards;
 mod metadata;
 mod reactions;
+mod work_tracking;
 
 use axum::{
     Json, Router,
@@ -41,6 +42,7 @@ pub(super) fn router(writes: bool) -> Router<RepositoryState> {
         .merge(metadata::router(writes))
         .merge(boards::router(writes))
         .merge(reactions::router(writes))
+        .merge(work_tracking::router(writes))
 }
 
 #[derive(Deserialize)]
