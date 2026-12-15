@@ -73,7 +73,7 @@ jobs:
             dist/SHA256SUMS-web
           fail_on_unmatched_files: true
           draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}   # v1.0.0-rc.1 is prerelease
+          prerelease: ${{ startsWith(github.ref_name, 'v0.') || contains(github.ref_name, '-') }}
 
   rust-images:
     name: build Rust image (${{ matrix.arch }})

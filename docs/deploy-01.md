@@ -2,6 +2,8 @@
 
 Forge 分别发布 Rust 二进制和 Web 静态包。单机默认使用 SQLite，可接入 PostgreSQL，多副本部署使用 PostgreSQL。二进制支持 Linux 和 macOS 的 amd64、arm64。
 
+推送版本标签才会发布。GitHub 将 `v0.x.y` 和带预发布后缀的标签标为预发布版，安装时需显式指定标签。
+
 ## 安装
 
 原生安装需要 Git 2.29+ 和 curl，合并队列需要 Git 2.38+。Linux 发行包使用 Debian 12 构建，需要兼容的 glibc 和 OpenSSL 3。
@@ -48,7 +50,7 @@ macOS 或无 root 环境按脚本打印的 `forged serve --migrate` 命令启动
 
 ### 独立更新 Web
 
-- `make web` 只生成 `web/dist/`。`make package-web VERSION=v1.0.0` 将已构建的目录打包到 `dist/`，生成 `SHA256SUMS-web`。`make backend` 无需 Node。
+- `make web` 只生成 `web/dist/`。`make package-web VERSION=v0.9.0` 将已构建的目录打包到 `dist/`，生成 `SHA256SUMS-web`。`make backend` 无需 Node。
 - 单机可把 `FORGED_WEB_DIR` 指向专用的静态目录。首次设置后启动服务。此后使用 `FORGED_COMPONENT=web FORGED_VERSION=版本号 bash deploy/install.sh` 安装或回滚指定版本。安装器校验后原子替换 `current` 链接。自定义发布父目录用 `FORGED_INSTALL_WEB_DIR`。
 - 使用独立静态服务器时留空 `FORGED_WEB_DIR`。同域网关将 API、Git、LFS、归档、发布下载、包仓库和健康检查转发到 Rust。静态源站提供页面、`/assets/` 和 `/api-docs/`，缺失的资源返回 404。页面导航回退到 `index.html`，入口页每次重新验证，`/reset` 和 `/verify-email` 禁止缓存和发送引用来源。仅带内容哈希的资源长期缓存，先上传资源再切换入口，回滚窗口保留旧资源。
 - Docker 的 `rust-api` 目标仅包含后端，`docker build --target web-assets --output type=local,dest=./dist/web .` 导出前端。默认 `rust-runtime` 在独立镜像层附带静态目录，供 Compose 单机使用。
