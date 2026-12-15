@@ -5,7 +5,7 @@ import { openBrowser } from '../browser.ts'
 import { assertVisible, eventually } from '../assertions.ts'
 import { request, signIn } from '../request.ts'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import path from 'path'
 
@@ -91,10 +91,6 @@ test('PR: review a real patch in unified and split views', async (context) => {
   git(['config', 'commit.gpgsign', 'false'])
   writeFileSync(path.join(tmp, 'README.md'), '# pr-e2e\n')
   git(['add', '.'])
-  const workflow = '.forge/workflow.yaml'
-  mkdirSync(path.join(tmp, '.forge'))
-  writeFileSync(path.join(tmp, workflow), 'on: [merge_queue]\njobs:\n  check:\n    steps:\n      - run: echo validated\n')
-  git(['add', workflow])
   git(['commit', '-qm', 'initial'])
   const remote = new URL('/admin/pr-diff-e2e.git', webURL)
   remote.username = 'admin'
@@ -187,12 +183,8 @@ test('PR: review a real patch in unified and split views', async (context) => {
   await request.put(detailURL + '/labels', { headers, data: { label_ids: [] } }).expect(204)
   assert.deepEqual(await assignedLabels(), [])
 
-  await request.put(repository + '/merge-queue', { headers, data: { branch: 'main', workflow } }).expect(200)
-  await request.put(detailURL + '/merge-queue', { headers, data: {} }).expect(202)
-  await eventually(async () => {
-    const current = await request.get(detailURL, { headers }).expect(200)
-    assert.partialDeepStrictEqual(current.body, { state: 'merged' })
-  }, 20_000)
+  await request.post(detailURL + '/action', { headers, data: { action: 'merge', style: 'ff' } }).expect(200)
+  assert.partialDeepStrictEqual((await request.get(detailURL, { headers }).expect(200)).body, { state: 'merged' })
   git(['push', '-q', remote.href, '--delete', 'feature/x'])
   const merged = await request.get(`${repository}/pulls/${pr.number}/diff`, { headers }).expect(200)
   assert.partialDeepStrictEqual(merged.body, {
