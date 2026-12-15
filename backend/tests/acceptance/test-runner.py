@@ -423,6 +423,9 @@ def main():
                 api(repo_api + "/collaborators", {"username": contributor, "perm": "write"})
                 pr = api(repo_api + "/cross-fork-prs", proposal, actor=contributor_session)
                 pr_api = repo_api + f"/pulls/{pr['number']}"
+                reviewed = api(pr_api + "/diff")
+                if reviewed["ahead"] != 1 or len(reviewed["files"]) != 2:
+                    raise RuntimeError("fork comparison must include the proposed candidate and workflow")
                 blocked = subprocess.run(["git", "push", "-q", remote, "HEAD:main"], cwd=checkout, env=env, capture_output=True)
                 if blocked.returncode == 0 or b"requires the merge queue" not in blocked.stderr:
                     raise RuntimeError("Git allowed a direct update to the merge queue branch")
@@ -481,6 +484,9 @@ def main():
                     merged = until(queue_merged, timeout=120)
                     if worker.wait(timeout=20) != 0:
                         raise RuntimeError("runner exited unsuccessfully after queue validation")
+                published = api(pr_api + "/diff")
+                if any(published[key] != reviewed[key] for key in ("base_sha", "head_sha", "ahead", "commits", "files")):
+                    raise RuntimeError("queue merge changed the reviewed commits or file diff")
                 logs = [log["line"] for log in api(repo_api + f"/jobs/{validation_job}/logs")]
                 if (merged["merge_commit"] != entry["candidate_sha"]
                         or "target workflow validated the merge result" not in logs):
