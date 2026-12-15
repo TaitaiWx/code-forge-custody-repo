@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ComponentPropsWithoutRef } from 'react'
-import ReactMarkdown, { type ExtraProps } from 'react-markdown'
+import ReactMarkdown, { type ExtraProps, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import hljs from 'highlight.js/lib/core'
 
@@ -77,12 +77,15 @@ function MarkdownCode({ node, className, children, ...props }: ComponentPropsWit
   return <HighlightedCode language={lang} source={source} />
 }
 
-export default function Markdown({ children }: { children: string }) {
+type MarkdownProps = Pick<Options, 'rehypePlugins' | 'urlTransform' | 'components'> & { children: string }
+
+export default function Markdown({ children, components, ...options }: MarkdownProps) {
   const proseClass = viewStyles['prose-class']
   return (
     <div className={proseClass}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        {...options}
         components={{
           h1: ({ node, ...props }) => (
             <h1 className={viewStyles['heading']} {...props} />
@@ -96,7 +99,7 @@ export default function Markdown({ children }: { children: string }) {
           h4: ({ node, ...props }) => <h4 className={viewStyles['h4']} {...props} />,
           p: ({ node, ...props }) => <p className={viewStyles['copy']} {...props} />,
           a: ({ node, ...props }) => (
-            <a className={viewStyles['link']} target={(props.href || '').startsWith('http') ? '_blank' : undefined} rel="noopener" {...props} />
+            <a className={viewStyles['link']} target={/^(?:https?:)?\/\//i.test(props.href ?? '') ? '_blank' : undefined} rel="noopener noreferrer" {...props} />
           ),
           ul: ({ node, ...props }) => <ul className={viewStyles['list']} {...props} />,
           ol: ({ node, ...props }) => <ol className={viewStyles['ordered-list']} {...props} />,
@@ -120,7 +123,8 @@ export default function Markdown({ children }: { children: string }) {
           ),
           td: ({ node, ...props }) => <td className={viewStyles['cell']} {...props} />,
           hr: ({ node, ...props }) => <hr className={viewStyles['hr']} {...props} />,
-          img: ({ node, ...props }) => <img className={viewStyles['image']} {...props} />,
+          img: ({ node, ...props }) => <img className={viewStyles.image} referrerPolicy="no-referrer" {...props} />,
+          ...components,
         }}
       >
         {children}

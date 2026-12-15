@@ -18,7 +18,15 @@ test('Anonymous browsing a public repo', async (scenario) => {
 
   await request.post(baseURL + '/api/repos/admin/oss-demo/init', {
     headers: { Cookie: cookieJar, 'X-CSRF-Token': csrf },
-    data: { content: '# Public repository guide' },
+    data: { content: [
+      `<picture><source srcset="${baseURL}/favicon.ico"><img src="${baseURL}/favicon.ico" alt="Forge"></picture>`,
+      '# Public repository guide',
+      '<!-- generated contents -->',
+      '[Read setup](#setup)',
+      '## Setup',
+      'Use `<picture>` for responsive images.',
+      '<script type="application/json">{"title":"Setup"}</script>',
+    ].join('\n\n') },
   }).expect(201)
 
   await scenario.test('anonymous user can fetch repo metadata via API (200, not 401)', async () => {
@@ -78,6 +86,14 @@ test('Anonymous browsing a public repo', async (scenario) => {
 
     await page.goto(baseURL + '/admin/oss-demo')
     await assertVisible(page.getByRole('heading', { name: 'Public repository guide', exact: true }))
+    await assertVisible(page.locator('picture source[srcset] + img[alt="Forge"]'))
+    assert.equal(await page.getByText(/generated contents/).count(), 0)
+    assert.equal(await page.locator('script[type="application/json"]').count(), 0)
+    await assertVisible(page.getByText('<picture>', { exact: true }))
+    const target = await page.getByRole('heading', { name: 'Setup', exact: true }).attribute('id')
+    assert.ok(target)
+    await page.getByRole('link', { name: 'Read setup' }).click()
+    await eventually(() => assert.equal(new URL(page.url()).hash, '#' + target))
   })
 
   await scenario.test('repository metadata uses lowercase JSON keys', async () => {
