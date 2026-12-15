@@ -204,7 +204,7 @@ PostgreSQL 演练设置 `FORGED_DB_DRIVER=postgres`，为 `FORGED_DATABASE_URL` 
 
 CI 机每 5 秒分别检查受保护 `main` 的前端与后端推送流水线。若后续提交只改了其他内容，更新服务会比较该组件的 Git 树和工作流，确认构建输入仍与 `main` 一致。
 
-首次切换先部署支持 `.forge/workflows/` 和路径过滤的服务端，再安装新版 `deploy/update-ci-host.py`。在同一次提交中启用两条工作流。更新器自动将 `StateDirectory/web/` 只读挂载到 `/srv/forged-web`，设置 `FORGED_WEB_DIR=/srv/forged-web/current`。
+在 Linux 主机上用 [forged-agent.service](../resources/systemd/forged-agent.service) 托管现有 Forge。默认容器 `forged` 使用 PostgreSQL、`--restart=no`、网络 `forged-net`、卷 `forged-data:/data`、端口 `18080:8080` 和 `12222:2222`。将 `/var/lib/forged-ci-update/web` 只读挂载到 `/srv/forged-web`，让 `current` 软链接指向同目录下以提交哈希命名的站点，设置 `FORGED_WEB_DIR=/srv/forged-web/current`。
 
 Web 发布校验提交和文件哈希后原子切换目录，首页探测失败自动回滚。保留上一版的哈希资源，供已打开的页面继续按需加载。更新 Web 无需暂停 CI 或重建服务容器。同一次提交同时改动前后端时，两个制品都通过校验才切换。就绪检查或首页探测失败时恢复上一个容器和页面。
 
@@ -212,9 +212,19 @@ Web 发布校验提交和文件哈希后原子切换目录，首页探测失败�
 
 在发布机用 `docker build --target rust-runtime-base -t forged-runtime:24.04 .` 准备运行镜像。将仅读取源码仓库的服务账号令牌保存在 `/etc/forged-ci-update/forge-token`，由 systemd 的 `LoadCredential` 提供给更新服务。GitHub Actions 独立运行其 CI。
 
-`fwx-ci` 的 [监督服务](../resources/systemd/forged-ci-supervisor.service) 管理 Forge 容器的启动、停止和恢复。容器使用 `--restart=no`。容器 SSH 端口映射到不同的宿主机端口时，用 `FORGED_SSH_PUBLIC_HOST` 公布客户端实际连接的地址与端口。安装单元后运行 `sudo systemctl enable --now forged-ci.target`。
+用 `make agent` 构建，或下载流水线的 `forge-agent-linux-amd64` 并校验 `SHA256SUMS` 和 `COMMIT`。单元默认用户为 `fwx`，需要访问 Docker 套接字和状态目录。按主机调整用户及 `forged-agent --help` 所列参数。首次启用前先关闭其他托管入口。服务端发布不会替换主机上的 Agent。
 
-用 `sudo systemctl stop forged-ci.target` 停止调度并正常关停 Forge，用 `sudo systemctl start forged-ci.target` 启动 Forge 并恢复调度。运行 `journalctl -u forged-ci-update.service -u forged-ci-supervisor.service` 查看发布和恢复日志。
+```bash
+sudo install -m 0755 forged-agent /usr/local/bin/
+sudo install -m 0644 resources/systemd/forged-agent.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemd-run --wait --pipe --collect -p User=fwx \
+  -p LoadCredential=forge-token:/etc/forged-ci-update/forge-token \
+  -E STATE_DIRECTORY=/var/lib/forged-ci-update /usr/local/bin/forged-agent --check
+sudo systemctl enable --now forged-agent.service
+```
+
+`--check` 只读验证运行中的服务、前端首页、main 对应流水线和制品。用 `journalctl -u forged-agent` 查看日志。`systemctl stop forged-agent` 同时停止 Forge，维护前先排空 CI。启动时若有未完成的切换，Agent 会恢复原容器和 Web 目录并检查就绪状态。systemd 监控 Agent 的 45 秒 Watchdog 心跳。
 
 监督服务每 5 秒检查容器。进程退出会启动容器，HTTP 在启动宽限期结束后连续三次无法通过 `/livez` 会触发重启。两种恢复共用一分钟的频率限制，发布切换期间暂停恢复。`/readyz` 用于部署验收和依赖告警。
 

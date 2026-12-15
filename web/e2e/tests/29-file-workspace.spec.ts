@@ -45,7 +45,18 @@ test('one workspace commit covers create, update and delete, or publishes nothin
   const unchanged = await request.get(repo + '/blob/main/README.md', { headers }).expect(200)
   assert.equal(unchanged.headers['x-forge-commit'], expected_commit)
   await request.get(repo + '/blob/main/docs/new.md', { headers }).expect(404)
-  const result = await send([remove, update, create, { ...create, path: 'docs/lib/setup.md' }]).expect(200)
+  const result = await send([remove, update, create, { ...create, path: 'docs/reference/setup.md' }]).expect(200)
+  for (const [directory, folder, file] of [['', 'docs', 'README.md'], ['docs', 'reference', 'new.md']]) {
+    const tree = repo + '/tree/main/' + directory
+    const first = await request.get(tree + '?page=1&per_page=1', { headers }).expect(200)
+    const second = await request.get(tree + '?page=2&per_page=1', { headers }).expect(200)
+    assert.equal(first.body.total, 2)
+    assert.equal(first.body.items[0].Name, folder)
+    assert.equal(second.body.items[0].Name, file)
+    const full = await request.get(tree, { headers }).expect(200)
+    assert.deepEqual([...first.body.items, ...second.body.items], full.body)
+    if (!directory) assert.deepEqual(first.body.focus, second.body.items[0])
+  }
   const commit = await request.get(repo + '/commits/' + result.body.sha, { headers }).expect(200)
   assert.deepEqual(commit.body.parents, [expected_commit])
   assert.equal(commit.body.files.length, 4)

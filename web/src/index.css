@@ -464,7 +464,8 @@ body {
   table { border-collapse: collapse; border-color: inherit; }
   hr { height: 0; color: inherit; border: 1px solid currentColor; }
   img, svg, canvas, video { display: block; vertical-align: middle; }
-  img, video { max-width: 100%; height: auto; }
+  img, video { max-width: 100%; }
+  img:not([height]), video { height: auto; }
   code, pre, kbd, samp { font-family: var(--font-mono); }
   :focus-visible { outline-color: rgb(var(--c-accent)); }
 }

@@ -76,15 +76,12 @@
 .link {
   color: rgb(var(--c-accent));
   font-weight: 560;
-  text-decoration: underline;
-  text-decoration-color: rgb(var(--c-accent) / .35);
-  text-underline-offset: .22em;
-  transition: color var(--transition-fast), text-decoration-color var(--transition-fast);
+  text-decoration: none;
+  transition: color var(--transition-fast);
 }
 
 .link:hover {
   color: var(--link-hover-color);
-  text-decoration-color: rgb(var(--c-accent));
 }
 
 .list {
@@ -109,7 +106,6 @@
   line-height: 1.62;
 }
 
-/* 引用块：完整细边框 + 顶部/底部强调细线 + 杂志排版质感（无左划线、无单边 border） */
 .blockquote {
   position: relative;
   overflow: hidden;
@@ -192,13 +188,18 @@
 }
 
 .image {
+  display: inline-block;
+  vertical-align: middle;
   max-width: 100%;
-  border-radius: .5rem;
-  border: 1px solid rgb(var(--c-line-subtle));
 }
 
 .prose-class {
   max-width: none;
+  overflow-wrap: anywhere;
+}
+
+.prose-class [id] {
+  scroll-margin-top: 5rem;
 }
 
 .prose-class > :first-child {

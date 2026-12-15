@@ -7,6 +7,7 @@ backend/tests/
 forge
 forged
 forged-runner
+forged-agent
 dist
 test-results
 web/e2e/

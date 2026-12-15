@@ -64,6 +64,7 @@ agents.md
 # --- Local binaries / coverage builds / test output ---
 /forge
 /forged-runner
+/forged-agent
 /test-results/
 *.coverprofile
 skills/

@@ -1,5 +1,5 @@
 import { Alert, Badge, Button, Card, Empty, List, ListItem, LoadingState, NavTree, Select, SelectItem, TextLink, type NavTreeItem } from 'minerva-design'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useBranchOptions, usePagedRows } from '../components/usePagedRows'
 import viewStyles from './Repo.module.css'
 import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
@@ -15,7 +15,6 @@ import {
   type Repo as RepoT,
 } from '../api'
 import { useRepositoryAccess } from '../repoAccess'
-import Markdown from '../components/Markdown'
 import Code from '../components/Code'
 import LanguageBar from '../components/LanguageBar'
 import StarButton from '../components/StarButton'
@@ -31,6 +30,8 @@ import { Icon, type IconName } from '../components/Icon'
 import RevisionRuns from '../components/RevisionRuns'
 import { useDocumentTitle } from '../hooks'
 import { decodeRepositorySegment, repositoryFilePage, repositoryFileParams, repositoryPage } from '../repoPaths'
+
+const RepositoryMarkdown = lazy(() => import('../components/RepositoryMarkdown'))
 
 export default function RepoLayout({ viewer }: { viewer?: User }) {
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
@@ -337,7 +338,9 @@ export function TreeView() {
           {readme && (
             <Card padding="none" className={viewStyles['tree-view-content']}>
               <div className={viewStyles['tree-view-detail-muted']}><Icon name="file" size={15} />{readme.name}</div>
-              <Markdown>{readme.text}</Markdown>
+              <Suspense fallback={<LoadingState size="small" label={t('common.loading')} />}>
+                <RepositoryMarkdown owner={owner} name={name} revision={ref} path={readme.name}>{readme.text}</RepositoryMarkdown>
+              </Suspense>
             </Card>
           )}
           {atRoot && <AskRepoAI owner={owner} name={name} />}
@@ -454,7 +457,9 @@ export function BlobView() {
         <LoadingState size="small" />
       ) : isMD ? (
         <Card padding="none" className={viewStyles['blob-view-markdown']}>
-          <Markdown>{content}</Markdown>
+          <Suspense fallback={<LoadingState size="small" label={t('common.loading')} />}>
+            <RepositoryMarkdown owner={owner} name={name} revision={ref} path={path}>{content}</RepositoryMarkdown>
+          </Suspense>
         </Card>
       ) : (
         <Code source={content} path={path} />

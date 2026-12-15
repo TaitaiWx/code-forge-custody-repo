@@ -3,6 +3,7 @@ members = [
     "apps/forge",
     "apps/forged",
     "apps/forged-runner",
+    "apps/forged-agent",
     "crates/forged-backup",
     "crates/forged-git",
     "crates/forged-objectstore",

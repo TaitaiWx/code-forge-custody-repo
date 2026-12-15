@@ -16,7 +16,6 @@ jobs:
     outputs:
       rust: ${{ steps.scope.outputs.rust }}
       web: ${{ steps.scope.outputs.web }}
-      deploy: ${{ steps.scope.outputs.deploy }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -30,25 +29,16 @@ jobs:
           elif ! git cat-file -e "$BASE" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$BASE" || BASE=$(git hash-object -t tree /dev/null)
           fi
-          rust=false web=false deploy=false
+          rust=false web=false
           git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/paths"
           while IFS= read -r -d '' path; do
             case "$path" in
-              deploy/update-ci-host.py|deploy/tests/*) deploy=true ;;
               web/*|.forge/workflows/web.yaml) web=true ;;
               docs/*|*.md) ;;
               *) rust=true ;;
             esac
           done < "$RUNNER_TEMP/paths"
-          printf 'rust=%s\nweb=%s\ndeploy=%s\n' "$rust" "$web" "$deploy" >> "$GITHUB_OUTPUT"
-
-  deployment:
-    needs: changes
-    if: needs.changes.outputs.deploy == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v5
-      - run: python3 -B -m unittest discover -s deploy/tests
+          printf 'rust=%s\nweb=%s\n' "$rust" "$web" >> "$GITHUB_OUTPUT"
 
   previous-release:
     needs: changes

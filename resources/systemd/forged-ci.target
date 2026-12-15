@@ -1,6 +1,0 @@
-[Unit]
-Description=Forge CI host
-Wants=forged-ci-update.timer forged-ci-supervisor.service
-
-[Install]
-WantedBy=multi-user.target

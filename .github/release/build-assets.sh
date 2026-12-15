@@ -49,7 +49,9 @@ export CARGO_PROFILE_RELEASE_STRIP="${CARGO_PROFILE_RELEASE_STRIP:-symbols}"
 make rust-build VERSION="$VERSION"
 
 artifacts=()
-for component in forged forged-runner forge; do
+components=(forged forged-runner forge)
+if [ "$OS" = linux ]; then components+=(forged-agent); fi
+for component in "${components[@]}"; do
   asset="$component-rust-$VERSION-$OS-$ARCH"
   install -m 0755 "$CARGO_TARGET_DIR/$TARGET/release/$component" "$STAGING/$asset"
   if [ "$OS" = darwin ]; then
