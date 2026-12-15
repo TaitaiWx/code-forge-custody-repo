@@ -62,6 +62,13 @@ impl fmt::Display for StatusError {
 
 impl std::error::Error for StatusError {}
 
+pub fn claim_expired(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<StatusError>(),
+        Some(StatusError(StatusCode::GONE))
+    )
+}
+
 pub fn lease_lost(error: &anyhow::Error) -> bool {
     error.downcast_ref::<StatusError>().is_some_and(|status| {
         matches!(

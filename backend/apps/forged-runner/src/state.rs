@@ -10,6 +10,7 @@ use fs2::FileExt;
 use tempfile::{Builder, NamedTempFile};
 
 pub const OWNER_LABEL: &str = "dev.forged.ci.runner";
+pub const CLAIM_LABEL: &str = "dev.forged.ci.claim";
 
 pub struct State {
     pub owner: String,

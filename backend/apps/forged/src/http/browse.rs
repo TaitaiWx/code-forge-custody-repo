@@ -423,7 +423,7 @@ pub(super) async fn blob(repo: &ReadRepository, reference: &str, path: &str) -> 
     }
 }
 
-async fn blob_body(repo: &ReadRepository, object: &str) -> Result<Option<Body>> {
+pub(super) async fn blob_body(repo: &ReadRepository, object: &str) -> Result<Option<Body>> {
     if !object_has_type(repo, object, b"blob\n").await? {
         return Ok(None);
     }

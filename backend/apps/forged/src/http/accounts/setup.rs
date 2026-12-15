@@ -86,7 +86,7 @@ async fn register(
         .register_browser_user(&username, &email, password, context.as_context())
         .await
         .map_err(account_error)?;
-    recovery::queue_registration_verification(&state, &session);
+    recovery::queue_registration_verification(&state, &session).await;
     session_response(&headers, &context, session)
 }
 

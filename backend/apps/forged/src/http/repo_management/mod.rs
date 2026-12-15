@@ -48,7 +48,7 @@ async fn authorize_read(
     Ok((repo, actor))
 }
 
-async fn authorize_admin_read(
+pub(super) async fn authorize_admin_read(
     state: &RepositoryState,
     headers: &HeaderMap,
     owner: &str,
@@ -59,7 +59,7 @@ async fn authorize_admin_read(
     Ok((repo, actor))
 }
 
-async fn authorize_admin_write(
+pub(super) async fn authorize_admin_write(
     state: &RepositoryState,
     headers: &HeaderMap,
     owner: &str,
@@ -105,7 +105,7 @@ pub(super) async fn lock_write_policy(state: &RepositoryState, id: i64) -> Resul
     .map_err(|_| api_error(StatusCode::CONFLICT, "repository policy is busy"))
 }
 
-fn mutation_error(error: PipelineControlError) -> Response {
+pub(super) fn mutation_error(error: PipelineControlError) -> Response {
     match error {
         PipelineControlError::RepositoryNotFound => {
             api_error(StatusCode::NOT_FOUND, "repo not found")
@@ -129,7 +129,7 @@ fn mutation_error(error: PipelineControlError) -> Response {
     }
 }
 
-fn unavailable(error: anyhow::Error) -> Response {
+pub(super) fn unavailable(error: anyhow::Error) -> Response {
     eprintln!("repository mutation unavailable: {error:#}");
     api_error(StatusCode::SERVICE_UNAVAILABLE, "repository unavailable")
 }

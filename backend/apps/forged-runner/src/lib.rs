@@ -3,6 +3,7 @@ mod cache;
 mod client;
 mod conditions;
 mod docker;
+mod kubernetes;
 mod service_options;
 mod shell;
 mod state;
@@ -22,11 +23,13 @@ use std::{
 use anyhow::{Context, Result, bail};
 use client::{Client, parse_url};
 use docker::{DockerExecutor, Policy};
+use kubernetes::KubernetesExecutor;
 use tokio_util::sync::CancellationToken;
 use worker::{Executor, Worker};
 
 pub use actions::is_builtin_action;
 pub use conditions::validate_step_condition;
+pub use kubernetes::KubernetesConfig;
 pub use service_options::ServiceLevel;
 pub use workflow::{MAX_WORKFLOW_JOBS, Matrix, RunnerSelector, WorkflowDefinition, WorkflowYaml};
 
@@ -48,6 +51,24 @@ impl Runner {
         Self::docker(config, token, false)
     }
 
+    pub fn kubernetes(
+        config: RunnerConfig,
+        token: &str,
+        cluster: KubernetesConfig,
+    ) -> Result<Self> {
+        if !config.network_mode.is_empty() || !config.service_port_bind.is_empty() {
+            bail!("network-mode and service-port-bind are Docker-only options");
+        }
+        let policy = Policy::new(
+            &config.allowed_registries,
+            "",
+            config.require_image_digest,
+            "",
+        )?;
+        let executor = KubernetesExecutor::new(cluster, policy)?;
+        Self::configure(config, token, false, Executor::Kubernetes(executor))
+    }
+
     pub fn local_docker(config: RunnerConfig, token: &str) -> Result<Self> {
         Self::docker(config, token, true)
     }
@@ -64,7 +85,7 @@ impl Runner {
             &config.service_port_bind,
         )?;
         let executor = Executor::Docker(DockerExecutor {
-            cli: find_docker()?,
+            cli: find_cli("docker")?,
             policy,
         });
         Self::configure(config, token, managed, executor)
@@ -135,22 +156,22 @@ fn prepare_workdir(path: PathBuf) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn find_docker() -> Result<PathBuf> {
+fn find_cli(name: &str) -> Result<PathBuf> {
     if let Some(path) = env::var_os("PATH") {
         for directory in env::split_paths(&path) {
-            let candidate = directory.join("docker");
+            let candidate = directory.join(name);
             if let Ok(info) = candidate.metadata()
                 && info.is_file()
                 && info.permissions().mode() & 0o111 != 0
             {
                 if !candidate.is_absolute() {
-                    bail!("the Docker CLI must be on an absolute PATH entry");
+                    bail!("the {name} CLI must be on an absolute PATH entry");
                 }
                 return Ok(candidate);
             }
         }
     }
-    bail!("the Docker CLI is required on the runner machine")
+    bail!("the {name} CLI is required on the runner machine")
 }
 
 fn random_hex() -> io::Result<String> {

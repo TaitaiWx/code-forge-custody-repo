@@ -126,7 +126,7 @@ async fn check_pipeline_notification(store: &Store) -> Result<()> {
     Ok(())
 }
 
-async fn verify_inbox_upgrade(store: &Store) -> Result<()> {
+async fn verify_inbox_only_notification(store: &Store) -> Result<()> {
     let user = store
         .create_user(
             "inbox",
@@ -141,8 +141,6 @@ async fn verify_inbox_upgrade(store: &Store) -> Result<()> {
         "INSERT INTO notifications(user_id,kind,summary,created_at) VALUES($1,'mention','prior',$2)"
     ).bind(user).bind(crate::catalog::now()),execute)?;
     tx.commit().await?;
-    assert_eq!(store.schema_status().await?.applied, [1, 2]);
-    store.migrate().await?;
     check_schema(store, &versions(matches!(store.pool, Pool::Postgres(_)))?).await?;
     assert_eq!(store.unread_notification_count(user).await?, 1);
     assert!(

@@ -78,7 +78,11 @@ impl PreparedSuggestion {
 
     /// Check the whole edited file even if Git already stores its blob.
     pub fn scan_content(&self) -> PushSecretScan {
-        scan_file_commit(Some((&self.blob, &self.content)), self.oid(), &self.message)
+        scan_file_commit(
+            [(self.blob.as_str(), self.content.as_slice())],
+            self.oid(),
+            &self.message,
+        )
     }
 
     /// Admit objects after policy checks. Keep the candidate until the ref

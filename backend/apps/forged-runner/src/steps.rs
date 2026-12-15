@@ -17,11 +17,12 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    actions::is_cache,
-    cache::Cache,
+    actions::{is_cache, shell_quote},
+    cache::{Cache, Pod},
     client::{Job, Values},
     conditions,
     docker::DockerExecutor,
+    kubernetes::KubernetesExecutor,
     shell::ShellJob,
     worker::{JobLogger, Worker},
     workflow::{self, Plan, Step},
@@ -36,6 +37,7 @@ pub(super) fn valid_env_name(key: &str) -> bool {
 
 pub(super) enum StepTarget<'a> {
     Docker(&'a DockerExecutor, &'a str),
+    Kubernetes(&'a KubernetesExecutor, &'a str),
     Shell(&'a ShellJob),
 }
 
@@ -45,13 +47,14 @@ impl StepTarget<'_> {
             Self::Docker(..) => base
                 .replacen("://127.0.0.1", "://host.docker.internal", 1)
                 .replacen("://localhost", "://host.docker.internal", 1),
-            Self::Shell(_) => base.to_owned(),
+            Self::Shell(_) | Self::Kubernetes(..) => base.to_owned(),
         }
     }
 
     fn home(&self, cache: Option<&Cache>) -> Option<String> {
         match self {
             Self::Docker(..) => cache.map(|cache| cache.container_home().to_owned()),
+            Self::Kubernetes(..) => Some(cache.map_or_else(|| "/tmp".into(), Cache::pod_home)),
             Self::Shell(job) => Some(cache.map_or_else(
                 || job.home().to_string_lossy().into_owned(),
                 |cache| cache.host_home().to_string_lossy().into_owned(),
@@ -157,7 +160,11 @@ impl Worker {
                     .map(|(key, value)| (key.clone(), expand(value)))
                     .collect();
                 if let Some(cache) = cache {
-                    let message = cache.restore(&self.client, job, step, &with).await;
+                    let pod = match target {
+                        StepTarget::Kubernetes(kube, name) => Some(Pod(kube, name)),
+                        _ => None,
+                    };
+                    let message = cache.restore(&self.client, job, step, &with, pod).await;
                     logger.append(format!("{message}\n").as_bytes()).await?;
                 }
                 logger.end_step().await?;
@@ -211,6 +218,10 @@ impl Worker {
         );
 
         match target {
+            StepTarget::Kubernetes(kube, pod) => {
+                kube.run_step(pod, &directory, shell, script, &env, logger)
+                    .await
+            }
             StepTarget::Docker(docker, container) => {
                 docker
                     .run_step(container, &directory, shell, script, &env, logger)
@@ -219,6 +230,16 @@ impl Worker {
             StepTarget::Shell(job) => job.run_step(&directory, shell, script, &env, logger).await,
         }
     }
+}
+
+pub(super) fn container_script(env: &Values, script: &str) -> String {
+    let mut input = String::new();
+    for (key, value) in env {
+        input.push_str(&format!("export {key}={}\n", shell_quote(value)));
+    }
+    input.push_str(script);
+    input.push('\n');
+    input
 }
 
 fn within_checkout(directory: &str) -> Result<PathBuf> {

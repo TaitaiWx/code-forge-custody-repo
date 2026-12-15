@@ -4,11 +4,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use forged_runner::{Runner, RunnerConfig};
+use forged_runner::{KubernetesConfig, Runner, RunnerConfig};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio_util::sync::CancellationToken;
 
 struct Args {
+    executor: String,
+    kubernetes: Option<KubernetesConfig>,
     server: String,
     token_file: String,
     work_dir: PathBuf,
@@ -24,6 +26,11 @@ struct Args {
 }
 
 const HELP: &str = "Usage: forged-runner [options]
+  --executor MODE               docker (default) or kubernetes (FORGED_RUNNER_EXECUTOR)
+  --kubernetes-namespace NAME   Required job namespace (FORGED_RUNNER_KUBERNETES_NAMESPACE)
+  --kubernetes-cpu-millis N     CPU per container in millicores (default 2000)
+  --kubernetes-memory-mib N     Memory per container in MiB (default 2048)
+  --kubernetes-storage-mib N    Ephemeral storage per container in MiB (default 8192)
   --server URL                  Forge URL (FORGED_RUNNER_URL)
   --token-file PATH             Runner registration token file (FORGED_RUNNER_TOKEN_FILE)
   --work-dir PATH               Parent directory for per-job working copies (default: system temp directory)
@@ -33,7 +40,7 @@ const HELP: &str = "Usage: forged-runner [options]
   --service-port-bind IP        Host address for trusted workloads for service ports (FORGED_RUNNER_SERVICE_PORT_BIND)
   --require-image-digest        Require SHA-256 digests for job and service images
   --shutdown-grace DURATION     Time to let an active job finish after shutdown
-  --concurrency N                Concurrent Docker jobs per Runner (default 1, maximum 64)
+  --concurrency N               Concurrent jobs per Runner (default 1, maximum 64)
   --once                        Poll once and exit after any assigned job
   --version                     Print the runner version
   -h, --help                    Show this help";
@@ -41,6 +48,13 @@ const HELP: &str = "Usage: forged-runner [options]
 impl Args {
     fn parse() -> Result<Option<Self>> {
         let mut args = Args {
+            executor: env::var("FORGED_RUNNER_EXECUTOR").unwrap_or_else(|_| "docker".into()),
+            kubernetes: env::var("FORGED_RUNNER_KUBERNETES_NAMESPACE")
+                .ok()
+                .map(|namespace| KubernetesConfig {
+                    namespace,
+                    ..Default::default()
+                }),
             server: env::var("FORGED_RUNNER_URL").unwrap_or_default(),
             token_file: env::var("FORGED_RUNNER_TOKEN_FILE").unwrap_or_default(),
             work_dir: env::temp_dir(),
@@ -81,6 +95,24 @@ impl Args {
                 "h" | "help" => {
                     println!("{HELP}");
                     return Ok(None);
+                }
+                "executor" => args.executor = value()?,
+                "kubernetes-namespace" => {
+                    args.kubernetes.get_or_insert_default().namespace = value()?
+                }
+                "kubernetes-cpu-millis" => {
+                    args.kubernetes.get_or_insert_default().cpu_millis =
+                        value()?.parse().context("invalid Kubernetes CPU limit")?
+                }
+                "kubernetes-memory-mib" => {
+                    args.kubernetes.get_or_insert_default().memory_mib = value()?
+                        .parse()
+                        .context("invalid Kubernetes memory limit")?
+                }
+                "kubernetes-storage-mib" => {
+                    args.kubernetes.get_or_insert_default().storage_mib = value()?
+                        .parse()
+                        .context("invalid Kubernetes storage limit")?
                 }
                 "server" => args.server = value()?,
                 "token-file" => args.token_file = value()?,
@@ -174,19 +206,24 @@ async fn run() -> Result<()> {
     } else {
         fs::read_to_string(args.token_file).context("read token file")?
     };
-    let worker = Runner::external(
-        RunnerConfig {
-            server: args.server,
-            work_dir: args.work_dir,
-            job_api_url: args.job_api_url,
-            allowed_registries: args.allowed_registries,
-            network_mode: args.network_mode,
-            service_port_bind: args.service_port_bind,
-            require_image_digest: args.require_image_digest,
-            shutdown_grace: args.shutdown_grace,
-        },
-        &token,
-    )?;
+    let config = RunnerConfig {
+        server: args.server,
+        work_dir: args.work_dir,
+        job_api_url: args.job_api_url,
+        allowed_registries: args.allowed_registries,
+        network_mode: args.network_mode,
+        service_port_bind: args.service_port_bind,
+        require_image_digest: args.require_image_digest,
+        shutdown_grace: args.shutdown_grace,
+    };
+    let worker = match args.executor.as_str() {
+        "docker" if args.kubernetes.is_some() => {
+            bail!("Kubernetes options require --executor kubernetes")
+        }
+        "docker" => Runner::external(config, &token)?,
+        "kubernetes" => Runner::kubernetes(config, &token, args.kubernetes.unwrap_or_default())?,
+        _ => bail!("executor must be docker or kubernetes"),
+    };
     let mut sigterm = signal(SignalKind::terminate())?;
     let shutdown = CancellationToken::new();
     let signal_token = shutdown.clone();

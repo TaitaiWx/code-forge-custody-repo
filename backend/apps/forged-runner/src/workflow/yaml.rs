@@ -1,5 +1,5 @@
 mod emit;
-mod legacy_scalar;
+mod scalar;
 mod tree;
 
 use std::{
@@ -18,7 +18,7 @@ use super::{
 };
 use tree::{Kind, Mapping, Node, NodeRef, Scalar};
 
-pub(super) use legacy_scalar::format_float;
+use scalar::format_float;
 
 pub(super) const MAX_WORKFLOW_BYTES: usize = 1024 * 1024;
 
@@ -90,9 +90,9 @@ impl<'a> WorkflowYaml<'a> {
         };
         match &selector.kind {
             Kind::Scalar(label) => {
-                match legacy_scalar::resolve(&label.text, label.tag_name(), label.plain)? {
+                match scalar::resolve(&label.text, label.tag_name(), label.plain)? {
                     None => Ok(RunnerSelector::Name(label.text.clone())),
-                    Some(legacy_scalar::Scalar::Null) => Ok(RunnerSelector::Default),
+                    Some(scalar::Scalar::Null) => Ok(RunnerSelector::Default),
                     Some(_) => bail!("runner selector must be a string or a list of labels"),
                 }
             }
@@ -102,8 +102,7 @@ impl<'a> WorkflowYaml<'a> {
                     // Treat only string items as runner labels, preserving
                     // quoted numerals while ignoring unquoted scalars.
                     if let Kind::Scalar(label) = &value.kind
-                        && legacy_scalar::resolve(&label.text, label.tag_name(), label.plain)?
-                            .is_none()
+                        && scalar::resolve(&label.text, label.tag_name(), label.plain)?.is_none()
                     {
                         labels.push(label.text.clone());
                     }
@@ -130,8 +129,8 @@ impl<'a> WorkflowYaml<'a> {
         let Kind::Scalar(scalar) = &timeout.kind else {
             bail!("job {job:?} requires a numeric timeout-minutes");
         };
-        use legacy_scalar::Scalar as Number;
-        match legacy_scalar::resolve(&scalar.text, scalar.tag_name(), scalar.plain)? {
+        use scalar::Scalar as Number;
+        match scalar::resolve(&scalar.text, scalar.tag_name(), scalar.plain)? {
             Some(Number::Null) => Ok(0),
             Some(Number::Signed(value)) => Ok(value),
             Some(Number::Unsigned(value)) => Ok(i64::try_from(value)?),
@@ -144,7 +143,7 @@ impl<'a> WorkflowYaml<'a> {
         }
     }
 
-    pub(super) fn legacy_matrix_axes(&self, job: &str) -> Result<RenderedAxes> {
+    pub(super) fn matrix_axes(&self, job: &str) -> Result<RenderedAxes> {
         let Some(matrix) = self
             .root
             .field("jobs")
@@ -176,7 +175,7 @@ impl<'a> WorkflowYaml<'a> {
                     );
                 }
             }
-            Kind::Scalar(scalar) if legacy_value(scalar)?.as_deref() == Some("<nil>") => (),
+            Kind::Scalar(scalar) if scalar_value(scalar)?.as_deref() == Some("<nil>") => (),
             _ => bail!("workflow matrix requires a mapping"),
         }
         Ok(axes)
@@ -188,7 +187,7 @@ fn untyped_value_supported(node: &Node) -> bool {
         Kind::Scalar(scalar) => !scalar.emit_as_string,
         Kind::Sequence(items) => items.iter().all(|item| untyped_value_supported(item)),
         Kind::Mapping(mapping) => mapping.explicit().iter().all(|(key, value)| {
-            matches!(&key.kind, Kind::Scalar(scalar) if matches!(legacy_value(scalar), Ok(None)))
+            matches!(&key.kind, Kind::Scalar(scalar) if matches!(scalar_value(scalar), Ok(None)))
                 && untyped_value_supported(value)
         }) && mapping
             .merge
@@ -204,30 +203,29 @@ fn scalar_key(node: &Node) -> Result<&str> {
     }
 }
 
-fn legacy_value(scalar: &Scalar) -> Result<Option<String>> {
-    legacy_scalar::render(&scalar.text, scalar.tag_name(), scalar.plain)
+fn scalar_value(scalar: &Scalar) -> Result<Option<String>> {
+    scalar::render(&scalar.text, scalar.tag_name(), scalar.plain)
 }
 
 fn append_matrix_value(node: &Node, output: &mut MatrixValue) -> Result<()> {
     match &node.kind {
         Kind::Scalar(scalar) => {
-            if let Some(resolved) =
-                legacy_scalar::resolve(&scalar.text, scalar.tag_name(), scalar.plain)?
+            if let Some(resolved) = scalar::resolve(&scalar.text, scalar.tag_name(), scalar.plain)?
             {
-                output.append(&resolved.render(), resolved.has_numeric_zone())?;
+                output.append(&resolved.render())?;
             } else {
-                output.append(&scalar.text, false)?;
+                output.append(&scalar.text)?;
             }
         }
         Kind::Sequence(items) => {
-            output.append("[", false)?;
+            output.append("[")?;
             for (index, item) in items.iter().enumerate() {
                 if index > 0 {
-                    output.append(" ", false)?;
+                    output.append(" ")?;
                 }
                 append_matrix_value(item, output)?;
             }
-            output.append("]", false)?;
+            output.append("]")?;
         }
         Kind::Mapping(mapping) => {
             let mut entries = Vec::new();
@@ -243,16 +241,16 @@ fn append_matrix_value(node: &Node, output: &mut MatrixValue) -> Result<()> {
                 );
             }
             entries.sort_by(|(left, _), (right, _)| left.compare(right));
-            output.append("map[", false)?;
+            output.append("map[")?;
             for (index, (key, value)) in entries.into_iter().enumerate() {
                 if index > 0 {
-                    output.append(" ", false)?;
+                    output.append(" ")?;
                 }
-                output.append(&key.render(), false)?;
-                output.append(":", false)?;
+                output.append(&key.render())?;
+                output.append(":")?;
                 append_matrix_value(value, output)?;
             }
-            output.append("]", false)?;
+            output.append("]")?;
         }
     }
     Ok(())
@@ -273,9 +271,9 @@ impl<'a> MatrixMapKey<'a> {
         let Kind::Scalar(scalar) = &node.kind else {
             bail!("matrix value mapping requires scalar keys");
         };
-        use legacy_scalar::Scalar as Value;
+        use scalar::Scalar as Value;
         Ok(
-            match legacy_scalar::resolve(&scalar.text, scalar.tag_name(), scalar.plain)? {
+            match scalar::resolve(&scalar.text, scalar.tag_name(), scalar.plain)? {
                 None => Self::Text(&scalar.text),
                 Some(Value::Signed(value)) => Self::Signed(value),
                 Some(Value::Unsigned(value)) => Self::Unsigned(value),

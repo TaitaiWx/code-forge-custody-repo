@@ -12,11 +12,9 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 use crate::ServiceLevel;
-use crate::actions::shell_quote;
 use crate::cache::Cache;
 use crate::client::{Job, Values};
-use crate::state::OWNER_LABEL;
-const CLAIM_LABEL: &str = "dev.forged.ci.claim";
+use crate::state::{CLAIM_LABEL, OWNER_LABEL};
 use crate::steps::{self, substitute_job, valid_env_name};
 use crate::worker::JobLogger;
 use crate::workflow::{Plan, Service};
@@ -381,12 +379,7 @@ impl DockerExecutor {
         logger: &mut JobLogger<'_>,
     ) -> Result<i32> {
         let directory = Path::new("/workspace").join(directory);
-        let mut input = String::new();
-        for (key, value) in env {
-            input.push_str(&format!("export {key}={}\n", shell_quote(value)));
-        }
-        input.push_str(script);
-        input.push('\n');
+        let input = steps::container_script(env, script);
 
         let mut command = Command::new(&self.cli);
         command

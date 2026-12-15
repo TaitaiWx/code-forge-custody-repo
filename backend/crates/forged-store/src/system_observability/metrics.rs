@@ -21,7 +21,7 @@ pub struct MetricCounts {
     pub online_external_runners: i64,
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(sqlx::FromRow, serde::Serialize)]
 pub struct AuditSinkMetrics {
     pub id: i64,
     pub kind: String,
@@ -87,7 +87,7 @@ impl Store {
         .context("read deployment metric counts")
     }
 
-    async fn audit_sink_metrics(&self) -> Result<Vec<AuditSinkMetrics>> {
+    pub async fn audit_sink_metrics(&self) -> Result<Vec<AuditSinkMetrics>> {
         let sql = "SELECT id, kind, last_ok_at, last_err_at
                    FROM audit_sinks WHERE enabled <> 0 ORDER BY id";
         match &self.pool {

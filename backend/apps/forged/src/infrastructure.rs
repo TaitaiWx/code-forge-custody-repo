@@ -158,6 +158,7 @@ async fn serve_inner(
         .route("/api/setup/status", get(setup_status))
         .with_state(store.clone());
     let mut app = probes.merge(setup);
+    let mut pages = None;
     let uploads = tokio_util::task::TaskTracker::new();
     let mail = crate::mail_tasks::MailDelivery::configure(config, git_writes);
     let s3 = if mode == Mode::Infrastructure {
@@ -169,13 +170,18 @@ async fn serve_inner(
         .then(|| ReceiveSettings::new(config).map(Arc::new))
         .transpose()?;
     if mode != Mode::Infrastructure {
-        let repositories = crate::http::RepositoryState::new(
+        let mut repositories = crate::http::RepositoryState::new(
             store.clone(),
             config,
             s3.clone(),
             storage_writes.then(|| uploads.clone()),
             receive.clone(),
         );
+        let domains = crate::http::pages::domains(&config.public_url, &config.pages_domains)?;
+        if !domains.is_empty() {
+            repositories.pages_domains = Arc::new(domains);
+            pages = Some(repositories.clone());
+        }
         app = app.merge(crate::http::router(
             repositories,
             config,
@@ -301,7 +307,6 @@ async fn serve_inner(
         let notification_mail = crate::http::deliver_notification_mail(
             store.clone(),
             mail.mailer.clone(),
-            config,
             stop.clone(),
         );
         let rescan_interval = config.osv_rescan_interval;
@@ -313,12 +318,6 @@ async fn serve_inner(
         let cache_retention = config.cache_retain_days;
         let alert_data_dir = config.data_dir.clone();
         let webhook_public_only = config.webhook_public_only;
-        if standalone && store.audit_delivery_engine().await? != "rust" {
-            store
-                .set_audit_delivery_engine("rust")
-                .await
-                .context("take ownership of audit delivery")?;
-        }
         Some(tokio::spawn(async move {
             let ci = async {
                 if mode == Mode::Ci {
@@ -426,6 +425,12 @@ async fn serve_inner(
             result
         })
     });
+    if let Some(pages) = pages {
+        app = app.layer(axum::middleware::from_fn_with_state(
+            pages,
+            crate::http::pages::dispatch,
+        ));
+    }
     let telemetry = Telemetry::configure(&config.telemetry).await;
     let mut app = app
         .layer(Extension(http_shutdown.clone()))

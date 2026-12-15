@@ -1,0 +1,54 @@
+.report, .issue, .expanded, .entries {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+
+.report h2 {
+  margin: 0;
+  font-size: clamp(1.25rem, 2.4vw, 1.6875rem);
+  letter-spacing: -.028em;
+}
+
+.issue {
+  gap: var(--space-2);
+  font-size: .8125rem;
+}
+
+.controls, .line {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.line { align-items: center; }
+.controls > * { max-width: 100%; }
+.controls .date { flex: 0 1 11rem; min-width: 10rem; }
+.controls .amount { width: auto; flex: 0 1 13rem; min-width: 10rem; }
+.stretch { flex: 1 1 12rem; min-width: 0; }
+.line > span, .entries time, .metrics > div > span, .title small { color: rgb(var(--c-fg-muted)); }
+.line strong { color: rgb(var(--c-fg)); }
+.entries { margin: 0; padding: 0; list-style: none; max-height: 18rem; overflow: auto; gap: var(--space-2); }
+.metrics, .expanded {
+  background: rgb(var(--c-bg-subtle));
+  padding: clamp(.875rem, 2vw, 1.25rem);
+  border-radius: var(--radius-lg);
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+  gap: var(--space-5);
+}
+.metrics > div, .title { display: grid; gap: var(--space-1); align-content: start; }
+.metrics strong { font-size: 1.375rem; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.title { white-space: normal; overflow-wrap: anywhere; }
+.title small { font-size: .8125rem; }
+@media (max-width: 40rem) {
+  .controls > *, .controls .date, .controls .amount { flex-grow: 1; }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .metrics > div:first-child { grid-column: 1 / -1; }
+}

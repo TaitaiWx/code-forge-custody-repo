@@ -39,7 +39,7 @@ use tokio_util::task::TaskTracker;
 use crate::{
     Config,
     ldap::Directory,
-    mail::Mailer,
+    mail::MailProvider,
     mail_tasks::{MailDelivery, MailTasks},
     oidc::Oidc,
     passkey::Passkeys,
@@ -66,7 +66,7 @@ struct AccountState {
     oidc: Option<Arc<Oidc>>,
     saml: Option<Arc<SamlService>>,
     passkeys: Option<Arc<Passkeys>>,
-    mailer: Option<Arc<Mailer>>,
+    mailer: MailProvider,
     mail_tasks: MailTasks,
     mail_base: url::Url,
     activity_exports: Arc<tokio::sync::Semaphore>,

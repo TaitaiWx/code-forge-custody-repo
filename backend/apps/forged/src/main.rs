@@ -104,7 +104,7 @@ enum Command {
         #[command(subcommand)]
         command: AuditCommand,
     },
-    /// Inspect site alert ownership or hand off a drained alert queue.
+    /// Inspect the alert evaluator lease and delivery backlog.
     Alerts {
         #[command(subcommand)]
         command: AlertsCommand,
@@ -278,27 +278,13 @@ enum AuditCommand {
         #[arg(long)]
         action: Option<String>,
     },
-    /// Inspect the audit delivery engine or change it during a maintenance window.
-    Delivery {
-        #[arg(long, value_enum)]
-        engine: Option<AuditEngine>,
-        /// Confirm that all Forge instances and audit workers are stopped.
-        #[arg(long, requires = "engine")]
-        offline: bool,
-    },
+    /// Inspect the most recent delivery results for active audit sinks.
+    Delivery,
 }
 
 #[derive(Subcommand)]
 enum AlertsCommand {
     Status,
-    /// Hand off alert queue ownership after workers stop and pending alerts drain.
-    HandOffToGo,
-}
-
-#[derive(Clone, ValueEnum)]
-enum AuditEngine {
-    Go,
-    Rust,
 }
 
 #[derive(Clone, ValueEnum)]

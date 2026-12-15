@@ -27,6 +27,9 @@ use crate::client::{self, Client, Job, Values};
 use crate::worker::Redactor;
 use crate::workflow::{Step, cache_output, valid_relative};
 
+mod pod;
+pub(super) use pod::Pod;
+
 const MAX_COMPRESSED: u64 = 512 << 20;
 const MAX_EXPANDED: u64 = 1 << 30;
 const MAX_TAR: u64 = MAX_EXPANDED + (64 << 20);
@@ -136,6 +139,7 @@ impl Cache {
         job: &Job,
         step: &Step,
         with: &Values,
+        pod: Option<Pod<'_>>,
     ) -> String {
         let output = cache_output(&step.id);
         self.outputs.insert(output.clone(), "false".into());
@@ -148,12 +152,25 @@ impl Cache {
             let workspace = self.workspace.clone();
             let with = with.clone();
             let container = self.container;
-            timeout(
-                MOTION_LIMIT,
+            timeout(MOTION_LIMIT, async {
+                let arch = match pod {
+                    Some(pod) => pod.arch().await?,
+                    None => std::env::consts::ARCH.to_owned(),
+                };
+                let snapshot = match pod {
+                    Some(pod) if with.values().any(|value| CACHE_HASH.is_match(value)) => {
+                        Some(self.snapshot(pod, None).await?)
+                    }
+                    _ => None,
+                };
                 blocking(move |cancel| {
-                    build_request(&workspace, &image, &with, container, &cancel)
-                }),
-            )
+                    let workspace = snapshot
+                        .as_ref()
+                        .map_or(workspace.as_path(), |dir| dir.path());
+                    build_request(workspace, &image, &with, container, &arch, &cancel)
+                })
+                .await
+            })
             .await
             .context("cache request timed out")
             .and_then(|result| result)
@@ -162,10 +179,13 @@ impl Cache {
             Ok(request) => request,
             Err(error) => return format!("Cache skipped: {error:#}"),
         };
-        let result = timeout(MOTION_LIMIT, self.lookup_and_restore(http, job, &request))
-            .await
-            .context("cache restore timed out")
-            .and_then(|result| result);
+        let result = timeout(
+            MOTION_LIMIT,
+            self.lookup_and_restore(http, job, &request, pod),
+        )
+        .await
+        .context("cache restore timed out")
+        .and_then(|result| result);
         let message = match result {
             Ok(Some(false)) => {
                 self.outputs.insert(output, "true".into());
@@ -184,6 +204,7 @@ impl Cache {
         http: &Client,
         job: &Job,
         input: &CacheRequest,
+        pod: Option<Pod<'_>>,
     ) -> Result<Option<bool>> {
         let response = client::send(
             http.cache_request(Method::POST, job, "/lookup").json(input),
@@ -225,10 +246,16 @@ impl Cache {
         );
         file.flush().await?;
         let file = file.into_std().await;
-        let workspace = self.workspace.clone();
+        let staging = pod.map(|_| self.staging()).transpose()?;
+        let workspace = staging
+            .as_ref()
+            .map_or_else(|| self.workspace.clone(), |stage| stage.path().to_owned());
         let home = self.home.clone();
         let paths = input.paths.clone();
         blocking(move |cancel| unpack(file, &workspace, &home, &paths, &cancel)).await?;
+        if let (Some(pod), Some(stage)) = (pod, staging) {
+            pod.upload(stage.path()).await?;
+        }
         Ok(Some(hit.restore_hit))
     }
 
@@ -286,6 +313,7 @@ fn build_request(
     image: &str,
     with: &Values,
     container: bool,
+    arch: &str,
     cancel: &CancellationToken,
 ) -> Result<CacheRequest> {
     let value = |name| with.get(name).map_or("", String::as_str);
@@ -311,9 +339,9 @@ fn build_request(
         "expected 1 to 128 cache paths"
     );
     paths.sort();
-    let arch = match std::env::consts::ARCH {
+    let arch = match arch {
         "x86_64" => "amd64",
-        "x86" => "386",
+        "x86" | "i386" | "i686" => "386",
         "aarch64" => "arm64",
         other => other,
     };

@@ -7,7 +7,7 @@ use axum::{
     routing::{post, put},
 };
 use forged_git::{
-    FileChange, FileChangeError, FileChangeRequest, PublicationError, valid_branch_name,
+    FileChange, FileChangeBatch, FileChangeError, PublicationError, valid_branch_name,
 };
 use forged_store::{
     AccountCredential, BranchWritePolicy, Identity, ReadableRepository, SecretProtectionMode,
@@ -53,7 +53,7 @@ pub(super) fn router() -> Router<RepositoryState> {
     Router::new()
         .route(
             "/api/repos/{owner}/{name}/files",
-            put(change).delete(change),
+            put(change).delete(change).post(change),
         )
         .route(
             "/api/repos/{owner}/{name}/init-workflow",
@@ -70,6 +70,49 @@ struct FileInput {
     expected_commit: Option<String>,
     create_only: bool,
     message: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BatchInput {
+    branch: String,
+    expected_commit: Option<String>,
+    #[serde(default)]
+    message: String,
+    changes: Vec<EditInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum EditInput {
+    Create {
+        path: String,
+        content: String,
+    },
+    Update {
+        path: String,
+        content: String,
+    },
+    Delete {
+        path: String,
+    },
+    // Only legacy PUT can create or overwrite without specifying which.
+    #[serde(skip)]
+    Write {
+        path: String,
+        content: String,
+    },
+}
+
+impl EditInput {
+    fn edit(&self) -> (&str, FileChange<'_>) {
+        match self {
+            Self::Create { path, content } => (path, FileChange::Create(content)),
+            Self::Update { path, content } => (path, FileChange::Update(content)),
+            Self::Delete { path } => (path, FileChange::Delete),
+            Self::Write { path, content } => (path, FileChange::Write(content)),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -111,15 +154,51 @@ async fn change_file(
             "repository write access required",
         ));
     }
-    let delete = request.method() == Method::DELETE;
     let input = if scaffold {
-        FileInput {
-            path: WORKFLOW_PATH.to_owned(),
+        BatchInput {
+            branch: String::new(),
+            expected_commit: None,
             message: "Add starter CI workflow".to_owned(),
-            ..FileInput::default()
+            changes: vec![EditInput::Create {
+                path: WORKFLOW_PATH.to_owned(),
+                content: WORKFLOW_STARTER.to_owned(),
+            }],
         }
+    } else if request.method() == Method::POST {
+        let batch = read_json::<BatchInput>(request, MAX_BODY).await?;
+        if batch.branch.is_empty()
+            || batch.expected_commit.as_deref().is_none_or(str::is_empty)
+            || batch.changes.is_empty()
+        {
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                "branch, expected_commit and changes are required",
+            ));
+        }
+        batch
     } else {
-        read_json::<FileInput>(request, MAX_BODY).await?
+        let delete = request.method() == Method::DELETE;
+        let FileInput {
+            branch,
+            path,
+            content,
+            expected_commit,
+            create_only,
+            message,
+        } = read_json::<FileInput>(request, MAX_BODY).await?;
+        let edit = if delete {
+            EditInput::Delete { path }
+        } else if create_only {
+            EditInput::Create { path, content }
+        } else {
+            EditInput::Write { path, content }
+        };
+        BatchInput {
+            branch,
+            expected_commit,
+            message,
+            changes: vec![edit],
+        }
     };
     let writes = state
         .uploads
@@ -130,17 +209,8 @@ async fn change_file(
             let credential = credential
                 .account(&headers)
                 .ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "authorization changed"))?;
-            let edit = if scaffold {
-                FileChange::Create(WORKFLOW_STARTER)
-            } else if delete {
-                FileChange::Delete
-            } else if input.create_only {
-                FileChange::Create(&input.content)
-            } else {
-                FileChange::Write(&input.content)
-            };
             let repo_id = repo.id;
-            let changed = apply(&state, repo, &actor, credential, &input, edit).await?;
+            let changed = apply(&state, repo, &actor, credential, &input, scaffold).await?;
             let response = if scaffold {
                 let detail = json!({"branch": changed.branch, "sha": changed.sha});
                 if let Err(error) = state
@@ -178,8 +248,8 @@ async fn apply(
     repo: ReadableRepository,
     actor: &Identity,
     credential: AccountCredential<'_>,
-    input: &FileInput,
-    edit: FileChange<'_>,
+    input: &BatchInput,
+    scaffold: bool,
 ) -> Result<Changed, Response> {
     let _queue = lock_write_policy(state, repo.id).await?;
     let (repo, git) = state.open_authorized(repo, Some(actor.id), false).await?;
@@ -202,7 +272,7 @@ async fn apply(
         .await
         .map_err(unavailable)?
         .ok_or_else(|| {
-            if matches!(edit, FileChange::Create(_)) && !input.create_only {
+            if scaffold {
                 api_error(
                     StatusCode::CONFLICT,
                     "initialize the default branch before adding a workflow",
@@ -249,10 +319,9 @@ async fn apply(
         .await
         .map_err(unavailable)?;
     let mut candidate = git
-        .prepare_file_change(FileChangeRequest {
+        .prepare_file_changes(FileChangeBatch {
             before: &before,
-            path: &input.path,
-            edit,
+            changes: input.changes.iter().map(EditInput::edit).collect(),
             author_name: &actor.username,
             author_email: &actor.email,
             message: &input.message,

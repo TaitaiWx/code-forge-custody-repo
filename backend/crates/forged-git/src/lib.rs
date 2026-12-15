@@ -35,7 +35,9 @@ pub use compare::{
     CommitDetail, CommitDiff, CompareError, CompareMode, fork_snapshot_branch, valid_branch_name,
     valid_stored_branch_name,
 };
-pub use file_change::{FileChange, FileChangeError, FileChangeRequest, PreparedFileChange};
+pub use file_change::{
+    FileChange, FileChangeBatch, FileChangeError, FileChangeRequest, PreparedFileChange,
+};
 pub use file_history::BlameLine;
 pub use fork_snapshot::ForkSnapshot;
 pub use gpg::{CommitSignature, GpgPublicKey, MAX_GPG_KEY_BYTES};

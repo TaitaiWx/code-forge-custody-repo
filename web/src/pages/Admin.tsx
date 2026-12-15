@@ -20,6 +20,7 @@ import {
   type SystemLog,
   type SystemStats,
 } from '../api'
+import SmtpSettings from '../components/SmtpSettings'
 import RelativeTime from '../components/RelativeTime'
 import { useT } from '../i18n'
 import { useToast } from '../components/Toast'
@@ -384,6 +385,7 @@ function SystemConsole() {
         <ServicesPanel />
         <QueuesPanel />
       </div>
+      <SmtpSettings />
       <StoragePanel />
       <BackupsPanel />
       <LogsPanel />
@@ -441,17 +443,8 @@ function ServicesPanel() {
   const t = useT()
   const toast = useToast()
   const [svc, setSvc] = useState<SystemServices | null>(null)
-  const [smtpBusy, setSmtpBusy] = useState(false)
   const [aiBusy, setAiBusy] = useState(false)
   useEffect(() => { SystemAPI.services().then(setSvc).catch(() => {}) }, [])
-  async function testSMTP() {
-    setSmtpBusy(true)
-    try {
-      const r = await AdminTest.smtp()
-      toast.success(t('system.test.smtp.ok', { to: r.to }))
-    } catch (e) { toast.error(e instanceof ApiError ? e.message : 'Failed') }
-    finally { setSmtpBusy(false) }
-  }
   async function testAI() {
     setAiBusy(true)
     try {
@@ -480,19 +473,6 @@ function ServicesPanel() {
                 {svc.ai_enabled && (
                   <Button variant="ghost" color="neutral" size="small" onClick={testAI} disabled={aiBusy} className={viewStyles['generated-password-card-action']}>
                     {aiBusy ? t('system.test.ai.calling') : t('system.test.ai')}
-                  </Button>
-                )}
-              </span>
-            </div>
-            <div className="split-header">
-              <span className="muted-copy">SMTP</span>
-              <span className="inline-controls">
-                <span className={svc.smtp_enabled ? viewStyles['services-panel-success'] : 'secondary-copy'}>
-                  {svc.smtp_enabled ? 'configured' : t('system.test.disabled')}
-                </span>
-                {svc.smtp_enabled && (
-                  <Button variant="ghost" color="neutral" size="small" onClick={testSMTP} disabled={smtpBusy} className={viewStyles['generated-password-card-action']}>
-                    {smtpBusy ? t('system.test.smtp.sending') : t('system.test.smtp')}
                   </Button>
                 )}
               </span>

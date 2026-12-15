@@ -99,6 +99,14 @@ impl Store {
             .bind(now()),
             execute
         )?;
+        if private {
+            storage_query!(
+                &mut tx,
+                sqlx::query("UPDATE repository_pages SET public_access = 0 WHERE repo_id = $1 AND public_access <> 0")
+                    .bind(repo.id),
+                execute
+            )?;
+        }
         Ok(Some(finish_settings(tx, repo.id).await?))
     }
 

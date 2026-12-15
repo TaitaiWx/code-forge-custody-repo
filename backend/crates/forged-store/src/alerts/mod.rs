@@ -66,8 +66,7 @@ impl Store {
     pub async fn acquire_alert_evaluator(&self, token: &str, at: Timestamp) -> Result<bool> {
         self.require_write_access()?;
         let expires = (at + SignedDuration::from_secs(90)).as_millisecond();
-        let sql =
-            "UPDATE alert_evaluator SET lease_token = $1, lease_until_ms = $2, engine = 'rust'
+        let sql = "UPDATE alert_evaluator SET lease_token = $1, lease_until_ms = $2
                    WHERE id = 1 AND (lease_token = $1 OR lease_until_ms <= $3) RETURNING id";
         macro_rules! lease {
             ($pool:ident) => {
@@ -106,33 +105,15 @@ impl Store {
         .context("release alert evaluator")
     }
 
-    pub async fn alert_evaluation_engine(&self) -> Result<String> {
-        let sql = "SELECT engine FROM alert_evaluator WHERE id = 1";
+    pub async fn alert_delivery_status(&self) -> Result<(bool, i64)> {
+        let sql = "SELECT lease_until_ms > $1, (SELECT COUNT(*) FROM alert_deliveries)
+                   FROM alert_evaluator WHERE id = 1";
+        let now = Timestamp::now().as_millisecond();
         match &self.pool {
-            Pool::Sqlite(pool) => sqlx::query_scalar(sql).fetch_one(pool).await,
-            Pool::Postgres(pool) => sqlx::query_scalar(sql).fetch_one(pool).await,
+            Pool::Sqlite(pool) => sqlx::query_as(sql).bind(now).fetch_one(pool).await,
+            Pool::Postgres(pool) => sqlx::query_as(sql).bind(now).fetch_one(pool).await,
         }
-        .context("read alert evaluator engine")
-    }
-
-    /// Release alert queue ownership once the evaluator is idle and drained.
-    pub async fn hand_off_alerts_to_go(&self) -> Result<bool> {
-        let mut tx = self.begin_storage_transaction().await?;
-        let lease_sql = tx.locking_sql(
-            "SELECT lease_until_ms FROM alert_evaluator WHERE id = 1",
-            "SELECT lease_until_ms FROM alert_evaluator WHERE id = 1 FOR UPDATE",
-        );
-        let expires: i64 = storage_query!(&mut tx, sqlx::query_scalar(lease_sql), fetch_one)?;
-        let at = Timestamp::now().as_millisecond();
-        if expires > at {
-            return Ok(false);
-        }
-        let sql = "UPDATE alert_evaluator SET engine = 'go', lease_token = '', lease_until_ms = 0
-                   WHERE id = 1 AND NOT EXISTS (SELECT 1 FROM alert_deliveries)
-                   RETURNING id";
-        let row: Option<i64> = storage_query!(&mut tx, sqlx::query_scalar(sql), fetch_optional)?;
-        tx.commit().await?;
-        Ok(row.is_some())
+        .context("read alert evaluator lease and queue")
     }
 
     pub async fn admin_alert_rules(

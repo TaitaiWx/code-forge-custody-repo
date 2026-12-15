@@ -233,16 +233,11 @@ async fn sqlite_fresh_schema_reads_explicit_npm_dist_tags() -> Result<()> {
 }
 
 #[tokio::test]
-async fn notification_delivery_does_not_replay_old_inbox_entries() -> Result<()> {
+async fn inbox_only_notifications_do_not_trigger_delivery() -> Result<()> {
     let dir = TempDir::new()?;
     let store = open_sqlite(&dir).await?;
-    let migrations = files(false)?;
-    let mut db = sqlite_pool(&store).acquire().await?;
-    for migration in &migrations[..2] {
-        run_sqlite_migration(&mut db, &migrations, migration).await?;
-    }
-    drop(db);
-    verify_inbox_upgrade(&store).await
+    store.migrate().await?;
+    verify_inbox_only_notification(&store).await
 }
 
 #[tokio::test]

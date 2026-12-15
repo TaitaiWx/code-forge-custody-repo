@@ -21,9 +21,10 @@ pub(crate) use notification_mail::run as deliver_notification_mail;
 mod notifications;
 mod org_resources;
 mod organizations;
+pub(crate) mod pages;
 mod payloads;
 mod profiles;
-mod public_urls;
+pub(crate) mod public_urls;
 mod pull_requests;
 mod rate_limit;
 mod receive;
@@ -80,6 +81,7 @@ pub(crate) fn router(
         search_api = search_api.merge(mcp::router(config));
     }
     let mut router = api::router()
+        .merge(pages::router(account_writes))
         .merge(apidocs::router())
         .merge(commit_signatures::router())
         .merge(search_api)

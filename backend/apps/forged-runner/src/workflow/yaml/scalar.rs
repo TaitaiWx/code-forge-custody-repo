@@ -44,7 +44,7 @@ pub(super) enum Scalar {
     Signed(i64),
     Unsigned(u64),
     Float(f64),
-    Timestamp { value: String, numeric_zone: bool },
+    Timestamp { value: String },
 }
 
 impl Scalar {
@@ -67,16 +67,6 @@ impl Scalar {
             Self::Float(value) => format_float(*value),
             Self::Timestamp { value, .. } => value.clone(),
         }
-    }
-
-    pub(super) fn has_numeric_zone(&self) -> bool {
-        matches!(
-            self,
-            Self::Timestamp {
-                numeric_zone: true,
-                ..
-            }
-        )
     }
 }
 
@@ -240,20 +230,14 @@ fn parse_timestamp(text: &str) -> Option<Scalar> {
         digits[..digits.len().min(9)].trim_end_matches('0')
     });
     let fraction_dot = if fraction.is_empty() { "" } else { "." };
-    // Use a fixed zone for numeric offsets; stored keys may instead
-    // contain a local timezone abbreviation for the same offset.
-    let (zone, numeric_zone) = match offset {
-        None | Some("Z") => ("+0000 UTC".to_owned(), false),
-        Some(offset) => {
-            let numeric = numeric_offset(offset)?;
-            (format!("{numeric} {numeric}"), true)
-        }
+    let zone = match offset {
+        None | Some("Z") => "+0000 UTC".to_owned(),
+        Some(offset) => numeric_offset(offset)?,
     };
     Some(Scalar::Timestamp {
         value: format!(
             "{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}{fraction_dot}{fraction} {zone}"
         ),
-        numeric_zone,
     })
 }
 

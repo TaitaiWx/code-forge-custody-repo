@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use serde::{Serialize, Serializer};
 
 use crate::{
-    AccountCredential, Identity, PipelineControlError, Pool, ReadableRepository, Store,
+    AccountCredential, Identity, Pool, ReadableRepository, Store,
     account_credentials::lock_account_credential,
     catalog::now,
     lfs_write::{UploadTransaction, storage_query},
@@ -83,26 +83,7 @@ pub struct IssueBoardCardPlacement {
     pub position: f64,
 }
 
-#[derive(Debug)]
-pub enum IssueBoardError {
-    Repository(PipelineControlError),
-    CredentialChanged,
-    NotFound(&'static str),
-    Invalid(&'static str),
-    Unavailable(anyhow::Error),
-}
-
-impl From<anyhow::Error> for IssueBoardError {
-    fn from(error: anyhow::Error) -> Self {
-        Self::Unavailable(error)
-    }
-}
-
-impl From<sqlx::Error> for IssueBoardError {
-    fn from(error: sqlx::Error) -> Self {
-        Self::Unavailable(error.into())
-    }
-}
+use super::IssuePlanningError as IssueBoardError;
 
 impl Store {
     pub async fn list_issue_boards(&self, repo_id: i64, actor_id: i64) -> Result<Vec<IssueBoard>> {
@@ -134,13 +115,7 @@ impl Store {
         board_id: i64,
     ) -> Result<Option<IssueBoardDetail>> {
         // A board detail sees one version of the board, its columns, and the issues.
-        let mut tx = match &self.pool {
-            Pool::Sqlite(pool) => UploadTransaction::Sqlite(pool.begin().await?),
-            Pool::Postgres(pool) => UploadTransaction::Postgres(
-                pool.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-                    .await?,
-            ),
-        };
+        let mut tx = self.issue_snapshot().await?;
         let sql = format!(
             "WITH visible_repo AS ({VISIBLE_REPOSITORY_BY_ID})
              SELECT {BOARD_FIELDS} FROM issue_boards

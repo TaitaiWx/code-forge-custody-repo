@@ -47,7 +47,6 @@ saml-rs = { version = "=0.8.0", default-features = false, features = ["crypto-ru
 serde.workspace = true
 serde_json.workspace = true
 yaml_serde.workspace = true
-serde_cbor_2 = "0.13"
 semver = "1"
 sha1 = "0.10"
 sha2 = "0.10"

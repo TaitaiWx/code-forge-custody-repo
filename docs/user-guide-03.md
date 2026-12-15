@@ -32,6 +32,12 @@ git push -u origin feature/update-readme
 
 给其他仓库贡献代码时，先 fork、推送到自己的 fork，再回到原仓库从 fork 创建 PR。fork 更新后，有源仓库写权限的用户可点「刷新 fork 分支」，评审按新提交进行。
 
+## Web IDE、工时与 Pages
+
+- 在代码页打开文本文件并选择编辑。可切换文件、新建或删除文件，一次提交最多 32 项更改。草稿仅保留在当前页面。分支已更新时提交会被拒绝，先保留草稿并核对最新代码。
+- 在「问题 → Epic 与工时报表」创建 Epic，用 `#12` 或 `owner/repo#12` 关联 Issue。关联需要两个仓库的写权限。进入 Issue 的「工时记录」设置预估、登记分钟数或撤销自己的记录。报表只统计你可见的问题，日期筛选只影响实际工时。
+- 在「仓库设置 → Pages」发布包含 `index.html` 的目录，或留空发布根目录。站点固定到本次提交，后续更改需重新发布。保留该提交的 Git 历史。私有仓库仅对读者开放，公开仓库默认仅对写入者开放。转私有将撤销匿名访问。可随时停止发布。[域名配置](deploy-01.md#邮件与静态站点)
+
 ## 仓库保护
 
 - **分支审批**。在「设置 → 分支保护」要求通过 PR、达到最低审批数或解决全部讨论。最低审批数统计当前源提交上其他写入者的批准。组织或子组也可设审批下限，多条组织规则同时命中时取最高值。
@@ -74,7 +80,7 @@ jobs:
 
 ## 启动独立 Runner
 
-在独立工作机安装 Docker 和 Git，从发行版获取 `forged-runner`，或运行 `make runner` 构建。下面用有仓库管理权限的 PAT 注册仓库级 Runner。将 `FORGED` 设为实例地址，`TOKEN` 设为 PAT，并将 `repo_id` 改为仓库详情 API 返回的 ID。注册响应只展示一次 Runner 凭据。
+在独立工作机安装 Git 和所选执行器需要的 Docker 或 kubectl，从发行版获取 `forged-runner`，或运行 `make runner` 构建。下面用有仓库管理权限的 PAT 注册仓库级 Runner。将 `FORGED` 设为实例地址，`TOKEN` 设为 PAT，并将 `repo_id` 改为仓库详情 API 返回的 ID。注册响应只展示一次 Runner 凭据。
 
 ```bash
 runner_token=$(
@@ -91,7 +97,25 @@ unset runner_token
   --work-dir /var/lib/forged-runner/work
 ```
 
-工作目录应固定、私有，并可由 Runner 进程写入。默认串行执行。Docker 模式可用 `--concurrency N` 设置每进程的并发作业上限（1–64），按宿主机可用内存和 CPU 配置。作业独享工作区和容器，同一宿主机只运行同一信任域的任务。Shell 和 `--once` 仅允许串行。多个进程使用各自的工作目录和凭据。系统支持实例级、组织级和仓库级 Runner，领单按范围和作业标签匹配。[Runner API](api-04.md#ci-与-runner)
+工作目录应固定、私有，并可由 Runner 进程写入。默认使用 Docker 串行执行。Docker 和 Kubernetes 模式可用 `--concurrency N` 设置每进程的并发作业上限（1–64），按可用内存和 CPU 配置。作业独享工作区和容器，同一宿主机只运行同一信任域的任务。Shell 和 `--once` 仅允许串行。多个进程使用各自的工作目录和凭据。系统支持实例级、组织级和仓库级 Runner，领单按范围和作业标签匹配。[Runner API](api-04.md#ci-与-runner)
+
+### Kubernetes 执行器
+
+为独立 Runner 配置固定的 `KUBECONFIG` 和专用命名空间。建议单独注册带 `kubernetes` 标签的 Runner，工作流使用 `runs-on: [self-hosted, kubernetes]`。Runner 启动时用 [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/) 检查该命名空间下 `pods` 的 `get/list/watch/create/delete` 和 `pods/exec` 的 `get/create` 权限。通过命名空间配额和 NetworkPolicy 控制作业总资源和网络访问，允许访问所需的 DNS、Forge 和依赖源。
+
+```bash
+./forged-runner --server "$FORGED" --token-file ./runner.token \
+  --work-dir /var/lib/forged-runner/work --executor kubernetes \
+  --kubernetes-namespace forge-ci --concurrency 2 \
+  --kubernetes-cpu-millis 2000 --kubernetes-memory-mib 2048 \
+  --kubernetes-storage-mib 8192 --allowed-registries docker.io
+```
+
+启用 `--allowed-registries` 后，工作流中的作业和服务镜像都要写全仓库地址，例如 `image: docker.io/library/alpine:3.24`。
+
+上述 CPU、内存和临时存储值为每个容器的默认请求量及上限。每个作业创建一个 Linux Pod，按 [Restricted 安全标准](https://kubernetes.io/docs/concepts/security/pod-security-standards/) 配置，使用 UID/GID 1000，不自动挂载服务账号令牌。镜像需包含 `/bin/sh`、`sleep` 和 `tar`。Runner 将检出的提交和 `.git` 流式传入 `emptyDir`，步骤共用 `/workspace/checkout`。脚本和作业密钥经 [kubectl exec](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_exec/) 的标准输入传递，日志实时脱敏回传。如 Pod 无法直连 `--server`，通过 `--job-api-url` 指定可达的 Forge 地址。
+
+Pod 就绪等待上限为 180 秒，工作区传输上限为 600 秒，均计入作业超时。作业结束、取消或租约丢失后按 Runner 和领单标签删除 Pod。重启时用原凭据和工作目录回收残留 Pod。基础服务容器通过服务名访问同一 Pod 的回环地址，须使用不同端口。服务环境只接受明文和矩阵值。服务密钥、Docker 健康检查和宿主端口映射请使用 Docker 执行器。
 
 ### 缓存依赖
 
@@ -107,6 +131,8 @@ unset runner_token
 ```
 
 相对路径从仓库根目录解析，`~/` 指作业的独立 home。缓存先查当前分支，再查默认分支。精确命中时 `steps.cargo-cache.outputs.cache-hit` 为 `true`，否则在作业成功后保存新键。推送、手动和定时的分支作业可用缓存，PR、合并队列和标签作业跳过缓存。
+
+Kubernetes 缓存还需镜像提供 `uname -m`。Runner 从 Pod 读取执行架构，按实时工作区计算 `hashFiles`，在删除 Pod 前仅取回声明的缓存路径。每次快照最多 10 万个归档条目、1 GiB 内容，单个压缩缓存最多 512 MiB。缓存传输失败时跳过该次缓存。
 
 ## 包仓库
 

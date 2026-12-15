@@ -128,7 +128,7 @@ async fn services(
             "git": git,
             "docker": docker,
             "db_open": matches!(database, Ok(Ok(_))),
-            "smtp_enabled": state.mailer.is_some(),
+            "smtp_enabled": state.mailer.current(&state.store).await.is_ok_and(|value|value.is_some()),
             "ai_enabled": state.ai.is_some(),
             "ai_model": state.ai.as_ref().map_or("", crate::ai::Provider::model),
         }))
@@ -197,7 +197,7 @@ async fn config(
             "internal_token_set": token,
             "secret_key_set": token,
             "ai_configured": !config.ai_api_key.is_empty(),
-            "smtp_configured": state.mailer.is_some(),
+            "smtp_configured": state.mailer.current(&state.store).await.is_ok_and(|value|value.is_some()),
         }))
         .into_response(),
     ))

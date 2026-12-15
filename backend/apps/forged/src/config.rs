@@ -83,6 +83,7 @@ pub struct Config {
     pub backup_passphrase: String,
     pub s3_bucket: String,
     pub s3_prefix: String,
+    pub pages_domains: String,
     pub s3_endpoint: String,
 }
 
@@ -149,6 +150,7 @@ impl Default for Config {
             backup_passphrase: String::new(),
             s3_bucket: String::new(),
             s3_prefix: String::new(),
+            pages_domains: String::new(),
             s3_endpoint: String::new(),
         }
     }
@@ -249,7 +251,11 @@ impl Config {
             ci_protect_secrets,
             ci_workers: integer_env("CI_WORKERS", 1, i64::MAX).unwrap_or(defaults.ci_workers),
             osv_rescan_url: trimmed_env("OSV_RESCAN_URL"),
-            osv_rescan_interval: positive_go_duration(&trimmed_env("OSV_RESCAN_INTERVAL"))
+            osv_rescan_interval: trimmed_env("OSV_RESCAN_INTERVAL")
+                .parse::<jiff::SignedDuration>()
+                .ok()
+                .and_then(|duration| Duration::try_from(duration).ok())
+                .filter(|duration| !duration.is_zero())
                 .unwrap_or(defaults.osv_rescan_interval),
             db_driver: trimmed_env("DB_DRIVER").to_lowercase(),
             database_url: trimmed_env("DATABASE_URL"),
@@ -315,6 +321,7 @@ impl Config {
             backup_passphrase: forged_env("BACKUP_PASSPHRASE"),
             s3_bucket: trimmed_env("S3_BUCKET"),
             s3_prefix: trimmed_env("S3_PREFIX"),
+            pages_domains: trimmed_env("PAGES_DOMAINS"),
             s3_endpoint: trimmed_env("S3_ENDPOINT"),
         }
     }
@@ -782,49 +789,4 @@ fn valid_url_characters(value: &str) -> bool {
         }
     }
     true
-}
-
-// Duration strings consist of decimal values followed by units, such as
-// "1h30m" and "250ms". Read integral and fractional nanoseconds separately.
-fn positive_go_duration(mut value: &str) -> Option<Duration> {
-    value = value.strip_prefix('+').unwrap_or(value);
-    let mut total = 0_u128;
-    while !value.is_empty() {
-        let number_end = value.find(|ch: char| !ch.is_ascii_digit() && ch != '.')?;
-        let (number, rest) = value.split_at(number_end);
-        let units_end = rest
-            .find(|ch: char| ch.is_ascii_digit() || ch == '.')
-            .unwrap_or(rest.len());
-        let (unit, remainder) = rest.split_at(units_end);
-        let multiplier = match unit {
-            "ns" => 1,
-            "us" | "µs" | "μs" => 1_000,
-            "ms" => 1_000_000,
-            "s" => 1_000_000_000,
-            "m" => 60_000_000_000,
-            "h" => 3_600_000_000_000,
-            _ => return None,
-        };
-        let (integer, fraction) = number.split_once('.').unwrap_or((number, ""));
-        if integer.is_empty() && fraction.is_empty() {
-            return None;
-        }
-        let whole = if integer.is_empty() {
-            0
-        } else {
-            integer.parse::<u128>().ok()?
-        };
-        total = total.checked_add(whole.checked_mul(multiplier)?)?;
-        if !fraction.is_empty() {
-            if !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
-            }
-            let digits = fraction.len().min(19);
-            let fraction = fraction[..digits].parse::<u128>().ok()?;
-            total = total.checked_add(fraction * multiplier / 10_u128.pow(digits as u32))?;
-        }
-        value = remainder;
-    }
-    let nanoseconds = i64::try_from(total).ok()?;
-    (nanoseconds > 0).then(|| Duration::from_nanos(nanoseconds as u64))
 }

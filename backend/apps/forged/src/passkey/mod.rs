@@ -1,6 +1,3 @@
-mod credential;
-mod legacy;
-
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
@@ -12,9 +9,10 @@ use url::{Host, Url};
 use webauthn_rs_core::{
     WebauthnCore,
     proto::{
-        AttestationConveyancePreference, AuthenticationState, CreationChallengeResponse,
-        CredentialID, ParsedAttestationData, PublicKeyCredential, RegisterPublicKeyCredential,
-        RegistrationState, RequestChallengeResponse, UserVerificationPolicy,
+        AttestationConveyancePreference, AuthenticationState, COSEAlgorithm,
+        CreationChallengeResponse, Credential, CredentialID, PublicKeyCredential,
+        RegisterPublicKeyCredential, RegistrationState, RequestChallengeResponse,
+        UserVerificationPolicy,
     },
 };
 
@@ -115,7 +113,7 @@ impl Passkeys {
             .user_verification_policy(UserVerificationPolicy::Required)
             .require_resident_key(true)
             .exclude_credentials(Some(exclusions))
-            .credential_algorithms(legacy::ALGORITHMS.to_vec());
+            .credential_algorithms(COSEAlgorithm::secure_algs());
         let (options, state) = self.core.generate_challenge_register(builder)?;
         let challenge = URL_SAFE_NO_PAD.encode(options.public_key.challenge.as_slice());
         Ok((options, Registration { state, challenge }))
@@ -126,33 +124,26 @@ impl Passkeys {
         state: &Registration,
         raw: &RegisterPublicKeyCredential,
     ) -> Result<RegisteredCredential> {
-        legacy::check_client(
+        check_client(
             raw.response.client_data_json.as_slice(),
             "webauthn.create",
             &self.origin,
             &state.challenge,
         )?;
-        let parts = credential::RegistrationParts::parse(raw)?;
-        let attestation_type = if parts.key().for_core().is_some() {
-            let verified = self.core.register_credential(raw, &state.state, None)?;
-            ensure!(
-                verified.user_verified && verified.cred_id.as_slice() == raw.raw_id.as_slice(),
-                "invalid registration identity"
-            );
-            match verified.attestation.data {
-                ParsedAttestationData::Basic(_) => "basic_full",
-                ParsedAttestationData::Self_ => "basic_surrogate",
-                ParsedAttestationData::AttCa(_) => "attca",
-                ParsedAttestationData::AnonCa(_) => "anonca",
-                _ => "none",
-            }
-        } else {
-            // The relying party requests no attestation, so browsers may
-            // supply an empty attestation statement for valid credentials.
-            parts.verify_without_attestation()?;
-            "none"
-        };
-        parts.go_credential(raw, &self.rp_id, attestation_type)
+        let verified = self.core.register_credential(raw, &state.state, None)?;
+        let id = URL_SAFE_NO_PAD.encode(verified.cred_id.as_slice());
+        ensure!(
+            verified.user_verified
+                && verified.cred_id.as_slice() == raw.raw_id.as_slice()
+                && (1..=1023).contains(&raw.raw_id.as_slice().len())
+                && raw.id == id
+                && raw.type_ == "public-key",
+            "invalid registration identity"
+        );
+        Ok(RegisteredCredential {
+            id,
+            payload: serde_json::to_string(&verified)?,
+        })
     }
 
     pub(crate) fn begin_authentication(
@@ -179,31 +170,59 @@ impl Passkeys {
                 && raw.type_ == "public-key",
             "invalid passkey identity"
         );
-        legacy::check_client(
+        check_client(
             raw.response.client_data_json.as_slice(),
             "webauthn.get",
             &self.origin,
             &state.challenge,
         )?;
-        let mut credential = credential::GoCredential::decode(stored, raw)?;
-        if let Some(key) = credential.core_credential() {
-            let mut auth = state.state;
-            auth.set_allowed_credentials(vec![key]);
-            let result = self.core.authenticate_credential(raw, &auth)?;
-            ensure!(result.user_verified(), "passkey requires user verification");
-            credential.advance(
-                result.counter(),
-                result.backup_eligible(),
-                result.backup_state(),
-            )?;
-        } else {
-            let authenticator = legacy::verify_assertion(&self.rp_id, raw, credential.key())?;
-            credential.advance(
-                authenticator.counter,
-                authenticator.backup_eligible(),
-                authenticator.backup_state(),
-            )?;
+        let mut credential: Credential = serde_json::from_str(&stored.credential)?;
+        ensure!(
+            credential.cred_id.as_slice() == raw.raw_id.as_slice() && credential.user_verified,
+            "invalid stored passkey"
+        );
+        let mut auth = state.state;
+        let mut allowed = credential.clone();
+        // Synced devices can have independent signature counters.
+        if allowed.backup_eligible {
+            allowed.counter = 0;
         }
-        credential.encode()
+        auth.set_allowed_credentials(vec![allowed]);
+        let result = self.core.authenticate_credential(raw, &auth)?;
+        ensure!(
+            result.user_verified()
+                && result.cred_id() == &credential.cred_id
+                && result.backup_eligible() == credential.backup_eligible
+                && (!result.backup_state() || result.backup_eligible()),
+            "invalid passkey verification"
+        );
+        credential.counter = credential.counter.max(result.counter());
+        credential.backup_state = result.backup_state();
+        Ok(serde_json::to_string(&credential)?)
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientData {
+    #[serde(rename = "type")]
+    kind: String,
+    challenge: String,
+    origin: String,
+    #[serde(default)]
+    cross_origin: bool,
+    top_origin: Option<String>,
+}
+
+fn check_client(data: &[u8], kind: &str, origin: &str, challenge: &str) -> Result<()> {
+    let data: ClientData = serde_json::from_slice(data)?;
+    ensure!(
+        data.kind == kind
+            && data.challenge == challenge
+            && data.origin == origin
+            && !data.cross_origin
+            && data.top_origin.as_deref().is_none_or(|top| top == origin),
+        "invalid passkey client data"
+    );
+    Ok(())
 }
