@@ -8,7 +8,7 @@ Usage: bash deploy/install.sh [--help]
 Install a Forge release on Linux or macOS (amd64 or arm64).
 
 Environment:
-  FORGED_COMPONENT        forged (server, default), web, forge (CLI), or forged-runner (CI)
+  FORGED_COMPONENT        forged (default), web, forge, forged-runner, forged-agent (Linux)
   FORGED_VERSION          v-prefixed release tag (default: latest)
   FORGED_BASE_URL         Release mirror base URL (default: GitHub releases)
   FORGED_RELEASE_DIR      Directory with the component archive or binary and checksum manifest
@@ -43,14 +43,17 @@ BASE="${BASE%/}"
 RELEASE_DIR="${FORGED_RELEASE_DIR:-}"
 COMPONENT="${FORGED_COMPONENT:-forged}"
 case "$COMPONENT" in
-  web|forged|forged-runner|forge) ;;
-  *) die "unsupported component '$COMPONENT'. Use forged, web, forge, or forged-runner." ;;
+  web|forged|forged-runner|forged-agent|forge) ;;
+  *) die "unsupported component '$COMPONENT'. Use forged, web, forge, forged-runner or forged-agent." ;;
 esac
 if [[ "$VERSION" != latest && ! "$VERSION" =~ ^v[0-9][0-9A-Za-z.+_-]*$ ]]; then
   die 'FORGED_VERSION must be latest or a v-prefixed release tag.'
 fi
 
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+if [[ "$COMPONENT" == forged-agent && "$OS" != linux ]]; then
+  die 'forged-agent requires a Linux Docker host with systemd.'
+fi
 ARCH=$(uname -m)
 case "$ARCH" in
   x86_64|amd64) ARCH=amd64 ;;
@@ -189,6 +192,9 @@ case "$COMPONENT" in
     echo 'Create a personal access token in Forge under Settings → Tokens.'
     printf 'Log in: %q auth login --host https://forge.example.com\n' "$INSTALLED"
     printf 'Show commands: %q --help\n' "$INSTALLED"
+    ;;
+  forged-agent)
+    echo 'Configure the Docker host and systemd credential before enabling forged-agent.service. See docs/deploy-01.md.'
     ;;
   forged-runner)
     echo 'Register a Runner in Forge first and save its token in a private file. See docs/user-guide-03.md.'

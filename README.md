@@ -66,6 +66,7 @@ systemd、反向代理和其余部署参数见 [部署文档](docs/deploy-01.md)
 | `backend/apps/forged/` | 服务端和管理 CLI，包含 Web API、Git、CI 调度、安装和备份恢复 |
 | `backend/apps/forge/` | 用户 CLI（`make forge`），用于登录、仓库、PR、CI 和批量导入 |
 | `backend/apps/forged-runner/` | 独立 CI 执行器（`make runner`）及服务端复用的作业执行逻辑 |
+| `backend/apps/forged-agent/` | Linux CI 主机的部署、回滚与故障恢复（`make agent`） |
 | `backend/crates/` | 按数据库、Git、备份和对象存储拆分的共享实现 |
 | `resources/` | OpenAPI 文档和安装模板 |
 | `web/` | React + Vite 前端和 `web/e2e/` 端到端验收。`web/dist/` 可部署至静态服务器或 CDN |

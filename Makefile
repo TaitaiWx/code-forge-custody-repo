@@ -1,4 +1,4 @@
-.PHONY: all web web-dist backend build run run-api dev test clean docker docker-run release self-test forge runner \
+.PHONY: all web web-dist backend build run run-api dev test clean docker docker-run release self-test forge runner agent \
         integration-test scenarios cli-smoke migration-test migration-postgres-test lint vuln ci-local rust-build package-web
 
 ROOT := $(CURDIR)
@@ -77,7 +77,7 @@ docker-run:
 
 clean:
 	rm -rf web/dist web/node_modules
-	rm -f web/tsconfig.tsbuildinfo forged forge forged-runner
+	rm -f web/tsconfig.tsbuildinfo forged forge forged-runner forged-agent
 
 # Run the end-to-end integration test: starts a fresh binary on random ports,
 # walks auth → repo create → git push → PR create → PR comment → clean shutdown.
@@ -117,4 +117,8 @@ forge:
 runner:
 	$(RUST_BUILD) --package forged-runner
 	install -m 0755 "$(RUST_BIN_DIR)/forged-runner" "$(ROOT)/forged-runner"
+
+agent:
+	$(RUST_BUILD) --package forged-agent
+	install -m 0755 "$(RUST_BIN_DIR)/forged-agent" "$(ROOT)/forged-agent"
 

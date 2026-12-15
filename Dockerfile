@@ -54,10 +54,11 @@ FROM rust-registry-cache AS rust-dependency-cache
 RUN set -eu; cd /src; \
     if [ -d backend/target/release ]; then \
       cd backend; \
-      cargo metadata --offline --no-deps --format-version=1 | \
-        python3 -c 'import json,sys; print(" ".join("-p " + p["name"] for p in json.load(sys.stdin)["packages"]))' > /tmp/workspace-packages; \
-      test -s /tmp/workspace-packages; \
-      cargo clean --offline --release $(cat /tmp/workspace-packages); \
+      set --; \
+      for manifest in apps/*/Cargo.toml crates/*/Cargo.toml; do \
+        package="${manifest%/Cargo.toml}"; set -- "$@" -p "${package##*/}"; \
+      done; \
+      cargo clean --offline --release "$@"; \
     else mkdir -p backend/target/release; fi
 
 FROM rust-toolchain AS rust-ci
@@ -86,7 +87,7 @@ RUN target="$(rustc -vV | awk '$1 == "host:" { print $2 }')" && \
     FORGED_VERSION="${VERSION}" CARGO_PROFILE_RELEASE_STRIP=symbols \
       cargo build --locked --release --workspace --jobs "${CARGO_BUILD_JOBS}" --manifest-path backend/Cargo.toml && \
     install -d /out && \
-    install -m 0755 backend/target/release/forged backend/target/release/forged-runner backend/target/release/forge /out/
+    install -m 0755 backend/target/release/forged backend/target/release/forged-runner backend/target/release/forged-agent backend/target/release/forge /out/
 
 FROM scratch AS web-assets
 COPY --from=web /web/dist/ /

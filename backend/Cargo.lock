@@ -2244,6 +2244,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "forged-agent"
+version = "0.9.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "flate2",
+ "hex",
+ "jiff",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "forged-backup"
 version = "0.9.0"
 dependencies = [

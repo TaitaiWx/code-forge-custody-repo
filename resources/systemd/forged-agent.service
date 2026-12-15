@@ -1,0 +1,28 @@
+[Unit]
+Description=Forge CI host deployment and recovery
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=notify
+User=fwx
+UMask=0077
+StateDirectory=forged-ci-update
+StateDirectoryMode=0700
+RuntimeDirectory=forged-agent
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+LoadCredential=forge-token:/etc/forged-ci-update/forge-token
+ExecStart=/usr/local/bin/forged-agent
+Restart=on-failure
+RestartSec=5s
+WatchdogSec=45s
+WatchdogSignal=SIGKILL
+KillMode=mixed
+TimeoutStartSec=3min
+TimeoutStopSec=5min
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
