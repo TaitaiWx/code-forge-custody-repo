@@ -67,7 +67,11 @@ COPY --from=rust-dependency-cache /src/backend/target/debug/ /opt/forge-target/d
 COPY --from=rust-dependency-cache /src/backend/target/release/ /opt/forge-target/release/
 COPY --from=rust-registry-cache /usr/local/cargo/registry/cache/ /usr/local/cargo/registry/cache/
 COPY --from=rust-registry-cache /usr/local/cargo/registry/index/ /usr/local/cargo/registry/index/
-RUN chmod 1777 "$CARGO_HOME" && chmod -R a+rwX "$CARGO_HOME/registry"
+RUN rm -rf /opt/forge-target/debug/incremental /opt/forge-target/release/incremental && \
+    chmod 1777 "$CARGO_HOME" && chmod -R a+rwX "$CARGO_HOME/registry"
+USER 10001:10001
+RUN test -z "$(find /opt/forge-target ! -readable -print -quit)"
+USER root
 
 FROM web-toolchain AS web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./

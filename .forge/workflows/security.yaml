@@ -5,6 +5,7 @@ on:
     paths:
       - .forge/workflows/security.yaml
       - deploy/security.Dockerfile
+      - Dockerfile
       - backend/apps/**
       - backend/crates/**
       - backend/Cargo.lock
@@ -75,7 +76,7 @@ jobs:
         run: |
           set -eu
           test "$(git rev-parse HEAD)" = "$FORGED_COMMIT"
-          if [ "${{ github.event_name }}" = push ] && git diff --quiet HEAD^1 HEAD -- .forge; then exit 0; fi
+          if [ "${{ github.event_name }}" = push ] && git diff --quiet HEAD^1 HEAD -- .forge Dockerfile; then exit 0; fi
           if [ "${{ github.event_name }}" = merge_queue ] && git diff --quiet HEAD^1 HEAD -- backend resources .forge Dockerfile Makefile; then
             echo 'No server changes'
             exit 0
@@ -95,7 +96,7 @@ jobs:
         run: |
           set -eu
           test "$(git rev-parse HEAD)" = "$FORGED_COMMIT"
-          if [ "${{ github.event_name }}" = push ] && git diff --quiet HEAD^1 HEAD -- .forge; then exit 0; fi
+          if [ "${{ github.event_name }}" = push ] && git diff --quiet HEAD^1 HEAD -- .forge Dockerfile; then exit 0; fi
           if [ "${{ github.event_name }}" = merge_queue ] && git diff --quiet HEAD^1 HEAD -- web .forge; then
             echo 'No Web changes'
             exit 0
