@@ -77,6 +77,8 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
     const pipeline = deployment.pipeline_id
     if (!pipeline || pending !== null || !canManageEnvironment) return
     const sha = deployment.commit_sha.slice(0, 8)
+    const last = latest.get(deployment.environment_id)
+    if (!last || !canRedeploy(deployment)) return
     if (!await confirm({
       title: t('deploy.redeploy'),
       body: t('deploy.redeployConfirm', { sha, environment: deployment.environment_name, pipeline }),
@@ -86,6 +88,12 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
     })) return
     setPending(deployment.id)
     try {
+      const current = (await EnvAPI.list(owner, name)).find(row => row.environment.id === deployment.environment_id)?.latest
+      if (current?.id !== last.id || current.state !== last.state) {
+        refresh()
+        toast.error(t('deploy.changed'))
+        return
+      }
       const { new_pipeline_id } = await Pipelines.retry(owner, name, pipeline)
       navigate(base + '/pipelines/' + new_pipeline_id)
     } catch (err) { toast.error(err instanceof ApiError ? err.message : t('common.failed')) }
@@ -111,6 +119,7 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
     const current = latest.get(deployment.environment_id)
     return canManageEnvironment && !!deployment.pipeline_id && deployment.state === 'success'
       && !!current && current.id !== deployment.id && current.state !== 'pending' && current.state !== 'in_progress'
+      && !(current.state === 'success' && current.commit_sha === deployment.commit_sha)
   }
   function approvalActions(deployment: Deployment) {
     if (!canManageEnvironment || deployment.state !== 'pending') return null
@@ -162,6 +171,7 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
               </div>
               {latest ? <div className={styles.metadata}>
                 <TextLink asChild><Link to={base + '/commits/' + encodeURIComponent(latest.commit_sha)}><code>{latest.commit_sha.slice(0, 8)}</code></Link></TextLink>
+                {!!latest.pipeline_id && <TextLink asChild><Link to={base + '/pipelines/' + latest.pipeline_id}>{t('pipelines.title')} #{latest.pipeline_id}</Link></TextLink>}
                 <RelativeTime date={latest.created_at} />
                 {latest.triggered_by_name && <span>{t('work.startedBy', { author: latest.triggered_by_name })}</span>}
               </div> : <p className={styles.muted}>{t('deploy.noDeploys')}</p>}
