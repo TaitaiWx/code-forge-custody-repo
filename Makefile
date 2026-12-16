@@ -7,6 +7,8 @@ VERSION ?= $(shell git -C $(ROOT) describe --tags --always --dirty 2>/dev/null |
 RUST_TARGET_DIR := $(if $(CARGO_TARGET_DIR),$(CARGO_TARGET_DIR),$(ROOT)/backend/target)
 RUST_BIN_DIR := $(RUST_TARGET_DIR)/$(if $(CARGO_BUILD_TARGET),$(CARGO_BUILD_TARGET)/)release
 RUST_BUILD = FORGED_VERSION="$(VERSION)" CARGO_TARGET_DIR="$(RUST_TARGET_DIR)" cargo build --locked --release --manifest-path backend/Cargo.toml
+RUNNER_UID ?= $(shell id -u)
+RUNNER_GID ?= $(shell id -g)
 
 all: build
 
@@ -19,8 +21,10 @@ rust-build:
 	$(RUST_BUILD) --workspace
 
 rust-ci-cache:
+	@test "$(RUNNER_UID)" -gt 0 && test "$(RUNNER_GID)" -gt 0 || { echo 'Set RUNNER_UID and RUNNER_GID to the non-root Runner account' >&2; exit 1; }
 	docker build --target rust-ci-seed -t forged-rust-build-cache:locked .
 	docker build --target rust-ci --build-arg RUST_REGISTRY_BASE=forged-rust-build-cache:locked \
+	  --build-arg RUNNER_UID="$(RUNNER_UID)" --build-arg RUNNER_GID="$(RUNNER_GID)" \
 	  -t forged-ci-rust:1.94.1-$(shell shasum -a 256 backend/Cargo.lock | cut -c1-12) .
 
 web-dist:

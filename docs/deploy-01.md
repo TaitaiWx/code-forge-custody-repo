@@ -289,6 +289,8 @@ docker build --target web-ci -t forged-ci-web:node24-pnpm11.23.0 .
 make rust-ci-cache
 ```
 
+默认使用执行 Make 的账号构建 Rust 作业镜像。若系统服务使用其他账号，运行 `make rust-ci-cache RUNNER_UID="$(id -u 用户名)" RUNNER_GID="$(id -g 用户名)"`。同一台机器上使用该镜像的构建 Runner 应使用同一非特权账号，保证 OpenSSH 能通过 UID 解析用户名。
+
 仅用已审核的源码和相同架构的工具链预热依赖。Rust 镜像在复制缓存前清除工作区包，只保留第三方依赖。每个作业使用独立的容器和目标目录，保持镜像内的 `CARGO_HOME` 路径，按锁文件构建。锁文件变动后重新预热，按锁文件 SHA-256 前 12 位同步更新构建和验证工作流中的 Rust 镜像标签。自举按工具链镜像和锁文件隔离增量缓存。只保存本轮生成的编译会话，优先保留较大的包，展开后最多 960 MiB。缓存未命中时正常编译，发布前仍逐一核对二进制版本。前端可通过 `PNPM_STORE_BASE` 预热 pnpm 缓存。
 
 合并队列可指定 `.forge/workflows/security.yaml`，将 `sast` 和 `dependencies` 设为必需报告。队列按候选提交相对目标分支的变更执行 Rust 和前端检查。推送 `main` 会触发构建，也可在仓库的「流水线」手动运行。各作业由 Runner 从 Forge 获取指定提交。`.forge/workflows/web.yaml` 构建 `forge-web`，忽略 `web/e2e/`。`.forge/workflow.yaml` 构建 `forge-linux-amd64`，下载二进制核验版本、提交和 SHA-256，执行 `forged self-test`。CI 作业以普通用户在容器内运行，部署由独立的更新服务负责。 [启动独立 Runner](user-guide-03.md#启动独立-runner)

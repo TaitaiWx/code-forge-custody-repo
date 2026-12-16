@@ -37,6 +37,7 @@ jobs:
           printf '%s\n' "$FORGED_COMMIT" > COMMIT
           sha256sum COMMIT > SHA256SUMS
           find site -type f -exec sha256sum '{}' + >> SHA256SUMS
+          sha256sum -c SHA256SUMS >/dev/null
       - uses: actions/upload-artifact@v4
         with:
           sign: 'true'

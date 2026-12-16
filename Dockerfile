@@ -62,7 +62,7 @@ RUN set -eu; cd /src; \
     else mkdir -p backend/target/release; fi; \
     mkdir -p /src/backend/target/debug
 
-FROM rust-toolchain AS rust-ci
+FROM rust-toolchain AS rust-ci-base
 COPY --from=rust-dependency-cache /src/backend/target/debug/ /opt/forge-target/debug/
 COPY --from=rust-dependency-cache /src/backend/target/release/ /opt/forge-target/release/
 COPY --from=rust-registry-cache /usr/local/cargo/registry/cache/ /usr/local/cargo/registry/cache/
@@ -73,13 +73,24 @@ USER 10001:10001
 RUN test -z "$(find /opt/forge-target ! -readable -print -quit)"
 USER root
 
+FROM rust-ci-base AS rust-ci
+ARG RUNNER_UID=10001
+ARG RUNNER_GID=10001
+RUN set -eu; test "$RUNNER_UID" -gt 0; test "$RUNNER_GID" -gt 0; \
+    getent group "$RUNNER_GID" >/dev/null || groupadd --gid "$RUNNER_GID" forge-build; \
+    useradd --no-create-home --no-log-init --home-dir /tmp --shell /usr/sbin/nologin \
+      --uid "$RUNNER_UID" --gid "$RUNNER_GID" forge-build
+USER forge-build
+RUN test "$(id -u)" = "$RUNNER_UID" && test "$(id -g)" = "$RUNNER_GID" && \
+    test "$(id -un)" = forge-build && command -v ssh-keygen
+
 FROM web-toolchain AS web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
 
-FROM rust-ci AS rust-backend
+FROM rust-ci-base AS rust-backend
 COPY backend/ ./backend/
 COPY resources/api/ ./resources/api/
 COPY resources/systemd/ ./resources/systemd/
