@@ -63,12 +63,23 @@ impl Container {
         let data = format!("{service}-data:/data");
         let mount = format!("{}:{WEB_MOUNT}:ro", web.display());
         let binds = host["Binds"].as_array().context("missing bind mounts")?;
+        let key_file = "/run/secrets/forged-backup";
+        let secret = format!("/etc/{service}/backup.passphrase:{key_file}:ro");
+        let has_secret = binds.iter().any(|v| v.as_str() == Some(&secret));
+        let vars = self.env()?;
+        let configured = vars
+            .get("FORGED_BACKUP_PASSPHRASE_FILE")
+            .map(String::as_str);
+        ensure!(
+            configured == has_secret.then_some(key_file),
+            "missing or unexpected backup key mount"
+        );
         let ports = host["PortBindings"].as_object().context("missing ports")?;
         ensure!(
             self.raw["Name"] == format!("/{service}")
                 && host["NetworkMode"] == network
                 && self.raw["Config"]["User"] == "forged"
-                && binds.len() == 2
+                && binds.len() == 2 + usize::from(has_secret)
                 && binds.contains(&Value::String(data.clone()))
                 && binds.contains(&Value::String(mount.clone()))
                 && ports.len() == 2,
@@ -84,6 +95,9 @@ impl Container {
             "--volume".into(),
             mount,
         ];
+        if has_secret {
+            args.extend(["--volume".into(), secret]);
+        }
         for (port, external) in [
             ("2222/tcp", config.ssh_port),
             ("8080/tcp", config.http_port),

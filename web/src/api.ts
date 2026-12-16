@@ -1,3 +1,4 @@
+import { readAIStream } from './aiStream'
 import { repositoryFileSegment } from './repoPaths'
 
 export class ApiError extends Error {
@@ -1366,49 +1367,11 @@ export const RepoAsk = {
   ask: (o: string, n: string, question: string, ref?: string) =>
     api.post<AskAnswer>(`${repoBase(o, n)}/ai/ask`, { question, ref: ref || '' }),
 
-  streamAsk: async (
-    o: string, n: string, question: string,
+  streamAsk: (
+    o: string, n: string, question: string, ref: string, signal: AbortSignal,
     onChunk: (text: string) => void,
-    onDone: (sources: { path: string; snippet: string }[], model: string, error?: string) => void,
-    ref?: string,
-  ) => {
-    const tok = await csrfHeader()
-    const r = await fetch(`${repoBase(o, n)}/ai/ask/stream`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...tok },
-      body: JSON.stringify({ question, ref: ref || '' }),
-    })
-    if (!r.ok) {
-      const text = await r.text()
-      throw new ApiError(r.status, text)
-    }
-    if (!r.body) throw new ApiError(0, 'no body')
-    const reader = r.body.getReader()
-    const dec = new TextDecoder()
-    let buf = ''
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buf += dec.decode(value, { stream: true })
-      let idx
-      while ((idx = buf.indexOf('\n\n')) >= 0) {
-        const frame = buf.slice(0, idx)
-        buf = buf.slice(idx + 2)
-        for (const line of frame.split('\n')) {
-          if (!line.startsWith('data:')) continue
-          const payload = line.slice(5).trim()
-          if (!payload) continue
-          try {
-            const obj = JSON.parse(payload)
-            if (obj.chunk) onChunk(obj.chunk)
-            if (obj.done) onDone(obj.sources || [], obj.model || '', obj.error)
-          } catch {
-          }
-        }
-      }
-    }
-  },
+    onDone: (model: string, error?: string, sources?: AskAnswer['sources']) => void,
+  ) => streamSSE(`${repoBase(o, n)}/ai/ask/stream`, { question, ref }, onChunk, onDone, signal),
 }
 
 export const RepoCI = {
@@ -1420,10 +1383,12 @@ async function streamSSE(
   url: string,
   body: unknown,
   onChunk: (s: string) => void,
-  onDone: (model: string, err?: string) => void,
+  onDone: (model: string, err?: string, sources?: AskAnswer['sources']) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   const tok = await csrfHeader()
   const r = await fetch(url, {
+    signal,
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...tok },
@@ -1433,28 +1398,11 @@ async function streamSSE(
     const text = await r.text()
     throw new ApiError(r.status, text)
   }
-  if (!r.body) throw new ApiError(0, 'no body')
-  const reader = r.body.getReader()
-  const dec = new TextDecoder()
-  let buf = ''
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buf += dec.decode(value, { stream: true })
-    let idx
-    while ((idx = buf.indexOf('\n\n')) >= 0) {
-      const frame = buf.slice(0, idx)
-      buf = buf.slice(idx + 2)
-      for (const line of frame.split('\n')) {
-        if (!line.startsWith('data:')) continue
-        try {
-          const obj = JSON.parse(line.slice(5).trim())
-          if (obj.chunk) onChunk(obj.chunk)
-          if (obj.done) onDone(obj.model || '', obj.error)
-        } catch {}
-      }
-    }
+  if (!r.body || !r.headers.get('content-type')?.includes('text/event-stream')) {
+    throw new ApiError(502, 'Expected an AI event stream')
   }
+  const event = await readAIStream(r.body, onChunk)
+  onDone(event.model ?? '', event.error, event.sources)
 }
 
 export const AIStream = {
@@ -1916,7 +1864,6 @@ export type Deployment = {
   environment_id: number
   environment_name: string
   commit_sha: string
-  gitops_revision?: string
   branch?: string
   state: 'pending' | 'in_progress' | 'success' | 'failed' | 'rejected'
   pipeline_id?: number
@@ -1931,21 +1878,7 @@ export type Deployment = {
   finished_at?: string
 }
 
-export type EnvironmentRow = { environment: Environment; latest?: Deployment; delivery_provider?: 'argocd' }
-
-export type DeploymentDelivery = {
-  provider: 'argocd'
-  application: string
-  desired_revision?: string
-  observed_revision?: string
-  sync_status?: string
-  health_status?: string
-  operation_phase?: string
-  sync_request?: 'dispatching' | 'submitted' | 'unknown'
-  observed_at?: string
-  ready: boolean
-  can_sync: boolean
-}
+export type EnvironmentRow = { environment: Environment; latest?: Deployment }
 
 export const Environments = {
   list: (o: string, n: string) =>
@@ -1957,11 +1890,13 @@ export const Environments = {
 }
 
 export const Deployments = {
-  list: (o: string, n: string, env?: string) => {
-    const q = env ? `?env=${encodeURIComponent(env)}` : ''
-    return api.get<Deployment[]>(`${repoBase(o, n)}/deployments${q}`)
+  list: (o: string, n: string, env = '', before?: number, limit = 50) => {
+    const query = new URLSearchParams({ limit: String(limit) })
+    if (env) query.set('env', env)
+    if (before) query.set('before', String(before))
+    return api.get<Deployment[]>(`${repoBase(o, n)}/deployments?${query}`)
   },
-  create: (o: string, n: string, env: string, body: { commit_sha: string; gitops_revision?: string; branch?: string; description?: string; log_url?: string }) =>
+  create: (o: string, n: string, env: string, body: { commit_sha: string; branch?: string; description?: string; log_url?: string }) =>
     api.post<Deployment>(`${repoBase(o, n)}/environments/${encodeURIComponent(env)}/deployments`, body),
   update: (o: string, n: string, id: number, body: { state: string; log_url?: string }) =>
     api.patch<Deployment>(`${repoBase(o, n)}/deployments/${id}`, body),
@@ -1969,10 +1904,6 @@ export const Deployments = {
     api.post<Deployment>(`${repoBase(o, n)}/deployments/${id}/approve`),
   reject: (o: string, n: string, id: number) =>
     api.post<Deployment>(`${repoBase(o, n)}/deployments/${id}/reject`),
-  delivery: (o: string, n: string, id: number) =>
-    api.get<DeploymentDelivery>(`${repoBase(o, n)}/deployments/${id}/delivery`),
-  sync: (o: string, n: string, id: number) =>
-    api.post<DeploymentDelivery>(`${repoBase(o, n)}/deployments/${id}/sync`),
 }
 
 export type SAMLProvider = { name: string; display_name: string }

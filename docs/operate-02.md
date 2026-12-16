@@ -51,7 +51,7 @@ forged --data-dir /var/lib/forged backup /backup/forge.tar.gz
 forged --data-dir /var/lib/forged-restored restore /backup/forge.tar.gz
 ```
 
-PostgreSQL 手工备份加 `--pg-dump`，生成配套转储。下面同时加密两份文件，口令从服务账号可读的密钥文件取第一行。定时和后台备份用 `FORGED_BACKUP_PASSPHRASE` 启用加密。密钥管理器需保留口令。
+PostgreSQL 手工备份加 `--pg-dump`，生成配套转储。下面同时加密两份文件，口令从服务账号可读的密钥文件取第一行。定时和后台备份设置 `FORGED_BACKUP_PASSPHRASE_FILE` 指向数据目录外的只读密钥文件，或单独使用 `FORGED_BACKUP_PASSPHRASE`。新归档校验通过后才发布和轮换。密钥管理器需保留口令。
 
 ```bash
 FORGED_DATABASE_URL="$SOURCE_DATABASE_URL" forged --data-dir /var/lib/forged backup \

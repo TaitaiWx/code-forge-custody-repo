@@ -86,6 +86,7 @@ impl Runner {
         )?;
         let executor = Executor::Docker(DockerExecutor {
             cli: find_cli("docker")?,
+            limits: docker::DockerLimits::from_env()?,
             policy,
         });
         Self::configure(config, token, managed, executor)

@@ -35,4 +35,8 @@ test('insights track commit previews, pagination and changes to the default bran
     headers, data: { path: 'src/lib.rs', content: 'pub fn run() {}', create_only: true },
   }).expect(200)
   await request.get(page, { headers }).expect(409)
+  const updated = await request.get(repo + '/insights', { headers }).expect(200)
+  assert.equal(updated.body.total_commits, 2)
+  assert.ok(updated.body.languages.some((language: { lang: string; bytes: number }) =>
+    language.lang === 'Rust' && language.bytes === 'pub fn run() {}'.length))
 })

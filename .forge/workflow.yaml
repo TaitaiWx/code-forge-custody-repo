@@ -16,7 +16,7 @@ jobs:
   binaries:
     name: Build Linux binaries
     runs-on: [self-hosted, forge-build]
-    image: forged-ci-rust:1.94.1-bookworm-cached
+    image: forged-ci-rust:1.94.1-9353b34c4e52
     timeout-minutes: 90
     steps:
       - name: Prepare isolated Cargo target
@@ -25,7 +25,8 @@ jobs:
           test -z "$(git remote)"
           test "$(uname -m)" = x86_64
           test ! -e backend/target
-          cp -a --no-preserve=ownership /opt/forge-target backend/target
+          mkdir backend/target
+          cp -a --no-preserve=ownership /opt/forge-target/release backend/target/
       - uses: actions/cache@v4
         with:
           path: backend/target/release/incremental
@@ -45,8 +46,8 @@ jobs:
           incremental=backend/target/release/incremental
           # Snapshot restored rustc sessions before the isolated workspace rebuild.
           set -- "$incremental"/*/s-*
-          cargo build --locked --release --workspace --jobs 1 --manifest-path backend/Cargo.toml
-          cargo test --locked --release --jobs 1 --manifest-path backend/Cargo.toml -p forged-agent
+          cargo build --locked --release --workspace --jobs 2 --manifest-path backend/Cargo.toml
+          cargo test --locked --release --jobs 2 --manifest-path backend/Cargo.toml -p forged-agent
           rm -rf -- "$@"
           # Prioritize the largest crates within the Runner's expanded cache limit.
           budget=$((960 * 1024 * 1024))
@@ -81,7 +82,7 @@ jobs:
     name: Verify downloaded binaries
     needs: [binaries]
     runs-on: [self-hosted, forge-build]
-    image: forged-ci-rust:1.94.1-bookworm-cached
+    image: forged-ci-rust:1.94.1-9353b34c4e52
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v4

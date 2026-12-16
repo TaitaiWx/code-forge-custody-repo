@@ -58,14 +58,20 @@ RUN set -eu; cd /src; \
       for manifest in apps/*/Cargo.toml crates/*/Cargo.toml; do \
         package="${manifest%/Cargo.toml}"; set -- "$@" -p "${package##*/}"; \
       done; \
-      cargo clean --offline --release "$@"; \
-    else mkdir -p backend/target/release; fi
+      cargo clean --offline "$@" && cargo clean --offline --release "$@"; \
+    else mkdir -p backend/target/release; fi; \
+    mkdir -p /src/backend/target/debug
 
 FROM rust-toolchain AS rust-ci
+COPY --from=rust-dependency-cache /src/backend/target/debug/ /opt/forge-target/debug/
 COPY --from=rust-dependency-cache /src/backend/target/release/ /opt/forge-target/release/
 COPY --from=rust-registry-cache /usr/local/cargo/registry/cache/ /usr/local/cargo/registry/cache/
 COPY --from=rust-registry-cache /usr/local/cargo/registry/index/ /usr/local/cargo/registry/index/
-RUN chmod 1777 "$CARGO_HOME" && chmod -R a+rwX "$CARGO_HOME/registry"
+RUN rm -rf /opt/forge-target/debug/incremental /opt/forge-target/release/incremental && \
+    chmod 1777 "$CARGO_HOME" && chmod -R a+rwX "$CARGO_HOME/registry"
+USER 10001:10001
+RUN test -z "$(find /opt/forge-target ! -readable -print -quit)"
+USER root
 
 FROM web-toolchain AS web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
@@ -83,11 +89,15 @@ RUN target="$(rustc -vV | awk '$1 == "host:" { print $2 }')" && \
     if cargo fetch --locked --offline --target "$target" --manifest-path backend/Cargo.toml >/dev/null 2>&1; then \
       export CARGO_NET_OFFLINE=true; \
     fi && \
-    cp -a /opt/forge-target backend/target && \
+    mkdir -p backend/target && cp -a /opt/forge-target/release backend/target/ && \
     FORGED_VERSION="${VERSION}" CARGO_PROFILE_RELEASE_STRIP=symbols \
       cargo build --locked --release --workspace --jobs "${CARGO_BUILD_JOBS}" --manifest-path backend/Cargo.toml && \
     install -d /out && \
     install -m 0755 backend/target/release/forged backend/target/release/forged-runner backend/target/release/forged-agent backend/target/release/forge /out/
+
+FROM rust-backend AS rust-ci-seed
+RUN CARGO_PROFILE_DEV_DEBUG=0 cargo check --locked --workspace --tests --jobs "${CARGO_BUILD_JOBS}" --manifest-path backend/Cargo.toml && \
+    CARGO_PROFILE_RELEASE_STRIP=symbols cargo test --locked --release --no-run -p forged-agent --jobs "${CARGO_BUILD_JOBS}" --manifest-path backend/Cargo.toml
 
 FROM scratch AS web-assets
 COPY --from=web /web/dist/ /

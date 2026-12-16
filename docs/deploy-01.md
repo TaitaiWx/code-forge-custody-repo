@@ -212,6 +212,8 @@ Web 发布校验提交和文件哈希后原子切换目录，首页探测失败�
 
 在发布机用 `docker build --target rust-runtime-base -t forged-runtime:24.04 .` 准备运行镜像。将仅读取源码仓库的服务账号令牌保存在 `/etc/forged-ci-update/forge-token`，由 systemd 的 `LoadCredential` 提供给更新服务。GitHub Actions 独立运行其 CI。
 
+如需通过挂载文件加密备份，先升级宿主机 Agent，再为默认容器添加 `-v /etc/forged/backup.passphrase:/run/secrets/forged-backup:ro -e FORGED_BACKUP_PASSPHRASE_FILE=/run/secrets/forged-backup`。仅允许运行账号读取，口令在独立位置托管。后续自动更新会保留此只读挂载。
+
 用 `make agent` 构建，或下载流水线的 `forge-agent-linux-amd64` 并校验 `SHA256SUMS` 和 `COMMIT`。单元默认用户为 `fwx`，需要访问 Docker 套接字和状态目录。按主机调整用户及 `forged-agent --help` 所列参数。首次启用前先关闭其他托管入口。服务端发布不会替换主机上的 Agent。
 
 ```bash
@@ -277,11 +279,9 @@ forge repo import-history acme/app --github acme/app
 
 ```bash
 docker build --target web-ci -t forged-ci-web:node24-pnpm11.23.0 .
-docker build --target rust-backend -t forged-rust-build-cache:locked .
-docker build --target rust-ci --build-arg RUST_REGISTRY_BASE=forged-rust-build-cache:locked \
-  -t forged-ci-rust:1.94.1-bookworm-cached .
+make rust-ci-cache
 ```
 
-仅用已审核的源码和相同架构的工具链预热依赖。Rust 镜像在复制缓存前清除工作区包，只保留第三方依赖。每个作业使用独立的容器和目标目录，保持镜像内的 `CARGO_HOME` 路径，按锁文件构建。依赖或工具链更新后重新预热。自举按工具链镜像和锁文件隔离增量缓存。只保存本轮生成的编译会话，优先保留较大的包，展开后最多 960 MiB。缓存未命中时正常编译，发布前仍逐一核对二进制版本。前端可通过 `PNPM_STORE_BASE` 预热 pnpm 缓存。
+仅用已审核的源码和相同架构的工具链预热依赖。Rust 镜像在复制缓存前清除工作区包，只保留第三方依赖。每个作业使用独立的容器和目标目录，保持镜像内的 `CARGO_HOME` 路径，按锁文件构建。锁文件变动后重新预热，按锁文件 SHA-256 前 12 位同步更新构建和验证工作流中的 Rust 镜像标签。自举按工具链镜像和锁文件隔离增量缓存。只保存本轮生成的编译会话，优先保留较大的包，展开后最多 960 MiB。缓存未命中时正常编译，发布前仍逐一核对二进制版本。前端可通过 `PNPM_STORE_BASE` 预热 pnpm 缓存。
 
-推送 `main` 会触发构建，也可在仓库的「流水线」手动运行。各作业由 Runner 从 Forge 获取指定提交。`.forge/workflows/web.yaml` 构建 `forge-web`，忽略 `web/e2e/`。`.forge/workflow.yaml` 构建 `forge-linux-amd64`，下载二进制核验版本、提交和 SHA-256，执行 `forged self-test`。CI 作业以普通用户在容器内运行，部署由独立的更新服务负责。 [启动独立 Runner](user-guide-03.md#启动独立-runner)
+合并队列可指定 `.forge/workflows/security.yaml`，将 `sast` 和 `dependencies` 设为必需报告。队列按候选提交相对目标分支的变更执行 Rust 和前端检查。推送 `main` 会触发构建，也可在仓库的「流水线」手动运行。各作业由 Runner 从 Forge 获取指定提交。`.forge/workflows/web.yaml` 构建 `forge-web`，忽略 `web/e2e/`。`.forge/workflow.yaml` 构建 `forge-linux-amd64`，下载二进制核验版本、提交和 SHA-256，执行 `forged self-test`。CI 作业以普通用户在容器内运行，部署由独立的更新服务负责。 [启动独立 Runner](user-guide-03.md#启动独立-runner)

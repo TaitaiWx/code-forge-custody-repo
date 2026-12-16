@@ -34,6 +34,7 @@ test('deployments lifecycle: auto + manual-approval', async () => {
   )
   assert.ok(r.ok)
   let d = r.body as { state: string; id: number; approved_by_name?: string; log_url?: string }
+  const stagingID = d.id
   assert.equal(d.state, 'in_progress')
 
   r = await request.post(
@@ -44,6 +45,16 @@ test('deployments lifecycle: auto + manual-approval', async () => {
   d = r.body
   assert.equal(d.state, 'pending')
   const prodID = d.id
+  const history = forge.baseURL + '/api/repos/admin/deploys-e2e/deployments'
+  for (const [query, expected] of [
+    ['limit=1', [prodID]],
+    [`before=${prodID}&limit=1`, [stagingID]],
+    [`env=production&before=${prodID}`, []],
+  ] as const) {
+    const page = await request.get(`${history}?${query}`, { headers }).expect(200)
+    assert.deepEqual((page.body as { id: number }[]).map(row => row.id), [...expected])
+  }
+  await request.get(history + '?before=invalid', { headers }).expect(400)
 
   r = await request.post(`${forge.baseURL}/api/repos/admin/deploys-e2e/deployments/${prodID}/approve`, { headers })
   assert.ok(r.ok)

@@ -97,7 +97,7 @@ unset runner_token
   --work-dir /var/lib/forged-runner/work
 ```
 
-工作目录应固定、私有，并可由 Runner 进程写入。默认使用 Docker 串行执行。Docker 和 Kubernetes 模式可用 `--concurrency N` 设置每进程的并发作业上限（1–64），按可用内存和 CPU 配置。作业独享工作区和容器，同一宿主机只运行同一信任域的任务。Shell 和 `--once` 仅允许串行。多个进程使用各自的工作目录和凭据。系统支持实例级、组织级和仓库级 Runner，领单按范围和作业标签匹配。[Runner API](api-04.md#ci-与-runner)
+工作目录应固定、私有，并可由 Runner 进程写入。默认使用 Docker 串行执行。Docker 和 Kubernetes 模式可用 `--concurrency N` 设置每进程的并发作业上限（1–64），按可用内存和 CPU 配置。Docker 由 Runner 管理员通过 `FORGED_RUNNER_DOCKER_CPU_MILLIS` 和 `FORGED_RUNNER_DOCKER_MEMORY_MIB` 限制每个容器的 CPU 和内存，默认 2000 毫核、2048 MiB。估算总量时包含每个服务容器及并发作业。作业独享工作区和容器，同一宿主机只运行同一信任域的任务。Shell 和 `--once` 仅允许串行。多个进程使用各自的工作目录和凭据。系统支持实例级、组织级和仓库级 Runner，领单按范围和作业标签匹配。[Runner API](api-04.md#ci-与-runner)
 
 ### Kubernetes 执行器
 

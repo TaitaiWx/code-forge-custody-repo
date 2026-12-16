@@ -1,10 +1,11 @@
-name: Forge security reports
+name: Forge merge checks and security reports
 
 on:
   push:
     paths:
       - .forge/workflows/security.yaml
       - deploy/security.Dockerfile
+      - Dockerfile
       - backend/apps/**
       - backend/crates/**
       - backend/Cargo.lock
@@ -60,3 +61,53 @@ jobs:
                   sys.exit("Review dependency vulnerabilities in the Forge report")
           print("Maintenance advisories:", ", ".join(sorted({v["id"] for v in findings})))
           PY
+
+  rust:
+    name: Check the Rust workspace
+    runs-on: [self-hosted, forge-build]
+    image: forged-ci-rust:1.94.1-9353b34c4e52
+    timeout-minutes: 20
+    steps:
+      - name: Validate server changes
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '1'
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$FORGED_COMMIT"
+          if [ "${{ github.event_name }}" = push ] && git diff --quiet HEAD^1 HEAD -- .forge Dockerfile; then exit 0; fi
+          if [ "${{ github.event_name }}" = merge_queue ] && git diff --quiet HEAD^1 HEAD -- backend resources .forge Dockerfile Makefile; then
+            echo 'No server changes'
+            exit 0
+          fi
+          mkdir backend/target
+          cp -a --no-preserve=ownership /opt/forge-target/debug backend/target/
+          cargo check --locked --workspace --tests --jobs 2 --manifest-path backend/Cargo.toml
+
+  web:
+    name: Check Web types and tests
+    runs-on: [self-hosted, forge-build]
+    image: forged-ci-web:node24-pnpm11.23.0
+    timeout-minutes: 10
+    steps:
+      - name: Validate Web changes
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$FORGED_COMMIT"
+          if [ "${{ github.event_name }}" = push ] && git diff --quiet HEAD^1 HEAD -- .forge Dockerfile; then exit 0; fi
+          if [ "${{ github.event_name }}" = merge_queue ] && git diff --quiet HEAD^1 HEAD -- web .forge; then
+            echo 'No Web changes'
+            exit 0
+          fi
+          cd web
+          store="$HOME/.pnpm-store"
+          export XDG_CACHE_HOME="$HOME/.cache"
+          mkdir -p "$store" "$XDG_CACHE_HOME/pnpm"
+          cp -R /opt/forge-pnpm/store/. "$store/"
+          cp -R /opt/forge-pnpm/metadata/. "$XDG_CACHE_HOME/pnpm/"
+          pnpm install --frozen-lockfile --prefer-offline --store-dir "$store"
+          pnpm exec tsc -b --noEmit
+          pnpm exec tsc -p e2e/tsconfig.json
+          node --test e2e/tests/ai-stream.spec.ts

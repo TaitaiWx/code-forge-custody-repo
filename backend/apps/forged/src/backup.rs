@@ -113,6 +113,26 @@ pub fn restore(config: &Config, options: RestoreOptions) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn load_passphrase_file(config: &mut Config) -> Result<()> {
+    if let Some(path) = std::env::var_os("FORGED_BACKUP_PASSPHRASE_FILE") {
+        ensure!(
+            config.backup_passphrase.is_empty(),
+            "configure only one backup passphrase source"
+        );
+        let file = fs::canonicalize(&path).context("resolve backup passphrase file")?;
+        ensure!(file.is_file(), "backup passphrase must be a regular file");
+        if let Ok(data) = fs::canonicalize(&config.data_dir) {
+            ensure!(
+                !file.starts_with(data),
+                "keep the backup passphrase outside the data directory"
+            );
+        }
+        config.backup_passphrase = String::from_utf8(passphrase(config, Some(&file))?)
+            .map_err(|_| anyhow::anyhow!("backup passphrase file must contain UTF-8"))?;
+    }
+    Ok(())
+}
+
 fn passphrase(config: &Config, file: Option<&Path>) -> Result<Vec<u8>> {
     let Some(file) = file else {
         return Ok(config.backup_passphrase.as_bytes().to_vec());

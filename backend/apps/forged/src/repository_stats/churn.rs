@@ -5,7 +5,7 @@ use forged_git::ReadRepository;
 use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::Serialize;
 
-use super::{STATS_SLOTS, git_output, tree};
+use super::{STATS_SLOTS, git_output, visit_tree};
 
 #[derive(Serialize)]
 pub(crate) struct RiskFile {
@@ -18,6 +18,7 @@ pub(crate) struct RiskFile {
 
 #[derive(Default)]
 struct Changes {
+    present: bool,
     commits: usize,
     authors: HashSet<usize>,
     last_modified: Option<Timestamp>,
@@ -54,14 +55,46 @@ pub(crate) async fn risk_files(
         &head,
         "--",
     ];
-    let (history, tree) = tokio::try_join!(git_output(repo, &args, 12 << 20), tree(repo, &head))?;
-    let mut changes: Vec<_> = churn(&history, cutoff, &tree)?.into_iter().collect();
-    changes.sort_unstable_by(|(a_path, a), (b_path, b)| {
+    let history = git_output(repo, &args, 12 << 20).await?;
+    let mut changes = churn(&history, cutoff)?;
+    if changes.is_empty() {
+        return Ok(Vec::new());
+    }
+    visit_tree(repo, &head, false, &[], |path, _| {
+        if let Some(entry) = changes.get_mut(path) {
+            entry.present = true;
+        }
+    })
+    .await?;
+    changes.retain(|_, entry| entry.present);
+    let mut changes: Vec<_> = changes.into_iter().collect();
+    let rank = |(a_path, a): &(&str, Changes), (b_path, b): &(&str, Changes)| {
         b.commits.cmp(&a.commits).then_with(|| a_path.cmp(b_path))
-    });
+    };
+    if changes.len() > 20 {
+        changes.select_nth_unstable_by(20, rank);
+        changes.truncate(20);
+    }
+    changes.sort_unstable_by(rank);
+    let tests: HashSet<_> = changes
+        .iter()
+        .flat_map(|(path, _)| test_candidates(path))
+        .collect();
+    let mut tree = HashSet::new();
+    if !tests.is_empty() {
+        let mut paths: Vec<_> = tests.iter().map(String::as_str).collect();
+        if paths.iter().map(|s| s.len() + 1).sum::<usize>() > 64 * 1024 {
+            paths.clear();
+        }
+        visit_tree(repo, &head, false, &paths, |path, _| {
+            if tests.contains(path) {
+                tree.insert(path.to_owned());
+            }
+        })
+        .await?;
+    }
     Ok(changes
         .into_iter()
-        .take(20)
         .filter_map(|(path, change)| {
             Some(RiskFile {
                 path: path.to_owned(),
@@ -69,7 +102,7 @@ pub(crate) async fn risk_files(
                 authors: change.authors.len(),
                 has_test_pair: test_candidates(path)
                     .iter()
-                    .any(|candidate| tree.contains_key(candidate)),
+                    .any(|candidate| tree.contains(candidate)),
                 last_modified: jiff::tz::Offset::UTC
                     .to_datetime(change.last_modified?)
                     .date(),
@@ -78,11 +111,7 @@ pub(crate) async fn risk_files(
         .collect())
 }
 
-fn churn<'a>(
-    history: &'a [u8],
-    cutoff: Timestamp,
-    tree: &HashMap<String, u64>,
-) -> Result<HashMap<&'a str, Changes>> {
+fn churn(history: &[u8], cutoff: Timestamp) -> Result<HashMap<&str, Changes>> {
     let mut fields = history.split(|byte| *byte == 0).peekable();
     let mut authors = HashMap::new();
     let mut by_path = HashMap::<&str, Changes>::new();
@@ -114,7 +143,6 @@ fn churn<'a>(
         if let (Some((time, author)), Ok(path)) = (commit, std::str::from_utf8(raw_path))
             && path.len() <= 1024
             && !path.chars().any(char::is_control)
-            && tree.contains_key(path)
             && source_path(path)
         {
             let change = by_path.entry(path).or_default();

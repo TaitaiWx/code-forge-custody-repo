@@ -374,6 +374,7 @@ impl Store {
         repo_id: i64,
         actor_id: i64,
         environment: &str,
+        before: i64,
         limit: i64,
     ) -> Result<Vec<CiDeployment>> {
         let limit = if (1..=200).contains(&limit) {
@@ -384,12 +385,13 @@ impl Store {
         let sql = format!(
             "SELECT {DEPLOYMENT_COLUMNS} FROM deployments
              WHERE repo_id IN ({VISIBLE_REPOSITORY}) AND ($3 = '' OR environment_name = $3)
-             ORDER BY id DESC LIMIT $4"
+             AND id < $4 ORDER BY id DESC LIMIT $5"
         );
         for_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repo_id)
             .bind(actor_id)
             .bind(environment)
+            .bind(before)
             .bind(limit)
             .fetch_all(pool)
             .await)

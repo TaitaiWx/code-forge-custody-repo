@@ -346,7 +346,7 @@ export function TreeView() {
               </Suspense>
             </Card>
           )}
-          {atRoot && <AskRepoAI owner={owner} name={name} />}
+          {atRoot && <AskRepoAI key={repositoryFilePage(owner, name, 'tree', ref)} owner={owner} name={name} branch={ref} />}
         </div>
         {atRoot && <aside className={viewStyles.sourceAside}>
           <section className={viewStyles.about}>

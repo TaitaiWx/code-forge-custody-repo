@@ -171,6 +171,12 @@ async fn prepare_question(
         .repository_ai_excerpts(repo.id, actor, reference, &terms)
         .await
         .map_err(context_error)?;
+    if excerpts.is_empty() {
+        return Err(api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "no matching repository excerpts",
+        ));
+    }
     let mut body = String::from("Repository excerpts to use as evidence:\n");
     let mut sources = Vec::with_capacity(excerpts.len());
     for excerpt in excerpts {

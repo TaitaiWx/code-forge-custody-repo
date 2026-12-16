@@ -1,13 +1,24 @@
 mod churn;
 mod weekly;
 
-use std::{collections::HashMap, path::Path, time::Duration};
+use std::{
+    collections::HashMap,
+    num::NonZeroUsize,
+    path::Path,
+    sync::{Arc, LazyLock, Mutex},
+    time::Duration,
+};
 
 use anyhow::{Context, Result, ensure};
 use forged_git::ReadRepository;
 
+use lru::LruCache;
 use serde::Serialize;
-use tokio::{io::AsyncReadExt, sync::Semaphore, time::timeout};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    sync::{OnceCell, Semaphore},
+    time::timeout,
+};
 
 pub(crate) use churn::risk_files;
 pub(crate) use weekly::{Week, week_commits};
@@ -43,7 +54,7 @@ pub(crate) async fn language_totals(repo: &ReadRepository, branch: &str) -> Resu
     let Some(head) = repo.resolve_branch_commit(branch).await? else {
         return Ok(LanguageTotals::default());
     };
-    let languages = language_bytes(&tree(repo, &head).await?);
+    let languages = language_bytes(repo, &head).await?;
     let total = languages.values().copied().fold(0u64, u64::saturating_add);
     Ok(LanguageTotals { languages, total })
 }
@@ -55,40 +66,127 @@ pub(crate) async fn insights(repo: &ReadRepository, branch: &str) -> Result<GitS
     let Some(head) = repo.resolve_branch_commit(branch).await? else {
         return Ok(GitStats::default());
     };
-    let ((total_commits, commits_per_week), tree) =
-        tokio::try_join!(weekly::history(repo, &head, None), tree(repo, &head))?;
+    let ((total_commits, commits_per_week), tree) = tokio::try_join!(
+        weekly::history(repo, &head, None),
+        language_bytes(repo, &head)
+    )?;
     Ok(GitStats {
         head,
         total_commits,
         commits_per_week,
-        languages: languages(&tree),
+        languages: languages(tree),
     })
 }
 
-async fn tree(repo: &ReadRepository, head: &str) -> Result<HashMap<String, u64>> {
-    let output = git_output(repo, &["ls-tree", "-zrl", "--full-tree", head], 24 << 20).await?;
-    let mut files = HashMap::new();
-    for field in output
-        .split(|byte| *byte == 0)
-        .filter(|field| !field.is_empty())
-    {
-        let Some(tab) = field.iter().position(|byte| *byte == b'\t') else {
-            anyhow::bail!("invalid Git tree record");
-        };
-        let mut metadata = std::str::from_utf8(&field[..tab])?.split_ascii_whitespace();
-        let Some("100644" | "100755") = metadata.next() else {
-            continue;
-        };
-        ensure!(
-            metadata.next() == Some("blob"),
-            "unexpected Git object type for a regular file"
-        );
-        let size = metadata.nth(1).context("missing Git tree size")?.parse()?;
-        if let Ok(path) = std::str::from_utf8(&field[tab + 1..]) {
-            files.insert(path.to_owned(), size);
+type Slots<T> = LazyLock<Mutex<LruCache<String, Arc<OnceCell<T>>>>>;
+
+fn cached<T>(slots: &Slots<T>, key: String) -> Arc<OnceCell<T>> {
+    slots
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert(key, Arc::default)
+        .clone()
+}
+
+async fn records(
+    repo: &ReadRepository,
+    args: &[&str],
+    delimiter: u8,
+    mut visit: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
+    timeout(GIT_STATS_TIMEOUT, async {
+        let mut child = repo.spawn_read(args)?;
+        let mut stream =
+            BufReader::with_capacity(64 << 10, child.take_stdout().context("missing Git output")?);
+        let mut record = Vec::new();
+        loop {
+            record.clear();
+            if (&mut stream)
+                .take(64 << 10)
+                .read_until(delimiter, &mut record)
+                .await?
+                == 0
+            {
+                break;
+            }
+            ensure!(
+                record.pop() == Some(delimiter),
+                "invalid or oversized Git record"
+            );
+            visit(&record)?;
         }
-    }
-    Ok(files)
+        ensure!(child.wait().await?.success(), "Git statistics unavailable");
+        Ok(())
+    })
+    .await
+    .context("Git statistics timed out")?
+}
+
+async fn visit_tree(
+    repo: &ReadRepository,
+    head: &str,
+    sizes: bool,
+    paths: &[&str],
+    mut visit: impl FnMut(&str, u64),
+) -> Result<()> {
+    let mut args = vec![
+        "--literal-pathspecs",
+        "ls-tree",
+        if sizes { "-zrl" } else { "-zr" },
+        "--full-tree",
+        head,
+        "--",
+    ];
+    args.extend_from_slice(paths);
+    records(repo, &args, 0, |field| {
+        let tab = field
+            .iter()
+            .position(|b| *b == b'\t')
+            .context("invalid Git tree record")?;
+        let mut metadata = std::str::from_utf8(&field[..tab])?.split_ascii_whitespace();
+        if let Some("100644" | "100755") = metadata.next()
+            && let Ok(path) = std::str::from_utf8(&field[tab + 1..])
+        {
+            let size = if sizes {
+                metadata.nth(2).context("missing Git tree size")?.parse()?
+            } else {
+                0
+            };
+            visit(path, size);
+        }
+        Ok(())
+    })
+    .await
+}
+
+type Totals = HashMap<&'static str, u64>;
+
+async fn language_bytes(repo: &ReadRepository, head: &str) -> Result<Totals> {
+    static CACHE: Slots<Totals> =
+        LazyLock::new(|| Mutex::new(LruCache::new(NonZeroUsize::new(128).unwrap())));
+    let tree = git_output(
+        repo,
+        &["rev-parse", "--verify", &format!("{head}^{{tree}}")],
+        128,
+    )
+    .await?;
+    let slot = cached(&CACHE, String::from_utf8(tree)?);
+    let totals = slot
+        .get_or_try_init(|| async {
+            let mut totals = Totals::new();
+            visit_tree(repo, head, true, &[], |path, size| {
+                if size != 0
+                    && let Some(lang) = language_for(path)
+                {
+                    let n = totals.entry(lang).or_default();
+                    *n = n.saturating_add(size);
+                }
+            })
+            .await?;
+            Ok::<_, anyhow::Error>(totals)
+        })
+        .await?;
+    Ok(totals.clone())
 }
 
 async fn git_output(repo: &ReadRepository, args: &[&str], limit: usize) -> Result<Vec<u8>> {
@@ -112,21 +210,7 @@ async fn git_output(repo: &ReadRepository, args: &[&str], limit: usize) -> Resul
     .context("Git statistics timed out")?
 }
 
-fn language_bytes(tree: &HashMap<String, u64>) -> HashMap<&'static str, u64> {
-    let mut bytes = HashMap::<&'static str, u64>::new();
-    for (path, size) in tree {
-        if *size != 0
-            && let Some(lang) = language_for(path)
-        {
-            let total = bytes.entry(lang).or_default();
-            *total = total.saturating_add(*size);
-        }
-    }
-    bytes
-}
-
-fn languages(tree: &HashMap<String, u64>) -> Vec<Language> {
-    let bytes = language_bytes(tree);
+fn languages(bytes: Totals) -> Vec<Language> {
     let total: u128 = bytes.values().map(|bytes| u128::from(*bytes)).sum();
     let mut entries: Vec<_> = bytes
         .into_iter()

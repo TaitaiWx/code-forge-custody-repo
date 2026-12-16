@@ -1,7 +1,7 @@
 import { Alert, Button, Checkbox, FormField, Input, LoadingState, TextLink } from 'minerva-design'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ApiError, Deployments as DeployAPI, Environments as EnvAPI, type Deployment, type DeploymentDelivery, type Environment, type EnvironmentRow } from '../api'
+import { ApiError, Deployments as DeployAPI, Environments as EnvAPI, type Deployment, type Environment, type EnvironmentRow } from '../api'
 import { confirm } from '../components/Confirm'
 import { Icon } from '../components/Icon'
 import RelativeTime from '../components/RelativeTime'
@@ -11,6 +11,8 @@ import { useT } from '../i18n'
 import { useRepositoryAccess } from '../repoAccess'
 import { repositoryPage } from '../repoPaths'
 import styles from './Deployments.module.css'
+
+const pageSize = 25
 
 export default function DeploymentsView() {
   const { owner = '', name = '' } = useParams()
@@ -22,7 +24,11 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
   const t = useT()
   const toast = useToast()
   const base = repositoryPage(owner, name)
-  const [data, setData] = useState<{ environments: EnvironmentRow[]; history: Deployment[] }>()
+  const [data, setData] = useState<{ environments: EnvironmentRow[]; history: Deployment[]; filter: string; before?: number }>()
+  const [filter, setFilter] = useState('')
+  const [cursors, setCursors] = useState<number[]>([])
+  const before = cursors.at(-1)
+  const [loading, setLoading] = useState(false)
   const [editor, setEditor] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   const [pending, setPending] = useState<number | null>(null)
@@ -31,11 +37,31 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
   useEffect(() => {
     let active = true
     setError('')
-    Promise.all([EnvAPI.list(owner, name), DeployAPI.list(owner, name)])
-      .then(([environments, history]) => { if (active) setData({ environments: environments ?? [], history: history ?? [] }) })
+    setLoading(true)
+    Promise.all([EnvAPI.list(owner, name), DeployAPI.list(owner, name, filter, before, pageSize + 1)])
+      .then(([environments, history]) => { if (active) setData({ environments: environments ?? [], history: history ?? [], filter, before }) })
       .catch(err => { if (active) setError(err instanceof ApiError ? err.message : t('common.failed')) })
+      .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [owner, name, revision, t])
+  }, [owner, name, revision, filter, before, t])
+
+  useEffect(() => {
+    if (loading || error || !data) return
+    const running = (d?: Deployment) => d?.state === 'in_progress' || d?.state === 'pending'
+    if (!data.history.some(running) && !data.environments.some(row => running(row.latest))) return
+    const poll = () => { if (!document.hidden) setRevision(value => value + 1) }
+    const timer = window.setInterval(poll, 10000)
+    document.addEventListener('visibilitychange', poll)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', poll)
+    }
+  }, [data, loading, error])
+
+  function selectEnvironment(value: string) {
+    setFilter(value)
+    setCursors([])
+  }
 
   async function decide(id: number, approved: boolean) {
     setPending(id)
@@ -50,12 +76,14 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
     if (!await confirm(t('deploy.deleteConfirm', { environment }))) return
     try {
       await EnvAPI.remove(owner, name, environment)
+      if (environment === filter) selectEnvironment('')
       setEditor(null)
       refresh()
     } catch (err) { toast.error(err instanceof ApiError ? err.message : t('common.failed')) }
   }
 
   const environments = data?.environments ?? []
+  const currentPage = data?.filter === filter && data.before === before
   const first = !!data && environments.length === 0
   const showCreate = canManageEnvironment && (first || editor === '')
   const latestIds = new Set(environments.map(row => row.latest?.id))
@@ -71,8 +99,11 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
     <div className={styles.page}>
       <header className={styles.header}>
         <div><h2>{t('deploy.title')}</h2><p>{t('deploy.help')}</p></div>
-        {data && canManageEnvironment && !showCreate &&
+        <div className={styles.actions}>
+          {data && <Button size="small" variant="ghost" disabled={loading} onClick={refresh}>{t('common.refresh')}</Button>}
+          {data && canManageEnvironment && !showCreate &&
           <Button size="small" startIcon={<Icon name="plus" size={15} />} onClick={() => setEditor('')}>{t('deploy.newEnv')}</Button>}
+        </div>
       </header>
       {error && <Alert variant="subtle" color="danger" action={<Button variant="ghost" size="small" onClick={refresh}>{t('common.refresh')}</Button>}>{error}</Alert>}
       {!data && !error && <LoadingState size="small" label={t('common.loading')} />}
@@ -86,7 +117,7 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
       {environments.length > 0 && <section className={styles.section} aria-labelledby="environment-list-title">
         <h3 id="environment-list-title">{t('work.environments')} <small>{environments.length}</small></h3>
         <ul className={styles.list}>
-          {environments.map(({ environment: env, latest, delivery_provider }) =>
+          {environments.map(({ environment: env, latest }) =>
             <li key={env.id} className={styles.item}>
               <div className={styles.itemHeader}>
                 <div className={styles.name}><Icon name="deploy" size={16} /><strong>{env.name}</strong>
@@ -110,28 +141,44 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
                 {latest.triggered_by_name && <span>{t('work.startedBy', { author: latest.triggered_by_name })}</span>}
               </div> : <p className={styles.muted}>{t('deploy.noDeploys')}</p>}
               {latest && approvalActions(latest)}
-              {latest && delivery_provider === 'argocd' && <ArgoDelivery key={latest.id + latest.state} owner={owner} name={name} deployment={latest} />}
             </li>
           )}
         </ul>
       </section>}
-      {!!data?.history.length && <section className={styles.section} aria-labelledby="deployment-history-title">
+      {data && (!!data.history.length || filter || before) && <section className={styles.section} aria-labelledby="deployment-history-title">
         <h3 id="deployment-history-title">{t('deploy.history')}</h3>
-        <ol className={styles.list}>
-          {data.history.map(deployment => <li key={deployment.id} className={styles.historyRow}>
-            <div className={styles.name}><DeploymentStatus state={deployment.state} /><strong>{deployment.environment_name}</strong></div>
-            <div className={styles.metadata}>
-              {deployment.branch && <span><Icon name="branch" size={13} />{deployment.branch}</span>}
-              <TextLink asChild><Link to={base + '/commits/' + encodeURIComponent(deployment.commit_sha)}><code>{deployment.commit_sha.slice(0, 8)}</code></Link></TextLink>
-              {!!deployment.pipeline_id && <TextLink asChild><Link to={base + '/pipelines/' + deployment.pipeline_id}>{t('pipelines.title')} #{deployment.pipeline_id}</Link></TextLink>}
-              {deployment.triggered_by_name && <span>{t('work.startedBy', { author: deployment.triggered_by_name })}</span>}
-              {deployment.approved_by_name && <span>{t(deployment.state === 'rejected' ? 'deploy.rejectedBy' : 'deploy.approvedBy', { author: deployment.approved_by_name })}</span>}
-              {deployment.log_url && /^https?:\/\//i.test(deployment.log_url) && <TextLink href={deployment.log_url} target="_blank" rel="noreferrer">{t('deploy.log')}</TextLink>}
-            </div>
-            <RelativeTime date={deployment.created_at} />
-            {!latestIds.has(deployment.id) && approvalActions(deployment)}
-          </li>)}
-        </ol>
+        <div className={styles.history} aria-busy={loading}>
+          <div className={styles.actions} role="group" aria-label={t('work.environments')}>
+            {['', ...environments.map(row => row.environment.name)].map(value =>
+              <Button key={value} size="small" variant={filter === value ? 'outline' : 'ghost'}
+                aria-pressed={filter === value} disabled={loading} onClick={() => selectEnvironment(value)}>
+                {value || t('deploy.allEnvs')}
+              </Button>)}
+          </div>
+          {!currentPage && !error && <LoadingState size="small" label={t('common.loading')} />}
+          {currentPage && !data.history.length && <span className={styles.muted}>{t('deploy.noDeploys')}</span>}
+          {currentPage && <ol className={styles.list}>
+            {data.history.slice(0, pageSize).map(deployment => <li key={deployment.id} className={styles.historyRow}>
+              <div className={styles.name}><DeploymentStatus state={deployment.state} /><strong>{deployment.environment_name}</strong></div>
+              <div className={styles.metadata}>
+                {deployment.description && <span className={styles.description}>{deployment.description}</span>}
+                {deployment.branch && <span><Icon name="branch" size={13} />{deployment.branch}</span>}
+                <TextLink asChild><Link to={base + '/commits/' + encodeURIComponent(deployment.commit_sha)}><code>{deployment.commit_sha.slice(0, 8)}</code></Link></TextLink>
+                {!!deployment.pipeline_id && <TextLink asChild><Link to={base + '/pipelines/' + deployment.pipeline_id}>{t('pipelines.title')} #{deployment.pipeline_id}</Link></TextLink>}
+                {deployment.triggered_by_name && <span>{t('work.startedBy', { author: deployment.triggered_by_name })}</span>}
+                {deployment.approved_by_name && <span>{t(deployment.state === 'rejected' ? 'deploy.rejectedBy' : 'deploy.approvedBy', { author: deployment.approved_by_name })}</span>}
+                {deployment.log_url && /^https?:\/\//i.test(deployment.log_url) && <TextLink href={deployment.log_url} target="_blank" rel="noreferrer">{t('deploy.log')}</TextLink>}
+              </div>
+              <RelativeTime date={deployment.created_at} />
+              {!latestIds.has(deployment.id) && approvalActions(deployment)}
+            </li>)}
+          </ol>}
+          {(cursors.length > 0 || data.history.length > pageSize) && <div className={styles.actions}>
+            <Button variant="ghost" size="small" disabled={!before || loading} onClick={() => setCursors(cursors.slice(0, -1))}>{t('common.prev')}</Button>
+            <span className={styles.muted}>{cursors.length + 1}</span>
+            <Button variant="ghost" size="small" disabled={!currentPage || data.history.length <= pageSize || loading} onClick={() => setCursors([...cursors, data.history[pageSize - 1].id])}>{t('common.next')}</Button>
+          </div>}
+        </div>
       </section>}
     </div>
   )
@@ -139,61 +186,6 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
 
 function DeploymentStatus({ state }: { state: Deployment['state'] }) {
   return <StatusBadge status={state === 'pending' ? 'awaiting_approval' : state} />
-}
-
-function ArgoDelivery({ owner, name, deployment }: { owner: string; name: string; deployment: Deployment }) {
-  const t = useT()
-  const [delivery, setDelivery] = useState<DeploymentDelivery>()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-
-  async function request(sync: boolean) {
-    setBusy(true)
-    setError('')
-    if (sync) setDelivery((current) => current && { ...current, can_sync: false })
-    try {
-      const run = sync ? DeployAPI.sync : DeployAPI.delivery
-      setDelivery(await run(owner, name, deployment.id))
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : t('deploy.delivery.loadError'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const desired = delivery?.desired_revision || deployment.gitops_revision
-  return (
-    <div className={styles.delivery}>
-      <div className={styles.metadata}>
-        <span className={styles.deliveryTitle}>Argo CD{delivery ? ` · ${delivery.application}` : ''}</span>
-        {delivery?.ready && <span className={styles.ready}>{t('deploy.delivery.ready')}</span>}
-      </div>
-      <dl className={styles.details}>
-        {desired && (
-          <div className={styles.metadata}><dt>{t('deploy.delivery.desired')}</dt><dd><code title={desired}>{desired.slice(0, 12)}</code></dd></div>
-        )}
-        {delivery?.observed_revision && (
-          <div className={styles.metadata}><dt>{t('deploy.delivery.observed')}</dt><dd><code title={delivery.observed_revision}>{delivery.observed_revision.slice(0, 12)}</code></dd></div>
-        )}
-        {delivery?.sync_status && <div className={styles.metadata}><dt>{t('deploy.delivery.syncStatus')}</dt><dd>{delivery.sync_status}</dd></div>}
-        {delivery?.health_status && <div className={styles.metadata}><dt>{t('deploy.delivery.health')}</dt><dd>{delivery.health_status}</dd></div>}
-        {delivery?.operation_phase && <div className={styles.metadata}><dt>{t('deploy.delivery.operation')}</dt><dd>{delivery.operation_phase}</dd></div>}
-      </dl>
-      {delivery?.sync_request && <p className="muted-copy">{t(`deploy.delivery.${delivery.sync_request}`)}</p>}
-      {delivery?.observed_at && <RelativeTime date={delivery.observed_at} />}
-      {error && <p className="validation-message" role="alert">{error}</p>}
-      <div className={styles.metadata}>
-        <Button variant="outline" color="neutral" size="small" type="button" disabled={busy} onClick={() => request(false)}>
-          {busy ? t('common.loading') : t('deploy.delivery.refresh')}
-        </Button>
-        {delivery?.can_sync && (
-          <Button variant="solid" size="small" type="button" disabled={busy} onClick={() => request(true)}>
-            {t('deploy.delivery.sync')}
-          </Button>
-        )}
-      </div>
-    </div>
-  )
 }
 
 function EnvironmentForm({ owner, name, existing, environments, onSaved, onCancel }: {
