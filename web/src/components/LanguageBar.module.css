@@ -1,7 +1,7 @@
 .section > :not([hidden]) ~ :not([hidden]) { margin-top: var(--space-2); margin-bottom: 0; }
 .viewport {
   display: flex;
-  height: 0.5rem;
+  height: .75rem;
   overflow: hidden;
   border-radius: 624.9375rem;
   background-color: rgb(var(--c-bg-panel));
@@ -23,3 +23,25 @@
   width: 0.5rem;
   border-radius: 624.9375rem;
 }
+
+.distribution {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: .125rem 1.75rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: .8125rem;
+  color: rgb(var(--c-fg-muted));
+  font-variant-numeric: tabular-nums;
+}
+.distribution li {
+  display: grid;
+  grid-template-columns: 1fr auto 4rem;
+  align-items: center;
+  gap: .4rem;
+  padding: .4rem .375rem;
+  border-radius: var(--radius-md);
+}
+.distribution li:hover { background: rgb(var(--c-bg-subtle)); }
+.distribution li > :last-child { text-align: end; color: rgb(var(--c-fg)); font-weight: 550; }

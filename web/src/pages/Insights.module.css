@@ -1,7 +1,7 @@
 .insights-view-section > :not([hidden]) ~ :not([hidden]) { margin-top: var(--space-6); margin-bottom: 0; }
 .insights-view-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);
 }
 .insights-view-content { padding: var(--space-4); }
@@ -10,37 +10,6 @@
   font-size: 0.875rem;
   line-height: 1.25rem;
   font-weight: 600;
-}
-.insights-view-row {
-  display: flex;
-  height: 6rem;
-  align-items: flex-end;
-  gap: var(--space-0-5);
-}
-.insights-view-commit-bar {
-  flex: 1 1 0%;
-  border-radius: .25rem;
-  background-color: rgb(var(--c-accent) / 0.4);
-  transition-property: color, background-color, border-color, text-decoration-color, fill, stroke;
-  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-  transition-duration: 150ms;
-}
-.insights-view-commit-bar:hover { background-color: rgb(var(--c-accent)); }
-.insights-view-split {
-  margin-top: var(--space-1);
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: .6875rem;
-  color: rgb(var(--c-fg-subtle));
-}
-.insights-view-viewport {
-  display: flex;
-  height: 0.5rem;
-  margin-bottom: var(--space-2);
-  overflow: hidden;
-  border-radius: .375rem;
 }
 .insights-view-detail-small { font-size: 0.875rem; line-height: 1.25rem; }
 .insights-view-contributor-row {
@@ -108,7 +77,12 @@
 }
 .risk-files-panel-caption { margin-left: auto; color: rgb(var(--c-fg-subtle)); }
 .risk-files-panel-detail-muted { font-size: .6875rem; color: rgb(var(--c-fg-subtle)); }
-.stat-content { padding: var(--space-3); }
+.stat-content { padding: var(--space-3); min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 47.99rem) {
+  .insights-view-grid { gap: var(--space-2); }
+  .insights-view-grid:has(> :nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat-content { padding: .625rem; }
+}
 .stat-detail {
   font-size: .6875rem;
   text-transform: uppercase;
@@ -120,5 +94,5 @@
 .stat-variant { font-weight: 600; }
 
 @media (min-width: 48rem) {
-  .insights-view-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .insights-view-grid { grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); }
 }

@@ -8,47 +8,21 @@
   color: rgb(var(--c-fg));
 }
 
-.heading {
-  position: relative;
-  margin-bottom: .875rem;
-  margin-top: var(--space-6);
-  padding-bottom: .55rem;
-  font-size: 1.45rem;
-  line-height: 1.95rem;
-  font-weight: 660;
-  letter-spacing: -0.03em;
+.heading, .subheading {
+  margin: 2rem 0 .875rem;
+  font-weight: 650;
+  line-height: 1.3;
+  text-wrap: balance;
 }
-
-.heading::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 1px;
-  background: linear-gradient(90deg, rgb(var(--c-line)), rgb(var(--c-line-subtle) / .3));
+.heading { font-size: 1.625rem; letter-spacing: -.035em; }
+.subheading { font-size: 1.25rem; letter-spacing: -.022em; }
+.heading:has(> a img) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
 }
-
-.subheading {
-  position: relative;
-  margin-bottom: var(--space-3);
-  margin-top: var(--space-5);
-  padding-bottom: .4rem;
-  font-size: 1.2rem;
-  line-height: 1.65rem;
-  font-weight: 640;
-  letter-spacing: -0.024em;
-}
-
-.subheading::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 1px;
-  background: rgb(var(--c-line-subtle) / .85);
-}
+.heading > a:has(img) { line-height: 1; }
 
 .group-heading {
   margin-bottom: var(--space-2);
@@ -106,32 +80,49 @@
   line-height: 1.62;
 }
 
-.blockquote {
+.item::marker { color: rgb(var(--c-fg-subtle)); }
+.item .list { list-style-type: circle; }
+
+.prose-class > .outline, .prose-class > .outline .list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.prose-class > .outline:has(> li:nth-child(6)) { columns: 19rem 2; column-gap: 2rem; }
+.prose-class > .outline > li { break-inside: avoid; padding-bottom: .375rem; }
+.prose-class > .outline .item { margin: 0; }
+.prose-class > .outline .list { padding-inline-start: 1.25rem; }
+.prose-class > .outline .link {
   position: relative;
-  overflow: hidden;
-  margin-top: var(--space-3);
-  margin-bottom: var(--space-3);
-  border-radius: .5625rem;
-  border: 1px solid rgb(var(--c-line));
-  background-color: rgb(var(--c-bg-subtle) / .76);
-  padding: .72rem 1.05rem .72rem 1.1rem;
-  color: rgb(var(--c-fg-muted));
+  display: block;
+  border-radius: var(--radius-sm);
+  padding: .325rem .625rem .325rem 1.5rem;
+  color: var(--text-secondary-color);
+  font-size: .875rem;
+  line-height: 1.45;
+  font-weight: 450;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
 }
-
-.blockquote::before {
+.prose-class > .outline .link::before {
   content: '';
   position: absolute;
-  inset: 0 0 auto 0;
-  height: 2px;
-  background: linear-gradient(90deg, rgb(var(--c-accent) / .8), rgb(var(--c-accent) / .18) 65%, transparent);
+  inset-inline-start: .5rem;
+  top: .925rem;
+  width: .3125rem;
+  height: .125rem;
+  background: currentColor;
+  opacity: .5;
 }
+.prose-class > .outline > li > .link { color: var(--text-color); font-weight: 600; }
+.prose-class > .outline > li > .link::before { height: .3125rem; top: .8rem; border-radius: 50%; background: var(--forge-signal); opacity: 1; }
+.prose-class > .outline .link:is(:hover, :focus-visible) { color: var(--primary-color-text); background: var(--forge-signal-wash); }
 
-.blockquote::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 0 0;
-  height: 1px;
-  background: linear-gradient(90deg, rgb(var(--c-line)), transparent 80%);
+.blockquote {
+  margin-block: var(--space-3);
+  border-radius: var(--radius-md);
+  background: rgb(var(--c-bg-elevated) / .65);
+  padding: .875rem 1rem;
+  color: var(--text-secondary-color);
 }
 
 .blockquote > :first-child { margin-top: 0; }
@@ -147,7 +138,6 @@
   padding: .85rem 1rem;
   font-size: 0.8125rem;
   line-height: 1.62;
-  box-shadow: inset 0 1px 2px rgb(0 0 0 / .08);
 }
 
 .viewport {
@@ -184,7 +174,7 @@
   margin-bottom: var(--space-4);
   height: 1px;
   border: 0;
-  background: linear-gradient(90deg, rgb(var(--c-line-subtle) / .4), rgb(var(--c-line)), rgb(var(--c-line-subtle) / .4));
+  background: rgb(var(--c-line-subtle));
 }
 
 .image {
@@ -194,10 +184,13 @@
 }
 
 .prose-class {
-  max-width: none;
+  min-width: 0;
+  max-width: 100%;
   overflow-wrap: anywhere;
 }
 
+.prose-class > .copy { max-width: 82ch; }
+.prose-class :is(.heading, .subheading, .group-heading, .h4):target { color: var(--primary-color-text); }
 .prose-class [id] {
   scroll-margin-top: 5rem;
 }

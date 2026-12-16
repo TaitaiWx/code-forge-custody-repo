@@ -66,7 +66,6 @@
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
-/* ── 炉膛：深色为默认主题 ─────────────────────────────────────── */
 :root {
   --c-bg: 15 14 13;
   --c-bg-subtle: 24 22 20;
@@ -90,7 +89,6 @@
   --forge-signal-ink: var(--forge-signal);
   --forge-signal-wash: rgb(var(--c-accent) / .14);
 
-  /* 侧栏调色板：深浅主题下都保持深色面板 */
   --forge-sidebar-surface: #141210;
   --forge-sidebar-text: #f2ede4;
   --forge-sidebar-text-secondary: #d3cbbe;
@@ -112,29 +110,8 @@
 
   --forge-overlay-shadow: 0 1.5rem 3.5rem rgb(0 0 0 / .55), 0 .375rem 1rem rgb(0 0 0 / .35);
 
-  /* 材质：板材顶边受光、底边背光，叠加接触阴影 + 环境阴影 + 主光阴影 */
-  --m-edge: rgb(255 255 255 / .075);
-  --m-plate:
-    inset 0 1px 0 var(--m-edge),
-    inset 0 -1px 0 rgb(0 0 0 / .32),
-    0 1px 0 rgb(0 0 0 / .45),
-    0 10px 22px -12px rgb(0 0 0 / .78),
-    0 30px 64px -30px rgb(0 0 0 / .62);
-  --m-plate-raised:
-    inset 0 1px 0 rgb(255 255 255 / .11),
-    inset 0 -1px 0 rgb(0 0 0 / .32),
-    0 2px 4px rgb(0 0 0 / .5),
-    0 18px 40px -16px rgb(0 0 0 / .82),
-    0 46px 92px -40px rgb(0 0 0 / .68);
-  --m-chip:
-    inset 0 1px 0 var(--m-edge),
-    inset 0 -1px 0 rgb(0 0 0 / .34),
-    0 1px 0 rgb(0 0 0 / .45),
-    0 6px 14px -8px rgb(0 0 0 / .72);
-  --m-well: inset 0 1px 2px rgb(0 0 0 / .55), inset 0 -1px 0 rgb(255 255 255 / .05);
-  --m-glow: 0 0 0 1px rgb(var(--c-accent) / .55), 0 0 26px -6px rgb(var(--c-accent) / .62);
-  --m-sheen: linear-gradient(112deg, transparent 34%, rgb(255 255 255 / .09) 50%, transparent 64%);
-  --m-surface: linear-gradient(180deg, rgb(var(--c-bg-elevated) / .58), rgb(var(--c-bg-panel)) 46%);
+  --m-plate-raised: 0 .75rem 2rem rgb(0 0 0 / .32);
+  --m-surface: rgb(var(--c-bg-subtle));
 
   --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-display: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -169,10 +146,10 @@
   --avatar-border-color: rgb(var(--c-line-subtle) / .9);
   --card-radius: var(--radius-lg);
   --card-border-color: rgb(var(--c-line-subtle) / .8);
-  --card-bg-color: rgb(var(--c-bg-panel));
-  --card-bg-color-content: rgb(var(--c-bg-panel));
+  --card-bg-color: var(--m-surface);
+  --card-bg-color-content: var(--m-surface);
   --card-header-bg-color: rgb(var(--c-bg-subtle));
-  --card-shadow: var(--m-plate);
+  --card-shadow: none;
   --alert-radius: var(--radius-md);
   --modal-radius: var(--radius-xl);
   --modal-background: rgb(var(--c-bg-elevated));
@@ -221,10 +198,12 @@
   --toast-border: rgb(var(--c-line-subtle));
   --toast-shadow: var(--m-plate-raised);
   --toast-radius: var(--radius-lg);
-  --tooltip-bg: rgb(var(--c-fg));
-  --tooltip-color: rgb(var(--c-bg));
+  --tooltip-bg: #000;
+  --tooltip-color: #fff;
+  --tooltip-padding: .375rem .625rem;
+  --tooltip-font-size: .8125rem;
   --tooltip-radius: var(--radius-sm);
-  --tooltip-shadow: var(--shadow-md);
+  --tooltip-shadow: 0 0 0 1px rgb(255 255 255 / .12), var(--shadow-md);
   --drawer-background: rgb(var(--c-bg-panel));
   --drawer-shadow: var(--shadow-xl);
   --divider-color: rgb(var(--c-line-subtle));
@@ -234,8 +213,8 @@
 
   --overlay-color: rgb(0 0 0 / .62);
   --shadow-color: rgb(0 0 0 / .5);
-  --shadow-sm: 0 1px 1px rgb(0 0 0 / .42), 0 6px 14px -8px rgb(0 0 0 / .6);
-  --shadow-md: 0 2px 4px rgb(0 0 0 / .45), 0 14px 30px -12px rgb(0 0 0 / .7);
+  --shadow-sm: 0 1px 3px rgb(0 0 0 / .18);
+  --shadow-md: 0 .375rem 1.125rem rgb(0 0 0 / .24);
   --shadow-lg: var(--m-plate-raised);
   --shadow-xl: var(--m-plate-raised);
 
@@ -255,74 +234,6 @@
   --hljs-deletion-bg: rgb(240 138 128 / .14);
 
   color-scheme: dark;
-}
-
-/* ── 墨纸：浅色主题 ───────────────────────────────────────────── */
-:root.light {
-  --c-bg: 246 243 238;
-  --c-bg-subtle: 239 235 227;
-  --c-bg-panel: 255 254 251;
-  --c-bg-elevated: 255 255 255;
-  --c-bg-hover: 232 226 216;
-  --c-line: 198 189 175;
-  --c-line-subtle: 224 217 205;
-  --c-fg: 26 23 19;
-  --c-fg-muted: 74 68 60;
-  --c-fg-subtle: 122 114 103;
-  --c-accent: 184 67 31;
-  --on-accent: #fff;
-  --c-info: 38 106 148;
-  --c-success: 38 110 68;
-  --c-warning: 150 90 12;
-  --c-danger: 173 46 40;
-  --forge-ember: #b8431f;
-  --forge-overlay-shadow: 0 1.25rem 3rem rgb(26 23 19 / .16), 0 .25rem .75rem rgb(26 23 19 / .08);
-
-  --m-edge: rgb(255 255 255 / .92);
-  --m-plate:
-    inset 0 1px 0 var(--m-edge),
-    inset 0 -1px 0 rgb(26 23 19 / .05),
-    0 1px 1px rgb(26 23 19 / .05),
-    0 10px 22px -12px rgb(26 23 19 / .2),
-    0 30px 64px -30px rgb(26 23 19 / .16);
-  --m-plate-raised:
-    inset 0 1px 0 rgb(255 255 255 / .96),
-    inset 0 -1px 0 rgb(26 23 19 / .06),
-    0 2px 4px rgb(26 23 19 / .07),
-    0 18px 40px -16px rgb(26 23 19 / .26),
-    0 46px 92px -40px rgb(26 23 19 / .2);
-  --m-chip:
-    inset 0 1px 0 var(--m-edge),
-    inset 0 -1px 0 rgb(26 23 19 / .06),
-    0 1px 1px rgb(26 23 19 / .06),
-    0 6px 14px -8px rgb(26 23 19 / .18);
-  --m-well: inset 0 1px 2px rgb(26 23 19 / .1), inset 0 -1px 0 rgb(255 255 255 / .85);
-  --m-glow: 0 0 0 1px rgb(var(--c-accent) / .5), 0 0 26px -8px rgb(var(--c-accent) / .45);
-  --m-sheen: linear-gradient(112deg, transparent 34%, rgb(255 255 255 / .75) 50%, transparent 64%);
-  --m-surface: linear-gradient(180deg, rgb(255 255 255 / .92), rgb(var(--c-bg-panel)) 46%);
-
-  --overlay-color: rgb(26 23 19 / .42);
-  --shadow-color: rgb(26 23 19 / .16);
-  --shadow-sm: 0 1px 1px rgb(26 23 19 / .06), 0 6px 14px -8px rgb(26 23 19 / .14);
-  --shadow-md: 0 2px 4px rgb(26 23 19 / .07), 0 14px 30px -12px rgb(26 23 19 / .2);
-  --shadow-lg: var(--m-plate-raised);
-  --shadow-xl: var(--m-plate-raised);
-
-  --hljs-comment: #7a7267;
-  --hljs-keyword: #b8431f;
-  --hljs-string: #2f6b46;
-  --hljs-number: #8a5a10;
-  --hljs-title: #23608f;
-  --hljs-attr: #7a5a2e;
-  --hljs-builtin: #8a4a2a;
-  --hljs-name: #1f6b58;
-  --hljs-meta: #6b6357;
-  --hljs-addition-fg: #1f6b3f;
-  --hljs-addition-bg: rgb(38 110 68 / .1);
-  --hljs-deletion-fg: #a3312a;
-  --hljs-deletion-bg: rgb(173 46 40 / .1);
-
-  color-scheme: light;
 }
 
 /* ── Minerva token 映射：组件外观全部由这里驱动 ─────────────────── */
@@ -481,59 +392,52 @@ body {
 @keyframes forge-spin { to { transform: rotate(360deg); } }
 @keyframes forge-breathe { 50% { opacity: .55; transform: scale(.96); } }
 @keyframes forge-rise { from { opacity: 0; translate: 0 .75rem; } to { opacity: 1; translate: none; } }
-@keyframes forge-drift { from { --drift: 0%; } to { --drift: 16%; } }
-
-/* ── 熔炉氛围：光标探照 + 缓慢漂移的余烬 + 细颗粒 ───────────────
-   --mx / --my 由 main.tsx 的光标场写入根元素；--drift 由 @property 驱动动画。 */
-@property --drift { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
-@property --mx { syntax: '<number>'; inherits: true; initial-value: .72; }
-@property --my { syntax: '<number>'; inherits: true; initial-value: .28; }
-
-:root { animation: forge-drift 34s ease-in-out infinite alternate; }
-
-body {
-  background:
-    radial-gradient(34rem 26rem at calc(var(--mx) * 100%) calc(var(--my) * 100%), rgb(var(--c-accent) / .1), transparent 72%),
-    radial-gradient(54rem 44rem at 84% calc(4% + var(--drift)), rgb(var(--c-accent) / .12), transparent 74%),
-    radial-gradient(46rem 40rem at 6% 98%, rgb(var(--c-info) / .07), transparent 72%),
-    radial-gradient(rgb(var(--c-fg) / .04) 1px, transparent 1px) 0 0 / 1.375rem 1.375rem,
-    rgb(var(--c-bg));
-  background-attachment: fixed;
-}
 
 :where(.link, .accent-link) { color: rgb(var(--c-accent)); }
 :where(.link, .accent-link, [data-minerva="text-link"][data-variant="default"]):hover { color: var(--link-hover-color); }
 :where([data-minerva="text-link"]:hover, [data-minerva="button"][data-variant="link"]) { text-decoration: none; }
 :where(a[href]):focus-visible { outline: 2px solid rgb(var(--c-accent)); outline-offset: .1875rem; }
 
+[data-minerva="badge"][data-part="root"]:has(> [data-part="icon"]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.status-badge {
+  --badge-bg: color-mix(in srgb, currentColor 9%, transparent);
+  --badge-radius: var(--radius-full);
+  --badge-padding-x: .5rem;
+  --badge-padding-y: .25rem;
+  line-height: 1.2;
+}
+.status-light { width: .375rem; height: .375rem; border-radius: 50%; background: currentColor; }
+@media (prefers-reduced-motion: no-preference) {
+  .status-light[data-emitting] { animation: forge-pulse 1.6s ease-in-out infinite; }
+}
+
+.minerva-chart-tooltip[role="tooltip"] {
+  --text-color: var(--tooltip-color);
+  background-color: var(--tooltip-bg) !important;
+}
+
 :where(.label) { display: block; margin-block-end: .4375rem; color: rgb(var(--c-fg-muted)); font-size: .75rem; line-height: 1.25rem; font-weight: 520; }
 :where(.panel) {
   border: 1px solid rgb(var(--c-line-subtle) / .8);
   border-radius: var(--radius-lg);
   background: var(--m-surface);
-  box-shadow: var(--m-plate);
 }
-:where(.well) { border-radius: var(--radius-md); background: rgb(var(--c-bg-subtle) / .7); box-shadow: var(--m-well); }
+:where(.well) { border-radius: var(--radius-md); background: rgb(var(--c-bg-subtle) / .7); }
 :where(.eyebrow) { font: 620 .6875rem/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: rgb(var(--c-fg-subtle)); }
-:where(.sheen) { position: relative; overflow: hidden; }
-:where(.sheen)::after {
-  content: ''; position: absolute; inset: 0; pointer-events: none;
-  background: var(--m-sheen);
-  transform: translateX(-115%);
-  transition: transform .8s var(--ease-out);
-}
-:where(.sheen:hover)::after, :where(.sheen:focus-within)::after { transform: translateX(115%); }
 :where(.rise) { animation: forge-rise .7s var(--ease-out) both; animation-delay: calc(var(--rise, 0) * 60ms); }
 
-/* ── 头像：统一金属芯片，与仓库标记同一材质语言，不做高饱和色块 ─────────────────── */
-/* 只作用于头像根节点：字母节点同样带 data-minerva="avatar"，套上渐变会变成白底白字 */
 :where([data-minerva="avatar"][data-part="root"]) {
   --font-weight-medium: 620;
-  background-image: linear-gradient(158deg, rgb(var(--c-bg-elevated)), rgb(var(--c-bg-subtle)));
-  box-shadow: var(--m-chip);
+  background-color: rgb(var(--c-bg-elevated));
 }
 :where([data-minerva="avatar"][data-part="root"]):hover {
-  box-shadow: var(--m-chip), 0 0 0 3px rgb(var(--c-accent) / .14);
+  box-shadow: 0 0 0 3px rgb(var(--c-accent) / .14);
 }
 
 

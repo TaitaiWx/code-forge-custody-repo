@@ -6,16 +6,7 @@
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
     <link rel="icon" type="image/svg+xml" href="/src/assets/forge.svg" />
     <title>Forged</title>
-    <script>
-      // 在首帧之前同步应用主题，避免浅色偏好用户看到一帧深色
-      (function () {
-        try {
-          var saved = localStorage.getItem('forged_theme');
-          var light = saved === 'light' || (!saved && window.matchMedia('(prefers-color-scheme: light)').matches);
-          document.documentElement.classList.toggle('light', light);
-        } catch (error) {}
-      })();
-    </script>
+    <meta name="color-scheme" content="dark" />
   </head>
   <body>
     <div id="root"></div>

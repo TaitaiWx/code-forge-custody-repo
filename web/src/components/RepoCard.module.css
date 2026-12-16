@@ -7,27 +7,7 @@
   animation: forge-rise .62s var(--ease-out) both;
   animation-delay: min(calc(var(--rise, 0) * 45ms), 420ms);
 }
-.entry::after {
-  content: '';
-  position: absolute;
-  left: 1rem;
-  right: 1rem;
-  bottom: 0;
-  height: 2px;
-  border-radius: 999px 999px 0 0;
-  background: linear-gradient(90deg, rgb(var(--c-accent)), rgb(var(--c-accent) / .22));
-  opacity: 0;
-  transform: scaleX(.15);
-  transform-origin: left center;
-  transition: opacity var(--transition-fast), transform var(--transition-base);
-}
-.entry:hover, .entry:focus-within {
-  background: linear-gradient(90deg, rgb(var(--c-accent) / .11), rgb(var(--c-accent) / .035) 58%, transparent);
-}
-.entry:hover::after, .entry:focus-within::after {
-  opacity: 1;
-  transform: scaleX(1);
-}
+.entry:hover, .entry:focus-within { background: rgb(var(--c-bg-hover) / .56); }
 .pipeline {
   align-self: center;
   display: inline-flex;
@@ -61,7 +41,6 @@
   color: var(--text-color);
   text-decoration: none;
 }
-/* 金属芯片：顶边受光、底边背光，悬停时被熔火点亮 */
 .symbol {
   flex: none;
   display: grid;
@@ -70,20 +49,18 @@
   height: 2.125rem;
   border-radius: .5625rem;
   border: 1px solid rgb(var(--c-line-subtle) / .9);
-  background: linear-gradient(158deg, rgb(var(--c-bg-elevated)), rgb(var(--c-bg-subtle)));
-  box-shadow: var(--m-chip);
+  background: rgb(var(--c-bg-panel));
   color: var(--text-secondary-color);
-  transition: color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-base), translate var(--transition-base);
+  transition: color var(--transition-fast), border-color var(--transition-fast), background-color var(--transition-base), translate var(--transition-base);
 }
 .entry:hover .symbol, .entry:focus-within .symbol {
   color: var(--forge-signal-ink);
   border-color: rgb(var(--c-accent) / .46);
-  box-shadow: var(--m-chip), 0 0 18px -6px rgb(var(--c-accent) / .62);
+  background: var(--forge-signal-wash);
   translate: 0 -.0625rem;
 }
 .identity { flex: 1; min-width: 0; }
 .heading { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
-.heading [data-minerva="badge"], .heading [data-minerva="badge"] > * { display: inline-flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: .28rem; white-space: nowrap; }
 .title { overflow-wrap: anywhere; color: var(--text-secondary-color); font-size: 1rem; line-height: 1.45; }
 .title span { margin-inline-end: .21rem; font-size: .92em; }
 .title strong { color: var(--text-color); font-weight: 670; letter-spacing: -.015em; transition: color var(--transition-fast); }

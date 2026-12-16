@@ -1,15 +1,13 @@
-import { Button, IconButton, TextLink } from 'minerva-design'
+import { Button, TextLink, Tooltip } from 'minerva-design'
 import { useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useDocumentTitle } from '../hooks'
 import { useLang, useT } from '../i18n'
-import { useTheme } from '../theme'
 import { ForgeMark, Icon, type IconName } from './Icon'
 import styles from './AuthLayout.module.css'
 
 export function PublicHeader({ landing, setup }: { landing?: boolean; setup?: boolean }) {
   const [lang, setLang] = useLang()
-  const { theme, toggle } = useTheme()
   const t = useT()
   const { pathname } = useLocation()
   const brand = <><ForgeMark size={30} /><span>Forged</span></>
@@ -32,11 +30,10 @@ export function PublicHeader({ landing, setup }: { landing?: boolean; setup?: bo
             </>
           )}
           <div className={styles.tools}>
-            <Button variant="ghost" color="neutral" size="small" title={lang === 'zh' ? 'English' : '中文'}
-              onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>{t('lang.toggle')}</Button>
-            <IconButton variant="ghost" color="neutral" size="small" showTooltip={false}
-              label={t(theme === 'dark' ? 'theme.light' : 'theme.dark')} onClick={toggle}
-              icon={<Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} />} />
+            <Tooltip asChild content={lang === 'zh' ? 'English' : '中文'}>
+              <Button variant="ghost" color="neutral" size="small"
+                onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>{t('lang.toggle')}</Button>
+            </Tooltip>
           </div>
         </div>
       </div>

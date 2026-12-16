@@ -1,0 +1,67 @@
+.activity {
+  padding: clamp(.875rem, 1.65vw, 1.5rem);
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.chart { overflow: clip; cursor: pointer; }
+.header, .summary, .detailHeader {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.header { justify-content: space-between; gap: .875rem; margin-bottom: 1rem; }
+.header h2 { font-size: 1rem; font-weight: 650; margin: 0; }
+.summary { margin-top: .375rem; gap: .25rem 1rem; font-size: .8125rem; color: rgb(var(--c-fg-muted)); }
+.summary strong, .commit code { color: rgb(var(--c-accent)); }
+.preview {
+  display: grid;
+  width: min(18.5rem, 68vw);
+  gap: .375rem;
+  white-space: normal;
+  text-align: start;
+  color: var(--tooltip-color);
+  font-size: .8125rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.preview .caption { color: inherit; }
+.preview strong { font-size: 1rem; }
+.previewRow { display: grid; gap: .125rem; padding-block: .125rem; }
+.previewRow > span { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.previewRow > span:first-child { -webkit-line-clamp: 1; }
+.detailHeader {
+  margin-top: .75rem;
+  padding: .325rem .5rem;
+  border-radius: var(--radius-md);
+  gap: .25rem;
+  background: rgb(var(--c-bg-subtle));
+  font-size: .8125rem;
+}
+.previous { transform: rotate(180deg); }
+.hint, .caption { color: rgb(var(--c-fg-muted)); font-size: .75rem; }
+.hint { margin-inline: auto .5rem; }
+.commits { display: grid; gap: .125rem; margin-top: .375rem; }
+.commits > button { justify-self: start; }
+.commit {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) fit-content(22%) auto;
+  align-items: center;
+  gap: .75rem;
+  padding: .575rem .75rem;
+  border-radius: var(--radius-md);
+  color: rgb(var(--c-fg-muted));
+  font-size: .8125rem;
+}
+.commit:hover, .commit:focus-visible { background: rgb(var(--c-accent) / .075); }
+.commit time, .commit code { font-family: var(--font-mono); font-size: .75rem; }
+.subject { font-size: .875rem; font-weight: 530; color: rgb(var(--c-fg)); }
+.subject, .author { overflow-wrap: anywhere; }
+@media (max-width: 46rem) {
+  .hint { display: none; }
+  .commit { grid-template-columns: 1fr auto; gap: .375rem .5rem; padding: .5rem .25rem; }
+  .subject { grid-row: 1; grid-column: 1 / -1; }
+  .author { grid-row: 2; grid-column: 1; }
+  .commit time { grid-column: 1; grid-row: 3; }
+  .commit code { grid-column: 2; grid-row: 3; }
+}

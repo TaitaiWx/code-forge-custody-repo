@@ -129,26 +129,10 @@
 .compact .item { padding-inline: .35rem; gap: var(--space-2); }
 .feedTitle { margin: 0 0 var(--space-1); color: rgb(var(--c-fg-muted)); font-size: .75rem; font-weight: 600; }
 
-.legendRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+.legend {
   min-height: 1.25rem;
   margin-top: var(--space-1);
-}
 
-.readout {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: .6875rem;
-  color: rgb(var(--c-accent));
-}
-
-.legend {
   display: flex;
   flex: none;
   align-items: center;

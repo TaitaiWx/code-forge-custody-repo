@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react'
-import { useTheme } from '../theme'
 
 interface ForgeCanvasProps {
   activeStage?: number
@@ -73,7 +72,6 @@ interface Projected {
 }
 
 interface Palette {
-  dark: boolean
   bg: [number, number, number]
   accent: [number, number, number]
   info: [number, number, number]
@@ -93,17 +91,16 @@ function parseRgbVar(styles: CSSStyleDeclaration, name: string, fallback: [numbe
   return fallback
 }
 
-function readPalette(dark: boolean): Palette {
+function readPalette(): Palette {
   const styles = getComputedStyle(document.documentElement)
   return {
-    dark,
-    bg: parseRgbVar(styles, '--c-bg', dark ? [15, 14, 13] : [246, 243, 238]),
-    accent: parseRgbVar(styles, '--c-accent', dark ? [240, 138, 75] : [184, 67, 31]),
-    info: parseRgbVar(styles, '--c-info', dark ? [122, 178, 217] : [38, 106, 148]),
-    success: parseRgbVar(styles, '--c-success', dark ? [95, 195, 139] : [38, 110, 68]),
-    warning: parseRgbVar(styles, '--c-warning', dark ? [232, 176, 92] : [158, 98, 22]),
-    fg: parseRgbVar(styles, '--c-fg', dark ? [240, 236, 229] : [26, 23, 19]),
-    line: parseRgbVar(styles, '--c-line', dark ? [74, 69, 61] : [214, 206, 194]),
+    bg: parseRgbVar(styles, '--c-bg', [15, 14, 13]),
+    accent: parseRgbVar(styles, '--c-accent', [240, 138, 75]),
+    info: parseRgbVar(styles, '--c-info', [122, 178, 217]),
+    success: parseRgbVar(styles, '--c-success', [95, 195, 139]),
+    warning: parseRgbVar(styles, '--c-warning', [232, 176, 92]),
+    fg: parseRgbVar(styles, '--c-fg', [240, 236, 229]),
+    line: parseRgbVar(styles, '--c-line', [74, 69, 61]),
   }
 }
 
@@ -314,7 +311,6 @@ export default function ForgeCanvas({
   interactive = true,
   onNodePulse,
 }: ForgeCanvasProps) {
-  const { theme } = useTheme()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const stageRef = useRef(activeStage)
   const pulseCallbackRef = useRef(onNodePulse)
@@ -336,7 +332,7 @@ export default function ForgeCanvas({
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
     const scene = buildScene(stageCount)
-    let palette = readPalette(theme === 'dark')
+    const palette = readPalette()
 
     let width = 0
     let height = 0
@@ -569,8 +565,8 @@ export default function ForgeCanvas({
         height * 0.36,
         Math.max(width, height) * 0.58,
       )
-      gMain.addColorStop(0, rgba(palette.accent, palette.dark ? 0.17 : 0.12))
-      gMain.addColorStop(0.45, rgba(palette.accent, palette.dark ? 0.055 : 0.04))
+      gMain.addColorStop(0, rgba(palette.accent, 0.17))
+      gMain.addColorStop(0.45, rgba(palette.accent, 0.055))
       gMain.addColorStop(1, rgba(palette.accent, 0))
       ctx.fillStyle = gMain
       ctx.fillRect(0, 0, width, height)
@@ -583,16 +579,16 @@ export default function ForgeCanvas({
         height * 0.88,
         Math.max(width, height) * 0.48,
       )
-      gCool.addColorStop(0, rgba(palette.info, palette.dark ? 0.13 : 0.09))
-      gCool.addColorStop(0.55, rgba(palette.info, palette.dark ? 0.035 : 0.025))
+      gCool.addColorStop(0, rgba(palette.info, 0.13))
+      gCool.addColorStop(0.55, rgba(palette.info, 0.035))
       gCool.addColorStop(1, rgba(palette.info, 0))
       ctx.fillStyle = gCool
       ctx.fillRect(0, 0, width, height)
 
       // Live pointer volumetric spotlight
       const gCursor = ctx.createRadialGradient(px, py, 0, px, py, Math.min(width, height) * 0.44)
-      gCursor.addColorStop(0, rgba(palette.accent, palette.dark ? (pointer.active ? 0.19 : 0.09) : (pointer.active ? 0.12 : 0.06)))
-      gCursor.addColorStop(0.5, rgba(palette.info, palette.dark ? 0.045 : 0.025))
+      gCursor.addColorStop(0, rgba(palette.accent, pointer.active ? 0.19 : 0.09))
+      gCursor.addColorStop(0.5, rgba(palette.info, 0.045))
       gCursor.addColorStop(1, rgba(palette.accent, 0))
       ctx.fillStyle = gCursor
       ctx.fillRect(0, 0, width, height)
@@ -636,7 +632,7 @@ export default function ForgeCanvas({
           else ctx.lineTo(pt.x, pt.y)
         }
         const fade = 1 - Math.abs(r) / (gridRows + 1)
-        ctx.strokeStyle = rgba(palette.line, (palette.dark ? 0.2 : 0.25) * fade)
+        ctx.strokeStyle = rgba(palette.line, 0.2 * fade)
         ctx.stroke()
       }
 
@@ -650,7 +646,7 @@ export default function ForgeCanvas({
           else ctx.lineTo(pt.x, pt.y)
         }
         const fade = 1 - Math.abs(c) / (gridCols + 1)
-        ctx.strokeStyle = rgba(palette.line, (palette.dark ? 0.13 : 0.16) * fade)
+        ctx.strokeStyle = rgba(palette.line, 0.13 * fade)
         ctx.stroke()
       }
 
@@ -664,7 +660,7 @@ export default function ForgeCanvas({
               const s = 1 - d / 175
               ctx.beginPath()
               ctx.arc(pt.x, pt.y, 1.1 + s * 1.4, 0, Math.PI * 2)
-              ctx.fillStyle = rgba(palette.accent, s * (palette.dark ? 0.55 : 0.45))
+              ctx.fillStyle = rgba(palette.accent, s * 0.55)
               ctx.fill()
             }
           }
@@ -703,7 +699,7 @@ export default function ForgeCanvas({
           else ctx.lineTo(pt.x, pt.y)
         }
         const ringColor = ring.tone === 'accent' ? palette.accent : ring.tone === 'info' ? palette.info : palette.line
-        ctx.strokeStyle = rgba(ringColor, palette.dark ? (ring.tone === 'accent' ? 0.28 : 0.18) : (ring.tone === 'accent' ? 0.3 : 0.23))
+        ctx.strokeStyle = rgba(ringColor, ring.tone === 'accent' ? 0.28 : 0.18)
         ctx.lineWidth = ring.tone === 'accent' ? 1.3 : 1
         ctx.stroke()
         ctx.restore()
@@ -782,7 +778,7 @@ export default function ForgeCanvas({
           ctx.save()
           ctx.strokeStyle = grad
           ctx.lineWidth = isActiveEdge ? 6.5 : 3.4
-          ctx.globalAlpha = palette.dark ? 0.26 : 0.16
+          ctx.globalAlpha = 0.26
           ctx.stroke()
           ctx.restore()
 
@@ -792,11 +788,11 @@ export default function ForgeCanvas({
         } else if (edge.kind === 'branch') {
           const rgb = toneRgb(bNode.tone)
           const alpha = (isActiveEdge ? 0.36 : 0.15) * avgDepth
-          ctx.strokeStyle = rgba(rgb, palette.dark ? alpha : alpha * 1.15)
+          ctx.strokeStyle = rgba(rgb, alpha)
           ctx.lineWidth = isActiveEdge ? 1.15 : 0.8
           ctx.stroke()
         } else {
-          ctx.strokeStyle = rgba(palette.line, (palette.dark ? 0.17 : 0.24) * avgDepth)
+          ctx.strokeStyle = rgba(palette.line, 0.17 * avgDepth)
           ctx.lineWidth = 0.7
           ctx.stroke()
         }
@@ -820,7 +816,7 @@ export default function ForgeCanvas({
             ctx.beginPath()
             ctx.moveTo(px, py)
             ctx.lineTo(p.x, p.y)
-            ctx.strokeStyle = rgba(rgb, strength * (palette.dark ? 0.46 : 0.38))
+            ctx.strokeStyle = rgba(rgb, strength * 0.46)
             ctx.lineWidth = 0.85 + strength * 0.9
             ctx.stroke()
           }
@@ -836,7 +832,7 @@ export default function ForgeCanvas({
               ctx.beginPath()
               ctx.moveTo(pa.x, pa.y)
               ctx.lineTo(pb.x, pb.y)
-              ctx.strokeStyle = rgba(palette.accent, s * (palette.dark ? 0.28 : 0.22))
+              ctx.strokeStyle = rgba(palette.accent, s * 0.28)
               ctx.lineWidth = 0.7
               ctx.stroke()
             }
@@ -860,7 +856,7 @@ export default function ForgeCanvas({
 
         const trailGrad = ctx.createLinearGradient(trailPt.x, trailPt.y, pt.x, pt.y)
         trailGrad.addColorStop(0, rgba(rgb, 0))
-        trailGrad.addColorStop(1, rgba(rgb, palette.dark ? 0.92 : 0.85))
+        trailGrad.addColorStop(1, rgba(rgb, 0.92))
         ctx.beginPath()
         ctx.moveTo(trailPt.x, trailPt.y)
         ctx.lineTo(pt.x, pt.y)
@@ -870,7 +866,7 @@ export default function ForgeCanvas({
         ctx.stroke()
 
         const halo = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, packet.size * 3.5)
-        halo.addColorStop(0, rgba(palette.dark ? [255, 245, 232] : rgb, 0.95))
+        halo.addColorStop(0, rgba([255, 245, 232], 0.95))
         halo.addColorStop(0.35, rgba(rgb, 0.55))
         halo.addColorStop(1, rgba(rgb, 0))
         ctx.fillStyle = halo
@@ -914,7 +910,7 @@ export default function ForgeCanvas({
 
           ctx.beginPath()
           ctx.arc(p.x - r * 0.22, p.y - r * 0.22, r * 0.42, 0, Math.PI * 2)
-          ctx.fillStyle = palette.dark ? 'rgba(255, 248, 238, 0.92)' : 'rgba(255, 255, 255, 0.88)'
+          ctx.fillStyle = 'rgba(255, 248, 238, 0.92)'
           ctx.fill()
         } else if (node.kind === 'branch') {
           const glowR = r * (2.2 + node.energy * 1.45)
@@ -933,7 +929,7 @@ export default function ForgeCanvas({
         } else {
           ctx.beginPath()
           ctx.arc(p.x, p.y, r, 0, Math.PI * 2)
-          ctx.fillStyle = rgba(rgb, (palette.dark ? 0.44 : 0.34) * p.depth * (0.65 + 0.35 * Math.sin(elapsed * 2 + node.phase)))
+          ctx.fillStyle = rgba(rgb, 0.44 * p.depth * (0.65 + 0.35 * Math.sin(elapsed * 2 + node.phase)))
           ctx.fill()
         }
       }
@@ -950,7 +946,7 @@ export default function ForgeCanvas({
         const rgb = toneRgb(sw.tone)
         ctx.beginPath()
         ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2)
-        ctx.strokeStyle = rgba(rgb, sw.alpha * (palette.dark ? 0.68 : 0.56))
+        ctx.strokeStyle = rgba(rgb, sw.alpha * 0.68)
         ctx.lineWidth = 1.65
         ctx.stroke()
 
@@ -990,14 +986,14 @@ export default function ForgeCanvas({
         ctx.setLineDash([3, 5])
         ctx.beginPath()
         ctx.arc(0, 0, outerR, 0, Math.PI * 2)
-        ctx.strokeStyle = rgba(palette.accent, palette.dark ? 0.5 : 0.45)
+        ctx.strokeStyle = rgba(palette.accent, 0.5)
         ctx.lineWidth = 1
         ctx.stroke()
         ctx.restore()
 
         // Crisp cardinal crosshair ticks
         ctx.save()
-        ctx.strokeStyle = rgba(palette.accent, palette.dark ? 0.44 : 0.4)
+        ctx.strokeStyle = rgba(palette.accent, 0.44)
         ctx.lineWidth = 1
         const tickIn = outerR + 3
         const tickOut = outerR + 7
@@ -1063,7 +1059,6 @@ export default function ForgeCanvas({
     document.addEventListener('visibilitychange', onVisibility)
     reducedMotion.addEventListener('change', onMotionChange)
 
-    palette = readPalette(theme === 'dark')
     schedule()
 
     return () => {
@@ -1082,7 +1077,7 @@ export default function ForgeCanvas({
       document.removeEventListener('visibilitychange', onVisibility)
       reducedMotion.removeEventListener('change', onMotionChange)
     }
-  }, [theme, stageCount, interactive])
+  }, [stageCount, interactive])
 
   return (
     <canvas

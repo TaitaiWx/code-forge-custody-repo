@@ -6,7 +6,6 @@ import rehypeSlug from 'rehype-slug'
 import { parseSrcset, stringifySrcset } from 'srcset'
 import { Repos } from '../api'
 import { decodeRepositorySegment, repositoryFilePage } from '../repoPaths'
-import { useTheme } from '../theme'
 import Markdown from './Markdown'
 
 const prefix = defaultSchema.clobberPrefix ?? 'user-content-'
@@ -19,9 +18,8 @@ const plugins: Options['rehypePlugins'] = [
 type Props = { owner: string; name: string; revision: string; path: string; children: string }
 
 function PictureSource({ media, srcSet }: { media?: string; srcSet: string }) {
-  const { theme } = useTheme()
   const scheme = media?.match(/^\s*\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)\s*$/i)
-  if (scheme && scheme[1].toLowerCase() !== theme) return null
+  if (scheme && scheme[1].toLowerCase() !== 'dark') return null
   return <source media={scheme ? undefined : media} srcSet={srcSet} />
 }
 
