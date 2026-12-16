@@ -185,7 +185,7 @@ def seed_repositories(stack, forge, root, label, args):
     seed.mkdir()
     if args.source:
         forge.git(root, "clone", "--quiet", "--no-local", "--single-branch", "--no-tags", "--", str(args.source.resolve(strict=True)), str(seed))
-        forge.git(seed, "branch", "-M", "main")
+        forge.git(seed, "switch", "-qC", "main")
         forge.git(seed, "remote", "remove", "origin")
         if (seed / ".forge").exists() or (seed / ".forge").is_symlink():
             raise RuntimeError("use a source without existing Forge workflows")

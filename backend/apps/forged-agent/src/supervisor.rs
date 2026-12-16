@@ -37,6 +37,9 @@ impl Health {
                 .join("health.json"),
         )
     }
+    pub fn planned_stop() -> Result<()> {
+        crate::remove(&Self::path()?)
+    }
     pub fn load() -> Result<Self> {
         let path = Self::path()?;
         if !path.try_exists()? {

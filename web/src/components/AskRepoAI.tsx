@@ -22,6 +22,14 @@ export default function AskRepoAI({ owner, name, branch }: { owner: string; name
     return () => request.current?.abort()
   }, [])
 
+  useEffect(() => {
+    request.current?.abort()
+    request.current = null
+    setBusy(false)
+    setResp(null)
+    setQuestion('')
+  }, [owner, name, branch])
+
   if (enabled === null || enabled === false) return null
 
   async function ask(e: FormEvent) {

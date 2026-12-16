@@ -164,6 +164,7 @@ impl Agent {
         let _ = worker.await;
         self.recover().await?;
         let current = self.container().await?;
+        supervisor::Health::planned_stop()?;
         if current.running {
             docker::stop(&current.id).await?;
         }

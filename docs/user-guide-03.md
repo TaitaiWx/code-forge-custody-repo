@@ -66,7 +66,7 @@ jobs:
 - **作业**。支持 `needs`、`strategy.matrix`、步骤级 `if`、`timeout-minutes`、Docker `services`、`when: manual` 和带审批的部署环境。可用 `${{ matrix.x }}`、`${{ env.X }}` 等表达式。分支的 `github.ref` 使用 `refs/heads/main` 这样的完整引用。
 - **内置 Actions**。Runner 自动检出源码，兼容 `actions/checkout`、`actions/setup-node`、`actions/setup-go`、`actions/setup-python`、`actions/setup-java`、`actions/cache`、`actions/upload-artifact` 和 `actions/download-artifact`。使用 `名称@版本` 格式。第三方 Action 和作业级 `if` 会报错。
 - **扫描门槛**。CI 可上传依赖漏洞和静态扫描报告。合并队列可要求指定作业的所有变体通过并提交完整、零发现的报告。[扫描报告 API](api-04.md#扫描报告)
-- **部署**。在流水线中用 `environment` 创建部署记录，可配置人工审批。在部署页查看审批结果和部署状态。
+- **部署**。在流水线中用 `environment` 创建部署记录，可配置人工审批。在部署页查看审批结果和部署状态。历史成功版本可重新运行整条原流水线。部署作业中可用 `forge deploy --apply ./publish --rollback ./restore --health-url https://app.example.com/ready --timeout 60`，两个可执行程序继承作业环境，回滚程序须幂等。发布失败或健康检查超时时执行回滚并重新探测，作业仍标记失败。通过作业超时限制程序执行时间。
 
 从工作区的「流水线中心」按仓库或状态筛选运行。从分支、提交或 PR 进入时，页面会定位对应提交。合并队列单独显示候选合并提交的验证结果。
 
