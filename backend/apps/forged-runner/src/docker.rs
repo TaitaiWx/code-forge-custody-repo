@@ -169,7 +169,49 @@ fn validate_registry(registry: &str) -> Result<()> {
     Ok(())
 }
 
+pub struct DockerLimits {
+    cpus: String,
+    memory: String,
+}
+
+impl DockerLimits {
+    pub fn from_env() -> Result<Self> {
+        fn limit(key: &str, default: u32) -> Result<u32> {
+            match std::env::var(key) {
+                Ok(value) => value.parse().with_context(|| format!("invalid {key}")),
+                Err(std::env::VarError::NotPresent) => Ok(default),
+                Err(error) => Err(error.into()),
+            }
+        }
+        Self::new(
+            limit("FORGED_RUNNER_DOCKER_CPU_MILLIS", 2000)?,
+            limit("FORGED_RUNNER_DOCKER_MEMORY_MIB", 2048)?,
+        )
+    }
+
+    fn new(millis: u32, memory_mib: u32) -> Result<Self> {
+        ensure!(
+            millis >= 10 && memory_mib >= 6,
+            "Docker requires at least 10 millicores and 6 MiB per container"
+        );
+        Ok(Self {
+            cpus: format!("{}.{:03}", millis / 1000, millis % 1000),
+            memory: format!("{memory_mib}m"),
+        })
+    }
+}
+
+#[test]
+fn docker_limits_preserve_fractional_cpus_and_reject_unbounded_containers() {
+    let limits = DockerLimits::new(750, 1024).unwrap();
+    assert_eq!(limits.cpus, "0.750");
+    assert_eq!(limits.memory, "1024m");
+    assert!(DockerLimits::new(0, 2048).is_err());
+    assert!(DockerLimits::new(2000, 0).is_err());
+}
+
 pub struct DockerExecutor {
+    pub limits: DockerLimits,
     pub cli: PathBuf,
     pub policy: Policy,
 }
@@ -316,7 +358,7 @@ impl DockerExecutor {
                 .policy
                 .service_args(job, service)
                 .with_context(|| format!("service {name:?}"))?;
-            let mut args = container_args(&network, &service_name, &label, &claim);
+            let mut args = container_args(&self.limits, &network, &service_name, &label, &claim);
             args.extend(service_args.iter().map(String::as_str));
             let env_path = env_file.path().to_string_lossy();
             args.extend([
@@ -345,7 +387,7 @@ impl DockerExecutor {
         let user = format!("{uid}:{gid}");
         let home = format!("HOME={}", cache.map_or("/tmp", Cache::container_home));
         let mount = format!("{}:/workspace", workspace.display());
-        let mut args = container_args(&network, &container, &label, &claim);
+        let mut args = container_args(&self.limits, &network, &container, &label, &claim);
         if !self.policy.isolated_network {
             args.extend(["--add-host", "host.docker.internal:host-gateway"]);
         }
@@ -407,6 +449,7 @@ impl DockerExecutor {
 }
 
 fn container_args<'a>(
+    limits: &'a DockerLimits,
     network: &'a str,
     name: &'a str,
     label: &'a str,
@@ -429,9 +472,9 @@ fn container_args<'a>(
         "--security-opt",
         "no-new-privileges",
         "--cpus",
-        "2",
+        &limits.cpus,
         "--memory",
-        "2g",
+        &limits.memory,
         "--pids-limit",
         "256",
     ]

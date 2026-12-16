@@ -28,10 +28,10 @@
 .historyRow { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(12rem, 2fr) auto; align-items: baseline; gap: .35rem var(--space-4); font-size: .8125rem; }
 .historyRow > .actions { grid-column: 2 / -1; }
 .historyRow > time { color: var(--text-secondary-color); }
-.delivery, .details { display: grid; gap: .4rem; margin: .4rem 0 0; }
-.deliveryTitle { font-weight: 600; }
-.ready { color: var(--success-color-text); }
-.details dd { margin: 0; }
+.history { display: grid; gap: var(--space-4); min-width: 0; }
+.history .actions { gap: var(--space-1); }
+.historyRow .metadata { overflow-wrap: anywhere; }
+.historyRow .description { flex-basis: 100%; color: var(--text-primary-color); }
 @container deployments (max-width: 46rem) {
   .section { grid-template-columns: minmax(0, 1fr); gap: .65rem; }
 }

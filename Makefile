@@ -1,5 +1,5 @@
 .PHONY: all web web-dist backend build run run-api dev test clean docker docker-run release self-test forge runner agent \
-        integration-test scenarios cli-smoke migration-test migration-postgres-test lint vuln ci-local rust-build package-web
+        integration-test scenarios cli-smoke migration-test migration-postgres-test lint vuln ci-local rust-build rust-ci-cache package-web
 
 ROOT := $(CURDIR)
 # Version pulled from `git describe`. Falls back to `dev` if not in a git tree.
@@ -17,6 +17,11 @@ backend: rust-build
 
 rust-build:
 	$(RUST_BUILD) --workspace
+
+rust-ci-cache:
+	docker build --target rust-ci-seed -t forged-rust-build-cache:locked .
+	docker build --target rust-ci --build-arg RUST_REGISTRY_BASE=forged-rust-build-cache:locked \
+	  -t forged-ci-rust:1.94.1-$(shell shasum -a 256 backend/Cargo.lock | cut -c1-12) .
 
 web-dist:
 	cd web && pnpm install --frozen-lockfile --silent && pnpm build
@@ -121,4 +126,3 @@ runner:
 agent:
 	$(RUST_BUILD) --package forged-agent
 	install -m 0755 "$(RUST_BIN_DIR)/forged-agent" "$(ROOT)/forged-agent"
-

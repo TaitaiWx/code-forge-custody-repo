@@ -90,6 +90,9 @@ pub fn create_scheduled_archive(
         .as_file()
         .sync_all()
         .context("sync scheduled archive")?;
+    archive.as_file_mut().rewind()?;
+    crate::verify_backup(archive.as_file(), passphrase)
+        .context("verify staged scheduled archive")?;
     ensure!(!cancelled(), "scheduled backup stopped");
     ensure!(
         !output.try_exists()?,

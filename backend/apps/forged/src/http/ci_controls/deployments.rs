@@ -76,11 +76,21 @@ async fn list_deployments(
     let (repo, actor) = authorize_read(&state, &headers, &owner, &name).await?;
     let mut environment = None;
     let mut limit = None;
+    let mut before = i64::MAX;
     for (key, value) in url::form_urlencoded::parse(query.as_deref().unwrap_or_default().as_bytes())
     {
         match key.as_ref() {
             "env" => {
                 environment.get_or_insert(value);
+            }
+            "before" => {
+                before = value
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|id| *id > 0)
+                    .ok_or_else(|| {
+                        api_error(StatusCode::BAD_REQUEST, "invalid deployment cursor")
+                    })?;
             }
             "limit" => {
                 limit.get_or_insert(value);
@@ -94,6 +104,7 @@ async fn list_deployments(
             repo.id,
             actor.id,
             environment.as_deref().unwrap_or_default(),
+            before,
             limit
                 .as_deref()
                 .and_then(|limit| limit.parse().ok())

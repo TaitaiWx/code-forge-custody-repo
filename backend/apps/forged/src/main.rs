@@ -332,6 +332,7 @@ async fn run(cli: Cli) -> Result<()> {
     if let Some(data_dir) = &data_dir_override {
         config.data_dir = data_dir.clone();
     }
+    backup::load_passphrase_file(&mut config)?;
     match cli.command {
         None => {
             use clap::CommandFactory;
