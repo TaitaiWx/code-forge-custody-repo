@@ -107,7 +107,7 @@ jobs:
           mkdir -p "$store" "$XDG_CACHE_HOME/pnpm"
           cp -R /opt/forge-pnpm/store/. "$store/"
           cp -R /opt/forge-pnpm/metadata/. "$XDG_CACHE_HOME/pnpm/"
-          pnpm install --frozen-lockfile --prefer-offline --store-dir "$store"
+          pnpm install --frozen-lockfile --prefer-offline --fetch-timeout=300000 --store-dir "$store"
           pnpm exec tsc -b --noEmit
           pnpm exec tsc -p e2e/tsconfig.json
           node --test e2e/tests/ai-stream.spec.ts

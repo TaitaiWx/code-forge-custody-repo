@@ -195,6 +195,10 @@ test('readers inspect source and runs, writers edit and dispatch, and group admi
   await page.locator('.monaco-editor .view-lines').click()
   await page.keyboard.press('End')
   await page.keyboard.type(' updated /group? ready')
+  await eventually(async () => {
+    const text = await page.locator('.monaco-editor .view-lines').textContent()
+    assert.equal(text?.replace(/\u00a0/g, ' ').trim(), '# Verification guide updated /group? ready')
+  })
   await page.getByRole('button', { name: /^(提交更改|Commit changes)$/ }).click()
   await assertVisible(page.getByRole('heading', { name: 'Verification guide updated /group? ready' }))
   await page.goto(destination + '/tree/main/')
