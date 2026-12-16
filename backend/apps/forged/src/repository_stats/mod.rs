@@ -1,34 +1,30 @@
 mod churn;
+mod weekly;
 
 use std::{collections::HashMap, path::Path, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use forged_git::ReadRepository;
-use jiff::{Span, Timestamp, civil::Date};
+
 use serde::Serialize;
 use tokio::{io::AsyncReadExt, sync::Semaphore, time::timeout};
 
 pub(crate) use churn::risk_files;
+pub(crate) use weekly::{Week, week_commits};
 
-const WEEKS: usize = 52;
 const GIT_STATS_TIMEOUT: Duration = Duration::from_secs(15);
 static STATS_SLOTS: Semaphore = Semaphore::const_new(4);
-
-#[derive(Serialize)]
-pub(crate) struct Week {
-    week_start: Date,
-    count: usize,
-}
 
 #[derive(Serialize)]
 pub(crate) struct Language {
     lang: &'static str,
     bytes: u64,
-    pct: u64,
+    pct: f64,
 }
 
 #[derive(Default, Serialize)]
 pub(crate) struct GitStats {
+    head: String,
     total_commits: usize,
     commits_per_week: Vec<Week>,
     languages: Vec<Language>,
@@ -59,20 +55,10 @@ pub(crate) async fn insights(repo: &ReadRepository, branch: &str) -> Result<GitS
     let Some(head) = repo.resolve_branch_commit(branch).await? else {
         return Ok(GitStats::default());
     };
-    let args = [
-        "log",
-        "--no-patch",
-        "--no-show-signature",
-        "--no-notes",
-        "--no-decorate",
-        "--max-count=50000",
-        "--format=tformat:%at",
-        &head,
-        "--",
-    ];
-    let (history, tree) = tokio::try_join!(git_output(repo, &args, 2 << 20), tree(repo, &head))?;
-    let (total_commits, commits_per_week) = weeks(&history)?;
+    let ((total_commits, commits_per_week), tree) =
+        tokio::try_join!(weekly::history(repo, &head, None), tree(repo, &head))?;
     Ok(GitStats {
+        head,
         total_commits,
         commits_per_week,
         languages: languages(&tree),
@@ -126,32 +112,6 @@ async fn git_output(repo: &ReadRepository, args: &[&str], limit: usize) -> Resul
     .context("Git statistics timed out")?
 }
 
-fn weeks(history: &[u8]) -> Result<(usize, Vec<Week>)> {
-    let today = jiff::tz::Offset::UTC.to_datetime(Timestamp::now()).date();
-    let monday = today - Span::new().days(today.weekday().to_monday_zero_offset());
-    let start = monday - Span::new().days((WEEKS as i64 - 1) * 7);
-    let mut buckets: Vec<_> = (0..WEEKS)
-        .map(|week| Week {
-            week_start: start + Span::new().days(week as i64 * 7),
-            count: 0,
-        })
-        .collect();
-    let mut count = 0;
-    for line in std::str::from_utf8(history)?.lines() {
-        let timestamp = line.parse::<i64>()?;
-        let date = Timestamp::from_second(timestamp)
-            .context("invalid Git author time")?
-            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-            .date();
-        count += 1;
-        if date >= start && date <= today {
-            let week = (date.duration_since(start).as_hours() / 24) as usize / 7;
-            buckets[week].count += 1;
-        }
-    }
-    Ok((count, buckets))
-}
-
 fn language_bytes(tree: &HashMap<String, u64>) -> HashMap<&'static str, u64> {
     let mut bytes = HashMap::<&'static str, u64>::new();
     for (path, size) in tree {
@@ -173,11 +133,10 @@ fn languages(tree: &HashMap<String, u64>) -> Vec<Language> {
         .map(|(lang, bytes)| Language {
             lang,
             bytes,
-            pct: (u128::from(bytes) * 100 / total) as u64,
+            pct: bytes as f64 * 100.0 / total as f64,
         })
         .collect();
     entries.sort_unstable_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.lang.cmp(b.lang)));
-    entries.truncate(8);
     entries
 }
 

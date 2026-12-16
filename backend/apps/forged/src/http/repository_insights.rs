@@ -31,6 +31,15 @@ struct ContributorQuery {
     limit: Option<i64>,
 }
 
+#[derive(Deserialize, Default)]
+struct InsightsQuery {
+    week_start: Option<jiff::civil::Date>,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default)]
+    head: String,
+}
+
 pub(super) fn router(writes: bool) -> Router<RepositoryState> {
     let mut router = Router::new()
         .route("/api/repos/{owner}/{name}/insights", get(insights))
@@ -67,11 +76,28 @@ async fn languages(
 async fn insights(
     State(state): State<RepositoryState>,
     Path((owner, name)): Path<(String, String)>,
+    Query(query): Query<InsightsQuery>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
     let (repo, actor) = state.authorize(&headers, &owner, &name, false).await?;
     let actor = actor.ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "unauthorized"))?;
     let (repo, git) = state.open_authorized(repo, Some(actor.id), false).await?;
+    if let Some(week) = query.week_start {
+        let result = repository_stats::week_commits(
+            &git,
+            &repo.default_branch,
+            &query.head,
+            week,
+            query.offset,
+        )
+        .await
+        .map_err(unavailable)?
+        .ok_or_else(|| api_error(StatusCode::CONFLICT, "refresh repository insights"))?;
+        if current_access(&state, &headers, &repo).await? != Some(actor.id) {
+            return Err(api_error(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
+        return Ok(private_response(Json(result).into_response()));
+    }
     let (git_stats, contributors, license) = tokio::try_join!(
         repository_stats::insights(&git, &repo.default_branch),
         state.store.indexed_contributors(repo.id, actor.id, 10),
