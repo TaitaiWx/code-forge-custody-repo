@@ -1,4 +1,4 @@
-import { Badge } from 'minerva-design'
+import { Badge, Tooltip } from 'minerva-design'
 import type { CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import type { Repo } from '../api'
@@ -26,15 +26,19 @@ export default function RepoCard({ repo, starCount, index = 0, showPipelines = f
           {repo.description && <p className={styles.description}>{repo.description}</p>}
         </div>
         <div className={styles.metadata}>
-          <span title={t('insights.defaultBranch')}><Icon name="branch" size={13} /><code>{repo.default_branch}</code></span>
+          <Tooltip asChild content={t('insights.defaultBranch')}>
+            <span><Icon name="branch" size={13} /><code>{repo.default_branch}</code></span>
+          </Tooltip>
           <span><Icon name="clock" size={13} /><RelativeTime date={repo.updated_at} /></span>
           {typeof starCount === 'number' && starCount > 0 && <span><Icon name="star" size={13} />{starCount}</span>}
         </div>
         {!showPipelines && <Icon className={styles.arrow} name="chevron" size={16} />}
       </Link>
-      {showPipelines && <Link className={styles.pipeline} to={path + '/pipelines'} aria-label={t('workbench.openPipelines', { repo: repo.name })} title={t('workbench.openPipelines', { repo: repo.name })}>
-        <Icon name="pipeline" size={15} /><span>{t('pipelines.title')}</span>
-      </Link>}
+      {showPipelines && <Tooltip asChild content={t('workbench.openPipelines', { repo: repo.name })}>
+        <Link className={styles.pipeline} to={path + '/pipelines'} aria-label={t('workbench.openPipelines', { repo: repo.name })}>
+          <Icon name="pipeline" size={15} /><span>{t('pipelines.title')}</span>
+        </Link>
+      </Tooltip>}
     </div>
   )
 }

@@ -23,12 +23,12 @@ import DiscoverPage from './pages/Discover'
 import ImportRepoPage from './pages/ImportRepo'
 import FileEdit from './pages/FileEdit'
 import { NewOrgPage, OrgPage, OrgsListPage } from './pages/Orgs'
-import InsightsView from './pages/Insights'
 import CrossForkPRPage from './pages/CrossForkPR'
 import ShortcutCheatsheet from './components/ShortcutCheatsheet'
 import RepoRedirectToDefault from './components/RepoRedirect'
 import DeploymentsView from './pages/Deployments'
 
+const InsightsView = lazy(() => import('./pages/Insights'))
 const ApiDocsPage = lazy(() => import('./pages/ApiDocs'))
 const PipelineWorkspace = lazy(() => import('./pages/PipelineHistory'))
 const PipelineList = lazy(() => import('./pages/PipelineHistory').then(module => ({ default: module.RepositoryPipelineHistory })))

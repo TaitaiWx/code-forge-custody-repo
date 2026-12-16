@@ -55,7 +55,7 @@ export default function NotificationsBell() {
           <IconButton
             icon={<Icon name="bell" size={17} />}
             label={count ? `${t('notif.title')} (${count})` : t('notif.title')}
-            showTooltip={false}
+            showTooltip={!open}
             variant="ghost"
             color="neutral"
             size="small"

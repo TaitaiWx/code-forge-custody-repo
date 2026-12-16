@@ -1,10 +1,9 @@
-import { AppShell, Avatar, Button, CommandDialog, IconButton, Menu, NavTree, type CommandItem, type MenuEntry, type NavTreeItem } from 'minerva-design'
+import { AppShell, Avatar, Button, CommandDialog, IconButton, Menu, NavTree, Tooltip, TooltipProvider, type CommandItem, type MenuEntry, type NavTreeItem } from 'minerva-design'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ApiError, Auth, Orgs, type Org, type User } from '../api'
 import { useLang, useT } from '../i18n'
 import { useGlobalShortcuts } from '../hooks/keyboard'
-import { useTheme } from '../theme'
 import { decodeRepositorySegment } from '../repoPaths'
 import { ForgeMark, Icon, type IconName } from './Icon'
 import NotificationsBell from './Notifications'
@@ -22,7 +21,6 @@ export default function Layout({ user, onLogout, children }: Props) {
   const navigate = useNavigate()
   const t = useT()
   const [lang, setLang] = useLang()
-  const { theme, toggle } = useTheme()
   const toast = useToast()
   const [commandOpen, setCommandOpen] = useState(false)
   const [organizations, setOrganizations] = useState<Org[]>([])
@@ -77,7 +75,6 @@ export default function Layout({ user, onLogout, children }: Props) {
   ] : []
   const menuItems = (items: NavTreeItem[]) => items.map(item => ({ key: item.id, label: item.label, icon: item.icon }))
   const preferences: MenuEntry[] = [
-    { key: 'theme', label: t(theme === 'dark' ? 'theme.light' : 'theme.dark'), icon: <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} /> },
     { key: 'language', label: lang === 'zh' ? 'English' : '简体中文', icon: <Icon name="globe" size={16} /> },
   ]
 
@@ -102,14 +99,19 @@ export default function Layout({ user, onLogout, children }: Props) {
       navigationLabel={t('nav.workspace')}
       navigationKey={key}
       navigation={({ collapsed, closeNavigation }) => (
-        <NavTree sections={navSections} activeId={active} collapsed={collapsed} aria-label={t('nav.workspace')}
-          className={styles.navigation}
-          renderLink={(item, content, state) => (
-            <Link to={item.id} className={state.className} title={collapsed ? item.label : undefined}
-              aria-label={item.label} aria-current={state.active ? 'page' : undefined}
-              onClick={closeNavigation}>{content}</Link>
-          )}
-        />
+        <TooltipProvider enterDelay={160} leaveDelay={50}>
+          <NavTree sections={navSections} activeId={active} collapsed={collapsed} aria-label={t('nav.workspace')}
+            className={styles.navigation}
+            renderLink={(item, content, state) => {
+              const link = <Link to={item.id} className={state.className}
+                aria-label={item.label} aria-current={state.active ? 'page' : undefined}
+                onClick={closeNavigation}>{content}</Link>
+              return collapsed
+                ? <Tooltip asChild placement="right" content={item.label}>{link}</Tooltip>
+                : link
+            }}
+          />
+        </TooltipProvider>
       )}
       headerActions={<>
         <div className={styles.location}>
@@ -136,8 +138,7 @@ export default function Layout({ user, onLogout, children }: Props) {
           { type: 'separator', key: 'preferences' }, ...preferences,
           { type: 'separator', key: 'session' }, { key: 'logout', label: t('nav.signout'), icon: <Icon name="logout" size={16} /> },
         ] : preferences} onSelect={item => {
-          if (item.key === 'theme') toggle()
-          else if (item.key === 'language') setLang(lang === 'zh' ? 'en' : 'zh')
+          if (item.key === 'language') setLang(lang === 'zh' ? 'en' : 'zh')
           else if (item.key === 'logout') void signOut()
           else navigate(item.key)
         }}>

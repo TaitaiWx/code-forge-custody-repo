@@ -10,9 +10,8 @@
 .filterInput { min-width: 0; flex: 1 1 12rem; }
 .empty {
   border: 1px solid rgb(var(--c-line-subtle) / .85);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   background: var(--m-surface);
-  box-shadow: var(--m-plate);
 }
 .directory { display: grid; background: transparent; }
 .directory > li { min-width: 0; box-shadow: inset 0 -1px 0 rgb(var(--c-line-subtle) / .62); }
@@ -29,30 +28,9 @@
   position: relative;
   min-width: 0;
   border: 1px solid rgb(var(--c-line-subtle) / .85);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   overflow: hidden;
-  isolation: isolate;
   background: var(--m-surface);
-  box-shadow: var(--m-plate);
-}
-.directoryShell::before {
-  content: '';
-  position: absolute;
-  inset: 0 12% auto 12%;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgb(var(--c-accent) / .6), transparent);
-  pointer-events: none;
-  z-index: 2;
-}
-/* 板材表面跟随全站光标场的熔火光斑：fixed 背景让坐标直接取视口像素 */
-.directoryShell::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-  background: radial-gradient(28rem 22rem at var(--cursor-x, 50%) var(--cursor-y, 0%), rgb(var(--c-accent) / .085), transparent 72%);
-  background-attachment: fixed;
 }
 .directoryHead {
   position: relative;
@@ -62,7 +40,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  background: linear-gradient(180deg, rgb(var(--c-bg-elevated) / .72), rgb(var(--c-bg-subtle) / .52));
+  background: rgb(var(--c-bg-panel));
   color: var(--text-secondary-color);
   font-size: .78rem;
   line-height: 1.25;

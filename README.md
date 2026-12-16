@@ -23,7 +23,7 @@ GitLab/Gitee 的轻量替代,定位 30–200 人团队、私有化部署、首�
   SSH key、PAT、GPG key、CSRF、限速。
 - **AI(内置,OpenAI 兼容端点,默认 DeepSeek)**:PR review(可自动)、卡住 PR 催办、风险文件分析、
   流水线失败诊断(可自动)、代码解释、commit message 生成、仓库问答、语义搜索,以及 JSON-RPC 2.0 MCP server。
-- **前端**采用 React 19、Vite、Minerva Design 和 CSS Modules，支持深浅主题、中英文及移动端布局。
+- **前端**采用 React 19、Vite、Minerva Design 和 CSS Modules，统一使用深色主题，支持中英文及移动端布局。
 
 ---
 

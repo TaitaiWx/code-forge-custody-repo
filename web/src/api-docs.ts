@@ -10,17 +10,6 @@ function preference(key: string) {
   try { return localStorage.getItem(key) } catch { return null }
 }
 
-const theme = matchMedia('(prefers-color-scheme: dark)')
-function applyTheme() {
-  const saved = preference('forged_theme')
-  document.documentElement.classList.toggle('dark-mode', saved === 'dark' || (saved !== 'light' && theme.matches))
-}
-applyTheme()
-theme.addEventListener('change', applyTheme)
-window.addEventListener('storage', (event) => {
-  if (event.key === 'forged_theme' || event.key === null) applyTheme()
-})
-
 const lang = preference('forged_lang')
 if (lang === 'zh' || (lang !== 'en' && !navigator.language.toLowerCase().startsWith('en'))) {
   const nav = document.querySelector('.mast nav')

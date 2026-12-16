@@ -1,3 +1,4 @@
+import { Tooltip } from 'minerva-design'
 import { useLang } from '../i18n'
 
 export default function RelativeTime({ date }: { date: string | Date }) {
@@ -11,5 +12,7 @@ export default function RelativeTime({ date }: { date: string | Date }) {
   const [unit, duration] = units.find(([, size]) => Math.abs(seconds) >= size) ?? units[units.length - 1]
   const locale = lang === 'zh' ? 'zh-CN' : 'en'
   const value = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'short' }).format(Math.trunc(seconds / duration), unit)
-  return <time dateTime={time.toISOString()} title={time.toLocaleString(locale)}>{value}</time>
+  return <Tooltip asChild content={time.toLocaleString(locale)}>
+    <time dateTime={time.toISOString()}>{value}</time>
+  </Tooltip>
 }

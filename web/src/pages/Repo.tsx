@@ -1,4 +1,5 @@
-import { Alert, Badge, Button, Card, Empty, List, ListItem, LoadingState, NavTree, Select, SelectItem, TextLink, type NavTreeItem } from 'minerva-design'
+import { Alert, Badge, Button, Card, Empty, List, ListItem, LoadingState, NavTree, Select, SelectItem, TextLink, Tooltip, type NavTreeItem } from 'minerva-design'
+import { ArrowLeftIcon, DownloadIcon, EditIcon, FileTextIcon, HistoryIcon, ListOrderedIcon } from 'minerva-design/icons'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useBranchOptions, usePagedRows } from '../components/usePagedRows'
 import viewStyles from './Repo.module.css'
@@ -16,7 +17,7 @@ import {
 } from '../api'
 import { useRepositoryAccess } from '../repoAccess'
 import Code from '../components/Code'
-import LanguageBar from '../components/LanguageBar'
+import LanguageBar, { humanBytes } from '../components/LanguageBar'
 import StarButton from '../components/StarButton'
 import { useToast } from '../components/Toast'
 import { useLang, useT } from '../i18n'
@@ -337,7 +338,9 @@ export function TreeView() {
 
           {readme && (
             <Card padding="none" className={viewStyles['tree-view-content']}>
-              <div className={viewStyles['tree-view-detail-muted']}><Icon name="file" size={15} />{readme.name}</div>
+              <Link className={viewStyles.readmeSource} to={repositoryFilePage(owner, name, 'blob', ref, readme.name)}>
+                <Icon name="wiki" size={16} />{readme.name}<Icon name="arrow" size={14} />
+              </Link>
               <Suspense fallback={<LoadingState size="small" label={t('common.loading')} />}>
                 <RepositoryMarkdown owner={owner} name={name} revision={ref} path={readme.name}>{readme.text}</RepositoryMarkdown>
               </Suspense>
@@ -386,13 +389,6 @@ function HeadCommit({ owner, name, sha }: { owner: string; name: string; sha: st
   </div>
 }
 
-function humanBytes(n: number): string {
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
-  return `${(n / 1024 / 1024 / 1024).toFixed(1)} GB`
-}
-
 function LangBar({ owner, name }: { owner: string; name: string }) {
   const t = useT()
   const [data, setData] = useState<{ languages: Record<string, number>; total: number } | null>(null)
@@ -431,22 +427,36 @@ export function BlobView() {
       .catch((e) => setError(e instanceof ApiError ? e.message : t('common.failed')))
   }, [owner, name, ref, path, isImage])
 
-  const parent = path.split('/').slice(0, -1).join('/')
+  const filenameStart = path.lastIndexOf('/') + 1
+  const directory = path.slice(0, filenameStart)
   if (error) return <div className="validation-message">{error}</div>
 
   return (
-    <div className={viewStyles['repo-layout-header']}>
-      <div className="split-header">
-        <div className="code-copy">
-          <Link to={repositoryFilePage(owner, name, 'tree', ref, parent)} className={viewStyles['repo-layout-link']}>← {t('work.back')}</Link>
-          <span className="secondary-copy"> · </span>
-          <span className={viewStyles['repo-layout-detail']}>{path}</span>
+    <div className={viewStyles.blobView}>
+      <div className={viewStyles.fileToolbar}>
+        <div className={viewStyles.fileIdentity}>
+          <Tooltip asChild content={t('work.back')}>
+            <Link className={viewStyles.backLink} aria-label={t('work.back')}
+              to={repositoryFilePage(owner, name, 'tree', ref, directory.slice(0, -1))}>
+              <ArrowLeftIcon size={17} />
+            </Link>
+          </Tooltip>
+          <FileTextIcon size={16} />
+          <span className={viewStyles.filePath}>{directory}<strong>{path.slice(filenameStart)}</strong></span>
         </div>
-        <div className={viewStyles['blob-view-row']}>
-          <TextLink asChild><Link to={repositoryFilePage(owner, name, 'history', ref, path)}>{t('work.history')}</Link></TextLink>
-          {!isImage && <TextLink asChild><Link to={repositoryFilePage(owner, name, 'blame', ref, path)}>{t('work.blame')}</Link></TextLink>}
-          {canWrite && !isImage && <TextLink asChild><Link to={repositoryFilePage(owner, name, 'edit', ref, path)}>{t('common.edit')}</Link></TextLink>}
-          <TextLink href={RepoApi.blobURL(owner, name, ref, path)} download>{t('work.raw')}</TextLink>
+        <div className={viewStyles.fileActions}>
+          <TextLink asChild><Link to={repositoryFilePage(owner, name, 'history', ref, path)}>
+            <HistoryIcon size={15} />{t('work.history')}
+          </Link></TextLink>
+          {!isImage && <TextLink asChild><Link to={repositoryFilePage(owner, name, 'blame', ref, path)}>
+            <ListOrderedIcon size={15} />{t('work.blame')}
+          </Link></TextLink>}
+          <TextLink href={RepoApi.blobURL(owner, name, ref, path)} download>
+            <DownloadIcon size={15} />{t('work.raw')}
+          </TextLink>
+          {canWrite && !isImage && <TextLink asChild className={viewStyles.editFile}>
+            <Link to={repositoryFilePage(owner, name, 'edit', ref, path)}><EditIcon size={15} />{t('common.edit')}</Link>
+          </TextLink>}
         </div>
       </div>
       {isImage ? (

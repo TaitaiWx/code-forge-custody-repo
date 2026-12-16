@@ -1,4 +1,4 @@
-import { Alert, Button, Card } from 'minerva-design'
+import { Alert, Button, Card, Tooltip } from 'minerva-design'
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { Repos, type ActivityEntry, type Repo } from '../api'
@@ -63,7 +63,6 @@ export default function CommitActivity({
   const [notice, setNotice] = useState('')
   const [profileActivity, setProfileActivity] = useState<ActivityEntry[]>([])
   const [attempt, setAttempt] = useState(0)
-  const [hoveredTip, setHoveredTip] = useState<string>('')
 
   const targets = useMemo(() => repos.slice()
     .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
@@ -179,7 +178,7 @@ export default function CommitActivity({
         </span>}
       </div>
 
-      <div className={styles.heatmapWrap} onMouseLeave={() => setHoveredTip('')}>
+      <div className={styles.heatmapWrap}>
         <div className={styles.months} style={{ '--weeks': weeks } as CSSProperties}>
           {calendar.months.map((m) => (
             <span
@@ -202,31 +201,22 @@ export default function CommitActivity({
                   : lang === 'zh'
                     ? `${cell.date} · ${cell.count} 次提交`
                     : `${cell.date} · ${cell.count} commit${cell.count === 1 ? '' : 's'}`
-                return (
-                  <span
-                    key={cell.key}
-                    className={styles.cell}
-                    data-level={lvl}
-                    data-future={cell.future ? 'true' : undefined}
-                    title={tip}
-                    onMouseEnter={() => { if (tip) setHoveredTip(tip) }}
-                  />
-                )
+                const square = <span key={cell.key} className={styles.cell} data-level={lvl}
+                  data-future={cell.future ? 'true' : undefined} />
+                return tip ? <Tooltip key={cell.key} asChild enterDelay={0} leaveDelay={0}
+                  followCursor content={tip}>{square}</Tooltip> : square
               })}
             </div>
           ))}
         </div>
-        <div className={styles.legendRow}>
-          <span className={styles.readout}>{hoveredTip}</span>
-          <div className={styles.legend}>
-            <span>{lang === 'zh' ? '少' : 'Less'}</span>
-            <i className={styles.cell} data-level={0} />
-            <i className={styles.cell} data-level={1} />
-            <i className={styles.cell} data-level={2} />
-            <i className={styles.cell} data-level={3} />
-            <i className={styles.cell} data-level={4} />
-            <span>{lang === 'zh' ? '多' : 'More'}</span>
-          </div>
+        <div className={styles.legend}>
+          <span>{lang === 'zh' ? '少' : 'Less'}</span>
+          <i className={styles.cell} data-level={0} />
+          <i className={styles.cell} data-level={1} />
+          <i className={styles.cell} data-level={2} />
+          <i className={styles.cell} data-level={3} />
+          <i className={styles.cell} data-level={4} />
+          <span>{lang === 'zh' ? '多' : 'More'}</span>
         </div>
       </div>
 

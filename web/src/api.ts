@@ -1859,8 +1859,16 @@ export const SiteSecurity = {
 }
 
 
+export type CommitWeek = {
+  week_start: string
+  week_end: string
+  count: number
+  recent: { hash: string; timestamp: string; author: string; subject: string }[]
+}
+
 export type RepoInsights = {
-  commits_per_week: { week_start: string; count: number }[]
+  head: string
+  commits_per_week: CommitWeek[]
   top_contributors: Contributor[]
   languages: { lang: string; bytes: number; pct: number }[]
   total_commits: number
@@ -1869,7 +1877,12 @@ export type RepoInsights = {
   license?: { spdx: string; path: string }
 }
 export const RepoInsightsAPI = {
-  get: (o: string, n: string) => api.get<RepoInsights>(`${repoBase(o, n)}/insights`),
+  get: (o: string, n: string, signal?: AbortSignal) =>
+    request<RepoInsights>('GET', `${repoBase(o, n)}/insights`, undefined, signal),
+  week: (o: string, n: string, head: string, week_start: string, offset: number, signal: AbortSignal) => {
+    const query = new URLSearchParams({ head, week_start, offset: String(offset) })
+    return request<CommitWeek>('GET', `${repoBase(o, n)}/insights?${query}`, undefined, signal)
+  },
 }
 
 export type NotifPrefs = {

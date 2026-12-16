@@ -77,6 +77,17 @@ function MarkdownCode({ node, className, children, ...props }: ComponentPropsWit
   return <HighlightedCode language={lang} source={source} />
 }
 
+function isOutline(node: ExtraProps['node']) {
+  return node?.children.every(item => {
+    if (item.type === 'text') return !item.value.trim()
+    if (item.type !== 'element' || item.tagName !== 'li') return false
+    const link = item.children.find(child => child.type === 'element')
+    return link?.type === 'element' && link.tagName === 'a' && String(link.properties.href).startsWith('#') &&
+      item.children.every(child => child === link || (child.type === 'text' && !child.value.trim()) ||
+        (child.type === 'element' && child.tagName === 'ul'))
+  })
+}
+
 type MarkdownProps = Pick<Options, 'rehypePlugins' | 'urlTransform' | 'components'> & { children: string }
 
 export default function Markdown({ children, components, ...options }: MarkdownProps) {
@@ -101,7 +112,9 @@ export default function Markdown({ children, components, ...options }: MarkdownP
           a: ({ node, ...props }) => (
             <a className={viewStyles['link']} target={/^(?:https?:)?\/\//i.test(props.href ?? '') ? '_blank' : undefined} rel="noopener noreferrer" {...props} />
           ),
-          ul: ({ node, ...props }) => <ul className={viewStyles['list']} {...props} />,
+          ul: ({ node, ...props }) => (
+            <ul className={isOutline(node) ? `${viewStyles.list} ${viewStyles.outline}` : viewStyles.list} {...props} />
+          ),
           ol: ({ node, ...props }) => <ol className={viewStyles['ordered-list']} {...props} />,
           li: ({ node, ...props }) => <li className={viewStyles['item']} {...props} />,
           blockquote: ({ node, ...props }) => (

@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react'
-import { useTheme } from '../theme'
 import { createWebglRenderer, type LightRenderer } from './lightField/webgl'
 import { createWebgpuRenderer } from './lightField/webgpu'
 
@@ -10,7 +9,6 @@ interface LightFieldProps {
 }
 
 export default function PipelineLightField({ stageIndex, live, tone }: LightFieldProps) {
-  const { theme } = useTheme()
   const ref = useRef<HTMLSpanElement>(null)
   const settings = useRef({ stageIndex, live })
   const redraw = useRef<(() => void) | null>(null)
@@ -18,7 +16,7 @@ export default function PipelineLightField({ stageIndex, live, tone }: LightFiel
   useEffect(() => {
     settings.current = { stageIndex, live }
     redraw.current?.()
-  }, [stageIndex, live, tone, theme])
+  }, [stageIndex, live, tone])
 
   useEffect(() => {
     if (!ref.current) return

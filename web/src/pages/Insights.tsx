@@ -1,8 +1,9 @@
 import { Button, Card, Select, SelectItem } from 'minerva-design'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AI, ApiError, RepoInsightsAPI, type AIRiskReport, type RepoInsights } from '../api'
-import { LanguageLegend } from '../components/LanguageBar'
+import WeeklyCommits from '../components/WeeklyCommits'
+import { LanguageDistribution } from '../components/LanguageBar'
 import { useLang, useT } from '../i18n'
 import { repositoryFilePage } from '../repoPaths'
 import viewStyles from './Insights.module.css'
@@ -10,24 +11,24 @@ import viewStyles from './Insights.module.css'
 export default function InsightsView() {
   const t = useT()
   const { owner, name } = useParams<{ owner: string; name: string }>()
+  const [lang] = useLang()
   const [d, setD] = useState<RepoInsights | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!owner || !name) return
-    RepoInsightsAPI.get(owner, name).then(setD).catch((e) =>
-      setError(e instanceof ApiError ? e.message : 'load failed'))
-  }, [owner, name])
-
-  const max = useMemo(
-    () => (d?.commits_per_week ?? []).reduce((m, w) => Math.max(m, w.count), 0),
-    [d],
-  )
+    const controller = new AbortController()
+    setD(null)
+    setError(null)
+    RepoInsightsAPI.get(owner, name, controller.signal).then(setD).catch((e) => {
+      if (!controller.signal.aborted) setError(e instanceof ApiError ? e.message : t('common.failed'))
+    })
+    return () => controller.abort()
+  }, [owner, name, t])
 
   if (error) return <div className="validation-message">{error}</div>
   if (!d) return <div className="quiet-copy">{t('common.loading')}</div>
 
-  const commitsPerWeek  = d.commits_per_week  ?? []
   const languages       = d.languages         ?? []
   const topContributors = d.top_contributors  ?? []
 
@@ -41,38 +42,14 @@ export default function InsightsView() {
         {d.license && <Stat label={t('insights.license')} value={d.license.spdx} mono />}
       </div>
 
-      <Card padding="none" className={viewStyles['insights-view-content']}>
-        <div className={viewStyles['insights-view-detail']}>{t('insights.commitsPerWeek')}</div>
-        {max === 0 ? (
-          <div className="quiet-caption">{t('insights.noCommits')}</div>
-        ) : (
-          <div className={viewStyles['insights-view-row']}>
-            {commitsPerWeek.map((w, i) => (
-              <div
-                key={i}
-                className={viewStyles['insights-view-commit-bar']}
-                style={{ height: max ? `${Math.max(2, (w.count / max) * 100)}%` : '2px' }}
-                title={`${w.week_start}: ${w.count} commits`}
-              />
-            ))}
-          </div>
-        )}
-        <div className={viewStyles['insights-view-split']}>
-          <span>{commitsPerWeek[0]?.week_start}</span>
-          <span>{t('insights.now')}</span>
-        </div>
-      </Card>
+      {owner && name && <WeeklyCommits key={d.head} insights={d} owner={owner} name={name} />}
 
       {languages.length > 0 && (
         <Card padding="none" className={viewStyles['insights-view-content']}>
           <div className={viewStyles['insights-view-detail']}>{t('insights.languages')}</div>
-          <div className={viewStyles['insights-view-viewport']}>
-            {languages.map((l, i) => (
-              <div key={l.lang} title={`${l.lang}: ${l.pct}%`}
-                style={{ width: `${l.pct}%`, backgroundColor: langColor(i) }} />
-            ))}
-          </div>
-          <LanguageLegend items={languages.map((l, i) => ({ name: l.lang, color: langColor(i), pct: l.pct }))} />
+          <LanguageDistribution items={languages.map((l, i) => ({
+            name: l.lang, color: langColor(i), pct: l.pct, bytes: l.bytes,
+          }))} />
         </Card>
       )}
 
@@ -88,7 +65,7 @@ export default function InsightsView() {
                   {c.login ? <Link to={`/users/${c.login}`} className={viewStyles['insights-view-link']}>{c.login}</Link> : c.name}
                 </span>
                 <span className={viewStyles['insights-view-caption']}>
-                  {c.commits} commits · last {new Date(c.last_seen).toLocaleDateString()}
+                  {t('insights.count', { n: c.commits })} · {t('insights.last', { date: new Date(c.last_seen).toLocaleDateString(lang) })}
                 </span>
               </div>
             ))}

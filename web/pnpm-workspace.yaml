@@ -1,5 +1,7 @@
 allowBuilds:
   '@scarf/scarf': false
   esbuild: true
+minimumReleaseAgeExclude:
+  - minerva-design@1.24.5
 overrides:
   'monaco-editor>dompurify': 3.5.1
