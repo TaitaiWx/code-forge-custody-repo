@@ -25,6 +25,7 @@ jobs:
           test -z "$(git remote)"
           test "$(uname -m)" = x86_64
           test ! -e backend/target
+          test ! -d /opt/forge-target/release/incremental
           mkdir backend/target
           cp -a --no-preserve=ownership /opt/forge-target/release backend/target/
       - uses: actions/cache@v4

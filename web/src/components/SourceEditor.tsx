@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import { MonacoCodeEditor, type MonacoCodeEditorProps } from 'minerva-design/monaco'
 import * as monaco from 'monaco-editor/editor'
 import 'monaco-editor/editor/browser/coreCommands.js'
@@ -34,10 +35,12 @@ globalThis.MonacoEnvironment = {
 
 type Props = Pick<MonacoCodeEditorProps, 'value' | 'onChange' | 'label' | 'disabled'> & { path: string }
 
-export default function SourceEditor({ path, ...props }: Props) {
+export default function SourceEditor({ path, onChange, ...props }: Props) {
   const file = path.split('/').pop() ?? ''
   const language = monaco.languages.getLanguages().find(l =>
     l.filenames?.includes(file) || l.extensions?.some(ext => file.toLowerCase().endsWith(ext))
   )?.id
-  return <MonacoCodeEditor {...props} monaco={monaco} language={language ?? 'plaintext'} height={480} />
+  // Commit each external Monaco edit before a stale controlled value can replace the next keystroke.
+  return <MonacoCodeEditor {...props} monaco={monaco} language={language ?? 'plaintext'} height={480}
+    onChange={text => flushSync(() => onChange(text))} />
 }
