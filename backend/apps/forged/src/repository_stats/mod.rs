@@ -67,7 +67,7 @@ pub(crate) async fn insights(repo: &ReadRepository, branch: &str) -> Result<GitS
         return Ok(GitStats::default());
     };
     let ((total_commits, commits_per_week), tree) = tokio::try_join!(
-        weekly::history(repo, &head, None),
+        weekly::history(repo, branch, &head, None),
         language_bytes(repo, &head)
     )?;
     Ok(GitStats {

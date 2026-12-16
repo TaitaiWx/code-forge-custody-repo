@@ -6,6 +6,7 @@ mod docker;
 mod kubernetes;
 mod service_options;
 mod shell;
+mod signing;
 mod state;
 mod steps;
 mod worker;

@@ -1,6 +1,5 @@
 use lru::LruCache;
 use std::{
-    cmp::Reverse,
     num::NonZeroUsize,
     sync::{LazyLock, Mutex},
 };
@@ -10,7 +9,7 @@ use forged_git::ReadRepository;
 use jiff::{Span, Timestamp, civil::Date, tz::Offset};
 use serde::Serialize;
 
-use super::{STATS_SLOTS, Slots, cached, git_output, records};
+use super::{GIT_STATS_TIMEOUT, STATS_SLOTS, Slots, cached, git_output};
 
 const WEEKS: usize = 52;
 const PREVIEW: usize = 3;
@@ -45,7 +44,7 @@ pub(crate) async fn week_commits(
     if repo.resolve_branch_commit(branch).await?.as_deref() != Some(head) {
         return Ok(None);
     }
-    let (_, mut weeks) = history(repo, head, Some((start, offset))).await?;
+    let (_, mut weeks) = history(repo, branch, head, Some((start, offset))).await?;
     Ok(weeks.pop())
 }
 
@@ -65,12 +64,136 @@ fn buckets(today: Date) -> Vec<Week> {
         .collect()
 }
 
+use sqlx::{Connection, QueryBuilder, SqliteConnection, sqlite::SqliteConnectOptions};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    time::timeout,
+};
+
 struct WeekIndex {
-    total: usize,
-    groups: [Vec<(Reverse<i64>, [u8; 32])>; WEEKS],
+    db: SqliteConnection,
+    _file: tempfile::NamedTempFile,
 }
+
+impl WeekIndex {
+    async fn open() -> Result<tokio::sync::Mutex<Self>> {
+        let file = tempfile::NamedTempFile::new()?;
+        let options = SqliteConnectOptions::new()
+            .filename(file.path())
+            .pragma("cache_size", "-1024")
+            .pragma("max_page_count", "65536")
+            .pragma("synchronous", "OFF");
+        let mut db = SqliteConnection::connect_with(&options).await?;
+        sqlx::raw_sql(
+            "CREATE TABLE head (sha TEXT, total INTEGER);
+            CREATE TABLE counts (week INTEGER PRIMARY KEY, n INTEGER);
+            CREATE TABLE history (week INTEGER, seconds INTEGER, oid BLOB,
+            PRIMARY KEY (week, seconds DESC, oid)) WITHOUT ROWID;",
+        )
+        .execute(&mut db)
+        .await?;
+        Ok(tokio::sync::Mutex::new(Self { db, _file: file }))
+    }
+
+    async fn update(
+        &mut self,
+        repo: &ReadRepository,
+        head: &str,
+        first: i64,
+        last: i64,
+    ) -> Result<usize> {
+        let old: Option<(String, i64)> = sqlx::query_as("SELECT sha,total FROM head")
+            .fetch_optional(&mut self.db)
+            .await?;
+        let mut total = 0;
+        let mut range = head.to_owned();
+        if let Some((base, count)) = old {
+            if base == head {
+                return Ok(count as usize);
+            }
+            if repo
+                .read_output(&["merge-base", "--is-ancestor", &base, head])
+                .await?
+                .0
+                .success()
+            {
+                total = count;
+                range = format!("{base}..{head}");
+            }
+        }
+        let mut tx = self.db.begin().await?;
+        if total == 0 {
+            sqlx::raw_sql("DELETE FROM history; DELETE FROM counts")
+                .execute(&mut *tx)
+                .await?;
+        }
+        let mut child = repo.spawn_read(&[
+            "log",
+            "--no-patch",
+            "--no-show-signature",
+            "--no-notes",
+            "--no-decorate",
+            "--format=tformat:%at %H",
+            &range,
+            "--",
+        ])?;
+        let mut lines =
+            BufReader::with_capacity(64 << 10, child.take_stdout().context("missing history")?)
+                .lines();
+        let mut counts = [0_i64; WEEKS];
+        let mut batch = Vec::with_capacity(256);
+        loop {
+            let line = lines.next_line().await?;
+            if let Some(line) = line.as_ref() {
+                let (time, hash) = line.split_once(' ').context("invalid history entry")?;
+                let seconds = time.parse::<i64>()?;
+                let day = seconds.div_euclid(86400);
+                total += 1;
+                if (first..=last).contains(&day) {
+                    ensure!(
+                        hash.len() == head.len() && matches!(hash.len(), 40 | 64),
+                        "invalid commit id"
+                    );
+                    let week = (day - first) / 7;
+                    counts[week as usize] += 1;
+                    batch.push((week, seconds, hex::decode(hash)?));
+                }
+            }
+            if batch.len() == 256 || (line.is_none() && !batch.is_empty()) {
+                let mut q = QueryBuilder::new("INSERT INTO history ");
+                q.push_values(batch.drain(..), |mut b, (week, time, hash)| {
+                    b.push_bind(week).push_bind(time).push_bind(hash);
+                });
+                q.build().execute(&mut *tx).await?;
+            }
+            if line.is_none() {
+                break;
+            }
+        }
+        ensure!(child.wait().await?.success(), "Git statistics unavailable");
+        for (week, n) in counts.iter().enumerate().filter(|(_, n)| **n > 0) {
+            sqlx::query(
+                "INSERT INTO counts VALUES (?,?) ON CONFLICT(week) DO UPDATE SET n=n+excluded.n",
+            )
+            .bind(week as i64)
+            .bind(*n)
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query("DELETE FROM head").execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO head VALUES (?,?)")
+            .bind(head)
+            .bind(total)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(total as usize)
+    }
+}
+
 pub(super) async fn history(
     repo: &ReadRepository,
+    branch: &str,
     head: &str,
     page: Option<(Date, usize)>,
 ) -> Result<(usize, Vec<Week>)> {
@@ -80,73 +203,34 @@ pub(super) async fn history(
     let (offset, limit) = page.map_or((0, PREVIEW), |(_, offset)| (offset, PAGE));
     let end_day = now.as_second().div_euclid(86400);
     let first_day = end_day - today.duration_since(weeks[0].week_start).as_hours() / 24;
-    static CACHE: Slots<WeekIndex> =
+    static CACHE: Slots<tokio::sync::Mutex<WeekIndex>> =
         LazyLock::new(|| Mutex::new(LruCache::new(NonZeroUsize::new(4).unwrap())));
-    let key = format!("{head}/{today}");
-    let slot = cached(&CACHE, key.clone());
-    let index = slot
-        .get_or_try_init(|| async {
-            let mut index = WeekIndex {
-                total: 0,
-                groups: std::array::from_fn(|_| Vec::new()),
-            };
-            records(
-                repo,
-                &[
-                    "log",
-                    "--no-patch",
-                    "--no-show-signature",
-                    "--no-notes",
-                    "--no-decorate",
-                    "--format=tformat:%at %H",
-                    head,
-                    "--",
-                ],
-                b'\n',
-                |line| {
-                    let (seconds, hash) = std::str::from_utf8(line)?
-                        .split_once(' ')
-                        .context("invalid history entry")?;
-                    let time = seconds.parse::<i64>()?;
-                    let day = time.div_euclid(86400);
-                    index.total += 1;
-                    if (first_day..=end_day).contains(&day) {
-                        ensure!(
-                            hash.len() == head.len() && matches!(hash.len(), 40 | 64),
-                            "invalid commit id"
-                        );
-                        let mut oid = [0; 32];
-                        hex::decode_to_slice(hash, &mut oid[..hash.len() / 2])?;
-                        index.groups[((day - first_day) / 7) as usize].push((Reverse(time), oid));
-                    }
-                    Ok(())
-                },
-            )
-            .await?;
-            for group in &mut index.groups {
-                group.sort_unstable();
-            }
-            Ok::<_, anyhow::Error>(index)
-        })
-        .await?;
-    if index.groups.iter().map(Vec::capacity).sum::<usize>() > 131_072 {
-        CACHE.lock().unwrap_or_else(|e| e.into_inner()).pop(&key);
-    }
-    let total = index.total;
+    let slot = cached(&CACHE, format!("{}/{today}/{branch}", repo.repository_id()));
+    let mut index = slot.get_or_try_init(WeekIndex::open).await?.lock().await;
+    let total = timeout(
+        GIT_STATS_TIMEOUT,
+        index.update(repo, head, first_day, end_day),
+    )
+    .await
+    .context("Git statistics timed out")??;
     let mut selected = Vec::new();
-    for (i, (week, group)) in weeks.iter_mut().zip(&index.groups).enumerate() {
-        week.count = group.len();
-        if page.is_none_or(|(date, _)| date == week.week_start) {
-            let i = if page.is_some() { 0 } else { i };
+    let counts: Vec<(i64, i64)> = sqlx::query_as("SELECT week,n FROM counts ORDER BY week")
+        .fetch_all(&mut index.db)
+        .await?;
+    for (i, count) in counts {
+        let week = &mut weeks[i as usize];
+        week.count = count as usize;
+        if offset < week.count && page.is_none_or(|(date, _)| date == week.week_start) {
+            let rows: Vec<(i64,Vec<u8>)> = sqlx::query_as("SELECT seconds,oid FROM history WHERE week=? ORDER BY seconds DESC,oid LIMIT ? OFFSET ?")
+                .bind(i).bind(limit as i64).bind(offset as i64).fetch_all(&mut index.db).await?;
+            let target = if page.is_some() { 0 } else { i as usize };
             selected.extend(
-                group
-                    .iter()
-                    .skip(offset)
-                    .take(limit)
-                    .map(|(Reverse(time), oid)| (i, *time, hex::encode(&oid[..head.len() / 2]))),
+                rows.into_iter()
+                    .map(|(seconds, oid)| (target, seconds, hex::encode(oid))),
             );
         }
     }
+    drop(index);
     if let Some((date, _)) = page {
         weeks.retain(|w| w.week_start == date);
     }
@@ -236,7 +320,7 @@ async fn counts_history_beyond_fifty_thousand_and_reads_the_last_page() -> Resul
         .await?
         .context("missing repository")?;
     let head = repo.resolve_branch_commit("main").await?.unwrap();
-    let (count, weeks) = history(&repo, &head, None).await?;
+    let (count, weeks) = history(&repo, "main", &head, None).await?;
     assert_eq!(count, 50_001);
     let week = weeks.last().unwrap();
     assert_eq!(week.count, count);
@@ -244,5 +328,12 @@ async fn counts_history_beyond_fifty_thousand_and_reads_the_last_page() -> Resul
         .await?
         .unwrap();
     assert_eq!(page.recent.len(), 1);
+    let parent =
+        String::from_utf8(git_output(&repo, &["rev-parse", &format!("{head}^")], 128).await?)?;
+    let (rewound, _) = history(&repo, "main", parent.trim(), None).await?;
+    assert_eq!(rewound, 50_000);
+    let (advanced, restored) = history(&repo, "main", &head, None).await?;
+    assert_eq!(advanced, count);
+    assert_eq!(restored.last().unwrap().count, count);
     Ok(())
 }

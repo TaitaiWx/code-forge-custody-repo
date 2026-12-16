@@ -360,15 +360,20 @@ impl Worker {
                     let container = docker
                         .prepare(owner, &workspace, job, &plan, &secrets, cache.as_ref())
                         .await?;
-                    self.run_steps(
-                        StepTarget::Docker(docker, &container),
-                        job,
-                        &plan,
-                        &secrets,
-                        &mut logger,
-                        &mut cache,
-                    )
-                    .await
+                    let code = self
+                        .run_steps(
+                            StepTarget::Docker(docker, &container),
+                            job,
+                            &plan,
+                            &secrets,
+                            &mut logger,
+                            &mut cache,
+                        )
+                        .await?;
+                    if code == 0 {
+                        crate::signing::publish(&self.client, job, &workspace, &plan.steps).await?;
+                    }
+                    Ok(code)
                 }
                 Executor::Shell => {
                     if !plan.services.is_empty() {

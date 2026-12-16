@@ -12,6 +12,9 @@ use std::{
 
 pub const LIMIT: u64 = 512 << 20;
 pub const BINARIES: [&str; 3] = ["forged", "forged-runner", "forge"];
+fn binary(name: &str) -> bool {
+    name == "forged-agent" || BINARIES.contains(&name)
+}
 
 fn site_path(name: &str) -> bool {
     name.strip_prefix("site/").is_some_and(|rest| {
@@ -58,7 +61,7 @@ pub fn unpack(archive: &Path, dir: &Path, revision: &str, web: bool) -> Result<(
             "SHA256SUMS" => (1..=2 << 20).contains(&size),
             "site/index.html" => web && size < 2 << 20,
             _ if web => site_path(name),
-            _ => size > 0 && BINARIES.contains(&name),
+            _ => size > 0 && binary(name),
         };
         ensure!(
             kind.is_file() && allowed && pending.insert(name.to_owned()),
@@ -75,21 +78,13 @@ pub fn unpack(archive: &Path, dir: &Path, revision: &str, web: bool) -> Result<(
             io::copy(&mut entry, &mut file)? == size,
             "truncated archive entry"
         );
-        mode(
-            &path,
-            if BINARIES.contains(&name) {
-                0o755
-            } else {
-                0o644
-            },
-        )?;
+        mode(&path, if binary(name) { 0o755 } else { 0o644 })?;
     }
     ensure!(
         pending.remove("SHA256SUMS") && fs::read_to_string(dir.join("COMMIT"))?.trim() == revision,
         "incorrect deployment revision"
     );
     if web {
-        pending.remove("COMMIT");
         for name in [
             "site/index.html",
             "site/api-docs/init.js",
@@ -114,7 +109,7 @@ pub fn unpack(archive: &Path, dir: &Path, revision: &str, web: bool) -> Result<(
         ensure!(js, "missing Web entry script");
     } else {
         ensure!(
-            BINARIES.iter().all(|name| pending.contains(*name)),
+            pending.contains("forged-agent") && BINARIES.iter().all(|name| pending.contains(*name)),
             "missing server binaries"
         );
     }
@@ -209,4 +204,52 @@ mod tests {
         assert_eq!(fs::read_to_string(last.join("assets/two"))?, "two");
         Ok(())
     }
+}
+
+pub fn verify(dir: &Path, trusted: &Path, namespace: &str) -> Result<()> {
+    let status = std::process::Command::new("/usr/bin/ssh-keygen")
+        .args(["-Y", "verify", "-q", "-f"])
+        .arg(trusted)
+        .args(["-I", "forge-build", "-n", namespace, "-s"])
+        .arg(dir.join("manifest.sig"))
+        .stdin(fs::File::open(dir.join("SHA256SUMS"))?)
+        .status()?;
+    ensure!(status.success(), "untrusted release signature");
+    Ok(())
+}
+
+#[test]
+fn signed_manifest_binds_job_revision_and_contents() -> Result<()> {
+    use std::process::Command;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let key = root.join("key");
+    ensure!(
+        Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(&key)
+            .status()?
+            .success()
+    );
+    let trust = root.join("signers");
+    fs::write(
+        &trust,
+        format!("forge-build {}", fs::read_to_string(root.join("key.pub"))?),
+    )?;
+    let manifest = root.join("SHA256SUMS");
+    fs::write(&manifest, "release")?;
+    ensure!(
+        Command::new("ssh-keygen")
+            .args(["-Y", "sign", "-q", "-n", "forge-web-1-revision", "-f"])
+            .arg(&key)
+            .arg(&manifest)
+            .status()?
+            .success()
+    );
+    fs::rename(root.join("SHA256SUMS.sig"), root.join("manifest.sig"))?;
+    verify(root, &trust, "forge-web-1-revision")?;
+    assert!(verify(root, &trust, "forge-web-2-revision").is_err());
+    fs::write(&manifest, "changed")?;
+    assert!(verify(root, &trust, "forge-web-1-revision").is_err());
+    Ok(())
 }

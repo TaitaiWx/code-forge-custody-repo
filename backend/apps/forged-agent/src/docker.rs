@@ -339,6 +339,23 @@ impl Agent {
         ])
         .args(current.options(&self.config, &self.web)?);
         let mut vars = current.env()?;
+        if self.config.encrypt_backups && !vars.contains_key("FORGED_BACKUP_PASSPHRASE_FILE") {
+            ensure!(
+                !vars.contains_key("FORGED_BACKUP_PASSPHRASE"),
+                "remove inline backup credential before mounting a file"
+            );
+            cmd.args([
+                "--volume",
+                &format!(
+                    "/etc/{}/backup.passphrase:/run/secrets/forged-backup:ro",
+                    self.config.service
+                ),
+            ]);
+            vars.insert(
+                "FORGED_BACKUP_PASSPHRASE_FILE".into(),
+                "/run/secrets/forged-backup".into(),
+            );
+        }
         vars.insert("FORGED_WEB_DIR".into(), format!("{WEB_MOUNT}/current"));
         for (key, value) in vars {
             cmd.arg("--env").arg(&key).env(key, value);

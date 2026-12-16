@@ -61,10 +61,11 @@ impl Store {
         if terms.is_empty() {
             return Ok(Vec::new());
         }
-        let (predicate, ranking, query) = match &self.pool {
+        let (predicate, ranking, fragment, query) = match &self.pool {
             Pool::Sqlite(_) => (
                 "file_index MATCH $4",
                 "rank",
+                "snippet(file_index, 3, '', '', ' … ', 64)",
                 terms
                     .iter()
                     .map(|term| format!("\"{term}\"*"))
@@ -74,6 +75,7 @@ impl Store {
             Pool::Postgres(_) => (
                 "f.fts @@ to_tsquery('simple', $4)",
                 "ts_rank(f.fts, to_tsquery('simple', $4)) DESC",
+                "ts_headline('simple', f.content, to_tsquery('simple', $4), 'StartSel=\"\", StopSel=\"\", MaxWords=64, MinWords=12, MaxFragments=3')",
                 terms
                     .iter()
                     .map(|term| format!("{term}:*"))
@@ -83,7 +85,7 @@ impl Store {
         };
         let sql = format!(
             "WITH visible_repo AS ({VISIBLE_REPOSITORY})
-             SELECT f.path, substr(f.content, 1, 4000) AS content
+             SELECT f.path, substr({fragment}, 1, 4000) AS content
              FROM file_index f JOIN visible_repo r ON r.id = f.repo_id
              WHERE f.ref = $3 AND {predicate} ORDER BY {ranking}, f.path LIMIT 5"
         );

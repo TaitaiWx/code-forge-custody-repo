@@ -248,6 +248,12 @@ impl Client {
         Ok(())
     }
 
+    pub fn signature_request(&self, job: &Job, name: &str) -> RequestBuilder {
+        self.http
+            .put(format!("{}/api/ci/artifacts/{name}.sig", self.base))
+            .bearer_auth(&job.token)
+    }
+
     pub fn cache_request(&self, method: Method, job: &Job, suffix: &str) -> RequestBuilder {
         self.http
             .request(

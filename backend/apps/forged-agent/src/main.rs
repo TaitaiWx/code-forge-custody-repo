@@ -1,6 +1,7 @@
 mod artifact;
 mod deploy;
 mod docker;
+mod host;
 mod release;
 mod supervisor;
 
@@ -44,6 +45,12 @@ struct Config {
     /// Validate credentials, deployment inputs and the live installation without changing it.
     #[arg(long)]
     check: bool,
+    /// Install a verified backend revision into the managed host release directory.
+    #[arg(long, conflicts_with = "check", value_name = "COMMIT")]
+    sync_host: Option<String>,
+    /// Mount the operator-provisioned read-only backup key on the next rollout.
+    #[arg(long, env = "FORGED_ENCRYPT_BACKUPS")]
+    encrypt_backups: bool,
 }
 
 struct Agent {
@@ -190,6 +197,9 @@ fn client() -> reqwest::ClientBuilder {
 async fn main() -> Result<()> {
     let config = Config::parse();
     let agent = Arc::new(Agent::new(config).await?);
+    if let Some(revision) = &agent.config.sync_host {
+        return agent.sync_host(revision).await;
+    }
     if agent.config.check {
         return agent.check().await;
     }

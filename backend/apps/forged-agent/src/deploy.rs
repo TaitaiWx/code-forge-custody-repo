@@ -196,7 +196,7 @@ impl Agent {
         }
         Ok(())
     }
-    async fn prepare(
+    pub(crate) async fn prepare(
         &self,
         s: &Snapshot,
         run: &Run,
@@ -227,6 +227,10 @@ impl Agent {
         let web = active(&self.web)?;
         self.api.verify_home(&self.web).await?;
         let snapshot = self.api.snapshot().await?;
+        println!(
+            "agent={}",
+            option_env!("FORGED_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+        );
         for run in [snapshot.backend.as_ref(), snapshot.web.as_ref()] {
             let run = run.context("missing deployment pipeline")?;
             let _dir = self
