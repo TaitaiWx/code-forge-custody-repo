@@ -19,6 +19,9 @@ pub(crate) struct Options {
     rollback: PathBuf,
     #[arg(long)]
     health_url: Url,
+    /// Require a JSON status field with this exact value, e.g. ready.
+    #[arg(long)]
+    expect_status: Option<String>,
     /// Readiness deadline for each revision, in seconds.
     #[arg(long,default_value_t=60,value_parser=clap::value_parser!(u64).range(1..=1800))]
     timeout: u64,
@@ -32,7 +35,56 @@ fn hook(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn ready(client: &Client, url: &Url, timeout: Duration) -> Result<()> {
+fn healthy(
+    status: reqwest::StatusCode,
+    mime: &str,
+    body: impl std::io::Read,
+    expected: Option<&str>,
+) -> bool {
+    let mime = mime.split(';').next().unwrap_or_default().trim();
+    if !matches!(status.as_u16(), 200 | 204)
+        || mime.eq_ignore_ascii_case("text/html")
+        || mime.eq_ignore_ascii_case("application/xhtml+xml")
+    {
+        return false;
+    }
+    let Some(expected) = expected else {
+        return true;
+    };
+    let mut data = Vec::new();
+    use std::io::Read;
+    body.take(65537).read_to_end(&mut data).is_ok()
+        && data.len() <= 65536
+        && serde_json::from_slice::<serde_json::Value>(&data).is_ok_and(|v| v["status"] == expected)
+}
+
+#[test]
+fn readiness_rejects_html_redirects_and_stale_status() {
+    use reqwest::StatusCode;
+    let ready = br#"{"status":"ready"}"#.as_slice();
+    assert!(!healthy(
+        StatusCode::OK,
+        "Text/HTML; charset=utf-8",
+        ready,
+        None
+    ));
+    assert!(!healthy(StatusCode::FOUND, "", ready, None));
+    assert!(!healthy(StatusCode::ACCEPTED, "", ready, None));
+    assert!(!healthy(
+        StatusCode::OK,
+        "application/json",
+        ready,
+        Some("healthy")
+    ));
+    assert!(healthy(
+        StatusCode::OK,
+        "application/json",
+        ready,
+        Some("ready")
+    ));
+}
+
+fn ready(client: &Client, url: &Url, timeout: Duration, expected: Option<&str>) -> Result<()> {
     let end = Instant::now() + timeout;
     loop {
         let remaining = end.saturating_duration_since(Instant::now());
@@ -41,7 +93,15 @@ fn ready(client: &Client, url: &Url, timeout: Duration) -> Result<()> {
             .get(url.clone())
             .timeout(remaining.min(Duration::from_secs(4)))
             .send()
-            .is_ok_and(|r| r.status().is_success())
+            .is_ok_and(|mut r| {
+                let mime = r
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default()
+                    .to_owned();
+                healthy(r.status(), &mime, &mut r, expected)
+            })
         {
             return Ok(());
         }
@@ -80,7 +140,14 @@ pub(crate) fn run(options: Options) -> Result<()> {
         );
     }
     let client = Client::builder().redirect(Policy::none()).build()?;
-    let wait = || ready(&client, url, Duration::from_secs(options.timeout));
+    let wait = || {
+        ready(
+            &client,
+            url,
+            Duration::from_secs(options.timeout),
+            options.expect_status.as_deref(),
+        )
+    };
     if let Err(error) = hook(&apply).and_then(|_| wait()) {
         eprintln!("release failed: {error:#}; restoring previous revision");
         hook(&rollback)
