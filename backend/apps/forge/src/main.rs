@@ -2,6 +2,7 @@ mod auth;
 mod ci;
 mod client;
 mod config;
+mod deploy;
 mod import_org;
 mod pr;
 mod repo;
@@ -51,6 +52,8 @@ enum Command {
     },
     /// Import repositories from a GitHub organization or user.
     ImportOrg(import_org::Options),
+    /// Apply a release with health checks and rollback.
+    Deploy(deploy::Options),
     /// Print the CLI version.
     Version,
 }
@@ -103,6 +106,7 @@ fn run() -> Result<()> {
         Command::Pr { command } => pr::run(command),
         Command::Ci { command } => ci::run(command),
         Command::ImportOrg(options) => import_org::run(options),
+        Command::Deploy(options) => deploy::run(options),
         Command::Version => {
             println!("forge {VERSION}");
             Ok(())

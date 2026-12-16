@@ -12,6 +12,7 @@ StateDirectoryMode=0700
 RuntimeDirectory=forged-agent
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=restart
+LoadCredential=allowed-signers:/etc/forged/allowed_signers
 LoadCredential=forge-token:/etc/forged-ci-update/forge-token
 ExecStart=/usr/local/bin/forged-agent
 Restart=on-failure

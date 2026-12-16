@@ -61,23 +61,18 @@ jobs:
             fi
           done
           du -sh "$incremental"
-          install -d dist/forge-linux-amd64 dist/forge-agent-linux-amd64
-          install -m 0755 backend/target/release/forged-agent dist/forge-agent-linux-amd64/
-          (cd dist/forge-agent-linux-amd64 && printf '%s\n' "$FORGED_COMMIT" > COMMIT && sha256sum COMMIT forged-agent > SHA256SUMS)
-          for component in forged forged-runner forge; do
+          install -d dist/forge-linux-amd64
+          for component in forged forged-runner forge forged-agent; do
             install -m 0755 "backend/target/release/$component" "dist/forge-linux-amd64/$component"
           done
           cd dist/forge-linux-amd64
           printf '%s\n' "$FORGED_COMMIT" > COMMIT
-          sha256sum COMMIT forged forged-runner forge > SHA256SUMS
+          sha256sum COMMIT forged forged-runner forge forged-agent > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
+          sign: 'true'
           name: forge-linux-amd64
           path: dist/forge-linux-amd64
-      - uses: actions/upload-artifact@v4
-        with:
-          name: forge-agent-linux-amd64
-          path: dist/forge-agent-linux-amd64
 
   verify:
     name: Verify downloaded binaries
@@ -90,22 +85,12 @@ jobs:
         with:
           name: forge-linux-amd64
           path: dist/forge-linux-amd64
-      - uses: actions/download-artifact@v4
-        with:
-          name: forge-agent-linux-amd64
-          path: dist/forge-agent-linux-amd64
-      - name: Verify the Forge host agent
-        run: |
-          cd dist/forge-agent-linux-amd64
-          sha256sum -c SHA256SUMS
-          test "$(cat COMMIT)" = "$FORGED_COMMIT"
-          test "$(./forged-agent --version)" = "forged-agent $FORGED_COMMIT"
       - name: Check provenance and service startup
         run: |
           cd dist/forge-linux-amd64
           sha256sum -c SHA256SUMS
           test "$(cat COMMIT)" = "$FORGED_COMMIT"
-          for component in forged forged-runner forge; do
+          for component in forged forged-runner forge forged-agent; do
             test "$("./$component" --version)" = "$component $FORGED_COMMIT"
           done
           ./forged self-test

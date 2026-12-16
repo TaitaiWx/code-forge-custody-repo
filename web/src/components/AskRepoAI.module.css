@@ -49,14 +49,18 @@
 }
 .detail-compact { font-size: 0.75rem; line-height: 1rem; }
 .detail-muted { margin-bottom: var(--space-1); color: rgb(var(--c-fg-muted)); }
-.list > :not([hidden]) ~ :not([hidden]) { margin-top: var(--space-1); margin-bottom: 0; }
+.list { display: grid; gap: var(--space-3); list-style: none; padding: 0; }
 .item {
   font-family: JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: .6875rem;
+  display: grid;
+  gap: var(--space-1);
+  font-size: .8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .caption-snippet {
-  margin-left: var(--space-2);
-  word-break: break-all;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: rgb(var(--c-fg-subtle));
 }
 .detail-model { font-size: .6875rem; color: rgb(var(--c-fg-subtle)); }

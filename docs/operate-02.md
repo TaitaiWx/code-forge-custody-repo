@@ -149,7 +149,7 @@ python3 backend/tests/performance/mixed.py \
   --repo-mib 8 --artifact-kib 1024 --secret-protection
 ```
 
-每个仓库至少一个 Runner。`--runner-concurrency` 指定每个 Runner 的并发上限，默认 1。记录拓扑、版本、参数、完成率、各阶段 P50、P95 与失败原因。在同一 Linux 主机加 `--server-cgroup /sys/fs/cgroup/服务目录`，每 200 ms 采样 `memory.stat` 的 `anon`，涵盖 Git 子进程，排除文件缓存。单独记录主进程 `VmHWM`、数据库及 Runner 用量。创建至领单、领单至结束取自服务端的秒级时间戳。脚本用合成仓库、账号和 Runner，退出时清理测试资源。复测 SQLite 与 PostgreSQL 时保持版本、拓扑参数和仓库规模一致。
+可加 `--source /path/to/trusted.git` 将已有 Git 历史复制到隔离私有仓库，源仓库须可信且没有 `.forge`。每个仓库至少一个 Runner。`--runner-concurrency` 指定每个 Runner 的并发上限，默认 1。记录拓扑、版本、参数、完成率、各阶段 P50、P95 与失败原因。在同一 Linux 主机加 `--server-cgroup /sys/fs/cgroup/服务目录`，每 200 ms 采样 `memory.stat` 的 `anon`，涵盖 Git 子进程，排除文件缓存。单独记录主进程 `VmHWM`、数据库及 Runner 用量。创建至领单、领单至结束取自服务端的秒级时间戳。脚本用合成仓库、账号和 Runner，退出时清理测试资源。复测 SQLite 与 PostgreSQL 时保持版本、拓扑参数和仓库规模一致。
 
 ## 日常排查
 

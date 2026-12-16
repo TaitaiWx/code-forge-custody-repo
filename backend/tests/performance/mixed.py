@@ -183,16 +183,27 @@ def commit(forge, directory, message):
 def seed_repositories(stack, forge, root, label, args):
     seed = root / "seed"
     seed.mkdir()
-    forge.git(seed, "init", "-qb", "main")
+    if args.source:
+        forge.git(root, "clone", "--quiet", "--no-local", "--single-branch", "--no-tags", "--", str(args.source.resolve(strict=True)), str(seed))
+        forge.git(seed, "switch", "-qC", "main")
+        forge.git(seed, "remote", "remove", "origin")
+        if (seed / ".forge").exists() or (seed / ".forge").is_symlink():
+            raise RuntimeError("use a source without existing Forge workflows")
+    else:
+        forge.git(seed, "init", "-qb", "main")
     workflow = seed / ".forge" / "workflow.yaml"
     workflow.parent.mkdir()
     workflow.write_text(WORKFLOW.replace("__LABEL__", label))
-    (seed / "README.md").write_text("Forge mixed workload source data\n")
+    if not args.source:
+        (seed / "README.md").write_text("Forge mixed workload source data\n")
     payload_source = random.Random(743882)
     for index in range(args.repo_mib):
-        (seed / f"workload-{index:03}.bin").write_bytes(payload_source.randbytes(1024 * 1024))
+        with (seed / f"workload-{index:03}.bin").open("xb") as out:
+            out.write(payload_source.randbytes(1024 * 1024))
     artifact = payload_source.randbytes(args.artifact_kib * 1024)
-    (seed / "sample.bin").write_bytes(artifact)
+    with (seed / "sample.bin").open("xb") as out:
+        out.write(artifact)
+    forge.git(seed, "add", "-f", ".forge/workflow.yaml", "sample.bin")
     commit(forge, seed, "Seed benchmark repository")
 
     targets = []
@@ -272,7 +283,8 @@ def measure_journey(forge, root, target, trial, expected_digest, runners, timeou
         timed("repo_read", forge.api, "GET", repo)
         timed("git_clone", forge.git, directory, "clone", "--quiet", "--branch", "main", remote, ".")
         forge.git(directory, "switch", "-qc", branch)
-        (directory / f"change-{trial}.txt").write_text(f"Independent change {trial}\n")
+        with (directory / f"change-{trial}.txt").open("x") as out:
+            out.write(f"Independent change {trial}\n")
         commit(forge, directory, f"Benchmark change {trial}")
         commit_sha = forge.git(directory, "rev-parse", "HEAD")
         pushed_at = time.monotonic()
@@ -357,6 +369,7 @@ def main():
     parser.add_argument("--runners", type=positive_int, default=4)
     parser.add_argument("--runner-concurrency", type=positive_int, default=1)
     parser.add_argument("--repositories", type=positive_int, default=4)
+    parser.add_argument("--source", type=Path, help="trusted local Git repository to clone into isolated private benchmark repositories")
     parser.add_argument("--repo-mib", type=positive_int, default=8, help="incompressible data per repository")
     parser.add_argument("--artifact-kib", type=positive_int, default=512)
     parser.add_argument("--timeout", type=positive_int, default=180, help="seconds to wait for CI after opening a PR")

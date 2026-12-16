@@ -212,18 +212,25 @@ Web 发布校验提交和文件哈希后原子切换目录，首页探测失败�
 
 在发布机用 `docker build --target rust-runtime-base -t forged-runtime:24.04 .` 准备运行镜像。将仅读取源码仓库的服务账号令牌保存在 `/etc/forged-ci-update/forge-token`，由 systemd 的 `LoadCredential` 提供给更新服务。GitHub Actions 独立运行其 CI。
 
-如需通过挂载文件加密备份，先升级宿主机 Agent，再为默认容器添加 `-v /etc/forged/backup.passphrase:/run/secrets/forged-backup:ro -e FORGED_BACKUP_PASSPHRASE_FILE=/run/secrets/forged-backup`。仅允许运行账号读取，口令在独立位置托管。后续自动更新会保留此只读挂载。
+在 Agent 上设置 `FORGED_ENCRYPT_BACKUPS=true`，下次服务端切换自动挂载 `/etc/forged/backup.passphrase` 到 `/run/secrets/forged-backup`。仅允许运行账号读取，口令在独立位置托管。后续自动更新会保留此只读挂载。
 
-用 `make agent` 构建，或下载流水线的 `forge-agent-linux-amd64` 并校验 `SHA256SUMS` 和 `COMMIT`。单元默认用户为 `fwx`，需要访问 Docker 套接字和状态目录。按主机调整用户及 `forged-agent --help` 所列参数。首次启用前先关闭其他托管入口。服务端发布不会替换主机上的 Agent。
+构建机用 `ssh-keygen -t ed25519` 生成独立签名密钥。只为受信 Docker 构建 Runner 配置 `LoadCredential=artifact-key:/etc/forged/artifact-key` 和 `Environment=FORGED_RUNNER_SIGN_REPOSITORY=admin/code-forge-custody-repo`。将公钥独立分发到部署机 `/etc/forged/allowed_signers`，每行以 `forge-build ` 开头再接 OpenSSH 公钥。Runner 仅对指定仓库 main 推送中声明 `sign: 'true'` 的制品签署 SHA256SUMS。签名绑定制品名、作业号和提交，Agent 拒绝未签名、篡改或重放的归档。
+
+首次安装从可信源码构建 Agent 和 Runner，放入 `/usr/local/lib/forged-host/<提交>/`，建立同目录 `current` 相对软链接。Agent 和各 Runner 单元使用 `current/` 下的程序，保留原参数。服务端和 Web 自动切换。宿主组件由维护者执行下列命令，检查新服务端版本、签名并排空 CI，逐一重启运行中的 Runner 和 Agent，失败回退。更新前保留上一版。
 
 ```bash
-sudo install -m 0755 forged-agent /usr/local/bin/
+sudo ln -s /usr/local/lib/forged-host/current/forged-agent /usr/local/bin/
 sudo install -m 0644 resources/systemd/forged-agent.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemd-run --wait --pipe --collect -p User=fwx \
   -p LoadCredential=forge-token:/etc/forged-ci-update/forge-token \
+  -p LoadCredential=allowed-signers:/etc/forged/allowed_signers \
   -E STATE_DIRECTORY=/var/lib/forged-ci-update /usr/local/bin/forged-agent --check
 sudo systemctl enable --now forged-agent.service
+sudo systemd-run --wait --pipe --collect \
+  -p LoadCredential=allowed-signers:/etc/forged/allowed_signers \
+  -p LoadCredential=forge-token:/etc/forged-ci-update/forge-token \
+  -E STATE_DIRECTORY=/var/lib/forged-ci-update /usr/local/bin/forged-agent --sync-host "$COMMIT"
 ```
 
 `--check` 只读验证运行中的服务、前端首页、main 对应流水线和制品。用 `journalctl -u forged-agent` 查看日志。`systemctl stop forged-agent` 同时停止 Forge，维护前先排空 CI。启动时若有未完成的切换，Agent 会恢复原容器和 Web 目录并检查就绪状态。systemd 监控 Agent 的 45 秒 Watchdog 心跳。

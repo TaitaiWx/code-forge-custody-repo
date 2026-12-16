@@ -1,7 +1,7 @@
 import { Alert, Button, Checkbox, FormField, Input, LoadingState, TextLink } from 'minerva-design'
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link, useParams } from 'react-router-dom'
-import { ApiError, Deployments as DeployAPI, Environments as EnvAPI, type Deployment, type Environment, type EnvironmentRow } from '../api'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { ApiError, Pipelines, Deployments as DeployAPI, Environments as EnvAPI, type Deployment, type Environment, type EnvironmentRow } from '../api'
 import { confirm } from '../components/Confirm'
 import { Icon } from '../components/Icon'
 import RelativeTime from '../components/RelativeTime'
@@ -23,6 +23,7 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
   const { canManageEnvironment } = useRepositoryAccess()
   const t = useT()
   const toast = useToast()
+  const navigate = useNavigate()
   const base = repositoryPage(owner, name)
   const [data, setData] = useState<{ environments: EnvironmentRow[]; history: Deployment[]; filter: string; before?: number }>()
   const [filter, setFilter] = useState('')
@@ -72,6 +73,25 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
     finally { setPending(null) }
   }
 
+  async function redeploy(deployment: Deployment) {
+    const pipeline = deployment.pipeline_id
+    if (!pipeline || pending !== null || !canManageEnvironment) return
+    const sha = deployment.commit_sha.slice(0, 8)
+    if (!await confirm({
+      title: t('deploy.redeploy'),
+      body: t('deploy.redeployConfirm', { sha, environment: deployment.environment_name, pipeline }),
+      confirmLabel: t('deploy.redeploy'),
+      danger: true,
+      requireText: sha,
+    })) return
+    setPending(deployment.id)
+    try {
+      const { new_pipeline_id } = await Pipelines.retry(owner, name, pipeline)
+      navigate(base + '/pipelines/' + new_pipeline_id)
+    } catch (err) { toast.error(err instanceof ApiError ? err.message : t('common.failed')) }
+    finally { setPending(null) }
+  }
+
   async function remove(environment: string) {
     if (!await confirm(t('deploy.deleteConfirm', { environment }))) return
     try {
@@ -86,7 +106,12 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
   const currentPage = data?.filter === filter && data.before === before
   const first = !!data && environments.length === 0
   const showCreate = canManageEnvironment && (first || editor === '')
-  const latestIds = new Set(environments.map(row => row.latest?.id))
+  const latest = new Map(environments.map(row => [row.environment.id, row.latest]))
+  function canRedeploy(deployment: Deployment) {
+    const current = latest.get(deployment.environment_id)
+    return canManageEnvironment && !!deployment.pipeline_id && deployment.state === 'success'
+      && !!current && current.id !== deployment.id && current.state !== 'pending' && current.state !== 'in_progress'
+  }
   function approvalActions(deployment: Deployment) {
     if (!canManageEnvironment || deployment.state !== 'pending') return null
     return <div className={styles.actions}>
@@ -169,8 +194,12 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
                 {deployment.approved_by_name && <span>{t(deployment.state === 'rejected' ? 'deploy.rejectedBy' : 'deploy.approvedBy', { author: deployment.approved_by_name })}</span>}
                 {deployment.log_url && /^https?:\/\//i.test(deployment.log_url) && <TextLink href={deployment.log_url} target="_blank" rel="noreferrer">{t('deploy.log')}</TextLink>}
               </div>
-              <RelativeTime date={deployment.created_at} />
-              {!latestIds.has(deployment.id) && approvalActions(deployment)}
+              <div className={styles.revision}>
+                <RelativeTime date={deployment.created_at} />
+                {canRedeploy(deployment) && <Button size="small" variant="outline" disabled={pending !== null}
+                  onClick={() => redeploy(deployment)}>{t('deploy.redeploy')}</Button>}
+              </div>
+              {latest.get(deployment.environment_id)?.id !== deployment.id && approvalActions(deployment)}
             </li>)}
           </ol>}
           {(cursors.length > 0 || data.history.length > pageSize) && <div className={styles.actions}>

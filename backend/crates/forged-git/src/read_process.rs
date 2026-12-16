@@ -213,6 +213,10 @@ pub struct ReadRepository {
 }
 
 impl ReadRepository {
+    pub fn repository_id(&self) -> i64 {
+        self.id
+    }
+
     pub(crate) fn require_live_objects(&self) -> Result<()> {
         ensure!(
             self.candidate_objects.is_none(),

@@ -41,6 +41,8 @@ pub struct Artifact {
     size: u64,
     name: String,
     job_id: u64,
+    #[serde(skip)]
+    signature: Option<Box<Artifact>>,
 }
 
 pub struct Api {
@@ -247,17 +249,32 @@ impl Api {
             ("forge-linux-amd64", job("binaries")?)
         };
         let list: Vec<Artifact> = self.repo(&format!("{path}/artifacts")).await?;
-        let mut artifacts = list
-            .into_iter()
-            .filter(|a| a.name == name && a.job_id == id);
+        let mut artifacts = list.iter().filter(|a| a.name == name && a.job_id == id);
         let artifact = artifacts.next().context("missing deployment artifact")?;
         ensure!(
             artifacts.next().is_none() && artifact.id > 0 && (1..=LIMIT).contains(&artifact.size),
             "invalid deployment artifact"
         );
-        Ok(Some(artifact))
+        let sig_name = format!("{name}.sig");
+        let mut matching = list
+            .into_iter()
+            .filter(|a| a.job_id == id && (a.name == name || a.name == sig_name));
+        let mut item = matching.next().context("missing artifact")?;
+        let mut signature = matching.next().context("missing detached signature")?;
+        if item.name != name {
+            std::mem::swap(&mut item, &mut signature);
+        }
+        ensure!(
+            matching.next().is_none()
+                && signature.name == sig_name
+                && signature.id > 0
+                && (1..=8192).contains(&signature.size),
+            "invalid signature artifact"
+        );
+        item.signature = Some(Box::new(signature));
+        Ok(Some(item))
     }
-    pub async fn extract(&self, dir: &Path, a: &Artifact, run: &Run) -> Result<()> {
+    async fn download(&self, archive: &Path, a: &Artifact) -> Result<()> {
         let mut r = self
             .get(&format!("/api/ci/artifacts/download/{}", a.id))
             .timeout(Duration::from_secs(60))
@@ -265,9 +282,9 @@ impl Api {
             .await?
             .error_for_status()?;
         ensure!(r.status() == 200, "invalid download response");
-        let archive = dir.join("artifact.tar.gz");
+
         let mut file =
-            BufWriter::with_capacity(256 * 1024, tokio::fs::File::create_new(&archive).await?);
+            BufWriter::with_capacity(256 * 1024, tokio::fs::File::create_new(archive).await?);
         let mut left = a.size;
         while let Some(chunk) = r.chunk().await? {
             left = left
@@ -277,12 +294,26 @@ impl Api {
         }
         ensure!(left == 0, "incomplete artifact");
         file.flush().await?;
-        drop(file);
+        Ok(())
+    }
+    pub async fn extract(&self, dir: &Path, a: &Artifact, run: &Run) -> Result<()> {
+        let archive = dir.join("artifact.tar.gz");
+        let sig = dir.join("manifest.sig");
+        tokio::try_join!(
+            self.download(&archive, a),
+            self.download(&sig, a.signature.as_deref().context("missing signature")?)
+        )?;
+        let trusted = std::path::PathBuf::from(
+            std::env::var_os("CREDENTIALS_DIRECTORY").context("missing systemd credentials")?,
+        )
+        .join("allowed-signers");
+        let namespace = format!("forge-{}-{}-{}", a.name, a.job_id, run.commit_sha);
         let sha = run.commit_sha.clone();
         let web = run.web();
         let dir = dir.to_owned();
         tokio::task::spawn_blocking(move || {
             artifact::unpack(&archive, &dir, &sha, web)?;
+            artifact::verify(&dir, &trusted, &namespace)?;
             std::fs::remove_file(archive)?;
             Ok::<_, anyhow::Error>(())
         })
