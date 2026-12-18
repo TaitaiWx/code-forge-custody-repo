@@ -180,7 +180,7 @@ forged --data-dir /var/lib/forged migrate-objects --to=s3
 
 ## 升级与回退
 
-首版只包含一份 `0001_initial_schema.sql`。使用独立数据目录和空的 SQLite 数据库或 PostgreSQL schema 初始化。`forged schema status` 显示的是结构迁移记录，产品版本由发布标签标识。开发库不支持原地升级。需要保留的仓库、账号和制品先做联合备份，在隔离环境导入并核对后再切换，禁止直接改写迁移记录。
+首次安装使用独立数据目录和空的 SQLite 数据库或 PostgreSQL schema。`forged schema status` 显示数据库迁移记录。已有 `0001_initial_schema.sql` 基线的实例按下列步骤应用 `0002_lfs_locks.sql`。遇到未知迁移时先停止升级，在隔离环境核对备份和结构，禁止直接改写迁移记录。
 
 1. 记录原版本、镜像摘要、服务配置、卷路径和容器 UID/GID。排空或取消在途 CI，在维护窗口停止所有 Forge 副本、Runner、镜像同步及外部写入。
 2. 保留原二进制或镜像，备份数据库、完整数据目录和对象桶。PostgreSQL 使用目标一致的数据库转储或 PITR 恢复点。将快照保存到独立存储。 [备份与恢复](operate-02.md#备份与恢复)
