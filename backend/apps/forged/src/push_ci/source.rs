@@ -1,6 +1,10 @@
 use anyhow::{Context, Result, ensure};
-use forged_git::ReadRepository;
-use tokio::io::AsyncReadExt;
+use forged_git::{GitProcess, ReadRepository};
+use std::sync::Arc;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::{ChildStdin, ChildStdout},
+};
 
 use super::object_id;
 
@@ -23,7 +27,7 @@ pub(super) fn workflow_path(path: &str) -> bool {
 pub(super) enum ExactWorkflowSource {
     Missing,
     Invalid,
-    Source(Vec<u8>),
+    Source(Arc<Vec<u8>>),
 }
 
 pub(super) async fn exact_workflow_source(
@@ -31,6 +35,12 @@ pub(super) async fn exact_workflow_source(
     commit: &str,
     path: &str,
 ) -> Result<ExactWorkflowSource> {
+    if let Some(index) = workflow_index(repo, commit)
+        && let Some(files) = index.get()
+        && let Some(file) = files.iter().find(|file| file.path == path)
+    {
+        return read_source(repo, file).await;
+    }
     let pathspec = format!(":(literal){path}");
     let Some(listing) = read_bounded(
         repo,
@@ -49,16 +59,15 @@ pub(super) async fn exact_workflow_source(
     let Some(file) = entry.workflow_file(path.to_owned()) else {
         return Ok(ExactWorkflowSource::Invalid);
     };
-    let Some(data) = read_bounded(
-        repo,
-        &["cat-file", "blob", &file.object],
-        file.size,
-        "read queued workflow blob",
-    )
-    .await?
-    else {
-        return Ok(ExactWorkflowSource::Invalid);
-    };
+    read_source(repo, &file).await
+}
+
+async fn read_source(repo: &ReadRepository, file: &WorkflowFile) -> Result<ExactWorkflowSource> {
+    let mut batch = None;
+    let data = file.read_cached(repo, &mut batch).await?;
+    if let Some(batch) = batch {
+        batch.finish().await?;
+    }
     Ok(ExactWorkflowSource::Source(data))
 }
 
@@ -68,7 +77,7 @@ pub(super) async fn read_bounded(
     limit: u64,
     operation: &str,
 ) -> Result<Option<Vec<u8>>> {
-    let mut process = repo.spawn_read(args)?;
+    let mut process = repo.spawn_read(args).await?;
     let mut output = Vec::new();
     process
         .take_stdout()
@@ -93,10 +102,94 @@ struct TreeEntry<'a> {
     name: &'a str,
 }
 
+#[derive(Clone)]
 pub(super) struct WorkflowFile {
     pub(super) path: String,
     pub(super) object: String,
     pub(super) size: u64,
+}
+
+pub(super) struct WorkflowBlobs {
+    child: GitProcess,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+
+impl WorkflowBlobs {
+    pub(super) async fn open(repo: &ReadRepository) -> Result<Self> {
+        let mut child = repo.spawn_blob_reader().await?;
+        let input = child.take_stdin().context("missing workflow batch input")?;
+        let output = child
+            .take_stdout()
+            .context("missing workflow batch output")?;
+        Ok(Self {
+            child,
+            input,
+            output: BufReader::new(output),
+        })
+    }
+
+    pub(super) async fn read(&mut self, file: &WorkflowFile) -> Result<Vec<u8>> {
+        ensure!(
+            file.size <= MAX_WORKFLOW_BYTES && object_id(&file.object),
+            "invalid workflow blob"
+        );
+        self.input
+            .write_all(format!("{}\n", file.object).as_bytes())
+            .await?;
+        let expected = format!("{} blob {}\n", file.object, file.size);
+        let mut header = Vec::with_capacity(expected.len());
+        (&mut self.output)
+            .take(128)
+            .read_until(b'\n', &mut header)
+            .await?;
+        ensure!(header == expected.as_bytes(), "unexpected workflow blob");
+        let mut data = vec![0; file.size as usize];
+        self.output.read_exact(&mut data).await?;
+        ensure!(
+            self.output.read_u8().await? == b'\n',
+            "invalid workflow delimiter"
+        );
+        Ok(data)
+    }
+
+    pub(super) async fn finish(mut self) -> Result<()> {
+        drop(self.input);
+        ensure!(self.child.wait().await?.success(), "workflow batch failed");
+        Ok(())
+    }
+}
+
+impl WorkflowFile {
+    pub(super) async fn read_cached(
+        &self,
+        repo: &ReadRepository,
+        blobs: &mut Option<WorkflowBlobs>,
+    ) -> Result<Arc<Vec<u8>>> {
+        static BLOBS: crate::object_cache::Slots<Arc<Vec<u8>>, 128> =
+            crate::object_cache::Slots::new();
+        let slot = if self.size <= 65536 {
+            BLOBS.get(format!("{}/{}", repo.repository_id(), self.object))
+        } else {
+            Arc::default()
+        };
+        let data = slot
+            .get_or_try_init(|| async {
+                if blobs.is_none() {
+                    *blobs = Some(WorkflowBlobs::open(repo).await?);
+                }
+                let batch = blobs.as_mut().context("missing workflow batch")?;
+                batch
+                    .read(self)
+                    .await
+                    .with_context(|| format!("read workflow {}", self.path))
+                    .map(Arc::new)
+            })
+            .await?
+            .clone();
+        ensure!(data.len() as u64 == self.size, "unexpected workflow size");
+        Ok(data)
+    }
 }
 
 impl TreeEntry<'_> {
@@ -202,7 +295,40 @@ impl WorkflowSources {
     }
 }
 
+fn workflow_index(
+    repo: &ReadRepository,
+    commit: &str,
+) -> Option<Arc<tokio::sync::OnceCell<Vec<WorkflowFile>>>> {
+    static INDEX: crate::object_cache::Slots<Vec<WorkflowFile>, 256> =
+        crate::object_cache::Slots::new();
+    object_id(commit).then(|| INDEX.get(format!("{}/{}", repo.repository_id(), commit)))
+}
+
 pub(super) async fn discover_workflow_files(
+    repo: &ReadRepository,
+    commit: &str,
+    mode: WorkflowDiscovery,
+) -> Result<WorkflowSources> {
+    let index = workflow_index(repo, commit);
+    if let Some(files) = index.as_ref().and_then(|slot| slot.get()) {
+        return Ok(WorkflowSources {
+            files: files.clone(),
+            invalid: Vec::new(),
+        });
+    }
+    let sources = scan_workflow_files(repo, commit, mode).await?;
+    if mode == WorkflowDiscovery::ReportFailures
+        && sources.invalid.is_empty()
+        && sources.files.len() <= 16
+        && sources.files.iter().all(|file| file.path.len() <= 256)
+        && let Some(index) = index
+    {
+        let _ = index.set(sources.files.clone());
+    }
+    Ok(sources)
+}
+
+async fn scan_workflow_files(
     repo: &ReadRepository,
     commit: &str,
     mode: WorkflowDiscovery,
@@ -317,4 +443,83 @@ pub(super) async fn discover_workflow_files(
         result.files[directory_start..].sort_unstable_by(|left, right| left.path.cmp(&right.path));
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use forged_git::{RepositoryLayout, lock_repository_for_read, provision_repository};
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn workflow_batch_reads_pinned_blobs_in_discovery_order_and_rejects_mismatch()
+    -> Result<()> {
+        let root = tempfile::tempdir()?;
+        provision_repository(
+            root.path().to_owned(),
+            "team".into(),
+            "repo".into(),
+            1,
+            RepositoryLayout::Id,
+        )
+        .await
+        .expect("provision repository")
+        .complete(true)
+        .await?;
+        let lock = lock_repository_for_read(root.path(), 1, Duration::from_secs(5)).await?;
+        let git = lock
+            .open("team", "repo")
+            .await?
+            .context("missing repository")?;
+        let body = format!("# {}\non: pull_request\n", "a".repeat(200_000));
+        let files = [
+            (".forge/workflow.yml", "on: push\n"),
+            (".forge/workflows/a.yml", ""),
+            (".forge/workflows/z.yaml", body.as_str()),
+        ];
+        let seed = git
+            .prepare_initial_commit(&files, "author", "a@example.test", "workflows")
+            .await?;
+        let repo = seed.repository();
+        let sources =
+            discover_workflow_files(repo, seed.oid(), WorkflowDiscovery::ReportFailures).await?;
+        assert!(sources.invalid.is_empty());
+        assert_eq!(sources.files.len(), files.len());
+        let index = workflow_index(repo, seed.oid()).unwrap();
+        assert_eq!(index.get().unwrap().len(), files.len());
+        assert!(workflow_index(repo, "main").is_none());
+        assert!(
+            workflow_index(repo, &"b".repeat(40))
+                .unwrap()
+                .get()
+                .is_none()
+        );
+        for (path, body) in files {
+            let ExactWorkflowSource::Source(data) =
+                exact_workflow_source(repo, seed.oid(), path).await?
+            else {
+                anyhow::bail!("missing indexed workflow {path}");
+            };
+            assert_eq!(data.as_slice(), body.as_bytes());
+        }
+        assert!(matches!(
+            exact_workflow_source(repo, seed.oid(), ".forge/workflows/not-present.yml").await?,
+            ExactWorkflowSource::Missing
+        ));
+        let mut batch = WorkflowBlobs::open(repo).await?;
+        for (file, (path, body)) in sources.files.iter().zip(files) {
+            assert_eq!(file.path, path);
+            assert_eq!(batch.read(file).await?, body.as_bytes());
+        }
+        batch.finish().await?;
+        let mut missing = sources.files.into_iter().last().unwrap();
+        missing.object = "0".repeat(40);
+        let mut batch = WorkflowBlobs::open(repo).await?;
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), batch.read(&missing))
+                .await?
+                .is_err()
+        );
+        Ok(())
+    }
 }

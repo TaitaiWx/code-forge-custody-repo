@@ -20,7 +20,7 @@ use axum::{
 };
 use forged_store::{
     MAX_RUNNER_LOG_LINE_BYTES, MAX_RUNNER_LOG_LINES, RUNNER_HEARTBEAT_GRACE, RUNNER_JOB_LEASE,
-    Runner, RunnerCompletion, RunnerExecutor, RunnerJobContext, RunnerJobLog, Store,
+    Runner, RunnerClaim, RunnerCompletion, RunnerExecutor, RunnerJobContext, RunnerJobLog, Store,
 };
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -39,6 +39,7 @@ const LEASE_SWEEP_INTERVAL: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
 struct RunnerService {
+    lfs_downloads: tokio::sync::mpsc::Sender<i64>,
     store: Store,
     repositories: Arc<PathBuf>,
     data_dir: Arc<PathBuf>,
@@ -90,6 +91,7 @@ fn protocol_router(
         .route("/api/runners/heartbeat", post(heartbeat))
         .route("/api/runners/claim", post(claim))
         .route("/api/runners/jobs/{id}/source", get(source::pack))
+        .route("/api/runners/jobs/{id}/lfs", get(source::lfs))
         .route("/api/runners/jobs/{id}/workflow", get(source::workflow))
         .route("/api/runners/jobs/{id}/variables", get(secrets::variables))
         .route("/api/runners/jobs/{id}/log", post(append_log))
@@ -106,6 +108,7 @@ fn protocol_router(
         )
         .layer(axum::middleware::map_response(security_headers))
         .with_state(RunnerService {
+            lfs_downloads: super::lfs::track_downloads(store.clone(), &uploads),
             store,
             repositories: Arc::new(config.repos_dir()),
             data_dir: Arc::new(config.data_dir.clone()),
@@ -167,26 +170,6 @@ async fn claim(
     State(state): State<RunnerService>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    let runner = state.authenticate(&headers).await?;
-    state.allow_mutation().await?;
-    if runner.poll_heartbeat_due()
-        && !state
-            .store
-            .heartbeat_runner(runner.id)
-            .await
-            .map_err(store_unavailable)?
-    {
-        return Err(unauthorized_runner());
-    }
-    if !runner.disabled_reason.is_empty() {
-        return Err(private_response(
-            (
-                StatusCode::FORBIDDEN,
-                Json(json!({"error": format!("runner disabled: {}", runner.disabled_reason)})),
-            )
-                .into_response(),
-        ));
-    }
     let pinned = headers
         .get(PINNED_WORKFLOW_HEADER)
         .is_some_and(|value| value == "1");
@@ -202,13 +185,68 @@ async fn claim(
         Some("3") => 3,
         _ => 0,
     };
-    let Some(job) = state
-        .store
-        .claim_next_job_for_runner(runner.id, pinned, sha256, supported_service_level)
-        .await
-        .map_err(store_unavailable)?
-    else {
-        return Ok(private_response(StatusCode::NO_CONTENT.into_response()));
+    let deadline = headers
+        .get("prefer")
+        .is_some_and(|value| value == "wait=2")
+        .then(|| tokio::time::Instant::now() + Duration::from_secs(2));
+    let mut backoff = Duration::from_millis(8);
+    let job = loop {
+        let runner = state.authenticate(&headers).await?;
+        state.allow_mutation().await?;
+        if runner.poll_heartbeat_due()
+            && !state
+                .store
+                .heartbeat_runner(runner.id)
+                .await
+                .map_err(store_unavailable)?
+        {
+            return Err(unauthorized_runner());
+        }
+        if !runner.disabled_reason.is_empty() {
+            return Err(private_response(
+                (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({"error": format!("runner disabled: {}", runner.disabled_reason)})),
+                )
+                    .into_response(),
+            ));
+        }
+        let changed = state.store.runner_jobs_changed();
+        let outcome = state
+            .store
+            .claim_next_job_for_runner(&runner, pinned, sha256, supported_service_level)
+            .await
+            .map_err(store_unavailable)?;
+        if let RunnerClaim::Job(job) = outcome {
+            break job;
+        }
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        if let Some(deadline) = deadline {
+            let now = tokio::time::Instant::now();
+            let contended = matches!(outcome, RunnerClaim::Contended);
+            let wake = if contended {
+                let wake = deadline.min(now + backoff);
+                backoff = (backoff * 2).min(Duration::from_millis(128));
+                wake
+            } else {
+                deadline
+            };
+            if now < deadline {
+                tokio::select! {
+                    _=changed=>{},
+                    _=state.store.runner_claim_finished(),if contended=>{},
+                    _=tokio::time::sleep_until(wake)=>{},
+                }
+                if tokio::time::Instant::now() < deadline {
+                    continue;
+                }
+            }
+            response.headers_mut().insert(
+                "preference-applied",
+                axum::http::HeaderValue::from_static("wait=2"),
+            );
+        }
+        return Ok(private_response(response));
     };
     Ok(private_response(
         Json(json!({
@@ -298,9 +336,20 @@ async fn status(
     Path(id): Path<String>,
     request: Request,
 ) -> Result<Response, Response> {
-    let access = state.job_access(request.headers(), &id).await?;
-    state.allow_mutation().await?;
+    let access = state.job_credentials(request.headers(), &id).await?;
+    let watch = request
+        .headers()
+        .get("prefer")
+        .is_some_and(|v| v == "wait=12")
+        .then(|| state.store.runner_job_canceled(access.job_id));
+    state.require_lease(&access).await?;
     let update: JobStatus = read_json(request, 4096).await?;
+    if update.status == "running"
+        && let Some(canceled) = watch
+    {
+        let _ = tokio::time::timeout(Duration::from_secs(12), canceled).await;
+    }
+    state.allow_mutation().await?;
     let current = match update.status.as_str() {
         "running" => {
             let renewed = state
@@ -392,7 +441,7 @@ impl RunnerService {
         }
     }
 
-    async fn job_access(&self, headers: &HeaderMap, job: &str) -> Result<JobAccess, Response> {
+    async fn job_credentials(&self, headers: &HeaderMap, job: &str) -> Result<JobAccess, Response> {
         let runner = self.authenticate(headers).await?;
         let job_id = job
             .parse::<i64>()
@@ -404,20 +453,40 @@ impl RunnerService {
             .and_then(|value| value.to_str().ok())
             .filter(|token| !token.is_empty() && token.len() <= 256)
             .ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "job token required"))?;
+        Ok(JobAccess {
+            runner_id: runner.id,
+            job_id,
+            token: token.to_owned(),
+        })
+    }
+
+    async fn running_job(
+        &self,
+        headers: &HeaderMap,
+        job: &str,
+    ) -> Result<(JobAccess, RunnerJobContext), Response> {
+        let access = self.job_credentials(headers, job).await?;
+        let context = self.context(&access).await?;
+        Ok((access, context))
+    }
+
+    async fn job_access(&self, headers: &HeaderMap, job: &str) -> Result<JobAccess, Response> {
+        let access = self.job_credentials(headers, job).await?;
+        self.require_lease(&access).await?;
+        Ok(access)
+    }
+
+    async fn require_lease(&self, access: &JobAccess) -> Result<(), Response> {
         if self
             .store
-            .check_runner_lease(runner.id, job_id, token)
+            .check_runner_lease(access.runner_id, access.job_id, &access.token)
             .await
             .map_err(store_unavailable)?
             .is_none()
         {
             return Err(lease_lost());
         }
-        Ok(JobAccess {
-            runner_id: runner.id,
-            job_id,
-            token: token.to_owned(),
-        })
+        Ok(())
     }
 
     async fn context(&self, access: &JobAccess) -> Result<RunnerJobContext, Response> {

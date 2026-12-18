@@ -122,50 +122,52 @@ impl ReadRepository {
     pub async fn branch_tips(&self, source: &str, target: &str) -> Result<Option<[String; 2]>> {
         let source = stored_branch_ref(source).ok_or(CompareError::InvalidRef)?;
         let target = stored_branch_ref(target).ok_or(CompareError::InvalidRef)?;
-        self.ref_tips(source, target).await
+        self.ref_tips(&source, &target).await
     }
 
     pub async fn merged_pull_tips(&self, id: i64) -> Result<Option<[String; 2]>> {
         let [base, head] = pull_refs(id);
-        self.ref_tips(base, head).await
+        self.ref_tips(&base, &head).await
     }
 
-    async fn ref_tips(&self, source: String, target: String) -> Result<Option<[String; 2]>> {
-        let args = [
-            "for-each-ref",
-            "--count=2",
-            "--format=%(refname)%00%(objecttype)%00%(objectname)%00%(symref)",
-            "--",
-            &source,
-            &target,
-        ];
-        let (status, output) = timeout(REF_TIMEOUT, self.compare_output(&args, 8192))
-            .await
-            .map_err(|_| CompareError::TimedOut)??;
-        ensure!(status.success(), "could not read pull request branches");
-        let mut tips = [None, None];
-        for line in std::str::from_utf8(&output)?.lines() {
-            let mut fields = line.split('\0');
-            let name = fields.next().unwrap_or_default();
-            let index = if name == source {
-                0
-            } else if name == target {
-                1
-            } else {
-                // A pattern can also match descendants of a missing branch.
-                continue;
-            };
-            if fields.next() != Some("commit") {
-                return Ok(None);
-            }
-            let oid = fields.next().context("missing branch object ID")?;
-            if fields.next() != Some("") || !valid_oid(oid, oid.len()) {
-                return Ok(None);
-            }
-            tips[index] = Some(oid.to_owned());
+    pub(crate) async fn ref_tips(&self, source: &str, target: &str) -> Result<Option<[String; 2]>> {
+        self.read_ref_tips(source, target, None).await
+    }
+
+    pub(crate) fn start_ref_reader(&self) -> Result<Option<crate::GitProcess>> {
+        if crate::GIT_VERSION.get().is_some_and(|&v| v >= (2, 43)) {
+            return self
+                .spawn_read_with_input(&[
+                    "for-each-ref",
+                    "--count=2",
+                    crate::exact_ref::FORMAT,
+                    "--stdin",
+                ])
+                .map(Some);
         }
-        let [head, base] = tips;
-        Ok(head.zip(base).map(|(head, base)| [head, base]))
+        Ok(None)
+    }
+
+    pub(crate) async fn read_ref_tips(
+        &self,
+        source: &str,
+        target: &str,
+        reader: Option<crate::GitProcess>,
+    ) -> Result<Option<[String; 2]>> {
+        let args = crate::exact_ref::pair(source, target);
+        let (status, output) = timeout(REF_TIMEOUT, async {
+            match reader {
+                Some(child) => {
+                    let input = format!("{source}\n{target}\n");
+                    crate::merge_candidate::run_bounded(child, 8192, Some(input.as_bytes())).await
+                }
+                None => self.compare_output(&args, 8192).await,
+            }
+        })
+        .await
+        .map_err(|_| CompareError::TimedOut)??;
+        ensure!(status.success(), "could not read pull request branches");
+        crate::exact_ref::commit_pair(&output, source, target)
     }
 
     /// A fork snapshot is only valid when its ref belongs to the PR's recorded fork.
@@ -209,11 +211,7 @@ impl ReadRepository {
     }
 
     async fn resolve_direct_commit(&self, reference: &str) -> Result<Option<String>> {
-        let Some(object) = self.direct_ref_object_id(reference).await? else {
-            return Ok(None);
-        };
-        let commit = self.resolve_candidate(&object).await?;
-        Ok(commit.filter(|commit| *commit == object))
+        self.direct_object(reference, true).await
     }
 
     pub async fn compare_pull_request(
@@ -472,7 +470,7 @@ impl ReadRepository {
         args: &[&str],
         limit: usize,
     ) -> Result<(ExitStatus, Vec<u8>)> {
-        let mut child = self.spawn_read(args)?;
+        let mut child = self.spawn_read(args).await?;
         let mut output = Vec::new();
         child
             .take_stdout()
@@ -527,7 +525,7 @@ fn valid_oid(oid: &str, length: usize) -> bool {
         && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn empty_tree(length: usize) -> Result<&'static str> {
+pub fn empty_tree(length: usize) -> Result<&'static str> {
     match length {
         40 => Ok("4b825dc642cb6eb9a060e54bf8d69288fbee4904"),
         64 => Ok("6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"),
@@ -668,7 +666,10 @@ fn append_patch(files: &mut [ComparedFile], index: usize, patch: &[u8]) {
     files[index].patch.push_str(&String::from_utf8_lossy(patch));
 }
 
-fn parse_raw_change(header: &str, oid_length: usize) -> Result<(&str, &str, &str, &str, &str)> {
+pub(crate) fn parse_raw_change(
+    header: &str,
+    oid_length: usize,
+) -> Result<(&str, &str, &str, &str, &str)> {
     let fields: Vec<_> = header.split_ascii_whitespace().collect();
     let &[old_mode, new_mode, old_hash, new_hash, status] = fields.as_slice() else {
         anyhow::bail!("invalid comparison change header");

@@ -15,6 +15,7 @@ pub const CLAIM_LABEL: &str = "dev.forged.ci.claim";
 pub struct State {
     pub owner: String,
     pub jobs_dir: PathBuf,
+    pub sources: crate::source::SourceCache,
     _lock: File,
 }
 
@@ -57,6 +58,7 @@ impl State {
         Ok(Self {
             owner,
             jobs_dir: dir.join("jobs"),
+            sources: Default::default(),
             _lock: lock,
         })
     }

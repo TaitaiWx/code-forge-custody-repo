@@ -1,4 +1,4 @@
-use std::{path::Path, time::Duration};
+use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use tokio::{sync::Semaphore, time::timeout};
@@ -118,7 +118,6 @@ impl ReadRepository {
     /// The caller holds the exclusive repository queue lock.
     pub async fn publish_repository_initialization(
         &self,
-        executable: &Path,
         pusher: &str,
         branch: &str,
         revision: &str,
@@ -145,7 +144,7 @@ impl ReadRepository {
             }],
         )?;
         event.initialization = Some(initialization);
-        self.publish_event(executable, event, None, None).await
+        self.publish_initial_event(event).await
     }
 
     /// Set Git HEAD after the first branch is confirmed by its reference journal.

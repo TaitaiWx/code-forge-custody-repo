@@ -96,7 +96,6 @@ function Stat({ label, value, sub }: { label: string; value: string | number; su
 
 function UsersList() {
   const t = useT()
-  const toast = useToast()
   const [page, setPage] = useState({ items: [] as AdminUser[], total: 0, limit: 50, offset: 0 })
   const [showForm, setShowForm] = useState(false)
   const [created, setCreated] = useState<AdminCreateUserResp | null>(null)

@@ -1867,6 +1867,7 @@ export type Deployment = {
   branch?: string
   state: 'pending' | 'in_progress' | 'success' | 'failed' | 'rejected'
   pipeline_id?: number
+  redeploy_job?: string
   triggered_by?: number
   triggered_by_name?: string
   approved_by?: number
@@ -1900,6 +1901,10 @@ export const Deployments = {
     api.post<Deployment>(`${repoBase(o, n)}/environments/${encodeURIComponent(env)}/deployments`, body),
   update: (o: string, n: string, id: number, body: { state: string; log_url?: string }) =>
     api.patch<Deployment>(`${repoBase(o, n)}/deployments/${id}`, body),
+  redeploy: (o: string, n: string, id: number, latest: Pick<Deployment, 'id' | 'state'>) =>
+    api.post<{ new_pipeline_id: number; deployment_id: number }>(`${repoBase(o, n)}/deployments/${id}/redeploy`, {
+      expected_latest_id: latest.id, expected_latest_state: latest.state,
+    }),
   approve: (o: string, n: string, id: number) =>
     api.post<Deployment>(`${repoBase(o, n)}/deployments/${id}/approve`),
   reject: (o: string, n: string, id: number) =>

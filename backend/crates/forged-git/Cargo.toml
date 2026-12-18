@@ -6,12 +6,15 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+forged-concurrency.workspace = true
 anyhow.workspace = true
 jiff.workspace = true
 fs2 = "0.4"
+futures-util = "0.3"
 getrandom.workspace = true
 hex.workspace = true
 libc = "0.2"
+lru = "0.18"
 regex = "1"
 sequoia-openpgp = { version = "2.6.0", default-features = false, features = ["crypto-openssl"] }
 serde.workspace = true

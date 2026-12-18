@@ -5,6 +5,7 @@ members = [
     "apps/forged-runner",
     "apps/forged-agent",
     "crates/forged-backup",
+    "crates/forged-concurrency",
     "crates/forged-git",
     "crates/forged-objectstore",
     "crates/forged-store",
@@ -24,6 +25,7 @@ argon2 = "0.5"
 jiff = { version = "1.1", default-features = false, features = ["std", "serde", "tz-system", "tzdb-zoneinfo"] }
 clap = { version = "4.5", features = ["derive"] }
 forged-backup = { path = "crates/forged-backup" }
+forged-concurrency = { path = "crates/forged-concurrency" }
 forged-git = { path = "crates/forged-git" }
 forged-objectstore = { path = "crates/forged-objectstore" }
 forged-store = { path = "crates/forged-store" }

@@ -226,6 +226,23 @@
         "parameters":[{"name":"background","in":"query","schema":{"type":"integer","enum":[1]},"description":"Queue a background scan"}],
         "responses":{"200":{"description":"Synchronous scan result or current terminal background result"},"202":{"description":"Background scan accepted"},"403":{"description":"Repository administrator required"},"503":{"description":"Historical scan unavailable"}}}
     },
+    "/api/repos/{owner}/{name}/deployments": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}],
+      "get":{"tags":["ci"],"summary":"List deployments, newest first","parameters":[
+        {"name":"env","in":"query","schema":{"type":"string"}},{"name":"before","in":"query","schema":{"type":"integer","minimum":1}},
+        {"name":"limit","in":"query","schema":{"type":"integer","default":50}}
+      ],"responses":{"200":{"description":"Deployment records. Eligible releases include redeploy_job."}}}
+    },
+    "/api/repos/{owner}/{name}/deployments/{id}/redeploy": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}],
+      "post":{"tags":["ci"],"summary":"Replay an independent deployment job at its original commit under current approvals",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["expected_latest_id","expected_latest_state"],"properties":{
+          "expected_latest_id":{"type":"integer","minimum":1},"expected_latest_state":{"type":"string","enum":["success","failed","rejected"]}
+        }}}}},
+        "responses":{"200":{"description":"New or existing deployment for this request","content":{"application/json":{"schema":{"type":"object","required":["new_pipeline_id","deployment_id"],"properties":{"new_pipeline_id":{"type":"integer"},"deployment_id":{"type":"integer"}}}}}},
+          "400":{"description":"Invalid environment snapshot"},"403":{"description":"Administrator or branch authorization required"},
+          "409":{"description":"Environment busy, stale snapshot or already deployed"},"422":{"description":"Unsupported source deployment"}}}
+    },
     "/api/repos/{owner}/{name}/pipelines/dispatch": {"post": {"tags":["ci"], "summary": "Trigger workflow_dispatch", "responses": {"200": {"description":"pipeline_id"}}}},
     "/api/ci/dependency-report": {
       "put": {

@@ -1,22 +1,16 @@
 mod churn;
 mod weekly;
 
-use std::{
-    collections::HashMap,
-    num::NonZeroUsize,
-    path::Path,
-    sync::{Arc, LazyLock, Mutex},
-    time::Duration,
-};
+use std::{collections::HashMap, path::Path, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use forged_git::ReadRepository;
 
-use lru::LruCache;
+use crate::object_cache::Slots;
 use serde::Serialize;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
-    sync::{OnceCell, Semaphore},
+    sync::Semaphore,
     time::timeout,
 };
 
@@ -78,16 +72,6 @@ pub(crate) async fn insights(repo: &ReadRepository, branch: &str) -> Result<GitS
     })
 }
 
-type Slots<T> = LazyLock<Mutex<LruCache<String, Arc<OnceCell<T>>>>>;
-
-fn cached<T>(slots: &Slots<T>, key: String) -> Arc<OnceCell<T>> {
-    slots
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert(key, Arc::default)
-        .clone()
-}
-
 async fn records(
     repo: &ReadRepository,
     args: &[&str],
@@ -95,7 +79,7 @@ async fn records(
     mut visit: impl FnMut(&[u8]) -> Result<()>,
 ) -> Result<()> {
     timeout(GIT_STATS_TIMEOUT, async {
-        let mut child = repo.spawn_read(args)?;
+        let mut child = repo.spawn_read(args).await?;
         let mut stream =
             BufReader::with_capacity(64 << 10, child.take_stdout().context("missing Git output")?);
         let mut record = Vec::new();
@@ -162,15 +146,14 @@ async fn visit_tree(
 type Totals = HashMap<&'static str, u64>;
 
 async fn language_bytes(repo: &ReadRepository, head: &str) -> Result<Totals> {
-    static CACHE: Slots<Totals> =
-        LazyLock::new(|| Mutex::new(LruCache::new(NonZeroUsize::new(128).unwrap())));
+    static CACHE: Slots<Totals, 128> = Slots::new();
     let tree = git_output(
         repo,
         &["rev-parse", "--verify", &format!("{head}^{{tree}}")],
         128,
     )
     .await?;
-    let slot = cached(&CACHE, String::from_utf8(tree)?);
+    let slot = CACHE.get(String::from_utf8(tree)?);
     let totals = slot
         .get_or_try_init(|| async {
             let mut totals = Totals::new();
@@ -191,7 +174,7 @@ async fn language_bytes(repo: &ReadRepository, head: &str) -> Result<Totals> {
 
 async fn git_output(repo: &ReadRepository, args: &[&str], limit: usize) -> Result<Vec<u8>> {
     timeout(GIT_STATS_TIMEOUT, async {
-        let mut child = repo.spawn_read(args)?;
+        let mut child = repo.spawn_read(args).await?;
         let mut data = Vec::new();
         child
             .take_stdout()

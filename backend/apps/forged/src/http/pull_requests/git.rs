@@ -12,7 +12,7 @@ pub(super) async fn git_output(
     limit: u64,
 ) -> anyhow::Result<(std::process::ExitStatus, Vec<u8>)> {
     timeout(COMMAND_TIMEOUT, async {
-        let mut command = git.spawn_read(args)?;
+        let mut command = git.spawn_read(args).await?;
         let mut output = Vec::new();
         command
             .take_stdout()

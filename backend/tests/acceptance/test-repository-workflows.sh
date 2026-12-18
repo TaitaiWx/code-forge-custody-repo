@@ -77,6 +77,17 @@ curl -fsS "$BASE/readyz" >/dev/null || { echo "FATAL: server never ready"; tail 
 actual_runtime="$(curl -fsS "$BASE/api/health" | jq -er '.runtime // "unknown"')"
 [[ "$actual_runtime" == rust ]] || { echo "FATAL: expected rust, found $actual_runtime" >&2; exit 2; }
 
+if [[ -n "${FORGE_BIN:-}" ]]; then
+  deploy=("$FORGE_BIN" deploy --health-url "$BASE/readyz" --expect-status ready --timeout 3 --hook-timeout 3)
+  "${deploy[@]}" --apply /usr/bin/true --rollback /usr/bin/false
+  if "${deploy[@]}" --apply /usr/bin/false --rollback /usr/bin/true >"$TMP/rollback.log" 2>&1; then
+    echo "Deployment failure reported as success" >&2
+    exit 1
+  fi
+  grep -q 'release failed, previous revision is ready' "$TMP/rollback.log" || { cat "$TMP/rollback.log"; exit 1; }
+  echo "Deployment readiness and rollback verified"
+fi
+
 # Acquire admin PAT via the same login dance forge CLI does.
 JAR="$TMP/c.jar"
 curl -fsS -c "$JAR" "$BASE/api/health" >/dev/null
@@ -86,11 +97,13 @@ curl -fsS -X POST -c "$JAR" -b "$JAR" -H "X-CSRF-Token: $CSRF" \
   "$BASE/api/auth/login" \
   -d "{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASS\"}" >/dev/null
 CSRF="$(awk '$6 == "forged_csrf" {print $7; exit}' "$JAR")"
-PAT="$(curl -fsS -X POST -b "$JAR" -H "X-CSRF-Token: $CSRF" \
+TOKEN_RESPONSE="$(curl -fsS -X POST -b "$JAR" -H "X-CSRF-Token: $CSRF" \
   -H 'Content-Type: application/json' \
   "$BASE/api/user/tokens" \
-  -d '{"name":"scenarios","scopes":["repo","admin"]}' \
-  | jq -er '.plain | strings | select(length > 0)')"
+  -d '{"name":"scenarios","scopes":["repo","admin"]}')"
+PAT="$(jq -er '.plain | strings | select(length > 0)' <<<"$TOKEN_RESPONSE")"
+PAT_ID="$(jq -er '.token.id' <<<"$TOKEN_RESPONSE")"
+unset TOKEN_RESPONSE
 
 api_admin() {  # api_admin METHOD PATH [DATA]
   local m="$1" p="$2" d="${3:-}"
@@ -339,10 +352,11 @@ UPLOAD_HREF="$(echo "$BATCH_UPLOAD" | jq -r '.objects[0].actions.upload.href // 
 
 # 2. PUT the blob to the returned href.
 if [[ "$UPLOAD_HREF" == "$BASE/"* ]]; then
-  UP_CODE="$(curl -sS -u "$ADMIN_USER:$PAT" --upload-file "$LFS_BODY" \
+  LFS_START=$SECONDS
+  UP_CODE="$(curl -sS -u "$ADMIN_USER:$PAT" ${FORGED_TEST_LFS_RATE:+--limit-rate "$FORGED_TEST_LFS_RATE"} --upload-file "$LFS_BODY" \
     -o /dev/null -w '%{http_code}' "$UPLOAD_HREF")"
   if [[ "$UP_CODE" == "200" ]]; then
-    ok "LFS PUT $UP_CODE"
+    ok "LFS PUT $UP_CODE ($((SECONDS - LFS_START)) s)"
   else
     bad "LFS PUT got $UP_CODE"
   fi
@@ -367,8 +381,50 @@ if [[ "$DOWN_HREF" == "$BASE/"* ]]; then
   else
     bad "LFS GET failed or returned different bytes"
   fi
+  LFS_OFFSET=$((LFS_SIZE / 2))
+  head -c "$LFS_OFFSET" "$LFS_BODY" >"$TMP/lfs-download"
+  RANGE_CODE="$(curl -sS -u "$ADMIN_USER:$PAT" -H "If-Range: \"$LFS_OID\"" \
+    -C - -D "$TMP/lfs-headers" -o "$TMP/lfs-download" -w '%{http_code}' "$DOWN_HREF")"
+  if [[ "$RANGE_CODE" == "206" ]] &&
+    grep -iq "^content-range: bytes $LFS_OFFSET-$((LFS_SIZE - 1))/$LFS_SIZE[[:space:]]*$" "$TMP/lfs-headers" &&
+    cmp -s "$LFS_BODY" "$TMP/lfs-download"; then
+    ok "LFS resumed from byte $LFS_OFFSET and matched the original"
+  else
+    bad "LFS resume returned $RANGE_CODE or incorrect content"
+  fi
+  INVALID_CODE="$(curl -sS -u "$ADMIN_USER:$PAT" -r "$LFS_SIZE-" \
+    -D "$TMP/lfs-headers" -o /dev/null -w '%{http_code}' "$DOWN_HREF")"
+  if [[ "$INVALID_CODE" == "416" ]] &&
+    grep -iq "^content-range: bytes \*/$LFS_SIZE[[:space:]]*$" "$TMP/lfs-headers"; then
+    ok "LFS rejected range past end of object"
+  else
+    bad "LFS invalid range returned $INVALID_CODE or incorrect length"
+  fi
 else
   bad "LFS download action is outside the isolated Forge origin"
+fi
+
+jq -n --arg oid "$LFS_OID" --argjson size "$((LFS_SIZE))" '
+  {operation:"download", objects: ([{oid:$oid,size:$size}] +
+    [range(1024) | {oid:(("0"*64 + tostring)[-64:]),size:1}] +
+    [{oid:$oid,size:($size+1)},{oid:$oid,size:$size}])}' >"$TMP/lfs-batch.json"
+if curl -fsS -u "$ADMIN_USER:$PAT" -H 'Content-Type: application/vnd.git-lfs+json' \
+    --data-binary "@$TMP/lfs-batch.json" "$LFS_URL/info/lfs/objects/batch" |
+  jq -e --arg href "$DOWN_HREF" '.objects | length == 1027 and
+    .[0].actions.download.href == $href and .[-1].actions.download.href == $href and
+    .[-2].error.code == 422 and all(.[1:1025][]; .error.code == 404)' >/dev/null; then
+  ok "LFS batch retained order, duplicate objects and per-object errors across query boundaries"
+else
+  bad "LFS batch metadata did not match the request"
+fi
+
+if curl -fsS -u "$ADMIN_USER:$PAT" -H 'Content-Type: application/vnd.git-lfs+json' \
+    -d "{\"operation\":\"upload\",\"objects\":[{\"oid\":\"$LFS_OID\",\"size\":$LFS_SIZE},{\"oid\":\"$LFS_OID\",\"size\":5368709121}]}" \
+    "$LFS_URL/info/lfs/objects/batch" |
+  jq -e '.objects | .[0].actions == null and .[0].error == null and .[1].error.code == 413 and .[1].actions == null' >/dev/null; then
+  ok "LFS skipped existing object and rejected oversized object before transfer"
+else
+  bad "LFS batch upload size or deduplication check failed"
 fi
 
 # 5. Mismatched OID must be rejected.
@@ -498,6 +554,59 @@ if [[ "$dismissed" == true ]]; then
 else
   bad "stale auto-merge request remained after the source branch advanced: $DETAIL"
 fi
+
+if [[ -n "${FORGE_BIN:-}" ]]; then
+  require git-lfs
+  (
+    cd "$WORK"
+    export FORGE_CONFIG="$TMP/forge.json" GIT_CONFIG_GLOBAL="$TMP/gitconfig"
+    printf '%s\n' "$PAT" | "$FORGE_BIN" auth login --host "$BASE" --user "$ADMIN_USER"
+    git lfs install --skip-repo
+    git init -q -b main assets
+    cd assets
+    git config user.name "$ADMIN_USER"
+    git config user.email "admin@example.test"
+    git lfs install --local
+    git lfs track '*.uasset'
+    git add .gitattributes
+    git commit -qm "Track game assets"
+    git switch -qc art
+    mkdir Content
+    cp "$LFS_BODY" model.uasset
+    printf 'model.uasset\n' >Content/manifest
+    git add model.uasset Content
+    git commit -qm "Publish model"
+    asset_repo="$ADMIN_USER/secret-demo"
+    git remote add origin "$BASE/$asset_repo.git"
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$BASE/$asset_repo.git.extraheader" \
+      GIT_CONFIG_VALUE_0="Authorization: Basic $(printf '%s' "$ADMIN_USER:$PAT" | base64 | tr -d '\n')" \
+      git push -q origin main art
+    cd ..
+    "$FORGE_BIN" repo clone "$asset_repo" --dir sparse --branch art --single-branch --depth 1 --sparse --skip-lfs
+    test "$(git -C sparse rev-parse --is-shallow-repository)" = true
+    test "$(git -C sparse branch --show-current)" = art
+    test "$(git -C sparse config remote.origin.fetch)" = '+refs/heads/art:refs/remotes/origin/art'
+    test ! -e sparse/Content/manifest
+    test -z "$(find sparse/.git/lfs/objects -type f -print -quit 2>/dev/null)"
+    test "$(git -C sparse remote get-url origin)" = "$BASE/$asset_repo.git"
+    grep -Fxq "oid sha256:$LFS_OID" sparse/model.uasset
+    git -C sparse sparse-checkout set Content
+    cmp assets/Content/manifest sparse/Content/manifest
+    "$FORGE_BIN" repo clone "$asset_repo" --branch art --dir full
+    cmp "$LFS_BODY" full/model.uasset
+    test "$(git -C full rev-list --count HEAD)" = 2
+    git -C full show-ref --verify --quiet refs/remotes/origin/main
+  )
+  ok "Forge CLI cloned private assets with sparse, shallow and full checkouts"
+fi
+
+run_scenario S12 "credential revocation on the next repository request"
+private_repo="$BASE/api/repos/$ADMIN_USER/secret-demo"
+curl -fsS -H "Authorization: Bearer $PAT" "$private_repo" >/dev/null
+curl -fsS -X DELETE -b "$JAR" -H "X-CSRF-Token: $CSRF" "$BASE/api/user/tokens/$PAT_ID"
+code="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $PAT" "$private_repo")"
+[[ "$code" == "401" ]] && ok "revoked token rejected" || bad "revoked token returned $code"
+curl -fsS -b "$JAR" "$private_repo" >/dev/null && ok "browser session retains access" || bad "session lost access"
 
 # ============================================================================
 # summary

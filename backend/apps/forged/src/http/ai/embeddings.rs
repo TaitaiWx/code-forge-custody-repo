@@ -252,7 +252,7 @@ async fn collect_files(
     };
     let mut files = Vec::new();
     {
-        let file_stream = crate::repository_index::text_files(&git, &commit)?;
+        let file_stream = crate::repository_index::text_files(&git, &commit).await?;
         pin_mut!(file_stream);
         while let Some(input) = file_stream.next().await {
             let input = input?;

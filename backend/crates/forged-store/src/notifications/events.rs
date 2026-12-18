@@ -5,6 +5,9 @@ use crate::{
     lfs_write::{UploadTransaction, storage_query},
 };
 
+const MERGE: &str = "SELECT repo_id,author_id AS direct_id,'pr.merged' AS kind,
+    'Merged PR #' || number || ': ' || title AS summary, '/prs/' || number AS path";
+
 pub(crate) enum Event {
     Pipeline,
     Push,
@@ -15,6 +18,13 @@ pub(crate) enum Event {
 }
 
 impl Event {
+    pub(crate) fn merge_update(update: &'static str) -> sqlx::AssertSqlSafe<String> {
+        let notify = Self::insert(&format!("{MERGE} FROM merged"), "", "0");
+        sqlx::AssertSqlSafe(format!(
+            "WITH merged AS ({update}), notified AS ({notify}) SELECT * FROM merged"
+        ))
+    }
+
     pub(crate) fn sql(self) -> sqlx::AssertSqlSafe<String> {
         let assignee = if matches!(self, Self::Issue) {
             "UNION SELECT assignee_id FROM issues WHERE id=$1 AND assignee_id IS NOT NULL"
@@ -33,15 +43,17 @@ impl Event {
             Self::Review => "SELECT repo_id,author_id AS direct_id,'pr.reviewed' AS kind,
                'Review on PR #' || number || ': ' || title AS summary, '/prs/' || number AS path
                FROM pull_requests WHERE id=$1",
-            Self::Merge => "SELECT repo_id,author_id AS direct_id,'pr.merged' AS kind,
-               'Merged PR #' || number || ': ' || title AS summary, '/prs/' || number AS path
-               FROM pull_requests WHERE id=$1 AND state='merged'",
+            Self::Merge => &format!("{MERGE} FROM pull_requests WHERE id=$1 AND state='merged'"),
             Self::Issue => "SELECT repo_id,author_id AS direct_id,
                CASE WHEN state='closed' THEN 'issue.closed' ELSE 'issue.reopened' END AS kind,
                'Issue #' || number || ' · ' || state || ': ' || title AS summary, '/issues/' || number AS path
                FROM issues WHERE id=$1",
         };
-        sqlx::AssertSqlSafe(format!(
+        sqlx::AssertSqlSafe(Self::insert(source, assignee, "$2"))
+    }
+
+    fn insert(source: &str, assignee: &str, actor: &str) -> String {
+        format!(
             "WITH event AS ({source}), recipients(id) AS (
                 SELECT w.user_id FROM watches w JOIN event e ON e.repo_id=w.repo_id
                 UNION SELECT CAST(direct_id AS BIGINT) FROM event WHERE direct_id IS NOT NULL
@@ -51,9 +63,9 @@ impl Event {
              SELECT u.id, r.id, e.kind, e.summary, '/' || replace(COALESCE(o.path,CAST(owner.username AS TEXT)),'/','%2F') || '/' || r.name || e.path, $3, 0
              FROM event e JOIN repos r ON r.id=e.repo_id JOIN users owner ON owner.id=r.owner_id
              LEFT JOIN orgs o ON o.id=r.org_id CROSS JOIN recipients t JOIN users u ON u.id=t.id
-             WHERE r.deleted_at='' AND u.id<>$2 AND {CAN_READ_DISCUSSION}
+             WHERE r.deleted_at='' AND u.id<>{actor} AND {CAN_READ_DISCUSSION}
                AND (e.kind <> 'push' OR EXISTS(SELECT 1 FROM notif_prefs p WHERE p.user_id=u.id AND p.push<>0))"
-        ))
+        )
     }
 
     pub(crate) async fn notify(

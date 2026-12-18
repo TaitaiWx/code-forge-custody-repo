@@ -1,3 +1,5 @@
+mod tree;
+
 use std::{
     fmt, fs,
     io::{self, Write},
@@ -7,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use crate::limits::Limits;
 use anyhow::{Context, Result, ensure};
 use jiff::Timestamp;
 use tempfile::{Builder, TempDir};
@@ -27,14 +30,9 @@ use crate::{
     secret_scan::{quote_object_path, validated_push_quarantine},
 };
 
-const MAX_TREE_BYTES: u64 = 512 << 20;
-const MAX_TREE_FILES: usize = 50_000;
-const MAX_TREE_OUTPUT: u64 = 12 << 20;
 const MAX_REBASE_COMMITS: usize = 512;
-const MAX_PACK_BYTES: u64 = 256 << 20;
 const MAX_PACK_OBJECTS: u32 = 100_000;
 const COMMAND_DEADLINE: Duration = Duration::from_secs(30);
-const PACK_DEADLINE: Duration = Duration::from_secs(45);
 static MERGE_CANDIDATES: Semaphore = Semaphore::const_new(2);
 
 #[derive(Clone, Copy, Debug)]
@@ -161,13 +159,6 @@ impl ReadRepository {
         );
         self.check_receive_hooks().await?;
         let merge = MergeConfig::read(self, drivers).await?;
-        verify_scratch_inputs(
-            self,
-            before,
-            head,
-            matches!(style, MergeCandidateStyle::Rebase),
-        )
-        .await?;
         let (mut env, quarantine) = new_scratch(
             self,
             head.len(),
@@ -176,6 +167,10 @@ impl ReadRepository {
         )
         .await?;
         env.configure_merge(merge).await?;
+        let verified = env.verify_inputs(self, before, head).await?;
+        if matches!(style, MergeCandidateStyle::Rebase) {
+            verify_rebase_inputs(self, before, head, env.limits).await?;
+        }
 
         let checkout = match style {
             MergeCandidateStyle::Squash => before,
@@ -270,15 +265,10 @@ impl ReadRepository {
                 }
             }
         }
-        let (status, result) = env
-            .run(self, &["rev-parse", "--verify", "HEAD^{commit}"], None)
+        let (oid, tree) = env
+            .resolve_pair(self, "HEAD^{commit}", "HEAD^{tree}", head.len())
             .await?;
-        ensure!(status.success(), "could not resolve merge result");
-        let oid = std::str::from_utf8(&result)?.trim_end().to_owned();
-        ensure!(
-            valid_object_id(&oid) && oid.len() == head.len() && !zero_oid(&oid),
-            "invalid merge result"
-        );
+        env.verify_tree(self, &tree, &verified).await?;
 
         stage_candidate(self, &env, quarantine, oid, &[before, head], permit).await
     }
@@ -351,24 +341,14 @@ impl ReadRepository {
         );
         self.check_receive_hooks().await?;
         let merge = MergeConfig::read(self, drivers).await?;
-        verify_scratch_inputs(self, before, head, false).await?;
         let author = identity_field(author_name, "forged");
         let fallback_email = format!("{author}@users.noreply.localhost");
         let email = identity_field(author_email, &fallback_email);
         let (mut scratch, quarantine) = new_scratch(self, head.len(), author, email).await?;
         scratch.configure_merge(merge).await?;
+        let verified = scratch.verify_inputs(self, before, head).await?;
         let tree = scratch.merge_tree(self, before, head).await?;
-        let mut tree_size = scratch.command(true);
-        tree_size.args(["ls-tree", "-rlz", "--full-tree", &tree]);
-        let (status, tree_entries) = run_git(
-            self.spawn(tree_size)?,
-            &scratch.directory,
-            MAX_TREE_OUTPUT,
-            None,
-        )
-        .await?;
-        ensure!(status.success(), "could not inspect merge queue tree");
-        verify_checkout_tree(&tree_entries)?;
+        scratch.verify_tree(self, &tree, &verified).await?;
 
         let date = format!("{at:.0}");
         let mut commit = scratch.command(true);
@@ -381,11 +361,11 @@ impl ReadRepository {
             .env("GIT_COMMITTER_EMAIL", "forged@localhost")
             .env("GIT_COMMITTER_DATE", date)
             .stdin(Stdio::piped());
-        let (status, oid) = run_git(
-            self.spawn(commit)?,
-            &scratch.directory,
+        let (status, oid) = run_with_deadline(
+            scratch.spawn(self, commit)?,
             1024,
             Some(message.as_bytes()),
+            scratch.limits.command_deadline,
         )
         .await?;
         ensure!(status.success(), "could not commit merge queue result");
@@ -420,10 +400,11 @@ pub(crate) async fn new_scratch<'a>(
         author_name,
         author_email,
         merge: MergeConfig::default(),
+        limits: Limits::default(),
     };
     let mut init = scratch.command(false);
     init.args(["init", "--quiet", "--template=", format]);
-    let (status, _) = run_git(git.spawn(init)?, &scratch.directory, 1024, None).await?;
+    let (status, _) = run_bounded(scratch.spawn(git, init)?, 1024, None).await?;
     ensure!(status.success(), "could not initialize merge checkout");
     Ok((scratch, quarantine))
 }
@@ -487,17 +468,19 @@ pub(crate) struct Scratch<'a> {
     author_name: &'a str,
     author_email: &'a str,
     merge: MergeConfig,
+    limits: Limits,
 }
 
 impl Scratch<'_> {
     async fn configure_merge(&mut self, merge: MergeConfig) -> Result<()> {
+        self.limits = Limits::from_env()?;
         merge.install_attributes(self.directory.path()).await?;
         self.merge = merge;
         Ok(())
     }
 
     fn command(&self, objects: bool) -> Command {
-        let mut command = Command::new("git");
+        let mut command = Command::new(crate::git_executable());
         command
             .env_clear()
             .current_dir(self.directory.path())
@@ -555,6 +538,12 @@ impl Scratch<'_> {
         command
     }
 
+    fn spawn(&self, git: &ReadRepository, command: Command) -> Result<GitProcess> {
+        let mut child = git.spawn(command)?;
+        child.hold_candidate_scratch(Arc::clone(&self.directory));
+        Ok(child)
+    }
+
     async fn merge_tree(&self, git: &ReadRepository, base: &str, head: &str) -> Result<String> {
         let (status, result) = self
             .run(git, &["merge-tree", "--write-tree", base, head], None)
@@ -582,78 +571,33 @@ impl Scratch<'_> {
         if input.is_some() {
             command.stdin(Stdio::piped());
         }
-        run_git(git.spawn(command)?, &self.directory, 256 * 1024, input).await
+        run_with_deadline(
+            self.spawn(git, command)?,
+            256 * 1024,
+            input,
+            self.limits.command_deadline,
+        )
+        .await
     }
 }
 
-async fn verify_scratch_inputs(
+async fn verify_rebase_inputs(
     git: &ReadRepository,
     before: &str,
     head: &str,
-    rebase: bool,
+    limits: Limits,
 ) -> Result<()> {
-    bound_checkout(git, before).await?;
-    if head != before {
-        bound_checkout(git, head).await?;
-    }
-    if rebase {
-        let limit = format!("--max-count={}", MAX_REBASE_COMMITS + 1);
-        let (status, list) = bounded_read(
-            git,
-            &["rev-list", &limit, head, &format!("^{before}"), "--"],
-            64 * 1024,
-        )
-        .await?;
-        ensure!(status.success(), "could not inspect commits to rebase");
-        if std::str::from_utf8(&list)?.lines().count() > MAX_REBASE_COMMITS {
-            return Err(MergeCandidateError::Limit.into());
-        }
-        // Rebase replays intermediate versions too, including files deleted
-        // from the final source tree. Limit that input before running Git.
-        bound_rebase_objects(git, before, head).await?;
-    }
-    Ok(())
-}
-
-async fn bound_checkout(git: &ReadRepository, tip: &str) -> Result<()> {
-    let (status, tree) = bounded_read(
+    let limit = format!("--max-count={}", MAX_REBASE_COMMITS + 1);
+    let (status, list) = bounded_read(
         git,
-        &["ls-tree", "-rlz", "--full-tree", tip],
-        MAX_TREE_OUTPUT,
+        &["rev-list", &limit, head, &format!("^{before}"), "--"],
+        64 * 1024,
     )
     .await?;
-    ensure!(status.success(), "could not inspect merge tree");
-    verify_checkout_tree(&tree)
-}
-
-fn verify_checkout_tree(tree: &[u8]) -> Result<()> {
-    let mut bytes = 0_u64;
-    for (index, entry) in tree
-        .split(|byte| *byte == 0)
-        .filter(|entry| !entry.is_empty())
-        .enumerate()
-    {
-        let meta = entry
-            .split(|byte| *byte == b'\t')
-            .next()
-            .context("invalid tree entry")?;
-        let size = std::str::from_utf8(meta)?
-            .split_ascii_whitespace()
-            .nth(3)
-            .context("missing tree entry size")?;
-        if size != "-" {
-            bytes = bytes
-                .checked_add(size.parse::<u64>()?)
-                .context("merge tree is too large")?;
-        }
-        if index >= MAX_TREE_FILES || bytes > MAX_TREE_BYTES {
-            return Err(MergeCandidateError::Limit.into());
-        }
+    ensure!(status.success(), "could not inspect commits to rebase");
+    if std::str::from_utf8(&list)?.lines().count() > MAX_REBASE_COMMITS {
+        return Err(MergeCandidateError::Limit.into());
     }
-    Ok(())
-}
-
-async fn bound_rebase_objects(git: &ReadRepository, before: &str, head: &str) -> Result<()> {
     let (status, oids) = bounded_read(
         git,
         &[
@@ -685,7 +629,7 @@ async fn bound_rebase_objects(git: &ReadRepository, before: &str, head: &str) ->
         bytes = bytes
             .checked_add(size)
             .context("rebase input is too large")?;
-        if bytes > MAX_TREE_BYTES {
+        if bytes > limits.tree_bytes {
             return Err(MergeCandidateError::Limit.into());
         }
     }
@@ -697,25 +641,24 @@ pub(crate) async fn bounded_read(
     args: &[&str],
     limit: u64,
 ) -> Result<(ExitStatus, Vec<u8>)> {
-    run_bounded(git.spawn_read(args)?, limit, None).await
-}
-
-async fn run_git(
-    mut child: GitProcess,
-    directory: &Arc<TempDir>,
-    limit: u64,
-    input: Option<&[u8]>,
-) -> Result<(ExitStatus, Vec<u8>)> {
-    child.hold_candidate_scratch(Arc::clone(directory));
-    run_bounded(child, limit, input).await
+    run_bounded(git.spawn_read(args).await?, limit, None).await
 }
 
 pub(crate) async fn run_bounded(
-    mut child: GitProcess,
+    child: GitProcess,
     limit: u64,
     input: Option<&[u8]>,
 ) -> Result<(ExitStatus, Vec<u8>)> {
-    let result = timeout(COMMAND_DEADLINE, async {
+    run_with_deadline(child, limit, input, COMMAND_DEADLINE).await
+}
+
+async fn run_with_deadline(
+    mut child: GitProcess,
+    limit: u64,
+    input: Option<&[u8]>,
+    deadline: Duration,
+) -> Result<(ExitStatus, Vec<u8>)> {
+    let result = timeout(deadline, async {
         let mut stdout = child
             .take_stdout()
             .context("Git command output unavailable")?;
@@ -771,10 +714,10 @@ async fn stage_pack(
             "--non-empty",
         ])
         .stdin(Stdio::piped());
-    let mut export = git.spawn(export)?;
-    export.hold_candidate_scratch(Arc::clone(&scratch.directory));
+    let mut export = scratch.spawn(git, export)?;
     let mut import = None;
-    let staged = timeout(PACK_DEADLINE, async {
+    let max_pack_bytes = scratch.limits.pack_bytes;
+    let staged = timeout(scratch.limits.pack_deadline, async {
         let mut revisions = export
             .take_stdin()
             .context("could not send merge pack revisions")?;
@@ -809,15 +752,15 @@ async fn stage_pack(
             .env("GIT_OBJECT_DIRECTORY", quarantine.path())
             .arg("index-pack")
             .args(["--stdin", "--strict", "--threads=1"])
-            .arg(format!("--max-input-size={MAX_PACK_BYTES}"))
+            .arg(format!("--max-input-size={max_pack_bytes}"))
             .stdin(Stdio::piped());
         let worker = import.insert(inspection.spawn(index)?);
         let mut sink = worker
             .take_stdin()
             .context("merge pack input unavailable")?;
         sink.write_all(&header).await?;
-        if tokio::io::copy(&mut source.take(MAX_PACK_BYTES - 11), &mut sink).await?
-            > MAX_PACK_BYTES - 12
+        if tokio::io::copy(&mut source.take(max_pack_bytes - 11), &mut sink).await?
+            > max_pack_bytes - 12
         {
             return Err(MergeCandidateError::Limit.into());
         }

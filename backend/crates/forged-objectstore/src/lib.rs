@@ -37,6 +37,35 @@ pub struct OpenedObject {
     pub reader: Pin<Box<dyn AsyncRead + Send>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ObjectRange {
+    start: u64,
+    end: u64,
+    total: u64,
+}
+
+impl ObjectRange {
+    pub fn new(start: u64, end: u64, total: u64) -> Option<Self> {
+        (start <= end && end < total).then_some(Self { start, end, total })
+    }
+
+    pub fn start(self) -> u64 {
+        self.start
+    }
+
+    pub fn total(self) -> u64 {
+        self.total
+    }
+
+    pub fn content_range(self) -> String {
+        format!("bytes {}-{}/{}", self.start, self.end, self.total)
+    }
+
+    pub fn content_length(self) -> u64 {
+        self.end - self.start + 1
+    }
+}
+
 #[derive(Clone)]
 pub struct S3 {
     client: Client,
@@ -97,11 +126,20 @@ impl S3 {
     }
 
     pub async fn open(&self, key: &str) -> Result<Option<OpenedObject>> {
+        self.open_range(key, None).await
+    }
+
+    pub async fn open_range(
+        &self,
+        key: &str,
+        range: Option<ObjectRange>,
+    ) -> Result<Option<OpenedObject>> {
         let response = self
             .client
             .get_object()
             .bucket(&self.bucket)
             .key(self.object_key(key)?)
+            .set_range(range.map(|r| format!("bytes={}-{}", r.start, r.end)))
             .send()
             .await;
         let output = match response {
@@ -120,6 +158,13 @@ impl S3 {
             .content_length()
             .and_then(|len| u64::try_from(len).ok())
             .context("S3 response has no valid content length")?;
+        if let Some(range) = range {
+            ensure!(
+                output.content_range() == Some(range.content_range().as_str())
+                    && len == range.content_length(),
+                "S3 object range mismatch"
+            );
+        }
         Ok(Some(OpenedObject {
             len,
             reader: Box::pin(output.body.into_async_read()),

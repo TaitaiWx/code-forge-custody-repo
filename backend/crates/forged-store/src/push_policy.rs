@@ -1,7 +1,7 @@
 use crate::{
     MergeStorageAdmission, Pool, SecretProtectionMode, Store,
     lfs_write::{UploadTransaction, storage_query},
-    push_secrets::REPOSITORY_POLICY,
+    push_secrets::{REPOSITORY_POLICY, RepositoryPolicy},
     repository_tag_write::{TAG_ACCESS_RULES, effective_tag_access, tag_allows_writer},
 };
 use anyhow::{Context, Result, ensure};
@@ -14,11 +14,22 @@ pub struct PushPolicyRepository {
     pub username: Option<String>,
     pub can_write: bool,
     pub is_archived: bool,
-    pub org_id: Option<i64>,
+    #[sqlx(flatten)]
+    policy: RepositoryPolicy,
     pub default_branch: String,
     pub maintenance_message: Option<String>,
     pub git_storage_limited: bool,
     pub can_admin: bool,
+}
+
+impl PushPolicyRepository {
+    pub fn approval_root(&self) -> Option<i64> {
+        self.policy.approval_root
+    }
+
+    pub fn secret_mode(&self) -> Result<SecretProtectionMode> {
+        self.policy.effective_mode()
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -28,7 +39,7 @@ pub enum PushRefPolicy {
     Reject(String),
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(Clone, sqlx::FromRow)]
 pub(crate) struct BranchProtection {
     pattern: String,
     pub(crate) require_pr: bool,
@@ -60,19 +71,19 @@ pub(crate) enum DirectBranchWrite {
     RequiresReview(&'static str),
 }
 
-fn branch_update_policy() -> String {
+fn branch_update_policy(requested: &str) -> String {
     format!(
         "{APPROVAL_SCOPE}
-         SELECT EXISTS (
+         SELECT refs.value, EXISTS (
             SELECT 1 FROM merge_queue_settings q WHERE q.repo_id = t.id
-                AND q.branch = $2 AND q.workflow <> ''
+                AND q.branch = refs.value AND q.workflow <> ''
          ), EXISTS (
             SELECT 1 FROM approval_groups g JOIN group_merge_approvals p ON p.org_id = g.id
             WHERE p.required_approvals > 0 AND (
-                (p.branch <> '' AND p.branch = $2)
-                OR (p.branch = '' AND (t.default_branch = $2 OR $3))
+                (p.branch <> '' AND p.branch = refs.value)
+                OR (p.branch = '' AND (t.default_branch = refs.value OR refs.value = $3))
             )
-         ) FROM target t"
+         ) FROM target t CROSS JOIN {requested} AS refs"
     )
 }
 
@@ -84,10 +95,7 @@ pub(crate) async fn authorize_direct_branch_write(
     approval_root: Option<i64>,
     creating_as_admin: bool,
 ) -> Result<Option<DirectBranchWrite>> {
-    let roots = format!(
-        "{APPROVAL_SCOPE} SELECT org_id,
-            (SELECT id FROM approval_groups WHERE parent_id IS NULL) FROM target"
-    );
+    let roots = approval_root_sql();
     let (org, root): (Option<i64>, Option<i64>) = storage_query!(
         &mut *tx,
         sqlx::query_as(sqlx::AssertSqlSafe(roots)).bind(repo),
@@ -96,13 +104,13 @@ pub(crate) async fn authorize_direct_branch_write(
     if root != approval_root || (org.is_some() && root.is_none()) {
         return Ok(None);
     }
-    let sql = branch_update_policy();
-    let (queued, governed): (bool, bool) = storage_query!(
+    let sql = branch_update_policy("(SELECT CAST($2 AS TEXT) AS value)");
+    let (_, queued, governed): (String, bool, bool) = storage_query!(
         &mut *tx,
         sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(repo)
             .bind(branch)
-            .bind(advertised_default),
+            .bind(advertised_default.then_some(branch)),
         fetch_one
     )?;
     if queued {
@@ -115,17 +123,31 @@ pub(crate) async fn authorize_direct_branch_write(
     }
     let lock = tx.locking_sql("", " FOR SHARE");
     let sql = format!("{BRANCH_PROTECTIONS}{lock}");
-    let protections = storage_query!(
+    let protections: Vec<BranchProtection> = storage_query!(
         tx,
         sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(repo),
         fetch_all
     )?;
-    Ok(Some(match match_protection(protections, branch) {
+    Ok(Some(match match_protection(&protections, branch) {
         Some(rule) if rule.require_pr || rule.require_codeowner_review => {
             DirectBranchWrite::RequiresReview("branch requires a pull request")
         }
         _ => DirectBranchWrite::Allow,
     }))
+}
+
+pub(crate) async fn lock_policy_groups(tx: &mut UploadTransaction, repo_id: i64) -> Result<()> {
+    let UploadTransaction::Postgres(db) = tx else {
+        return Ok(());
+    };
+    let sql = format!(
+        "{APPROVAL_SCOPE} SELECT o.id FROM orgs o JOIN approval_groups g ON g.id = o.id ORDER BY o.id FOR SHARE OF o"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(repo_id)
+        .execute(&mut **db)
+        .await?;
+    Ok(())
 }
 
 pub(crate) async fn quarantined_write_policy_matches(
@@ -134,59 +156,62 @@ pub(crate) async fn quarantined_write_policy_matches(
     expected_secret_mode: SecretProtectionMode,
     storage: MergeStorageAdmission,
 ) -> Result<bool> {
-    // Organization policy editors directly update these rows.
-    let lock = tx.locking_sql("", " FOR SHARE OF o");
+    lock_policy_groups(tx, repo_id).await?;
+    let quota = merge_storage_sql(tx.locking_sql("", " FOR SHARE"));
     let sql = format!(
-        "{APPROVAL_SCOPE} SELECT o.id FROM orgs o JOIN approval_groups g ON g.id = o.id ORDER BY o.id{lock}"
+        "WITH policy AS ({REPOSITORY_POLICY}),
+            quota AS ({quota}) SELECT policy.*, quota.storage_limit, quota.size_bytes
+            FROM policy CROSS JOIN quota"
     );
-    let _: Vec<i64> = storage_query!(
-        &mut *tx,
-        sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(repo_id),
-        fetch_all
-    )?;
-    let (local, inherited): (String, String) = storage_query!(
-        &mut *tx,
-        sqlx::query_as(REPOSITORY_POLICY).bind(repo_id),
+    #[derive(sqlx::FromRow)]
+    struct Publication {
+        #[sqlx(flatten)]
+        policy: RepositoryPolicy,
+        storage_limit: i64,
+        size_bytes: i64,
+    }
+    let row: Publication = storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(repo_id),
         fetch_one
     )?;
-    if SecretProtectionMode::parse(&local)?.max(SecretProtectionMode::parse(&inherited)?)
-        != expected_secret_mode
-    {
-        return Ok(false);
-    }
-    if locked_merge_git_storage_limit(tx, repo_id, false).await? != storage.limit {
-        return Ok(false);
-    }
-    if let Some(expected) = storage.staged_size {
-        let bytes: i64 = storage_query!(
-            &mut *tx,
-            sqlx::query_scalar("SELECT size_bytes FROM repos WHERE id = $1").bind(repo_id),
-            fetch_one
-        )?;
-        if bytes != expected {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    Ok(row.policy.valid_root()
+        && row.policy.effective_mode()? == expected_secret_mode
+        && storage.matches(row.storage_limit, row.size_bytes))
 }
 
 macro_rules! policy_query {
     ($store:expr, $query:expr, $fetch:ident) => {
         match &$store.pool {
             Pool::Sqlite(pool) => ($query).$fetch(pool).await,
-            Pool::Postgres(pool) => ($query).$fetch(pool).await,
+            Pool::Postgres(pool) => ($query).$fetch(&pool.snapshot_pool()).await,
         }
     };
+}
+
+pub(crate) fn merge_storage_sql(lock: &str) -> String {
+    format!(
+        "SELECT CASE WHEN r.org_id IS NULL
+            THEN (SELECT quota_bytes FROM users WHERE id = r.owner_id{lock})
+            ELSE (SELECT storage_quota_bytes FROM orgs WHERE id = w.owner_id AND parent_id IS NULL{lock})
+            END AS storage_limit, r.size_bytes
+         FROM repos r JOIN repository_workspaces w ON w.repo_id = r.id
+         WHERE r.id = $1 AND r.deleted_at = '' AND r.is_archived = 0"
+    )
+}
+
+fn approval_root_sql() -> String {
+    format!(
+        "{APPROVAL_SCOPE}
+             SELECT org_id, (SELECT id FROM approval_groups WHERE parent_id IS NULL)
+             FROM target"
+    )
 }
 
 impl Store {
     /// Resolves the root whose shared approval lock must be held until publication.
     pub async fn push_approval_root(&self, repo_id: i64) -> Result<Option<i64>> {
-        let sql = format!(
-            "{APPROVAL_SCOPE}
-             SELECT org_id, (SELECT id FROM approval_groups WHERE parent_id IS NULL)
-             FROM target"
-        );
+        let sql = approval_root_sql();
         let (org_id, root): (Option<i64>, Option<i64>) = policy_query!(
             self,
             sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(repo_id),
@@ -207,8 +232,8 @@ impl Store {
         actor_id: i64,
     ) -> Result<Option<PushPolicyRepository>> {
         self.require_write_access()?;
-        let sql = "WITH candidate AS (
-            SELECT r.id, r.org_id, r.name, r.default_branch,
+        let sql = format!("WITH policy AS ({REPOSITORY_POLICY}), candidate AS (
+            SELECT r.id, r.name, r.default_branch,
                 CAST(COALESCE(o.name, repo_owner.username) AS TEXT) AS namespace,
                 CAST(actor.username AS TEXT) AS username,
                 r.is_archived <> 0 AS is_archived,
@@ -232,13 +257,13 @@ impl Store {
             LEFT JOIN site_settings s ON s.id = 1
             WHERE r.id = $1 AND r.deleted_at = ''
         )
-        SELECT id, namespace, name, username, is_archived, org_id, default_branch,
+        SELECT id, namespace, name, username, is_archived, policy.*, default_branch,
             (is_site_admin OR personal_owner OR org_role IN ('owner', 'admin')) AS can_admin,
             (is_site_admin OR personal_owner OR org_role IN ('owner', 'admin', 'member')
                 OR permission IN ('write', 'admin')) AS can_write,
             CASE WHEN NOT is_site_admin THEN maintenance END AS maintenance_message,
             (quota > 0) AS git_storage_limited, valid_workspace
-        FROM candidate";
+        FROM candidate CROSS JOIN policy");
 
         #[derive(sqlx::FromRow)]
         struct RepositoryRow {
@@ -249,7 +274,9 @@ impl Store {
 
         let row: Option<RepositoryRow> = policy_query!(
             self,
-            sqlx::query_as(sql).bind(repo_id).bind(actor_id),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(repo_id)
+                .bind(actor_id),
             fetch_optional
         )
         .context("load repository push access")?;
@@ -260,14 +287,143 @@ impl Store {
             row.valid_workspace == Some(true),
             "repository storage workspace could not be resolved"
         );
+        ensure!(
+            row.repository.policy.valid_root(),
+            "repository organization has no approval root"
+        );
         Ok(Some(row.repository))
     }
 
-    /// Git checks ancestry in its receive quarantine for RequireFastForward.
-    pub async fn check_push_ref(
+    pub async fn check_push_refs<'a>(
         &self,
         repo: &PushPolicyRepository,
         advertised_default: Option<&str>,
+        updates: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+    ) -> Result<Vec<PushRefPolicy>> {
+        self.require_write_access()?;
+        let updates: Vec<_> = updates.collect();
+        let branches: Vec<_> = updates
+            .iter()
+            .filter_map(|(name, _, _)| name.strip_prefix("refs/heads/"))
+            .collect();
+        let mut rules = PushRules::default();
+        if !branches.is_empty() {
+            let (requested, input) = self.requested_values("$2", &branches)?;
+            let sql = branch_update_policy(&requested);
+            let rows: Vec<(String, bool, bool)> = policy_query!(
+                self,
+                sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .bind(repo.id)
+                    .bind(input)
+                    .bind(advertised_default),
+                fetch_all
+            )
+            .context("load branch merge queue and organization approval policy")?;
+            rules.branches.extend(
+                rows.into_iter()
+                    .map(|(name, queued, governed)| (name, (queued, governed))),
+            );
+            rules.protections = self.branch_protections(repo.id).await?;
+        }
+        if updates
+            .iter()
+            .any(|(name, _, _)| name.starts_with("refs/tags/"))
+        {
+            rules.tags = policy_query!(
+                self,
+                sqlx::query_as(TAG_ACCESS_RULES).bind(repo.id),
+                fetch_all
+            )
+            .context("load tag protections")?;
+        }
+        updates
+            .into_iter()
+            .map(|(name, before, after)| rules.check(repo, name, before, after))
+            .collect()
+    }
+
+    async fn branch_protections(&self, repository_id: i64) -> Result<Vec<BranchProtection>> {
+        policy_query!(
+            self,
+            sqlx::query_as(BRANCH_PROTECTIONS).bind(repository_id),
+            fetch_all
+        )
+        .context("load branch protections")
+    }
+
+    pub(crate) async fn match_branch_protection(
+        &self,
+        repository_id: i64,
+        branch: &str,
+    ) -> Result<Option<BranchProtection>> {
+        Ok(match_protection(
+            &self.branch_protections(repository_id).await?,
+            branch,
+        ))
+    }
+
+    /// Records the measured repository size, including its quarantine. Quota
+    /// accounting is serialized across concurrent uploads to the same owner.
+    pub async fn admit_push_git_storage(&self, repo_id: i64, staged_size: i64) -> Result<bool> {
+        ensure!(staged_size >= 0, "invalid staged repository size");
+        let mut tx = self.begin_storage_transaction().await?;
+        lock_storage_repository(&mut tx, repo_id).await?;
+        if !admit_git_storage_in(&mut tx, repo_id, staged_size).await? {
+            return Ok(false);
+        }
+        tx.commit().await.context("commit Git storage admission")?;
+        Ok(true)
+    }
+
+    pub async fn merge_git_storage_limit(&self, repo_id: i64) -> Result<i64> {
+        policy_query!(
+            self,
+            sqlx::query_scalar(sqlx::AssertSqlSafe(merge_storage_sql(""))).bind(repo_id),
+            fetch_one
+        )
+        .context("read merge storage limit")
+    }
+
+    /// Charge the candidate in a fresh quota transaction. The final merge
+    /// authorization separately locks and checks the same quota policy.
+    pub async fn admit_merge_git_storage(
+        &self,
+        repo_id: i64,
+        staged_size: i64,
+        quota: i64,
+    ) -> Result<Option<bool>> {
+        let mut tx = self.begin_storage_transaction().await?;
+        lock_storage_repository(&mut tx, repo_id).await?;
+        let sql = merge_storage_sql(tx.locking_sql("", " FOR UPDATE"));
+        let limit: i64 = storage_query!(
+            &mut tx,
+            sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(repo_id),
+            fetch_one
+        )?;
+        if limit != quota {
+            return Ok(None);
+        }
+        if !admit_git_storage_in(&mut tx, repo_id, staged_size).await? {
+            return Ok(Some(false));
+        }
+        tx.commit()
+            .await
+            .context("commit staged merge storage admission")?;
+        Ok(Some(true))
+    }
+}
+
+#[derive(Default)]
+struct PushRules {
+    branches: std::collections::HashMap<String, (bool, bool)>,
+    protections: Vec<BranchProtection>,
+    tags: Vec<(String, String)>,
+}
+
+impl PushRules {
+    fn check(
+        &self,
+        repo: &PushPolicyRepository,
         reference: &str,
         old: &str,
         new: &str,
@@ -292,22 +448,13 @@ impl Store {
         let creating = old.bytes().all(|byte| byte == b'0');
         let deleting = new.bytes().all(|byte| byte == b'0');
         if let Some(tag) = reference.strip_prefix("refs/tags/") {
-            return self.check_push_tag(repo, tag, creating, deleting).await;
+            return self.check_tag(repo, tag, creating, deleting);
         }
         let Some(branch) = reference.strip_prefix("refs/heads/") else {
             return Ok(PushRefPolicy::Allow);
         };
 
-        let sql = branch_update_policy();
-        let (queued, governed): (bool, bool) = policy_query!(
-            self,
-            sqlx::query_as(sqlx::AssertSqlSafe(sql))
-                .bind(repo.id)
-                .bind(branch)
-                .bind(advertised_default == Some(branch)),
-            fetch_one
-        )
-        .context("load branch merge queue and organization approval policy")?;
+        let &(queued, governed) = self.branches.get(branch).context("missing branch policy")?;
         if queued {
             return Ok(PushRefPolicy::Reject(
                 "target branch requires the merge queue".into(),
@@ -320,7 +467,7 @@ impl Store {
             ));
         }
 
-        let Some(effective) = self.match_branch_protection(repo.id, branch).await? else {
+        let Some(effective) = match_protection(&self.protections, branch) else {
             return Ok(PushRefPolicy::Allow);
         };
 
@@ -341,34 +488,15 @@ impl Store {
         Ok(PushRefPolicy::Allow)
     }
 
-    pub(crate) async fn match_branch_protection(
-        &self,
-        repository_id: i64,
-        branch: &str,
-    ) -> Result<Option<BranchProtection>> {
-        let protections: Vec<BranchProtection> = policy_query!(
-            self,
-            sqlx::query_as(BRANCH_PROTECTIONS).bind(repository_id),
-            fetch_all
-        )
-        .context("load branch protections")?;
-        Ok(match_protection(protections, branch))
-    }
-
-    async fn check_push_tag(
+    fn check_tag(
         &self,
         repo: &PushPolicyRepository,
         tag: &str,
         creating: bool,
         deleting: bool,
     ) -> Result<PushRefPolicy> {
-        let rules: Vec<(String, String)> = policy_query!(
-            self,
-            sqlx::query_as(TAG_ACCESS_RULES).bind(repo.id),
-            fetch_all
-        )
-        .context("load tag protections")?;
-        let pairs = rules
+        let pairs = self
+            .tags
             .iter()
             .map(|(pattern, access)| (pattern.as_str(), access.as_str()));
         let access = effective_tag_access(pairs, tag);
@@ -388,57 +516,13 @@ impl Store {
         }
         Ok(PushRefPolicy::Allow)
     }
-
-    /// Records the measured repository size, including its quarantine. Quota
-    /// accounting is serialized across concurrent uploads to the same owner.
-    pub async fn admit_push_git_storage(&self, repo_id: i64, staged_size: i64) -> Result<bool> {
-        ensure!(staged_size >= 0, "invalid staged repository size");
-        let mut tx = self.begin_storage_transaction().await?;
-        lock_storage_repository(&mut tx, repo_id).await?;
-        if !admit_git_storage_in(&mut tx, repo_id, staged_size).await? {
-            return Ok(false);
-        }
-        tx.commit().await.context("commit Git storage admission")?;
-        Ok(true)
-    }
-
-    pub async fn merge_git_storage_limit(&self, repo_id: i64) -> Result<i64> {
-        let sql = "SELECT CASE WHEN r.org_id IS NULL THEN u.quota_bytes ELSE root.storage_quota_bytes END
-            FROM repos r JOIN users u ON u.id = r.owner_id JOIN repository_workspaces w ON w.repo_id = r.id
-            LEFT JOIN orgs root ON w.kind = 'organization' AND root.id = w.owner_id AND root.parent_id IS NULL
-            WHERE r.id = $1 AND r.deleted_at = '' AND r.is_archived = 0";
-        policy_query!(self, sqlx::query_scalar(sql).bind(repo_id), fetch_one)
-            .context("read merge storage limit")
-    }
-
-    /// Charge the candidate in a fresh quota transaction. The final merge
-    /// authorization separately locks and checks the same quota policy.
-    pub async fn admit_merge_git_storage(
-        &self,
-        repo_id: i64,
-        staged_size: i64,
-        quota: i64,
-    ) -> Result<Option<bool>> {
-        let mut tx = self.begin_storage_transaction().await?;
-        lock_storage_repository(&mut tx, repo_id).await?;
-        if locked_merge_git_storage_limit(&mut tx, repo_id, true).await? != quota {
-            return Ok(None);
-        }
-        if !admit_git_storage_in(&mut tx, repo_id, staged_size).await? {
-            return Ok(Some(false));
-        }
-        tx.commit()
-            .await
-            .context("commit staged merge storage admission")?;
-        Ok(Some(true))
-    }
 }
 
-fn match_protection(protections: Vec<BranchProtection>, branch: &str) -> Option<BranchProtection> {
+fn match_protection(protections: &[BranchProtection], branch: &str) -> Option<BranchProtection> {
     let mut matches = protections
-        .into_iter()
+        .iter()
         .filter(|protection| branch_pattern_matches(&protection.pattern, branch));
-    let mut effective = matches.next()?;
+    let mut effective = matches.next()?.clone();
     // The first matching rule supplies base protection flags; all matching
     // codeowner and explicit approval rules are combined.
     effective.require_pr |= effective.requires_approvals;
@@ -463,30 +547,6 @@ async fn lock_storage_repository(tx: &mut UploadTransaction, repo_id: i64) -> Re
             .context("lock repository storage")?;
     }
     Ok(())
-}
-
-pub(crate) async fn locked_merge_git_storage_limit(
-    tx: &mut UploadTransaction,
-    repo_id: i64,
-    charge: bool,
-) -> Result<i64> {
-    let (organization, owner): (bool, i64) = storage_query!(&mut *tx,
-        sqlx::query_as("SELECT w.kind = 'organization', w.owner_id FROM repository_workspaces w
-            JOIN repos r ON r.id = w.repo_id WHERE r.id = $1 AND r.deleted_at = '' AND r.is_archived = 0")
-            .bind(repo_id), fetch_one)?;
-    let select = if organization {
-        "SELECT storage_quota_bytes FROM orgs WHERE id = $1 AND parent_id IS NULL"
-    } else {
-        "SELECT quota_bytes FROM users WHERE id = $1"
-    };
-    let postgres = if charge { " FOR UPDATE" } else { " FOR SHARE" };
-    let sql = format!("{select}{}", tx.locking_sql("", postgres));
-    storage_query!(
-        tx,
-        sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(owner),
-        fetch_one
-    )
-    .context("lock merge storage quota")
 }
 
 /// Account Git bytes within a caller's transaction after locking its repo

@@ -432,7 +432,7 @@ impl Store {
             }
         }
         check_direct_pull_request_merge(&mut tx, repo.id, &candidate, policy).await?;
-        Ok(DirectMergeReservation(tx))
+        Ok(tx.into())
     }
 }
 

@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+forged-concurrency.workspace = true
 anyhow.workspace = true
 argon2.workspace = true
 jiff.workspace = true

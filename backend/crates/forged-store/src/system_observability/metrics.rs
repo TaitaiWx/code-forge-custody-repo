@@ -4,6 +4,9 @@ use jiff::Timestamp;
 use crate::{Pool, RUNNER_HEARTBEAT_GRACE, Store, runner_lease::DISPATCHABLE_RUNNER_PIPELINE};
 
 pub struct DatabaseMetrics {
+    pub pool_limit: u32,
+    pub pool_size: u32,
+    pub pool_idle: usize,
     pub counts: MetricCounts,
     pub audit_sinks: Vec<AuditSinkMetrics>,
 }
@@ -34,10 +37,25 @@ impl Store {
     pub async fn database_metrics(&self) -> Result<DatabaseMetrics> {
         let (counts, audit_sinks) =
             tokio::try_join!(self.metric_counts(), self.audit_sink_metrics())?;
+        let (pool_limit, pool_size, pool_idle) = self.database_pool_usage();
         Ok(DatabaseMetrics {
+            pool_limit,
+            pool_size,
+            pool_idle,
             counts,
             audit_sinks,
         })
+    }
+
+    pub fn database_pool_usage(&self) -> (u32, u32, usize) {
+        match &self.pool {
+            Pool::Sqlite(pool) => (
+                pool.options().get_max_connections(),
+                pool.size(),
+                pool.num_idle(),
+            ),
+            Pool::Postgres(pool) => pool.metrics(),
+        }
     }
 
     pub(crate) async fn metric_counts(&self) -> Result<MetricCounts> {

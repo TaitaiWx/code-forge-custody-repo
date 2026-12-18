@@ -38,6 +38,14 @@ git push -u origin feature/update-readme
 - 在「问题 → Epic 与工时报表」创建 Epic，用 `#12` 或 `owner/repo#12` 关联 Issue。关联需要两个仓库的写权限。进入 Issue 的「工时记录」设置预估、登记分钟数或撤销自己的记录。报表只统计你可见的问题，日期筛选只影响实际工时。
 - 在「仓库设置 → Pages」发布包含 `index.html` 的目录，或留空发布根目录。站点固定到本次提交，后续更改需重新发布。保留该提交的 Git 历史。私有仓库仅对读者开放，公开仓库默认仅对写入者开放。转私有将撤销匿名访问。可随时停止发布。[域名配置](deploy-01.md#邮件与静态站点)
 
+## 大型素材
+
+在安装 Git LFS 的工作区执行 `git lfs track --lockable "*.uasset" "*.umap"`，将 `.gitattributes` 和素材一起提交。Git 保存指针，Forge 按仓库和 SHA-256 保存原文件。已有历史不会自动转换。
+
+编辑前用 `git lfs lock Content/Map.umap` 锁定路径，推送后用 `git lfs unlock Content/Map.umap` 解锁。用 `git lfs locks` 查看全仓库的锁。合并请求涉及锁定路径时，先让持锁人解锁再由其他人合并。
+
+使用 SSH 远端时，先将 `lfs.url` 配置为仓库的 HTTPS 地址加 `/info/lfs`（保留 `.git` 后缀）。在工作区运行 `git config lfs.tustransfers true` 启用断点续传。中断后以同一账号重新推送，支持 tus 的客户端会查询已接收的偏移量。
+
 ## 仓库保护
 
 - **分支审批**。在「设置 → 分支保护」要求通过 PR、达到最低审批数或解决全部讨论。最低审批数统计当前源提交上其他写入者的批准。组织或子组也可设审批下限，多条组织规则同时命中时取最高值。
@@ -62,11 +70,16 @@ jobs:
       - run: test -f README.md
 ```
 
+- **素材**。独立 Runner 默认保留 LFS 指针。在作业中设置 `lfs: ["Content/Maps/**", "Assets/**/*.png"]` 按路径下载，或设置 `lfs: true` 下载全部素材。也支持 `actions/checkout` 的 `with.lfs: true`。Runner 在步骤开始前核对大小和 SHA-256。
 - **触发**。支持推送、同仓库 PR、手动触发和 UTC 定时触发。推送可按 `branches`、`tags`、`paths` 或 `paths-ignore` 过滤，同时配置分支和路径时两项都需匹配。跨 fork PR 可用合并队列验证。
 - **作业**。支持 `needs`、`strategy.matrix`、步骤级 `if`、`timeout-minutes`、Docker `services`、`when: manual` 和带审批的部署环境。可用 `${{ matrix.x }}`、`${{ env.X }}` 等表达式。分支的 `github.ref` 使用 `refs/heads/main` 这样的完整引用。
 - **内置 Actions**。Runner 自动检出源码，兼容 `actions/checkout`、`actions/setup-node`、`actions/setup-go`、`actions/setup-python`、`actions/setup-java`、`actions/cache`、`actions/upload-artifact` 和 `actions/download-artifact`。使用 `名称@版本` 格式。第三方 Action 和作业级 `if` 会报错。
 - **扫描门槛**。CI 可上传依赖漏洞和静态扫描报告。合并队列可要求指定作业的所有变体通过并提交完整、零发现的报告。[扫描报告 API](api-04.md#扫描报告)
-- **部署**。在流水线中用 `environment` 创建部署记录，可配置人工审批。在部署页查看审批结果和部署状态。历史成功版本可重新运行整条原流水线。部署作业中可用 `forge deploy --apply ./publish --rollback ./restore --health-url https://app.example.com/ready --expect-status ready --timeout 60`，就绪探测只接受 HTTP 200 或 204，拒绝 HTML 页面和跳转。可选参数 `--expect-status` 校验 JSON 的 status 字段。两个可执行程序继承作业环境，回滚程序须幂等。发布失败或健康检查超时时执行回滚并重新探测，作业仍标记失败。通过作业超时限制程序执行时间。
+- **部署**。用 `environment` 指定环境。人工审批和发布期间独占环境，同一流水线的同环境作业串行运行，其他流水线冲突时失败。管理员可从部署页重新执行原提交的单个独立部署作业，仍按当前分支与审批规则执行。依赖其他作业、矩阵任务和 PR 验证不能单独重部署。页面已过期时先刷新。重新执行不保证产出相同制品。
+
+在部署作业中执行 `forge deploy --apply ./publish --rollback ./restore --health-url https://app.example.com/ready --expect-status ready --timeout 60 --hook-timeout 300`。两个程序分别限时 300 秒，每次就绪检查限时 60 秒。作业总时限应覆盖发布、回滚和两次探测。制品模式下需额外预留一次探测时限。发布前，CLI 会确认线上服务已就绪且返回的 `sha256` 与 `--previous-sha256` 一致。核对失败时发布和回滚程序均不会执行。就绪检查接受 HTTP 200 或 204，拒绝 HTML 和跳转。指定 `--expect-status` 时还须返回对应的 JSON `status`。发布失败或超时后执行幂等回滚并重新探测，原作业仍失败。
+
+无人值守发布建议同时传入 `--artifact`、`--sha256`、`--previous-artifact` 和 `--previous-sha256`。从已验签的清单取两份摘要，预留两份制品的临时磁盘空间。CLI 在执行前流式校验并暂存两份制品。每个程序通过 `FORGE_DEPLOY_ARTIFACT` 和 `FORGE_DEPLOY_SHA256` 读取对应文件与摘要，须在退出前完成安装。就绪接口必须返回运行中制品的十六进制小写 `sha256`。数据库变更仍需独立的恢复方案。
 
 从工作区的「流水线中心」按仓库或状态筛选运行。从分支、提交或 PR 进入时，页面会定位对应提交。合并队列单独显示候选合并提交的验证结果。
 
@@ -97,7 +110,7 @@ unset runner_token
   --work-dir /var/lib/forged-runner/work
 ```
 
-工作目录应固定、私有，并可由 Runner 进程写入。默认使用 Docker 串行执行。Docker 和 Kubernetes 模式可用 `--concurrency N` 设置每进程的并发作业上限（1–64），按可用内存和 CPU 配置。Docker 由 Runner 管理员通过 `FORGED_RUNNER_DOCKER_CPU_MILLIS` 和 `FORGED_RUNNER_DOCKER_MEMORY_MIB` 限制每个容器的 CPU 和内存，默认 2000 毫核、2048 MiB。估算总量时包含每个服务容器及并发作业。作业独享工作区和容器，同一宿主机只运行同一信任域的任务。Shell 和 `--once` 仅允许串行。多个进程使用各自的工作目录和凭据。系统支持实例级、组织级和仓库级 Runner，领单按范围和作业标签匹配。[Runner API](api-04.md#ci-与-runner)
+工作目录应固定、私有，并可由 Runner 进程写入。默认使用 Docker 串行执行。Docker 和 Kubernetes 模式可用 `--concurrency N` 设置每进程的并发作业上限（1–64），按可用内存和 CPU 配置。Docker 由 Runner 管理员通过 `FORGED_RUNNER_DOCKER_CPU_MILLIS` 和 `FORGED_RUNNER_DOCKER_MEMORY_MIB` 限制每个作业的 CPU 和内存，默认 2000 毫核、2048 MiB。主容器与服务容器均分作业预算，向下取整。每个容器至少需要 10 毫核和 6 MiB，预算不足时拒绝启动。带数据库等服务的作业应按容器数和单容器峰值设置预算。作业独享工作区和容器，同一宿主机只运行同一信任域的任务。Shell 和 `--once` 仅允许串行。多个进程使用各自的工作目录和凭据。系统支持实例级、组织级和仓库级 Runner，领单按范围和作业标签匹配。[Runner API](api-04.md#ci-与-runner)
 
 ### Kubernetes 执行器
 
@@ -130,7 +143,7 @@ Pod 就绪等待上限为 180 秒，工作区传输上限为 600 秒，均计入
     restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-
 ```
 
-相对路径从仓库根目录解析，`~/` 指作业的独立 home。缓存先查当前分支，再查默认分支。精确命中时 `steps.cargo-cache.outputs.cache-hit` 为 `true`，否则在作业成功后保存新键。推送、手动和定时的分支作业可用缓存，PR、合并队列和标签作业跳过缓存。
+相对路径从仓库根目录解析，`~/` 指作业的独立 home。缓存先查当前分支，再查默认分支。精确命中时 `steps.cargo-cache.outputs.cache-hit` 为 `true`，否则在作业成功后保存新键。独立 Runner 可在后台写入缓存，紧随其后的作业可能尚未命中。需要交给下游作业的文件应使用制品。推送、手动和定时的分支作业可用缓存，PR、合并队列和标签作业跳过缓存。
 
 Kubernetes 缓存还需镜像提供 `uname -m`。Runner 从 Pod 读取执行架构，按实时工作区计算 `hashFiles`，在删除 Pod 前仅取回声明的缓存路径。每次快照最多 10 万个归档条目、1 GiB 内容，单个压缩缓存最多 512 MiB。缓存传输失败时跳过该次缓存。
 
@@ -150,8 +163,32 @@ docker push forge.example.com/acme/myimage:v1
 - **Maven**。在 POM 的 `distributionManagement` 指向 `https://forge.example.com/api/registry/maven/acme/`。在 `settings.xml` 用同一仓库 ID 配置用户名和令牌，再运行 `mvn deploy`。
 - **PyPI**。设置 `TWINE_USERNAME` 和 `TWINE_PASSWORD` 后运行 `twine upload --repository-url https://forge.example.com/api/registry/pypi/acme/ dist/*`。个人发布用 `/api/registry/pypi/`，组织安装索引用 `/api/registry/pypi/simple/acme/`。
 
+## 游戏素材与 Git LFS
+
+在素材首次提交前安装 Git LFS，并在仓库根目录登记需要单独存储的二进制文件类型。以下示例适用于 Unreal 资源和美术源文件。
+
+```bash
+git lfs install
+git lfs track "*.uasset" "*.umap" "*.psd" "*.fbx"
+git add .gitattributes
+git commit -m "Track binary assets with Git LFS"
+```
+
+再按常规流程提交素材，用 `git lfs ls-files` 核对跟踪结果。已有历史中的二进制内容不会自动迁移。单个对象上限为 5 GiB。服务端校验 SHA-256，同一仓库中已存储的相同对象会跳过上传。上传接收阶段最多 2 小时，连续 60 秒未收到数据会超时。反向代理也要允许相应的请求大小和传输时长。
+
+只需部分素材时，可在克隆时跳过自动下载，再按路径拉取。以下命令只取指定分支最近的一次提交，初始工作区只展开顶层文件。`--sparse` 控制工作区范围，历史深度由 `--depth` 控制。后续 Git 命令使用本机 Git 凭据。
+
+```bash
+forge repo clone acme/game --branch main --depth 1 --sparse --skip-lfs
+cd game
+GIT_LFS_SKIP_SMUDGE=1 git sparse-checkout set Content/Characters
+git lfs pull --include="Content/Characters/**"
+```
+
+下载中断时重新运行同一条拉取命令。保留了部分文件的客户端可用 HTTP Range 从断点继续读取，本地存储和 S3 均支持单段请求。
+
 ## 存储与协作
 
-- 大二进制文件可用 Git LFS。顶层组织与子组共用 Git、LFS、附件、制品、缓存和包的存储配额。配额不足或误删仓库时联系管理员，在配额页或回收站处理。[运维](operate-02.md)
+- 顶层组织与子组共用 Git、LFS、附件、制品、缓存和包的存储配额。配额不足或误删仓库时联系管理员，在配额页或回收站处理。[运维](operate-02.md)
 - 在「设置 → 推送镜像」可同步分支和标签到站点允许的 HTTPS 目标。Git LFS、发布附件、包和 CI 制品有各自的存储与备份流程。
 - 用 Issue 跟踪问题，用 Watch 订阅仓库动态。订阅设置可在「账户 → 通知偏好」调整。实例启用 AI 后，可在 PR 和流水线页发起评审或失败诊断。

@@ -3,7 +3,8 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{Context, Result};
 
 use crate::{
-    Pool, Store,
+    Pool, RepositoryKey, Store,
+    repository_read::VISIBLE_REQUESTED_REPOSITORY,
     runner_scheduler::{base_job, needed_jobs},
 };
 
@@ -47,9 +48,11 @@ pub struct PipelineRun {
 
 #[derive(sqlx::FromRow)]
 pub struct PipelineRunJob {
+    #[sqlx(rename = "job_id")]
     pub id: i64,
     pub name: String,
     pub image: String,
+    #[sqlx(rename = "job_status")]
     pub status: String,
     pub exit_code: i64,
     pub needs: String,
@@ -61,7 +64,9 @@ pub struct PipelineRunJob {
     pub runner_executor: Option<String>,
     #[sqlx(skip)]
     pub dependency_ids: Vec<i64>,
+    #[sqlx(rename = "job_started_at")]
     pub started_at: Option<String>,
+    #[sqlx(rename = "job_finished_at")]
     pub finished_at: Option<String>,
 }
 
@@ -161,30 +166,50 @@ impl Store {
         .context("load repository pipeline")
     }
 
-    pub async fn repository_pipeline_jobs(
+    pub async fn repository_pipeline_detail(
         &self,
-        repo_id: i64,
+        key: RepositoryKey<'_>,
         actor_id: i64,
         pipeline_id: i64,
-    ) -> Result<Vec<PipelineRunJob>> {
+    ) -> Result<Option<(PipelineRun, Vec<PipelineRunJob>)>> {
+        use futures_util::TryStreamExt;
+        use sqlx::{FromRow, Row};
+        if actor_id <= 0 {
+            return Ok(None);
+        }
+        let predicate = self.repository_predicate(key);
         let sql = format!(
-            "WITH visible_repo AS ({VISIBLE_REPOSITORY})
-             SELECT j.id, j.name, j.image, j.status, j.exit_code, j.needs, j.matrix_key, j.labels,
-                    j.started_at, j.finished_at, j.claimed_at, runner.id AS runner_id,
+            "WITH requested AS (SELECT r.id FROM repos r WHERE r.deleted_at = '' AND {predicate} LIMIT 2),
+             visible_repo AS ({VISIBLE_REQUESTED_REPOSITORY})
+             SELECT {PIPELINE_COLUMNS}, j.id AS job_id, j.name, j.image, j.status AS job_status,
+                    j.exit_code, j.needs, j.matrix_key, j.labels, j.started_at AS job_started_at,
+                    j.finished_at AS job_finished_at, j.claimed_at, runner.id AS runner_id,
                     runner.name AS runner_name, runner.executor AS runner_executor
-             FROM jobs j JOIN pipelines p ON p.id = j.pipeline_id
-             JOIN visible_repo r ON r.id = p.repo_id
+             FROM pipelines p JOIN visible_repo r ON r.id = p.repo_id
+             LEFT JOIN jobs j ON j.pipeline_id = p.id
              LEFT JOIN runners runner ON runner.id = j.runner_id
-             WHERE j.pipeline_id = $3 ORDER BY j.id"
+             WHERE p.id = $4 ORDER BY j.id"
         );
-        let mut jobs: Vec<PipelineRunJob> =
-            read!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
-                .bind(repo_id)
-                .bind(actor_id)
-                .bind(pipeline_id)
-                .fetch_all(pool)
-                .await)
-            .context("load repository pipeline jobs")?;
+        let mut pipeline = None;
+        let mut jobs = Vec::new();
+        read!(self, |pool| {
+            let query = sqlx::query(sqlx::AssertSqlSafe(sql));
+            let mut rows = match key {
+                RepositoryKey::Path(namespace, name) => query.bind(namespace).bind(name),
+                RepositoryKey::Known(repo) => query.bind(repo.id).bind(&repo.name),
+            }
+            .bind(actor_id)
+            .bind(pipeline_id)
+            .fetch(pool);
+            while let Some(row) = rows.try_next().await.context("load pipeline detail")? {
+                if pipeline.is_none() {
+                    pipeline = Some(PipelineRun::from_row(&row)?);
+                }
+                if row.try_get::<Option<i64>, _>("job_id")?.is_some() {
+                    jobs.push(PipelineRunJob::from_row(&row)?);
+                }
+            }
+        });
         let mut groups = HashMap::<String, Vec<i64>>::new();
         for job in &jobs {
             groups
@@ -200,7 +225,7 @@ impl Store {
                 }
             }
         }
-        Ok(jobs)
+        Ok(pipeline.map(|run| (run, jobs)))
     }
 
     /// A visible job with no logs returns Some(None). The upper bound lets

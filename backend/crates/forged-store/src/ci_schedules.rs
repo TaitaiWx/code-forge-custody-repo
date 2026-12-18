@@ -160,6 +160,9 @@ impl Store {
             .context("advance CI schedule checkpoint")?;
         }
         tx.commit().await.context("commit scheduled workflow")?;
+        if pipeline_id.is_some() {
+            self.runner_dispatch.notify_one();
+        }
         Ok(pipeline_id)
     }
 }

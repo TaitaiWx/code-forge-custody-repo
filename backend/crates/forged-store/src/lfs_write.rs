@@ -5,8 +5,14 @@ use sqlx::{Postgres, Sqlite, Transaction};
 use std::fmt;
 
 const RESERVATION_TTL: SignedDuration = SignedDuration::from_mins(30);
-const MAINTENANCE_MESSAGE: &str =
+pub(crate) const MAINTENANCE_MESSAGE: &str =
     "SELECT maintenance_msg FROM site_settings WHERE id = 1 AND maintenance <> 0";
+
+pub enum LfsUploadMode<'a> {
+    Replace,
+    Create(&'a str),
+    Verify(&'a str),
+}
 
 #[derive(Debug)]
 pub enum LfsUploadError {
@@ -157,21 +163,39 @@ impl Store {
         writer_id: i64,
         oid: &str,
         size: i64,
-    ) -> Result<LfsUploadReservation, LfsUploadError> {
+        mode: LfsUploadMode<'_>,
+    ) -> Result<Option<LfsUploadReservation>, LfsUploadError> {
         if repository_id <= 0
             || size < 0
             || oid.len() != 64
-            || !oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !oid
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         {
             return Err(LfsUploadError::InvalidObject);
         }
 
         let mut tx = self.begin_storage_transaction().await?;
         let (repository, quota) = tx.authorize_upload(repository_id, writer_id).await?;
+        let previous = tx.lfs_metadata(repository_id, oid).await?;
+        if let LfsUploadMode::Create(location) | LfsUploadMode::Verify(location) = mode {
+            if previous
+                .as_ref()
+                .is_some_and(|object| object.size == size && object.location == location)
+            {
+                tx.commit().await?;
+                return Ok(None);
+            }
+            if matches!(mode, LfsUploadMode::Verify(_)) {
+                return Err(LfsUploadError::BackendChanged);
+            }
+        }
         let now = Timestamp::now();
         let expires_at = (now + RESERVATION_TTL).as_millisecond();
         let id = if let Some(org_id) = repository.root_org_id {
-            let growth = tx.lfs_growth(repository_id, oid, size).await?.max(0);
+            let growth = size
+                .saturating_sub(previous.map_or(0, |object| object.size))
+                .max(0);
             if quota > 0
                 && growth > 0
                 && !tx
@@ -215,7 +239,7 @@ impl Store {
             None
         };
         tx.commit().await?;
-        Ok(LfsUploadReservation {
+        Ok(Some(LfsUploadReservation {
             repository_id,
             writer_id,
             repository,
@@ -223,7 +247,7 @@ impl Store {
             size,
             id,
             expires_at,
-        })
+        }))
     }
 
     /// Records published bytes and consumes the reservation in one transaction.
@@ -249,13 +273,12 @@ impl Store {
             return Err(LfsUploadError::ReservationExpired);
         }
         if let Some(id) = &reservation.id {
-            let growth = tx
-                .lfs_growth(
-                    reservation.repository_id,
-                    &reservation.oid,
-                    reservation.size,
-                )
+            let previous = tx
+                .lfs_metadata(reservation.repository_id, &reservation.oid)
                 .await?;
+            let growth = reservation
+                .size
+                .saturating_sub(previous.map_or(0, |object| object.size));
             let reserved_size: Option<i64> = query!(
                 &mut tx,
                 sqlx::query_scalar(
@@ -279,11 +302,10 @@ impl Store {
             &mut tx,
             sqlx::query_scalar(
                 "INSERT INTO lfs_objects (repo_id, oid, size, blob_path, created_at, last_used_at)
-                 VALUES ($1, $2, $3, $4, $5, $5)
+                 VALUES ($1, $2, $3, $4, $5, '')
                  ON CONFLICT (repo_id, oid) DO UPDATE SET
                      size = excluded.size,
-                     blob_path = excluded.blob_path,
-                     last_used_at = excluded.last_used_at
+                     blob_path = excluded.blob_path
                  WHERE substr(lfs_objects.blob_path, 1, 3) <> 's3:'
                     OR substr(excluded.blob_path, 1, 3) = 's3:'
                  RETURNING id"
@@ -318,16 +340,22 @@ impl Store {
         .context("cancel LFS upload reservation")
     }
 
-    pub async fn touch_lfs_download(&self, repository_id: i64, oid: &str) -> anyhow::Result<()> {
+    pub async fn touch_lfs_downloads(&self, ids: &[i64]) -> anyhow::Result<()> {
         self.require_write_access()?;
-        let sql = "UPDATE lfs_objects SET last_used_at = $1 WHERE repo_id = $2 AND oid = $3";
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let (requested, input) = self.requested_values("$2", ids)?;
+        let sql = format!(
+            "UPDATE lfs_objects SET last_used_at = $1
+            WHERE id IN (SELECT CAST(value AS BIGINT) FROM {requested}) AND last_used_at < $1"
+        );
         let timestamp = catalog::now();
         macro_rules! touch {
             ($pool:expr) => {
-                sqlx::query(sql)
-                    .bind(&timestamp)
-                    .bind(repository_id)
-                    .bind(oid)
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(timestamp)
+                    .bind(input)
                     .execute($pool)
                     .await
                     .map(|_| ())
@@ -337,7 +365,7 @@ impl Store {
             Pool::Sqlite(pool) => touch!(pool),
             Pool::Postgres(pool) => touch!(pool),
         }
-        .context("touch downloaded LFS object")
+        .context("touch downloaded LFS objects")
     }
 
     pub(crate) async fn begin_storage_transaction(
@@ -366,18 +394,12 @@ impl Store {
             Pool::Postgres(pool) => {
                 let statement = if snapshot {
                     // Read and lock the same ACL version throughout a merge.
-                    "BEGIN ISOLATION LEVEL REPEATABLE READ"
+                    "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT id FROM site_settings WHERE id = 1 FOR SHARE"
                 } else {
                     // Quota accounting must see the preceding lock holder's changes.
-                    "BEGIN ISOLATION LEVEL READ COMMITTED"
+                    "BEGIN ISOLATION LEVEL READ COMMITTED; SELECT id FROM site_settings WHERE id = 1 FOR SHARE"
                 };
-                let mut tx = pool.begin_with(statement).await?;
-                // Account lifecycle changes acquire this lock before touching
-                // users, ACLs, or their repositories.
-                sqlx::query("SELECT id FROM site_settings WHERE id = 1 FOR SHARE")
-                    .execute(&mut *tx)
-                    .await?;
-                UploadTransaction::Postgres(tx)
+                UploadTransaction::Postgres(pool.begin_with(statement).await?)
             }
         })
     }
@@ -493,19 +515,17 @@ impl UploadTransaction {
         }
     }
 
-    async fn lfs_growth(
+    async fn lfs_metadata(
         &mut self,
         repository_id: i64,
         oid: &str,
-        size: i64,
-    ) -> Result<i64, sqlx::Error> {
-        let previous: Option<i64> = query!(
+    ) -> Result<Option<crate::LfsObject>, sqlx::Error> {
+        query!(
             self,
-            sqlx::query_scalar("SELECT size FROM lfs_objects WHERE repo_id = $1 AND oid = $2")
+            sqlx::query_as(crate::lfs_read::OBJECT_SQL)
                 .bind(repository_id)
                 .bind(oid),
             fetch_optional
-        )?;
-        Ok(size.saturating_sub(previous.unwrap_or(0)))
+        )
     }
 }

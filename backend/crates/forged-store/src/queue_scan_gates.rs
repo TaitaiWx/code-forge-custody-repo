@@ -4,24 +4,19 @@ use anyhow::{Context, Result, ensure};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::{
-    Store,
+    MergeQueueWork,
     lfs_write::{UploadTransaction, storage_query},
 };
 
 /// The immutable workflow and Git inputs of the pipeline validating a queued
 /// candidate. Caller obtains the job names from the queue policy under lock.
 pub struct QueueScanInput<'a> {
-    pub pipeline_id: i64,
-    pub repo_id: i64,
-    pub candidate_sha: &'a str,
-    pub base_sha: &'a str,
-    pub workflow: &'a str,
+    pub entry: &'a MergeQueueWork,
     pub dependency_job: &'a str,
     pub sast_job: &'a str,
     /// SHA-256 hex of the advisory endpoint as canonicalized by the rescan worker.
     pub advisory_source: Option<&'a str>,
     pub now: Timestamp,
-    pub deadline: Timestamp,
     pub rescan_interval: Duration,
 }
 
@@ -30,16 +25,6 @@ pub enum QueueScanDecision {
     Ready,
     Waiting,
     Blocked(&'static str),
-}
-
-#[derive(sqlx::FromRow)]
-struct Pipeline {
-    commit_sha: String,
-    workflow_sha: String,
-    workflow: String,
-    trigger: String,
-    status: String,
-    finished_at: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -100,65 +85,12 @@ struct SastReport {
     finding_count: i64,
 }
 
-impl Store {
-    /// Check the candidate and reports as one snapshot. The final publisher
-    /// runs the same checker with its reservation held through publication.
-    pub async fn merge_queue_scan_gates(
-        &self,
-        input: QueueScanInput<'_>,
-    ) -> Result<QueueScanDecision> {
-        let mut tx = self.begin_authorization_snapshot().await?;
-        let decision = merge_queue_scan_gates_in(&mut tx, input).await?;
-        tx.commit()
-            .await
-            .context("release merge queue scan gate locks")?;
-        Ok(decision)
-    }
-}
-
-pub(crate) async fn merge_queue_scan_gates_in(
+pub(crate) async fn check_reports(
     tx: &mut UploadTransaction,
     input: QueueScanInput<'_>,
+    deadline: Timestamp,
 ) -> Result<QueueScanDecision> {
     use QueueScanDecision::*;
-
-    let lock = tx.locking_sql("", " FOR SHARE OF p");
-    let sql = format!(
-        "SELECT p.commit_sha, p.workflow_sha, p.workflow, p.trigger, p.status, p.finished_at
-        FROM pipelines p WHERE p.id = $1 AND p.repo_id = $2{lock}"
-    );
-    let pipeline: Option<Pipeline> = storage_query!(
-        &mut *tx,
-        sqlx::query_as(sqlx::AssertSqlSafe(sql))
-            .bind(input.pipeline_id)
-            .bind(input.repo_id),
-        fetch_optional
-    )
-    .context("lock the merge queue validation pipeline")?;
-    let Some(pipeline) = pipeline else {
-        return Ok(Blocked("merge result pipeline is missing"));
-    };
-    if pipeline.commit_sha != input.candidate_sha
-        || pipeline.workflow_sha != input.base_sha
-        || pipeline.workflow != input.workflow
-        || pipeline.trigger != "merge_queue"
-    {
-        return Ok(Blocked(
-            "validation pipeline does not match the merge candidate",
-        ));
-    }
-    match pipeline.status.as_str() {
-        "success" => {
-            let finished = pipeline.finished_at.as_deref().and_then(timestamp);
-            if finished.is_none_or(|finished| finished > input.deadline) {
-                return Ok(Blocked("merge result pipeline timed out"));
-            }
-        }
-        "failure" => return Ok(Blocked("merge result pipeline failure")),
-        "canceled" => return Ok(Blocked("merge result pipeline canceled")),
-        _ if input.now > input.deadline => return Ok(Blocked("merge result pipeline timed out")),
-        _ => return Ok(Waiting),
-    }
     if input.dependency_job.is_empty() && input.sast_job.is_empty() {
         return Ok(Ready);
     }
@@ -170,12 +102,12 @@ pub(crate) async fn merge_queue_scan_gates_in(
     );
     let jobs: Vec<Job> = storage_query!(
         &mut *tx,
-        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(input.pipeline_id),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(input.entry.pipeline_id),
         fetch_all
     )
     .context("lock the merge queue validation job attempts")?;
     if !input.dependency_job.is_empty() {
-        let decision = dependency_gate(tx, &input, &jobs).await?;
+        let decision = dependency_gate(tx, &input, &jobs, deadline).await?;
         if decision != Ready {
             return Ok(decision);
         }
@@ -190,10 +122,11 @@ async fn dependency_gate(
     tx: &mut UploadTransaction,
     input: &QueueScanInput<'_>,
     jobs: &[Job],
+    deadline: Timestamp,
 ) -> Result<QueueScanDecision> {
     use QueueScanDecision::*;
     let source = input.advisory_source.filter(|source| !source.is_empty());
-    if source.is_some() && input.now >= input.deadline {
+    if source.is_some() && input.now >= deadline {
         return Ok(Blocked("required dependency advisory rescan timed out"));
     }
     let variants = scan_job_attempts(jobs, input.dependency_job);
@@ -206,7 +139,7 @@ async fn dependency_gate(
         WHERE j.pipeline_id = $1 ORDER BY d.job_id{lock}");
     let reports: Vec<DependencyReport> = storage_query!(
         &mut *tx,
-        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(input.pipeline_id),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(input.entry.pipeline_id),
         fetch_all
     )
     .context("lock dependency reports for the current job attempts")?;
@@ -235,7 +168,7 @@ async fn dependency_gate(
         );
         let rescans: Vec<AdvisoryRescan> = storage_query!(
             &mut *tx,
-            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(input.pipeline_id),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(input.entry.pipeline_id),
             fetch_all
         )
         .context("lock dependency advisory results for the current job attempts")?;
@@ -303,7 +236,7 @@ async fn sast_gate(
         WHERE j.pipeline_id = $1 ORDER BY s.job_id{lock}");
     let reports: Vec<SastReport> = storage_query!(
         tx,
-        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(input.pipeline_id),
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(input.entry.pipeline_id),
         fetch_all
     )
     .context("lock SAST reports for the current job attempts")?;

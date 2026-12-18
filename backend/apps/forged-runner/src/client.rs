@@ -9,6 +9,8 @@ use serde_json::json;
 
 use crate::ServiceLevel;
 
+pub const SOURCE_BASE: &str = "x-forge-source-base";
+
 pub type Values = BTreeMap<String, String>;
 
 pub struct Client {
@@ -33,6 +35,7 @@ pub struct Job {
     #[serde(rename = "ref")]
     pub git_ref: String,
     pub commit_sha: String,
+    pub repo_id: i64,
     pub repo: Repository,
     #[serde(skip)]
     pub token: String,
@@ -153,25 +156,35 @@ impl Client {
         hash.finalize().into()
     }
 
-    pub async fn claim(&self, service_level: ServiceLevel) -> Result<Option<Job>> {
+    pub async fn claim(
+        &self,
+        service_level: ServiceLevel,
+        wait: bool,
+    ) -> Result<(Option<Job>, bool)> {
         #[derive(Deserialize)]
         struct Claim {
             job: Job,
             token: String,
         }
-        let response = send(
-            self.request(Method::POST, "/api/runners/claim", None)
-                .header("X-Forge-Merge-Queue", "1")
-                .header("X-Forge-Git-Sha256", "1")
-                .header(
-                    "X-Forge-CI-Service-Level",
-                    (service_level as i32).to_string(),
-                ),
-            &[StatusCode::OK, StatusCode::NO_CONTENT],
-        )
-        .await?;
+        let mut request = self
+            .request(Method::POST, "/api/runners/claim", None)
+            .header("X-Forge-Merge-Queue", "1")
+            .header("X-Forge-Git-Sha256", "1")
+            .header(
+                "X-Forge-CI-Service-Level",
+                (service_level as i32).to_string(),
+            );
+        if wait {
+            request = request.header("Prefer", "wait=2");
+        }
+        let response = send(request, &[StatusCode::OK, StatusCode::NO_CONTENT]).await?;
         if response.status() == StatusCode::NO_CONTENT {
-            return Ok(None);
+            let waited = wait
+                && response
+                    .headers()
+                    .get("preference-applied")
+                    .is_some_and(|value| value == "wait=2");
+            return Ok((None, waited));
         }
         let Claim { mut job, token } = decode(response, 1 << 20)
             .await
@@ -181,15 +194,35 @@ impl Client {
             "Forge returned an incomplete job claim"
         );
         job.token = token;
-        Ok(Some(job))
+        Ok((Some(job), false))
     }
 
-    pub async fn source(&self, job: &Job) -> Result<Response> {
+    pub async fn lfs(&self, job: &Job, path: &str) -> Result<Response> {
         send(
-            self.job_request(Method::GET, job, "/source"),
+            self.job_request(Method::GET, job, "/lfs")
+                .query(&[("path", path)]),
             &[StatusCode::OK],
         )
         .await
+    }
+
+    pub async fn source(&self, job: &Job, bases: &[&str]) -> Result<Response> {
+        let mut request = self.job_request(Method::GET, job, "/source");
+        if !bases.is_empty() {
+            request = request.header(SOURCE_BASE, bases.join(","));
+        }
+        let response = send(request, &[StatusCode::OK, StatusCode::NO_CONTENT]).await?;
+        if let Some(value) = response.headers().get(SOURCE_BASE) {
+            ensure!(
+                bases.iter().any(|&sha| value == sha
+                    && (response.status() == StatusCode::NO_CONTENT)
+                        == sha.eq_ignore_ascii_case(&job.commit_sha)),
+                "unexpected source base"
+            );
+        } else {
+            ensure!(response.status() == StatusCode::OK, "missing source base");
+        }
+        Ok(response)
     }
 
     pub async fn workflow(&self, job: &Job) -> Result<Vec<u8>> {
@@ -239,9 +272,12 @@ impl Client {
     }
 
     pub async fn status(&self, job: &Job, status: &str, exit_code: i32) -> Result<()> {
+        let mut request = self.job_request(Method::POST, job, "/status");
+        if status == "running" {
+            request = request.header("Prefer", "wait=12");
+        }
         send(
-            self.job_request(Method::POST, job, "/status")
-                .json(&json!({"status": status, "exit_code": exit_code})),
+            request.json(&json!({"status": status, "exit_code": exit_code})),
             &[StatusCode::NO_CONTENT],
         )
         .await?;

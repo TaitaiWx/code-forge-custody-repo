@@ -4,7 +4,9 @@
 Set FORGED_TEST_RUNNER_POSTGRES_URL to a dedicated empty PostgreSQL test database.
 """
 
+import argparse
 from contextlib import contextmanager
+import hashlib
 import http.cookiejar
 import ipaddress
 import json
@@ -12,9 +14,11 @@ import os
 from pathlib import Path
 import secrets
 import select
+import signal
 import socket
 from socketserver import BaseRequestHandler, ThreadingTCPServer
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -29,9 +33,25 @@ on: [push]
 jobs:
   build:
     runs-on: [self-hosted]
-    image: alpine:3.24
+    image: postgres:16-alpine
+    services:
+      database:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ${{ secrets.WORKER_SECRET }}
     steps:
-      - run: |
+      - uses: actions/checkout@v4
+      - working-directory: .forge
+        run: |
+          test -f workflow.yaml
+          cd ..
+          if test -r /sys/fs/cgroup/cpu.max; then
+            read quota period < /sys/fs/cgroup/cpu.max
+            test "$((quota * 4))" -eq "$((period * 3))"
+            test "$(cat /sys/fs/cgroup/memory.max)" -eq 536870912
+          fi
+          timeout 45 sh -c 'until pg_isready -h database -U postgres -q; do sleep 1; done'
+          test "$(PGPASSWORD="$WORKER_SECRET" psql -h database -U postgres -Atqc 'SELECT 1')" = 1
           echo 'runner is executing'
           touch .forged-job-running
           timeout 45 sh -c 'until test -f .forged-job-resume; do sleep 1; done'
@@ -111,6 +131,26 @@ jobs:
 """
 
 
+SOURCE_WORKFLOW = r"""
+on: [push]
+jobs:
+  checkout:
+    runs-on: [self-hosted]
+    image: alpine:3.24
+    strategy:
+      matrix:
+        platform: [amd64, arm64]
+    steps:
+      - run: |
+          grep -qx "$FORGED_COMMIT" .git/HEAD
+          sha256sum -c source.sha256
+          echo "$MATRIX_PLATFORM" > README.md
+          touch .ready
+          timeout 45 sh -c 'until test -f .resume; do sleep 1; done'
+          test "$(cat README.md)" = "$MATRIX_PLATFORM"
+"""
+
+
 def docker_bridge_address():
     network, = json.loads(subprocess.check_output(["docker", "network", "inspect", "bridge"]))
     for config in network.get("IPAM", {}).get("Config", []):
@@ -125,7 +165,7 @@ def docker_bridge_address():
 
 
 @contextmanager
-def bridge_job_api(bridge, control_port):
+def bridge_job_api(bridge, control_port, response_times=None):
     # The Runner registration token stays on the loopback control connection.
     # Only the job's API URL is reached through the Docker bridge.
     class Relay(BaseRequestHandler):
@@ -133,6 +173,7 @@ def bridge_job_api(bridge, control_port):
             try:
                 with socket.create_connection(("127.0.0.1", control_port), timeout=10) as upstream:
                     peers = {self.request: upstream, upstream: self.request}
+                    start = time.monotonic()
                     while peers:
                         readable, _, _ = select.select(peers, [], [], 60)
                         if not readable:
@@ -141,6 +182,9 @@ def bridge_job_api(bridge, control_port):
                             destination = peers[source]
                             data = source.recv(65536)
                             if data:
+                                if source is upstream and response_times is not None and start is not None:
+                                    response_times.append((time.monotonic() - start) * 1000)
+                                    start = None
                                 destination.sendall(data)
                             else:
                                 del peers[source]
@@ -176,7 +220,62 @@ def until(fn, timeout=30):
     raise RuntimeError("timed out waiting for " + fn.__name__)
 
 
+def run_mixed(command, env):
+    with subprocess.Popen(command, env=env, start_new_session=True) as process:
+        try:
+            return process.wait()
+        except KeyboardInterrupt:
+            try:
+                os.killpg(process.pid, signal.SIGINT)
+                process.wait(timeout=30)
+            except (KeyboardInterrupt, subprocess.TimeoutExpired):
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            raise
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mixed-users", type=int, choices=range(1, 201), metavar="1..200")
+    parser.add_argument("--git-client-cpus", help="subset of load CPUs for client Git commands")
+    parser.add_argument("--load-cpus", help="comma-separated CPU IDs for the load generator")
+    parser.add_argument("--load-processes", type=int, help="independent client processes sharing the load CPU quota")
+    parser.add_argument("--server-cpus", help="logical CPU list for Forge and its Git processes")
+    parser.add_argument("--report", type=Path)
+    parser.add_argument("--shared-runners", action="store_true")
+    parser.add_argument("--job-image", help="trusted Python 3 image for mixed workloads")
+    parser.add_argument("--repo-mib", type=int, help="incompressible data per repository in mixed mode")
+    parser.add_argument("--packed-clone", action="store_true")
+    parser.add_argument("--archive-source", action="store_true")
+    parser.add_argument("--verify-runner-pressure", action="store_true")
+    parser.add_argument("--runner-concurrency", type=int, choices=range(1, 65), metavar="1..64")
+    parser.add_argument("--runner-cpu-percent", type=int, choices=range(1, 65537), metavar="PERCENT",
+                        help="isolate each Runner process from the load clients with a separate CPU budget")
+    parser.add_argument("--load-cpu-percent", type=int, choices=range(1, 65537), metavar="PERCENT",
+                        help="run clients and external Runners in a separate systemd user scope")
+    parser.add_argument("--max-p95", action="append", default=[], metavar="METRIC=MS")
+    parser.add_argument("--max-anon-mib", type=int, help="peak server cgroup anonymous memory budget")
+    options = parser.parse_args()
+    if options.shared_runners and not options.load_cpu_percent:
+        parser.error("--shared-runners requires --load-cpu-percent")
+    if options.load_processes is not None and (not options.load_cpu_percent
+            or not 1 <= options.load_processes <= min(32, options.mixed_users or 0)):
+        parser.error("--load-processes requires --load-cpu-percent and 1..32 processes up to the user count")
+    if options.max_anon_mib is not None and (options.max_anon_mib <= 0 or not options.load_cpu_percent):
+        parser.error("--max-anon-mib requires a positive budget and --load-cpu-percent")
+    if options.runner_cpu_percent and not options.load_cpu_percent:
+        parser.error("--runner-cpu-percent requires --load-cpu-percent")
+    if options.git_client_cpus is not None and options.load_cpus is None:
+        parser.error("--git-client-cpus requires --load-cpus")
+    if options.load_cpus is not None and not options.runner_cpu_percent:
+        parser.error("--load-cpus requires --runner-cpu-percent")
+    if options.server_cpus is not None and not options.load_cpu_percent:
+        parser.error("--server-cpus requires --load-cpu-percent")
+    if (options.report or options.max_p95 or options.runner_concurrency or options.load_cpu_percent
+            or options.packed_clone or options.archive_source or options.verify_runner_pressure
+            or options.repo_mib is not None or options.job_image is not None) and not options.mixed_users:
+        parser.error("performance options require --mixed-users")
     forged = os.environ.get("FORGED_BIN", str(ROOT / "forged"))
     runner = os.environ.get("FORGED_RUNNER_BIN", str(ROOT / "forged-runner"))
     bridge = docker_bridge_address()
@@ -188,6 +287,13 @@ def main():
         GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
         NO_PROXY="127.0.0.1", no_proxy="127.0.0.1",
     )
+    budgets = {}
+    if options.mixed_users:
+        for key in ("FORGED_HTTP_BACKLOG", "FORGED_GIT_PACK_CONCURRENCY", "FORGED_GIT_PACK_MIN_CONCURRENCY", "FORGED_GIT_PACK_STREAMS", "FORGED_GIT_PACK_MIN_STREAMS", "FORGED_GIT_SPOOL_MIB", "FORGED_GIT_RECEIVE_CONCURRENCY", "FORGED_GIT_RECEIVE_MIN_CONCURRENCY", "FORGED_PR_PLAN_CONCURRENCY", "FORGED_POSTGRES_POOL_LIMIT"):
+            if key in os.environ:
+                budgets[key] = os.environ[key]
+        env.update(budgets)
+        env["FORGED_CI_TRACE_TIMINGS"] = "1"
     if postgres_url := os.environ.get("FORGED_TEST_RUNNER_POSTGRES_URL"):
         env.update(FORGED_DB_DRIVER="postgres", FORGED_DATABASE_URL=postgres_url)
     with tempfile.TemporaryDirectory(prefix="forged-runner-test-") as temp:
@@ -282,16 +388,27 @@ def main():
 
         log_path = root / "server.log"
         def boot(server_log, listen_http=http_port):
+            prefix = ["taskset", "--cpu-list", options.server_cpus] if options.server_cpus else []
+            server_env = env.copy()
+            server_env.setdefault("MALLOC_ARENA_MAX", "4")
+            server_env.setdefault("MALLOC_MMAP_THRESHOLD_", "1048576")
             return subprocess.Popen(
-                [forged, "--data-dir", str(data), "serve", "--http", f"127.0.0.1:{listen_http}",
-                 "--no-ssh"], env=env, stdout=server_log, stderr=subprocess.STDOUT,
+                [*prefix, forged, "--data-dir", str(data), "serve", "--http", f"127.0.0.1:{listen_http}",
+                 "--no-ssh"], env=server_env, stdout=server_log, stderr=subprocess.STDOUT,
             )
 
-        def start_runner(token_file, job_api=None):
-            args = [runner, "--server", base, "--token-file", str(token_file), "--work-dir", str(worker_dir), "--once"]
+        def start_runner(token_file, job_api=None, *, once=True, concurrency=1, timings=None):
+            args = [runner, "--server", base, "--token-file", str(token_file), "--work-dir", str(worker_dir)]
+            args.extend(["--concurrency", str(concurrency)])
+            if once:
+                args.append("--once")
             if job_api:
                 args += ["--job-api-url", job_api]
-            return subprocess.Popen(args, env=env)
+            settings = dict(env, FORGED_RUNNER_DOCKER_CPU_MILLIS="1500", FORGED_RUNNER_DOCKER_MEMORY_MIB="1024",
+                            FORGED_RUNNER_DOCKER_CPU_SHARES="512")
+            if timings:
+                settings.update(FORGED_CI_TRACE_TIMINGS="1", FORGED_RUNNER_MIN_CONCURRENCY=str(concurrency))
+            return subprocess.Popen(args, env=settings, stderr=timings)
 
         def terminate(process):
             if process is None or process.poll() is not None:
@@ -310,6 +427,82 @@ def main():
             try:
                 until(ready)
                 api("/api/auth/login", {"username": "admin", "password": password})
+                if users := options.mixed_users:
+                    token = api("/api/user/tokens", {"name": "Runner acceptance", "scopes": ["repo", "admin"]})
+                    response_times = []
+                    with bridge_job_api(bridge, http_port, response_times) as job_url:
+                        command = [sys.executable, str(ROOT / "backend/tests/performance/mixed.py"),
+                                   "--base-url", base, "--job-api-url", job_url, "--runner-binary", runner,
+                                   "--users", str(users), "--trials", str(users), "--timeout", "360",
+                                   "--secret-protection", "--server-pid", str(server.pid), "--server-timings", str(log_path)]
+                        if options.repo_mib is not None:
+                            command.extend(["--repo-mib", str(options.repo_mib)])
+                        if options.job_image is not None:
+                            command.extend(["--job-image", options.job_image])
+                        if options.shared_runners:
+                            command.append("--shared-runners")
+                        if options.packed_clone:
+                            command.append("--packed-clone")
+                        if options.archive_source:
+                            command.append("--archive-source")
+                        if options.verify_runner_pressure:
+                            command.append("--verify-runner-pressure")
+                        if options.runner_concurrency:
+                            command.extend(["--runner-concurrency", str(options.runner_concurrency)])
+                        if options.runner_cpu_percent:
+                            command.extend(["--runner-cpu-percent", str(options.runner_cpu_percent)])
+                        if options.load_cpus is not None:
+                            command.extend(["--load-cpus", options.load_cpus])
+                        if options.git_client_cpus is not None:
+                            command.extend(["--git-client-cpus", options.git_client_cpus])
+                        if options.load_cpu_percent:
+                            if options.max_anon_mib is not None:
+                                command.extend(["--max-anon-mib", str(options.max_anon_mib)])
+                            prefix = ["systemd-run", "--user", "--scope", "--quiet",
+                                      "-p", f"CPUQuota={options.load_cpu_percent}%",
+                                      "-p", "MemoryMax=5G", "-p", "TasksMax=2400"]
+                            command = prefix + command + ["--isolated-load"]
+                            if options.load_processes:
+                                command.extend(["--load-processes", str(options.load_processes)])
+                        if options.report:
+                            command.extend(["--report", str(options.report)])
+                        for budget in options.max_p95:
+                            command.extend(["--max-p95", budget])
+                        worker_env = {k: v for k, v in os.environ.items() if not k.startswith("FORGED_")}
+                        for key in ("FORGED_RUNNER_DOCKER_CPU_MILLIS", "FORGED_RUNNER_DOCKER_MEMORY_MIB",
+                                    "FORGED_RUNNER_DOCKER_CPUSET_CPUS", "FORGED_RUNNER_DOCKER_SLICE",
+                                    "FORGED_RUNNER_DOCKER_CPU_SHARES",
+                                    "FORGED_RUNNER_MIN_CONCURRENCY",
+                                    "FORGED_RUNNER_PREPULL_IMAGES"):
+                            if key in os.environ:
+                                worker_env[key] = os.environ[key]
+                        status = run_mixed(command, dict(worker_env, **budgets, FORGED_PERF_PAT=token["plain"]))
+                        transfers = {}
+                        with opener.open(base + "/metrics", timeout=6) as response:
+                            for line in response.read().decode().splitlines():
+                                if line.startswith(("forged_git_pack_", "forged_git_receive_", "forged_git_io_")):
+                                    print(line, flush=True)
+                                    name, value = line.split()
+                                    transfers[name] = float(value)
+                        if not status:
+                            if transfers["forged_git_pack_stream_waiting"] or transfers["forged_git_pack_stream_timeouts_total"]:
+                                raise RuntimeError("Git shared pack transfers stalled or timed out")
+                            for operation in ("pack", "receive"):
+                                prefix = f"forged_git_{operation}_"
+                                if transfers[prefix + "waiting"] or transfers[prefix + "admissions_total"] < 1:
+                                    raise RuntimeError(f"Git {operation} admission counters did not settle")
+                        if response_times:
+                            samples = sorted(response_times)
+                            count = len(samples)
+                            print(f"Job API first response at bridge ({count} samples): "
+                                  f"mean={sum(samples)/count:.1f} ms p50={samples[(count-1)//2]:.1f} ms "
+                                  f"p95={samples[(95*count-1)//100]:.1f} ms", flush=True)
+                        if status:
+                            with log_path.open(errors="replace") as server_events:
+                                unavailable = sum("repository unavailable:" in line for line in server_events)
+                            print(f"Repository access failures reported by server: {unavailable}", flush=True)
+                            raise SystemExit(status)
+                    return
                 repo = api("/api/repos", {"name": "runner-test", "is_private": True})
                 repo_api = "/api/repos/admin/runner-test"
                 api(repo_api + "/secrets", {"name": "WORKER_SECRET", "value": "runner-redaction-test-secret"}, method="PUT")
@@ -345,14 +538,37 @@ def main():
                                  "required_approvals": 1, "block_force_push": True, "block_deletion": True})
                 worker = start_runner(token_file)
 
-                def paused_job():
-                    lines = api(repo_api + f"/jobs/{job_id}/logs")
+                def paused_job(active_job):
+                    lines = api(repo_api + f"/jobs/{active_job}/logs")
                     if any(line["line"] == "runner is executing" for line in lines):
                         return next(worker_dir.glob(".forged-runner-*/jobs/forge-job-*/checkout/.forged-job-running"), None)
                     return None
 
-                marker = until(paused_job, timeout=120)
+                marker = until(lambda: paused_job(job_id), timeout=120)
+                owner = (marker.parents[3] / "owner").read_text().strip()
+
+                def owned_resources(resource):
+                    return subprocess.check_output([
+                        "docker", resource, "ls", "-q", *(["-a"] if resource == "container" else []),
+                        "--filter", f"label=dev.forged.ci.runner={owner}",
+                    ], text=True, timeout=10).split()
+
+                containers = owned_resources("container")
+                if len(containers) != 2:
+                    raise RuntimeError("expected a job container and its PostgreSQL service")
+                limits = subprocess.check_output([
+                    "docker", "inspect", "--format", "{{.HostConfig.CpuShares}}:{{.HostConfig.AutoRemove}}", *containers,
+                ], text=True, timeout=10).split()
+                if sorted(limits) != ["256:false", "256:true"]:
+                    raise RuntimeError("expected a directly executed job and service with equal CPU shares")
                 wait_for_runner_metrics(queued=0, online=1)
+
+                def last_seen():
+                    return next(row["last_seen"] for row in api("/api/runners")
+                                if row["id"] == created["runner"]["id"])
+
+                claimed_at = last_seen()
+                until(lambda: last_seen() != claimed_at, timeout=30)
                 terminate(server)
                 server = boot(server_log)
                 until(ready)
@@ -369,6 +585,7 @@ def main():
                 lines = [log["line"] for log in api(repo_api + f"/jobs/{job_id}/logs")]
                 if (result["pipeline"]["status"] != "success"
                         or result["jobs"][0]["status"] != "success"
+                        or f"Checked out {result['pipeline']['commit_sha']}" not in lines
                         or "external job completed" not in lines
                         or "masked=***" not in lines
                         or any("runner-redaction-test-secret" in line for line in lines)):
@@ -377,8 +594,25 @@ def main():
                     stream = response.read().decode()
                 if "external job completed" not in stream or "event: end" not in stream or "runner-redaction-test-secret" in stream:
                     raise RuntimeError("runner log stream lost persisted or redacted output")
-                print(f"Docker runner verified ({env['FORGED_DB_DRIVER']}): private revision, scoped variables, "
+                print(f"Docker runner verified ({env['FORGED_DB_DRIVER']}): private revision, PostgreSQL service, job budget, lease renewal, scoped variables, "
                       "redacted logs, Forge restart and completed pipeline.")
+                retry = api(repo_api + f"/pipelines/{pipeline_id}/retry", {})["new_pipeline_id"]
+                retry_path = repo_api + f"/pipelines/{retry}"
+                retry_job = api(retry_path)["jobs"][0]["id"]
+                worker = start_runner(token_file)
+                retry_marker = until(lambda: paused_job(retry_job), timeout=120)
+                if len(owned_resources("container")) != 2:
+                    raise RuntimeError("retried job did not start both containers")
+                cancel_started = time.monotonic()
+                api(retry_path + "/cancel", {})
+                if worker.wait(timeout=12) != 0:
+                    raise RuntimeError("runner did not exit cleanly after cancellation")
+                cancel_elapsed = time.monotonic() - cancel_started
+                canceled = api(retry_path)
+                if (canceled["pipeline"]["status"] != "canceled" or canceled["jobs"][0]["status"] != "canceled"
+                        or owned_resources("container") or owned_resources("network") or retry_marker.parents[1].exists()):
+                    raise RuntimeError("canceled job changed status or retained Docker resources or workspace")
+                print(f"Canceled Docker job verified in {cancel_elapsed:.2f}s: lease revocation, container, network and workspace cleanup.")
                 api(repo_api + f"/protections/{protection['id']}", {}, method="DELETE")
 
                 workflow_dir = checkout / ".github" / "workflows"
@@ -429,6 +663,13 @@ def main():
                 blocked = subprocess.run(["git", "push", "-q", remote, "HEAD:main"], cwd=checkout, env=env, capture_output=True)
                 if blocked.returncode == 0 or b"requires the merge queue" not in blocked.stderr:
                     raise RuntimeError("Git allowed a direct update to the merge queue branch")
+                try:
+                    api(pr_api + "/action", {"action": "merge"})
+                except RuntimeError as error:
+                    if not str(error).endswith("HTTP 409"):
+                        raise
+                else:
+                    raise RuntimeError("A direct merge bypassed the required queue")
 
                 if env["FORGED_DB_DRIVER"] == "postgres":
                     peer_http = port()
@@ -535,13 +776,13 @@ def main():
 
                         def cache_job():
                             jobs = api(pipeline_path)["jobs"]
-                            if jobs and (not external or jobs[0]["status"] == "queued-external"):
+                            if jobs and (not external or count > 2 or jobs[0]["status"] == "queued-external"):
                                 return jobs[0]
                             return None
 
                         job = until(cache_job)
-                        if external:
-                            worker = start_runner(token_file)
+                        if external and count <= 2:
+                            worker = start_runner(token_file, once=count == 1)
 
                         def cache_complete():
                             result = api(pipeline_path)
@@ -550,7 +791,7 @@ def main():
                             return None
 
                         result = until(cache_complete, timeout=120)
-                        if external and worker.wait(timeout=20) != 0:
+                        if external and count == 1 and worker.wait(timeout=60) != 0:
                             raise RuntimeError("runner exited unsuccessfully after the cache job")
                         logs = [line["line"] for line in api(repo_api + f"/jobs/{job['id']}/logs")]
                         if result["pipeline"]["status"] != ("failure" if failure else "success") or expected not in logs:
@@ -564,8 +805,12 @@ def main():
                             until(cache_saved, timeout=60)
                         else:
                             no_publication.append(job["id"])
-                    # One embedded worker processes the cache cases in order.
-                    # Check negative cases after the last job published to catch late writes.
+                    if external:
+                        if worker.poll() is not None:
+                            raise RuntimeError("persistent runner exited before shutdown")
+                        worker.terminate()
+                        if worker.wait(timeout=40) != 0 or any(worker_dir.glob(".forged-runner-*/jobs/forge-job-*")):
+                            raise RuntimeError("runner did not drain cache writes and clean its workspaces")
                     for job_id in no_publication:
                         entries = api(repo_api + f"/jobs/{job_id}/logs")
                         if any(entry["line"] == "Workflow cache saved" for entry in entries):
@@ -575,6 +820,43 @@ def main():
                           "home files, and failed jobs cannot publish cache entries.")
 
                 verify_cache("runner-cache", external=True)
+                git("switch", "-qc", "matrix-source")
+                (checkout / ".forge/workflow.yaml").write_text(SOURCE_WORKFLOW)
+                (checkout / "source.bin").write_bytes(os.urandom(8 << 20))
+                with (checkout / "source.bin").open("rb") as source:
+                    digest = hashlib.file_digest(source, "sha256").hexdigest()
+                (checkout / "source.sha256").write_text(f"{digest}  source.bin\n")
+                git("add", ".forge/workflow.yaml", "source.bin", "source.sha256")
+                git("-c", "user.name=Forge test", "-c", "user.email=forge@example.test",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "Verify parallel source checkouts")
+                git("push", "-q", upstream, "matrix-source")
+                sha = git("rev-parse", "HEAD").strip()
+                pipeline_id = until(lambda: next((p["id"] for p in api(repo_api + "/pipelines") if p["commit_sha"] == sha), None))
+                until(lambda: [job["status"] for job in api(repo_api + f"/pipelines/{pipeline_id}")["jobs"]] == ["queued-external"] * 2)
+                with tempfile.TemporaryFile(mode="w+") as timings:
+                    worker = start_runner(token_file, once=False, concurrency=2, timings=timings)
+
+                    def parallel_workspaces():
+                        dirs = [marker.parent for marker in worker_dir.glob(".forged-runner-*/jobs/forge-job-*/checkout/.ready")]
+                        return dirs if len(dirs) == 2 else None
+
+                    dirs = until(parallel_workspaces, timeout=60)
+                    assert {(path / "README.md").read_text().strip() for path in dirs} == {"amd64", "arm64"}
+                    packs = [next((path / ".git/objects/pack").glob("*.pack")) for path in dirs]
+                    assert not packs[0].samefile(packs[1])
+                    for path in dirs:
+                        (path / ".resume").touch()
+                    result = until(terminal, timeout=60)
+                    worker.terminate()
+                    assert worker.wait(timeout=40) == 0
+                    assert not any(worker_dir.glob(".forged-runner-*/jobs/forge-job-*"))
+                    assert result["pipeline"]["status"] == "success"
+                    timings.seek(0)
+                    sources = [json.loads(line.removeprefix("runner timing ")) for line in timings if line.startswith("runner timing ")]
+                    assert sorted(row["source"] for row in sources) == ["cached", "full"], sources
+                    assert {row["job_id"] for row in sources} == {job["id"] for job in result["jobs"]}
+                print("Parallel private checkouts verified: one full pack, one authorized cache hit and independent workspaces.")
+                git("switch", "-q", "runner-cache")
                 api(f"/api/runners/{created['runner']['id']}", {}, method="DELETE")
                 wait_for_runner_metrics(queued=0, online=0)
                 terminate(server)
@@ -595,4 +877,5 @@ def main():
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     main()

@@ -4,8 +4,14 @@ on:
   push:
     branches: [main]
     paths:
+      - backend/apps/**
+      - backend/crates/**
+      - backend/Cargo.*
+      - resources/api/**
+      - resources/systemd/**
       - web/**
       - '!web/e2e/**'
+      - .forge/workflow.yaml
       - .forge/workflows/web.yaml
   workflow_dispatch:
 

@@ -61,7 +61,7 @@ impl ReadRepository {
     }
 
     async fn update_candidate_ref(&self, args: &[&str]) -> Result<()> {
-        let mut command = self.spawn_read(args)?;
+        let mut command = self.spawn_read(args).await?;
         let status = timeout(REF_TIMEOUT, command.wait()).await;
         if !matches!(status, Ok(Ok(_))) {
             let _ = command.terminate_and_wait().await;

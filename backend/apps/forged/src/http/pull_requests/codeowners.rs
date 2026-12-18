@@ -35,9 +35,13 @@ pub(super) async fn automatic_reviewers(
 }
 
 async fn review_principals(git: &ReadRepository, base: &str, head: &str) -> Result<Vec<String>> {
-    let Some(rules) = load_rules(git, base).await? else {
+    static OWNERS: crate::object_cache::Slots<Option<String>, 32> =
+        crate::object_cache::Slots::new();
+    let slot = OWNERS.get(format!("{}/{base}", git.repository_id()));
+    let Some(source) = slot.get_or_try_init(|| load_source(git, base)).await? else {
         return Ok(Vec::new());
     };
+    let rules = rules_from_text(source)?;
     let (status, output) = git_output(git, &["merge-base", base, head], 65).await?;
     let paths = match status.code() {
         Some(0) => {
@@ -122,6 +126,14 @@ pub(super) async fn requirements_for_result(
 }
 
 async fn load_rules(git: &ReadRepository, tree: &str) -> Result<Option<Vec<Rule>>> {
+    load_source(git, tree)
+        .await?
+        .as_deref()
+        .map(rules_from_text)
+        .transpose()
+}
+
+async fn load_source(git: &ReadRepository, tree: &str) -> Result<Option<String>> {
     let mut args = vec![
         "--literal-pathspecs",
         "ls-tree",
@@ -165,7 +177,7 @@ async fn load_rules(git: &ReadRepository, tree: &str) -> Result<Option<Vec<Rule>
             status.success() && body.len() as u64 == bytes,
             "could not read the CODEOWNERS blob"
         );
-        return rules_from_text(std::str::from_utf8(&body)?).map(Some);
+        return Ok(Some(String::from_utf8(body)?));
     }
     Ok(None)
 }

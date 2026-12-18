@@ -7,7 +7,7 @@ use crate::{
     CiRequestContext, PipelineControlError, Pool, ReadableRepository, SecretProtectionMode, Store,
     catalog::now,
     lfs_write::{UploadTransaction, storage_query},
-    push_secrets::REPOSITORY_POLICY,
+    push_secrets::{REPOSITORY_POLICY, RepositoryPolicy},
 };
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -76,9 +76,9 @@ pub struct SecretProtectionPolicy {
 }
 
 impl SecretProtectionPolicy {
-    fn from_modes((mode, inherited): (String, String)) -> Result<Self> {
-        let mode = SecretProtectionMode::parse(&mode)?;
-        let inherited_minimum = SecretProtectionMode::parse(&inherited)?;
+    fn from_modes(policy: RepositoryPolicy) -> Result<Self> {
+        let mode = SecretProtectionMode::parse(&policy.local_mode)?;
+        let inherited_minimum = SecretProtectionMode::parse(&policy.inherited_mode)?;
         Ok(Self {
             mode,
             inherited_minimum,

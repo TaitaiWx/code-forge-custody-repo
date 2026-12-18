@@ -24,7 +24,7 @@ pub(super) struct Mutation {
     repo: ReadableRepository,
     pr: PullRequest,
     git: ReadRepository,
-    _queue: File,
+    _queue: forged_git::MergeQueueGuard,
 }
 
 impl Mutation {

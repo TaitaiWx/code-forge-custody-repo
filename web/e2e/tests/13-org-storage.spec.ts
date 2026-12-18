@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { adminPassword, webURL } from '../config.ts'
 import { request, signIn } from '../request.ts'
-import { assertVisible, eventually } from '../assertions.ts'
 
 test('monthly organization usage is private and the current month stays open', async () => {
   const forge = await signIn(webURL, 'admin', adminPassword)

@@ -47,6 +47,15 @@ pub fn is_cache(uses: &str) -> bool {
     uses.starts_with("actions/cache@") && matches!(Builtin::parse(uses), Some(Builtin::Cache))
 }
 
+pub fn uses_workspace(step: &crate::workflow::Step) -> bool {
+    step.uses.starts_with("actions/checkout@")
+        && step.with.is_empty()
+        && step.working_directory.is_empty()
+        && step.env.is_empty()
+        && step.shell.is_empty()
+        && matches!(Builtin::parse(&step.uses), Some(Builtin::Checkout))
+}
+
 pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }

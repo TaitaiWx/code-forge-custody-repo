@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Context, Result, ensure};
 use jiff::Timestamp;
@@ -21,9 +21,28 @@ pub struct RunnerDispatchCandidate {
     pub workflow: String,
     pub workflow_sha: String,
     pub trigger: String,
+    pub redeploy_job: Option<String>,
     reference: String,
     workspace_id: String,
     last_pipeline_dispatch: i64,
+}
+
+impl RunnerDispatchCandidate {
+    pub fn same_workspace(&self, other: &Self) -> bool {
+        self.workspace_id == other.workspace_id
+    }
+
+    pub fn single_workspace_page(page: &[Self]) -> bool {
+        !page.is_empty() && page.windows(2).all(|pair| pair[0].same_workspace(&pair[1]))
+    }
+
+    pub fn follow(&mut self, previous: &Self) -> bool {
+        if !self.same_workspace(previous) || previous.id >= self.id {
+            return false;
+        }
+        self.last_pipeline_dispatch = previous.last_pipeline_dispatch;
+        true
+    }
 }
 
 pub struct RunnerJobGate {
@@ -68,6 +87,7 @@ struct StoredJob {
     manual_triggered: i64,
     runner_id: Option<i64>,
     runner_token_hash: String,
+    runner_deployment_id: Option<i64>,
 }
 
 impl StoredJob {
@@ -94,7 +114,54 @@ struct JobGroup {
     failed: bool,
 }
 
+macro_rules! settle_pipeline {
+    ($tx:ident, $id:expr, $at:expr, $dispatch:expr) => {{
+        let state: Option<String> = sqlx::query_scalar(
+            "UPDATE pipelines SET status = outcome.state, started_at = COALESCE(started_at, $1),
+                finished_at = CASE WHEN outcome.state IN ('success', 'failure') THEN $1 ELSE finished_at END,
+                dispatch_ready = 0, dispatch_token = '', dispatch_until = 0
+             FROM (SELECT CASE
+                 WHEN COUNT(CASE WHEN status = 'running' THEN 1 END) > 0 THEN 'running'
+                 WHEN COUNT(CASE WHEN status IN ('queued-external', 'queued-local', 'queued-shell') THEN 1 END) > 0 THEN 'pending'
+                 WHEN COUNT(CASE WHEN status IN ('awaiting_approval', 'manual_pending') THEN 1 END) > 0 THEN 'awaiting_approval'
+                 WHEN COUNT(CASE WHEN status = 'pending' THEN 1 END) > 0 THEN 'pending'
+                 WHEN COUNT(*) = 0 OR COUNT(CASE WHEN status NOT IN ('success','failure','canceled') THEN 1 END) > 0 THEN NULL
+                 WHEN COUNT(CASE WHEN status IN ('failure', 'canceled') THEN 1 END) > 0 THEN 'failure'
+                 ELSE 'success' END AS state
+                 FROM jobs WHERE pipeline_id = $2) outcome
+             WHERE id = $2 AND outcome.state IS NOT NULL
+               AND status IN ('pending','running','awaiting_approval')
+               AND ($3 OR (started_at IS NOT NULL AND dispatch_until = 0 AND dispatch_token = ''
+                           AND outcome.state IN ('success','failure'))) RETURNING status",
+        )
+        .bind($at)
+        .bind($id)
+        .bind($dispatch)
+        .fetch_optional(&mut *$tx)
+        .await?;
+        if state.as_deref() == Some("failure") {
+            sqlx::query(crate::ci_deployments::FAIL_ACTIVE_DEPLOYMENTS)
+                .bind($id).bind($at).execute(&mut *$tx).await?;
+        }
+        if matches!(state.as_deref(), Some("success" | "failure")) {
+            sqlx::query(crate::notifications::Event::Pipeline.sql())
+                .bind($id).bind(0_i64).bind($at).execute(&mut *$tx).await?;
+        }
+        state.is_some()
+    }};
+}
+
+pub(crate) use settle_pipeline;
+
 impl Store {
+    pub async fn wait_for_runner_dispatch(&self) {
+        self.runner_dispatch.notified().await;
+    }
+
+    pub fn runner_jobs_changed(&self) -> impl Future<Output = ()> + '_ {
+        self.runner_jobs.notified()
+    }
+
     /// Reads candidates without consuming their wake or reserving workspace
     /// capacity while the scheduler verifies the workflow source.
     pub async fn runner_dispatch_candidates(
@@ -104,7 +171,10 @@ impl Store {
     ) -> Result<Vec<RunnerDispatchCandidate>> {
         let query = "
             SELECT p.id, p.repo_id, p.commit_sha, p.workflow, p.workflow_sha, p.trigger,
-                   p.ref AS reference, w.workspace_id, w.last_pipeline_dispatch
+                   p.ref AS reference, w.workspace_id, w.last_pipeline_dispatch,
+                   CASE WHEN p.trigger = 'redeploy' THEN
+                       (SELECT name FROM jobs WHERE pipeline_id = p.id ORDER BY id LIMIT 1)
+                   END AS redeploy_job
             FROM pipelines p JOIN repos r ON r.id = p.repo_id
             JOIN repository_workspaces rw ON rw.repo_id = r.id
             JOIN ci_workspace_dispatch w ON w.workspace_id = rw.workspace_id
@@ -148,26 +218,6 @@ impl Store {
         .context("read external Runner dispatch candidates")
     }
 
-    /// Reads the saved job specs for verification against the frozen workflow.
-    pub async fn runner_pipeline_jobs(&self, pipeline_id: i64) -> Result<Vec<PendingPushJob>> {
-        let sql = "SELECT name, image, needs, matrix_key, labels, runner_service_level
-                   FROM jobs WHERE pipeline_id = $1 ORDER BY id LIMIT $2";
-        macro_rules! jobs {
-            ($pool:expr) => {
-                sqlx::query_as(sql)
-                    .bind(pipeline_id)
-                    .bind(MAX_JOBS + 1)
-                    .fetch_all($pool)
-                    .await
-            };
-        }
-        match &self.pool {
-            Pool::Sqlite(pool) => jobs!(pool),
-            Pool::Postgres(pool) => jobs!(pool),
-        }
-        .context("read persisted Runner pipeline jobs")
-    }
-
     /// Reject a persisted pipeline that has never dispatched. Started jobs
     /// continue to own their leases and completion must go through the executor.
     pub async fn fail_unplanned_runner_pipeline(
@@ -176,7 +226,14 @@ impl Store {
         reason: &str,
     ) -> Result<bool> {
         self.require_write_access()?;
-        let mut tx = self.begin_storage_transaction().await?;
+        Self::reject_plan(self.begin_storage_transaction().await?, candidate, reason).await
+    }
+
+    async fn reject_plan(
+        mut tx: UploadTransaction,
+        candidate: &RunnerDispatchCandidate,
+        reason: &str,
+    ) -> Result<bool> {
         let timestamp = now();
         let id: Option<i64> = storage_query!(
             &mut tx,
@@ -219,6 +276,7 @@ impl Store {
             execute
         )
         .context("cancel unstarted jobs for failed Runner pipeline")?;
+        crate::ci_deployments::fail_active_deployments(&mut tx, id, &timestamp).await?;
         record_workflow_validation_job(&mut tx, id, &timestamp, reason).await?;
         crate::notifications::Event::Pipeline
             .notify(&mut tx, id, 0, &timestamp)
@@ -233,13 +291,13 @@ impl Store {
     /// rollback leaves the dispatch request available to another worker.
     pub async fn advance_runner_pipeline(
         &self,
-        candidate: &RunnerDispatchCandidate,
+        candidate: &mut RunnerDispatchCandidate,
         plan: &RunnerPipelinePlan,
     ) -> Result<bool> {
         self.require_write_access()?;
 
         macro_rules! schedule {
-            ($transaction:expr, $workspace_lock:literal, $pipeline_lock:literal, $shared_lock:literal) => {{
+            ($driver:ident, $transaction:expr, $workspace_lock:literal, $pipeline_lock:literal, $environment_lock:literal) => {{
                 let mut tx = $transaction;
                 let limit: Option<i64> = sqlx::query_scalar(concat!(
                     "SELECT CAST(pipeline_limit AS BIGINT) FROM ci_workspace_dispatch
@@ -288,7 +346,7 @@ impl Store {
                 };
                 let mut jobs: Vec<StoredJob> = sqlx::query_as(
                     "SELECT id, name, image, needs, matrix_key, labels, runner_service_level, status,
-                            CAST(manual_triggered AS BIGINT) AS manual_triggered, runner_id, runner_token_hash
+                            CAST(manual_triggered AS BIGINT) AS manual_triggered, runner_id, runner_token_hash, runner_deployment_id
                      FROM jobs WHERE pipeline_id = $1 ORDER BY id LIMIT $2",
                 )
                 .bind(candidate.id)
@@ -301,10 +359,17 @@ impl Store {
                         job.matches(expected) && plan.gates.contains_key(base_job(&job.name))
                     })
                 {
-                    return Ok(false);
+                    let reason = if jobs.is_empty() {
+                        "The persisted pipeline has no jobs."
+                    } else {
+                        "The persisted jobs do not match the recorded workflow commit."
+                    };
+                    return Self::reject_plan(UploadTransaction::$driver(tx), candidate, reason).await;
                 }
 
                 let timestamp = now();
+                let timing = forged_concurrency::CiTiming::capture();
+                let mut queued = Vec::new();
                 macro_rules! transition {
                     ($job:expr, $state:expr, $code:expr, $deployment:expr, $level:expr, $log:expr) => {{
                         let job = $job;
@@ -314,6 +379,9 @@ impl Store {
                         let level: i32 = $level;
                         let log: &str = $log;
                         if state != job.status {
+                            if state.starts_with("queued-") {
+                                queued.push(job.id);
+                            }
                             let result = sqlx::query(
                                 "UPDATE jobs SET status = $1,
                                     exit_code = CASE WHEN $1 IN ('failure', 'canceled') THEN $2 ELSE exit_code END,
@@ -327,7 +395,7 @@ impl Store {
                                  WHERE id = $5 AND pipeline_id = $6 AND status = $7
                                    AND ($1 NOT IN ('queued-external', 'queued-local', 'queued-shell') OR CAST($4 AS BIGINT) IS NULL OR EXISTS (
                                        SELECT 1 FROM deployments d WHERE d.id = $4
-                                         AND d.pipeline_id = jobs.pipeline_id AND d.state IN ('in_progress', 'success')
+                                         AND d.pipeline_id = jobs.pipeline_id AND d.state = 'in_progress'
                                    ))",
                             )
                             .bind(state)
@@ -411,6 +479,16 @@ impl Store {
                 let reference = candidate.reference.as_str();
                 let branch = reference.strip_prefix("refs/heads/").unwrap_or(reference);
                 let mut environments = HashMap::new();
+                let mut occupied = HashSet::new();
+                let mut environment_jobs = HashMap::<&str, Vec<&StoredJob>>::new();
+                for job in &jobs {
+                    if let Some(name) = plan.gates[base_job(&job.name)].environment.as_deref() {
+                        environment_jobs.entry(name).or_default().push(job);
+                        if matches!(job.status.as_str(), "running" | "queued-external" | "queued-local" | "queued-shell") {
+                            occupied.insert(name);
+                        }
+                    }
+                }
                 loop {
                     let mut finished = false;
                     for ((job, expected), handled) in jobs.iter().zip(&plan.jobs).zip(&mut handled) {
@@ -452,6 +530,9 @@ impl Store {
 
                         let mut deployment_id = None;
                         if let Some(name) = gate.environment.as_deref() {
+                            if occupied.contains(name) {
+                                continue;
+                            }
                             let entry = environments.entry(name);
                             let deployment = match entry {
                                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -463,7 +544,7 @@ impl Store {
                                         let environment: Option<(i64, i64, String)> = sqlx::query_as(concat!(
                                             "SELECT id, CAST(require_approval AS BIGINT), branch_pattern
                                              FROM environments WHERE repo_id = $1 AND name = $2",
-                                            $shared_lock
+                                            $environment_lock
                                         ))
                                         .bind(candidate.repo_id)
                                         .bind(name)
@@ -478,6 +559,15 @@ impl Store {
                                         {
                                             break 'environment DeploymentGate::Denied("does not allow this branch");
                                         }
+                                        let busy: bool = sqlx::query_scalar(crate::ci_deployments::ACTIVE_DEPLOYMENT)
+                                            .bind(environment_id)
+                                            .bind(candidate.id)
+                                            .bind(0_i64)
+                                            .fetch_one(&mut *tx)
+                                            .await?;
+                                        if busy {
+                                            break 'environment DeploymentGate::Denied("already has an active deployment");
+                                        }
                                         let deployment: Option<(i64, String, Option<i64>)> = sqlx::query_as(
                                             "SELECT id, state, approved_by FROM deployments
                                              WHERE pipeline_id = $1 AND environment_id = $2 ORDER BY id LIMIT 1",
@@ -488,6 +578,9 @@ impl Store {
                                         .await?;
                                         let (id, state, approved_by) = match deployment {
                                             Some(existing) => existing,
+                                            None if candidate.trigger == "redeploy" => {
+                                                break 'environment DeploymentGate::Denied("does not match the original deployment");
+                                            }
                                             None => {
                                                 let state = if require_approval == 0 { "in_progress" } else { "pending" };
                                                 let description = format!("CI deployment of {:.8}", candidate.commit_sha);
@@ -514,12 +607,12 @@ impl Store {
                                         match state.as_str() {
                                             "pending" => DeploymentGate::Pending(id),
                                             "rejected" => DeploymentGate::Denied("rejected"),
-                                            "in_progress" | "success"
+                                            "in_progress"
                                                 if require_approval == 0 || approved_by.is_some_and(|id| id > 0) =>
                                             {
                                                 DeploymentGate::Ready(id)
                                             }
-                                            "in_progress" | "success" => DeploymentGate::Denied("requires recorded approval"),
+                                            "in_progress" => DeploymentGate::Denied("requires recorded approval"),
                                             _ => DeploymentGate::Denied("has an incompatible deployment state"),
                                         }
                                     };
@@ -539,7 +632,16 @@ impl Store {
                                     finished = true;
                                     continue;
                                 }
-                                DeploymentGate::Ready(id) => deployment_id = Some(id),
+                                DeploymentGate::Ready(id) => {
+                                    occupied.insert(name);
+                                    for next in &environment_jobs[name] {
+                                        if next.runner_deployment_id.is_none() && next.id != job.id {
+                                            sqlx::query("UPDATE jobs SET runner_deployment_id = $1 WHERE id = $2 AND pipeline_id = $3")
+                                                .bind(id).bind(next.id).bind(candidate.id).execute(&mut *tx).await?;
+                                        }
+                                    }
+                                    deployment_id = Some(id);
+                                }
                             }
                         } else if job.status == "awaiting_approval" {
                             return Ok(false);
@@ -564,51 +666,47 @@ impl Store {
                     }
                 }
 
-                let result: String = sqlx::query_scalar(
-                    "UPDATE pipelines SET status = outcome.state, started_at = COALESCE(started_at, $1),
-                        finished_at = CASE WHEN outcome.state IN ('success', 'failure') THEN $1 ELSE finished_at END,
-                        dispatch_ready = 0, dispatch_token = '', dispatch_until = 0
-                     FROM (SELECT CASE
-                         WHEN COUNT(CASE WHEN status = 'running' THEN 1 END) > 0 THEN 'running'
-                         WHEN COUNT(CASE WHEN status IN ('queued-external', 'queued-local', 'queued-shell') THEN 1 END) > 0 THEN 'pending'
-                         WHEN COUNT(CASE WHEN status IN ('awaiting_approval', 'manual_pending') THEN 1 END) > 0 THEN 'awaiting_approval'
-                         WHEN COUNT(CASE WHEN status = 'pending' THEN 1 END) > 0 THEN 'pending'
-                         WHEN COUNT(CASE WHEN status IN ('failure', 'canceled') THEN 1 END) > 0 THEN 'failure'
-                         ELSE 'success' END AS state
-                         FROM jobs WHERE pipeline_id = $2) outcome
-                     WHERE id = $2 RETURNING status",
-                )
-                .bind(&timestamp)
-                .bind(candidate.id)
-                .fetch_one(&mut *tx)
-                .await?;
-                if matches!(result.as_str(),"success"|"failure") {
-                    sqlx::query(crate::notifications::Event::Pipeline.sql())
-                        .bind(candidate.id).bind(0_i64).bind(&timestamp).execute(&mut *tx).await?;
-                }
+                ensure!(
+                    settle_pipeline!(tx, candidate.id, &timestamp, true),
+                    "pipeline changed during dispatch"
+                );
 
                 let served_at = i64::try_from(Timestamp::now().as_nanosecond()).unwrap_or_default();
-                sqlx::query(
+                let generation: i64 = sqlx::query_scalar(
                     "UPDATE ci_workspace_dispatch SET last_pipeline_dispatch =
                         CASE WHEN last_pipeline_dispatch >= $1 THEN last_pipeline_dispatch + 1 ELSE $1 END
-                     WHERE workspace_id = $2",
+                     WHERE workspace_id = $2 RETURNING last_pipeline_dispatch",
                 )
                 .bind(served_at)
                 .bind(&candidate.workspace_id)
-                .execute(&mut *tx)
+                .fetch_one(&mut *tx)
                 .await?;
                 tx.commit().await?;
+                candidate.last_pipeline_dispatch = generation;
+                if !queued.is_empty() {
+                    for id in queued {
+                        timing.record("dispatched", id);
+                    }
+                    self.runner_jobs.notify_waiters();
+                }
                 Ok(true)
             }};
         }
 
         match &self.pool {
-            Pool::Sqlite(pool) => schedule!(pool.begin_with("BEGIN IMMEDIATE").await?, "", "", ""),
+            Pool::Sqlite(pool) => schedule!(
+                Sqlite,
+                pool.begin_with("BEGIN IMMEDIATE").await?,
+                "",
+                "",
+                ""
+            ),
             Pool::Postgres(pool) => schedule!(
+                Postgres,
                 pool.begin().await?,
                 " FOR UPDATE SKIP LOCKED",
                 " FOR NO KEY UPDATE OF p SKIP LOCKED",
-                " FOR SHARE"
+                " FOR NO KEY UPDATE"
             ),
         }
     }

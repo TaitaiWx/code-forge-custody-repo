@@ -510,7 +510,13 @@ impl UploadTransaction {
         &mut self,
         job: &ArtifactJob,
     ) -> Result<i64, RunnerArtifactError> {
-        self.lock_artifact_repository(job.repo_id).await?;
+        if let Self::Postgres(tx) = self {
+            sqlx::query("SELECT id FROM repos WHERE id = $1 FOR SHARE")
+                .bind(job.repo_id)
+                .fetch_optional(&mut **tx)
+                .await?
+                .ok_or(RunnerArtifactError::ReservationExpired)?;
+        }
         if storage_query!(
             self,
             sqlx::query_scalar::<_, bool>(

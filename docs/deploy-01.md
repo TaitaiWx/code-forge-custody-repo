@@ -202,13 +202,17 @@ PostgreSQL 演练设置 `FORGED_DB_DRIVER=postgres`，为 `FORGED_DATABASE_URL` 
 
 ### 内网 CI 机更新
 
-CI 机每 5 秒分别检查受保护 `main` 的前端与后端推送流水线。若后续提交只改了其他内容，更新服务会比较该组件的 Git 树和工作流，确认构建输入仍与 `main` 一致。
+前后端共用受保护 `main` 的触发路径，分别构建。Agent 每 5 秒检查两条推送流水线，只有两个制品的提交哈希一致且构建输入仍与 `main` 一致时才允许切换。
 
 在 Linux 主机上用 [forged-agent.service](../resources/systemd/forged-agent.service) 托管现有 Forge。默认容器 `forged` 使用 PostgreSQL、`--restart=no`、网络 `forged-net`、卷 `forged-data:/data`、端口 `18080:8080` 和 `12222:2222`。将 `/var/lib/forged-ci-update/web` 只读挂载到 `/srv/forged-web`，让 `current` 软链接指向同目录下以提交哈希命名的站点，设置 `FORGED_WEB_DIR=/srv/forged-web/current`。
 
-Web 发布校验提交和文件哈希后原子切换目录，首页探测失败自动回滚。保留上一版的哈希资源，供已打开的页面继续按需加载。更新 Web 无需暂停 CI 或重建服务容器。同一次提交同时改动前后端时，两个制品都通过校验才切换。就绪检查或首页探测失败时恢复上一个容器和页面。
+Web 发布校验提交和文件哈希后原子切换目录，首页探测失败自动回滚。保留上一版的哈希资源，供已打开的页面继续按需加载。两个制品都通过校验才切换。就绪检查或首页探测失败时恢复上一个容器和页面。
 
-后端制品通过校验后组装运行镜像并启动自检。部署复用现有 PostgreSQL、Git 数据卷和 Runner，切换前通过当前容器的 `forged ci-drain` 持有 PostgreSQL 排他事务锁，暂停新领单。有运行中作业或残留作业容器时退出并等待下次检查，进程结束后自动释放锁。首次启用前需在维护窗口装好支持此命令的服务端。新版本启动失败时恢复旧容器，并等待新流水线通过后再部署。结构变更按维护窗口处理。
+首次启用前，在维护窗口装好支持 `forged ci-drain` 的服务端。将容器的 `org.opencontainers.image.revision` 标签设为编译时使用的完整提交哈希，确保与 `/api/health` 返回的 `version` 一致，并保留该提交的 Git 历史。
+
+Agent 比较运行版本与候选版本的 `backend/crates/forged-store/migrations/postgres` 目录哈希，能识别同一编号的 SQL 改写。制品验签后，Agent 用构建生成的镜像 ID 执行自检、查询数据库和创建容器。新旧版本的 `schema status` 必须一致，迁移记录从 1 开始严格递增，且没有待执行或未知迁移。迁移目录或记录不兼容时阻止本次发布，按上文维护窗口流程备份和升级。此检查无法识别绕过迁移记录直接执行的 DDL。
+
+部署复用现有 PostgreSQL、Git 数据卷和 Runner，切换前通过当前容器的 `forged ci-drain` 持有 PostgreSQL 排他事务锁，暂停新领单。有运行中作业或残留作业容器时退出并等待下次检查，进程结束后自动释放锁。新容器以 `serve` 启动，不执行迁移。连续三次就绪后核对镜像 ID、服务版本和首页，失败时恢复旧容器，并等待新流水线通过后再部署。
 
 在发布机用 `docker build --target rust-runtime-base -t forged-runtime:24.04 .` 准备运行镜像。将仅读取源码仓库的服务账号令牌保存在 `/etc/forged-ci-update/forge-token`，由 systemd 的 `LoadCredential` 提供给更新服务。GitHub Actions 独立运行其 CI。
 
@@ -233,7 +237,7 @@ sudo systemd-run --wait --pipe --collect \
   -E STATE_DIRECTORY=/var/lib/forged-ci-update /usr/local/bin/forged-agent --sync-host "$COMMIT"
 ```
 
-`--check` 只读验证运行中的服务、前端首页、main 对应流水线和制品。用 `journalctl -u forged-agent` 查看日志。`systemctl stop forged-agent` 同时停止 Forge，维护前先排空 CI。启动时若有未完成的切换，Agent 会恢复原容器和 Web 目录并检查就绪状态。systemd 监控 Agent 的 45 秒 Watchdog 心跳。
+`--check` 只读验证运行中的服务版本、当前迁移记录、迁移目录哈希、前端首页、main 对应流水线和制品。候选镜像的数据库检查在实际更新时执行。用 `journalctl -u forged-agent` 查看日志。`systemctl stop forged-agent` 同时停止 Forge，维护前先排空 CI。启动时若有未完成的切换，Agent 会恢复原容器和 Web 目录并检查就绪状态。systemd 监控 Agent 的 45 秒 Watchdog 心跳。
 
 监督服务每 5 秒检查容器。进程退出会启动容器，HTTP 在启动宽限期结束后连续三次无法通过 `/livez` 会触发重启。两种恢复共用一分钟的频率限制，发布切换期间暂停恢复。`/readyz` 用于部署验收和依赖告警。
 
@@ -293,4 +297,4 @@ make rust-ci-cache
 
 仅用已审核的源码和相同架构的工具链预热依赖。Rust 镜像在复制缓存前清除工作区包，只保留第三方依赖。每个作业使用独立的容器和目标目录，保持镜像内的 `CARGO_HOME` 路径，按锁文件构建。锁文件变动后重新预热，按锁文件 SHA-256 前 12 位同步更新构建和验证工作流中的 Rust 镜像标签。自举按工具链镜像和锁文件隔离增量缓存。只保存本轮生成的编译会话，优先保留较大的包，展开后最多 960 MiB。缓存未命中时正常编译，发布前仍逐一核对二进制版本。前端可通过 `PNPM_STORE_BASE` 预热 pnpm 缓存。
 
-合并队列可指定 `.forge/workflows/security.yaml`，将 `sast` 和 `dependencies` 设为必需报告。队列按候选提交相对目标分支的变更执行 Rust 和前端检查。推送 `main` 会触发构建，也可在仓库的「流水线」手动运行。各作业由 Runner 从 Forge 获取指定提交。`.forge/workflows/web.yaml` 构建 `forge-web`，忽略 `web/e2e/`。`.forge/workflow.yaml` 构建 `forge-linux-amd64`，下载二进制核验版本、提交和 SHA-256，执行 `forged self-test`。CI 作业以普通用户在容器内运行，部署由独立的更新服务负责。 [启动独立 Runner](user-guide-03.md#启动独立-runner)
+合并队列可指定 `.forge/workflows/security.yaml`，将 `sast` 和 `dependencies` 设为必需报告。Rust 按候选变更测试受影响的包及其工作区反向依赖，公共构建配置变化时测试整个工作区。前端变更执行生产构建、类型检查和单元测试。推送 `main` 会触发构建，也可在仓库的「流水线」手动运行。各作业由 Runner 从 Forge 获取指定提交。`.forge/workflows/web.yaml` 构建 `forge-web`，忽略 `web/e2e/`。`.forge/workflow.yaml` 构建 `forge-linux-amd64`，下载二进制核验版本、提交和 SHA-256，执行 `forged self-test`。CI 作业以普通用户在容器内运行，部署由独立的更新服务负责。 [启动独立 Runner](user-guide-03.md#启动独立-runner)

@@ -6,7 +6,7 @@ pub(crate) use pool::PostgresPool;
 use crate::{Access, CONNECT_TIMEOUT};
 use anyhow::{Context, Result, bail, ensure};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{Connection, PgConnection, PgPool};
+use sqlx::{Connection, PgConnection};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,6 +28,7 @@ struct Server {
 }
 
 struct Endpoint {
+    max_connections: u32,
     options: PgConnectOptions,
     settings: Arc<Vec<(String, String)>>,
     timeout: Duration,
@@ -59,6 +60,13 @@ impl Target {
         }
     }
 
+    fn required(self) -> Self {
+        match self {
+            Self::PreferStandby => Self::Any,
+            target => target,
+        }
+    }
+
     fn preferences(&self) -> &[Self] {
         match self {
             Self::PreferStandby => &[Self::Standby, Self::Any],
@@ -69,27 +77,66 @@ impl Target {
 
 pub(crate) async fn connect(dsn: &str, access: Access) -> Result<PostgresPool> {
     let (candidates, target) = options(dsn)?;
-    let (active, selected_target) = select_endpoint(&candidates, target, access)
+    let unavailable = "no configured PostgreSQL endpoint accepted the required session mode";
+    if let [endpoint] = candidates.as_slice() {
+        let (options, snapshots) = endpoint.options_for_pools(target.required(), access, false);
+        let regular = tokio::time::timeout(
+            endpoint.timeout,
+            options.connect_with(endpoint.options.clone()),
+        )
         .await
-        .context("no configured PostgreSQL endpoint accepted the required session mode")?;
-    let endpoint = &candidates[active];
-    if candidates.len() > 1 {
-        return Ok(PostgresPool::Switching(Arc::new(failover::Failover::new(
-            candidates, target, access, active,
-        ))));
+        .context(unavailable)?
+        .context(unavailable)?;
+        return Ok(PostgresPool::Fixed(pool::Pools {
+            regular,
+            access: snapshots,
+        }));
     }
-    Ok(PostgresPool::Fixed(endpoint.pool(
-        selected_target,
-        access,
-        false,
-    )))
+    let active = select_endpoint(&candidates, target, access)
+        .await
+        .context(unavailable)?;
+    Ok(PostgresPool::Switching(Arc::new(failover::Failover::new(
+        candidates, target, access, active,
+    ))))
 }
 
 impl Endpoint {
-    fn pool(&self, target: Target, access: Access, check_role_on_checkout: bool) -> PgPool {
+    fn switching_pool(&self, target: Target, access: Access) -> pool::Pools {
+        let (options, snapshots) = self.options_for_pools(target, access, true);
+        pool::Pools {
+            regular: options.connect_lazy_with(self.options.clone()),
+            access: snapshots,
+        }
+    }
+
+    fn options_for_pools(
+        &self,
+        target: Target,
+        access: Access,
+        switching: bool,
+    ) -> (PgPoolOptions, Option<sqlx::PgPool>) {
+        let reserved = if self.max_connections >= 4 {
+            self.max_connections.div_ceil(8)
+        } else {
+            0
+        };
+        let options = |limit| {
+            self.pool_options(target, access, switching)
+                .max_connections(limit)
+        };
+        let snapshots =
+            (reserved > 0).then(|| options(reserved).connect_lazy_with(self.options.clone()));
+        (options(self.max_connections - reserved), snapshots)
+    }
+
+    fn pool_options(
+        &self,
+        target: Target,
+        access: Access,
+        check_role_on_checkout: bool,
+    ) -> PgPoolOptions {
         let settings = Arc::clone(&self.settings);
         let pool = PgPoolOptions::new()
-            .max_connections(8)
             .acquire_timeout(self.timeout)
             .after_connect(move |connection, _| {
                 let settings = Arc::clone(&settings);
@@ -103,28 +150,31 @@ impl Endpoint {
                     Ok(())
                 })
             });
-        let pool = if check_role_on_checkout {
+        if check_role_on_checkout {
             // Checking the role also verifies that an idle session responds.
             pool.test_before_acquire(false)
                 .before_acquire(move |connection, _| {
                     Box::pin(async move { Ok(target.matches(server(connection).await?, access)) })
                 })
         } else {
-            pool
-        };
-        pool.connect_lazy_with(self.options.clone())
+            pool.test_before_acquire(false)
+                .before_acquire(|connection, meta| {
+                    Box::pin(async move {
+                        if meta.idle_for >= Duration::from_secs(1) {
+                            connection.ping().await?;
+                        }
+                        Ok(true)
+                    })
+                })
+        }
     }
 }
 
-async fn select_endpoint(
-    candidates: &[Endpoint],
-    target: Target,
-    access: Access,
-) -> Option<(usize, Target)> {
+async fn select_endpoint(candidates: &[Endpoint], target: Target, access: Access) -> Option<usize> {
     for &target in target.preferences() {
         for (index, endpoint) in candidates.iter().enumerate() {
             if accepts(endpoint, target, access).await {
-                return Some((index, target));
+                return Some(index);
             }
         }
     }
@@ -172,6 +222,25 @@ async fn server(connection: &mut PgConnection) -> Result<Server, sqlx::Error> {
     })
 }
 
+fn pool_limit(value: Option<&str>) -> Result<u32> {
+    value
+        .unwrap_or("8")
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|n| (1..=256).contains(n))
+        .context("FORGED_POSTGRES_POOL_LIMIT must be in 1..=256")
+}
+
+#[test]
+fn validates_postgres_pool_budget() {
+    assert_eq!(pool_limit(None).unwrap(), 8);
+    assert_eq!(pool_limit(Some("16")).unwrap(), 16);
+    for value in ["0", "257", "invalid", "-1"] {
+        assert!(pool_limit(Some(value)).is_err());
+    }
+}
+
 fn options(dsn: &str) -> Result<(Vec<Endpoint>, Target)> {
     let (scheme, rest) = dsn.split_once("://").context("expected a PostgreSQL URL")?;
     ensure!(
@@ -188,6 +257,7 @@ fn options(dsn: &str) -> Result<(Vec<Endpoint>, Target)> {
         .map_or(("", authority), |(user, addresses)| {
             (&authority[..user.len() + 1], addresses)
         });
+    let max_connections = pool_limit(std::env::var("FORGED_POSTGRES_POOL_LIMIT").ok().as_deref())?;
     let mut candidates = Vec::new();
     let mut target = Target::Any;
     for address in addresses.split(',') {
@@ -274,6 +344,7 @@ fn options(dsn: &str) -> Result<(Vec<Endpoint>, Target)> {
                 anyhow::anyhow!("invalid PostgreSQL connection options in FORGED_DATABASE_URL")
             })?;
             candidates.push(Endpoint {
+                max_connections,
                 options,
                 settings: Arc::clone(&settings),
                 timeout,

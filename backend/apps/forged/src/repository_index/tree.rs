@@ -71,7 +71,7 @@ pub(super) async fn stage_files(
         .await?
         .context("create temporary repository index")?;
     let mut writer = BufWriter::new(File::from_std(spool));
-    let files = index_files(repo, oid)?;
+    let files = index_files(repo, oid).await?;
     pin_mut!(files);
     let mut count = 0;
     while let Some(file) = files.next().await {
@@ -106,15 +106,15 @@ pub(super) async fn stage_files(
     ))
 }
 
-pub(crate) fn index_files(
+pub(crate) async fn index_files(
     repo: &ReadRepository,
     oid: &str,
 ) -> Result<impl Stream<Item = Result<IndexFile>>> {
-    let mut tree = repo.spawn_read(&["ls-tree", "-zrl", oid])?;
+    let mut tree = repo.spawn_read(&["ls-tree", "-zrl", oid]).await?;
     let tree_output = tree
         .take_stdout()
         .context("git ls-tree output unavailable")?;
-    let mut objects = repo.spawn_read_with_input(&["cat-file", "--batch"])?;
+    let mut objects = repo.spawn_blob_reader().await?;
     let objects_input = objects
         .take_stdin()
         .context("git cat-file input unavailable")?;

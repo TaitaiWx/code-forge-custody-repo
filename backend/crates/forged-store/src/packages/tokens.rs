@@ -7,7 +7,7 @@ use super::{Pool, query_packages};
 use crate::{
     AccountCredential, Identity, LoginContext, Store, VerifiedPassword,
     account_credentials::lock_account_credential,
-    authentication::{ACTIVE_IDENTITY, ACTIVE_USER},
+    authentication::{ACTIVE_IDENTITY, ACTIVE_USER, Usage},
     catalog::now,
     lfs_write::{UploadTransaction, storage_query},
 };
@@ -98,10 +98,8 @@ impl Store {
         }) else {
             return Ok(None);
         };
-        self.record_credential_use(
-            "UPDATE registry_tokens SET last_used_at = $1 WHERE token_hash = $2 AND last_used_at = $3",
-            &digest, Some(&viewer.last_used_at),
-        ).await;
+        self.record_credential_use(Usage::RegistryToken, &digest, Some(&viewer.last_used_at))
+            .await;
         Ok(Some(viewer.identity))
     }
 

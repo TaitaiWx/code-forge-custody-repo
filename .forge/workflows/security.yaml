@@ -55,7 +55,7 @@ jobs:
   rust:
     name: Check the Rust workspace
     runs-on: [self-hosted, forge-build]
-    image: forged-ci-rust:1.94.1-02a94b30550f
+    image: forged-ci-rust:1.94.1-6ebca1154ef6
     timeout-minutes: 20
     steps:
       - name: Validate server changes
@@ -67,25 +67,29 @@ jobs:
           id -un >/dev/null
           test "$(id -u)" -ne 0
           test "$(git rev-parse HEAD)" = "$FORGED_COMMIT"
-          if [ "${{ github.event_name }}" = merge_queue ] && git diff --quiet HEAD^1 HEAD -- backend resources .forge Dockerfile Makefile; then
+          if [ "${{ github.event_name }}" = merge_queue ] && git diff --no-renames --quiet HEAD^1 HEAD -- . ':(exclude)web' ':(exclude)docs' ':(exclude)*.md'; then
             echo 'No server changes'
             exit 0
           fi
           mkdir backend/target
           cp -a --no-preserve=ownership /opt/forge-target/debug backend/target/
-          set -- --workspace
-          if [ "${{ github.event_name }}" = merge_queue ] && git diff --quiet HEAD^1 HEAD -- backend/Cargo.lock backend/Cargo.toml resources .forge Dockerfile Makefile; then
-            changed=$(git diff --name-only HEAD^1 HEAD -- backend/apps backend/crates | cut -d/ -f3 | sort -u)
-            if [ -n "$changed" ]; then
-              set --
-              for package in $changed; do
-                case "$package" in
-                  forge|forged|forged-agent|forged-runner|forged-store|forged-backup|forged-git|forged-objectstore) set -- "$@" -p "$package" ;;
-                  *) set -- --workspace; break ;;
-                esac
-              done
-            fi
+          set --
+          if [ "${{ github.event_name }}" = merge_queue ] && git diff --no-renames --quiet HEAD^1 HEAD -- . ':(exclude)backend/apps' ':(exclude)backend/crates' ':(exclude)web' ':(exclude)docs'; then
+            for manifest in backend/apps/*/Cargo.toml backend/crates/*/Cargo.toml; do
+              dir=${manifest%/Cargo.toml}
+              if ! git diff --no-renames --quiet HEAD^1 HEAD -- "$dir"; then
+                set -- "$@" --invert "${dir##*/}"
+              fi
+            done
           fi
+          if [ "$#" -gt 0 ]; then
+            tree=$(cargo tree --locked --workspace --manifest-path backend/Cargo.toml --depth workspace --prefix none --format '{p}' "$@")
+            set --
+            for package in $(printf '%s\n' "$tree" | awk 'NF {print $1}' | sort -u); do
+              set -- "$@" -p "$package"
+            done
+          fi
+          if [ "$#" -eq 0 ]; then set -- --workspace; fi
           cargo test --locked --jobs 2 --manifest-path backend/Cargo.toml "$@"
 
   web:
@@ -98,7 +102,7 @@ jobs:
         run: |
           set -eu
           test "$(git rev-parse HEAD)" = "$FORGED_COMMIT"
-          if [ "${{ github.event_name }}" = merge_queue ] && git diff --quiet HEAD^1 HEAD -- web .forge; then
+          if [ "${{ github.event_name }}" = merge_queue ] && git diff --no-renames --quiet HEAD^1 HEAD -- web .forge Dockerfile Makefile .github; then
             echo 'No Web changes'
             exit 0
           fi
@@ -109,6 +113,6 @@ jobs:
           cp -R /opt/forge-pnpm/store/. "$store/"
           cp -R /opt/forge-pnpm/metadata/. "$XDG_CACHE_HOME/pnpm/"
           pnpm install --frozen-lockfile --prefer-offline --fetch-timeout=300000 --store-dir "$store"
-          pnpm exec tsc -b --noEmit
+          pnpm build
           pnpm exec tsc -p e2e/tsconfig.json
           node --test e2e/tests/ai-stream.spec.ts e2e/tests/25-job-log-format.spec.ts

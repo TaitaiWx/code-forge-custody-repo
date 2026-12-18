@@ -9,6 +9,7 @@ use axum::{
 };
 use forged_git::{ReadRepository, RepositoryLayout};
 use forged_store::{Identity, ReadableRepository, Store};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
 
 use super::{authentication::Authentication, public_urls, repository_error};
 use crate::{
@@ -22,6 +23,15 @@ pub(crate) struct RepositoryState {
     pub(super) store: Store,
     pub(super) authentication: Authentication,
     root: Arc<PathBuf>,
+    pub(super) pr_plans: Arc<Semaphore>,
+    pub(super) pr_allocations: Arc<forged_concurrency::Batches<i64, Mutex<()>>>,
+    pub(super) publications: Arc<forged_concurrency::Batches<(i64, String), Mutex<()>>>,
+    pub(super) pack_spool: Arc<Semaphore>,
+    pub(super) lfs_downloads: Option<tokio::sync::mpsc::Sender<i64>>,
+    pub(super) lfs_writes: Arc<forged_concurrency::Batches<String, Mutex<bool>>>,
+    pub(super) lfs_resume_mib: usize,
+    pub(super) lfs_spool: Arc<Semaphore>,
+    pub(super) uploads_in_flight: Arc<super::transport::Uploads>,
     pub(super) new_repository_layout: RepositoryLayout,
     pub(super) data_dir: Arc<PathBuf>,
     pub(crate) pages_domains: Arc<std::collections::BTreeMap<String, i64>>,
@@ -51,9 +61,20 @@ impl RepositoryState {
             None
         };
         Self {
+            lfs_downloads: uploads
+                .as_ref()
+                .map(|tasks| super::lfs::track_downloads(store.clone(), tasks)),
             authentication: Authentication::new(store.clone()),
             store,
             root: Arc::new(config.repos_dir()),
+            pr_plans: Arc::new(Semaphore::new(config.pr_plan_concurrency)),
+            pr_allocations: Arc::default(),
+            publications: Arc::default(),
+            pack_spool: Arc::new(Semaphore::new(config.git_spool_mib)),
+            lfs_writes: Arc::default(),
+            lfs_resume_mib: config.lfs_spool_mib,
+            lfs_spool: Arc::new(Semaphore::new(config.lfs_spool_mib)),
+            uploads_in_flight: Arc::default(),
             new_repository_layout: RepositoryLayout::Slug,
             data_dir: Arc::new(config.data_dir.clone()),
             pages_domains: Default::default(),
@@ -162,10 +183,11 @@ impl RepositoryState {
         headers: &HeaderMap,
         namespace: &str,
         name: &str,
-    ) -> Result<(ReadableRepository, ReadRepository), Response> {
+    ) -> Result<(ReadableRepository, ReadRepository, Option<i64>), Response> {
         let (authorized, actor) = self.authorize_git_read(headers, namespace, name).await?;
-        self.open_authorized(authorized, actor.map(|identity| identity.id), true)
-            .await
+        let actor = actor.map(|identity| identity.id);
+        let (repo, git) = self.open_authorized(authorized, actor, true).await?;
+        Ok((repo, git, actor))
     }
 
     pub(super) async fn open_browse(
@@ -189,6 +211,27 @@ impl RepositoryState {
             .await
             .map_err(|error| access_error(error, git))
     }
+}
+
+pub(super) fn extend_spool(reservation: &mut OwnedSemaphorePermit, end: u64) -> bool {
+    let extra = end
+        .div_ceil(1 << 20)
+        .saturating_sub(reservation.num_permits() as u64);
+    if extra == 0 {
+        return true;
+    }
+    let Ok(extra) = u32::try_from(extra) else {
+        return false;
+    };
+    let Ok(permit) = reservation
+        .semaphore()
+        .clone()
+        .try_acquire_many_owned(extra)
+    else {
+        return false;
+    };
+    reservation.merge(permit);
+    true
 }
 
 pub(super) fn access_error(error: AccessError, git: bool) -> Response {

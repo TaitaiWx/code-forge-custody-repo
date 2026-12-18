@@ -4,7 +4,8 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use forged_objectstore::{OpenedObject, S3, S3Config};
+use forged_objectstore::{ObjectRange, OpenedObject, S3, S3Config};
+use tokio::io::AsyncSeekExt;
 
 use crate::Config;
 
@@ -52,16 +53,35 @@ pub(crate) async fn open_recorded(
     root: &Path,
     local_key: &str,
 ) -> Result<Option<OpenedObject>> {
+    open_recorded_range(s3, location, shared_key, root, local_key, None).await
+}
+
+pub(crate) async fn open_recorded_range(
+    s3: Option<&S3>,
+    location: &str,
+    shared_key: &str,
+    root: &Path,
+    local_key: &str,
+    range: Option<ObjectRange>,
+) -> Result<Option<OpenedObject>> {
     if let Some(key) = location.strip_prefix("s3:") {
         ensure!(key == shared_key, "invalid shared object location");
-        return s3.context("S3 is not configured")?.open(key).await;
+        return s3
+            .context("S3 is not configured")?
+            .open_range(key, range)
+            .await;
     }
-    Ok(open_local(root, local_key)
-        .await?
-        .map(|(file, len)| OpenedObject {
-            reader: Box::pin(file),
-            len,
-        }))
+    let Some((mut file, len)) = open_local(root, local_key).await? else {
+        return Ok(None);
+    };
+    if let Some(range) = range {
+        ensure!(len == range.total(), "local object size mismatch");
+        file.seek(io::SeekFrom::Start(range.start())).await?;
+    }
+    Ok(Some(OpenedObject {
+        reader: Box::pin(file),
+        len: range.map_or(len, ObjectRange::content_length),
+    }))
 }
 
 /// Copy a verified staging file to a temporary sibling before publishing. The
@@ -543,4 +563,25 @@ mod local {
             Err(io::Error::from(io::ErrorKind::Unsupported))
         }
     }
+}
+
+pub(crate) fn open_regular(path: &Path, create: bool) -> io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options
+        .read(true)
+        .write(true)
+        .create(create)
+        .truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("storage path must be a regular file"));
+    }
+    Ok(file)
 }

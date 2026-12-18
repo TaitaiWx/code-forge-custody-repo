@@ -115,13 +115,21 @@ pub(crate) async fn capture_http(request: Request, next: Next) -> Response {
         _ => "OTHER",
     };
     let start = Instant::now();
-    let response = next.run(request).await;
+    let mut response = next.run(request).await;
     let status = response.status();
     let elapsed = start.elapsed();
     super::metrics::record_request(status, elapsed, login);
     let Some(route) = route else {
         return response;
     };
+    if status.is_success()
+        && (response.headers().contains_key("server-timing")
+            || (method == "GET" && route == "/api/repos/{owner}/{name}"))
+        && let Ok(duration) =
+            format!("application;dur={:.2}", elapsed.as_secs_f64() * 1000.0).parse()
+    {
+        response.headers_mut().append("server-timing", duration);
+    }
     if matches!(
         route.as_str(),
         "/api/health" | "/healthz" | "/livez" | "/readyz" | "/metrics" | "/api/admin/system/logs"

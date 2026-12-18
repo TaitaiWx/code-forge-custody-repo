@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 
-use crate::{Pool, Store, catalog::now};
+use crate::{Pool, Store, catalog::now, runner_scheduler::settle_pipeline};
 
 pub const RUNNER_JOB_LEASE: Duration = Duration::from_secs(60);
 pub const MAX_RUNNER_LOG_LINES: usize = 128;
@@ -49,6 +49,7 @@ pub struct RunnerJobContext {
     pub workflow: String,
     pub workflow_sha: String,
     pub deployment_id: Option<i64>,
+    pub has_secrets: bool,
 }
 
 pub(crate) fn runner_job_token_hash(token: &str) -> String {
@@ -94,23 +95,23 @@ macro_rules! for_pool {
     };
 }
 
-// Record deployment results and wake the pipeline in the job's transaction.
-// PostgreSQL callers already hold the pipeline lock.
-macro_rules! record_result {
-    ($tx:ident, $pipeline_id:expr, $deployment_id:expr, $state:expr) => {{
+macro_rules! record_deployment {
+    ($tx:ident, $pipeline_id:expr, $deployment_id:expr, $state:expr, $finished:expr) => {{
         if let Some(deployment_id) = $deployment_id.filter(|id| *id > 0) {
             let deployment_state = if $state == "success" {
                 "success"
             } else {
                 "failed"
             };
-            let at = now();
             let updated = sqlx::query(
                 "UPDATE deployments SET state = $1, updated_at = $2, finished_at = $2
-                 WHERE id = $3 AND pipeline_id = $4 AND state = 'in_progress'",
+                 WHERE id = $3 AND pipeline_id = $4 AND state = 'in_progress'
+                   AND ($1 = 'failed' OR NOT EXISTS (
+                       SELECT 1 FROM jobs WHERE pipeline_id = $4 AND runner_deployment_id = $3
+                         AND status <> 'success'))",
             )
             .bind(deployment_state)
-            .bind(&at)
+            .bind($finished)
             .bind(deployment_id)
             .bind($pipeline_id)
             .execute(&mut *$tx)
@@ -120,24 +121,45 @@ macro_rules! record_result {
                 sqlx::query(crate::notifications::Event::Deployment.sql())
                     .bind(deployment_id)
                     .bind(0_i64)
-                    .bind(&at)
+                    .bind($finished)
                     .execute(&mut *$tx)
                     .await?;
             }
         }
+    }};
+}
+
+macro_rules! advance_after_result {
+    ($tx:ident, $pipeline_id:expr, $finished:expr) => {{
         let sql = format!(
             "UPDATE pipelines AS p SET dispatch_ready = 1
-             WHERE p.id = $1 AND {DISPATCHABLE_RUNNER_PIPELINE}"
+             WHERE p.id = $1 AND {DISPATCHABLE_RUNNER_PIPELINE}
+               AND (p.started_at IS NULL OR p.dispatch_until <> 0 OR p.dispatch_token <> ''
+                    OR EXISTS (SELECT 1 FROM jobs WHERE pipeline_id = $1
+                               AND status NOT IN ('success','failure','canceled')))"
         );
-        sqlx::query(sqlx::AssertSqlSafe(sql))
+        let pending = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind($pipeline_id)
             .execute(&mut *$tx)
             .await
-            .context("wake pipeline after external job")?;
+            .context("wake pipeline after external job")?
+            .rows_affected()
+            > 0;
+        if !pending {
+            let _ = settle_pipeline!($tx, $pipeline_id, $finished, false);
+        }
+        pending
     }};
 }
 
 impl Store {
+    pub fn runner_job_canceled(&self, job_id: i64) -> impl Future<Output = ()> + 'static {
+        self.pending_reads
+            .runner_leases
+            .join(job_id)
+            .notified_owned()
+    }
+
     pub async fn check_runner_lease(
         &self,
         runner_id: i64,
@@ -209,7 +231,8 @@ impl Store {
         let sql = format!(
             "SELECT p.id AS pipeline_id, p.repo_id, COALESCE(o.name, u.username) AS repo_owner,
                     r.name AS repo_name, r.org_id, p.commit_sha, p.ref AS reference, p.trigger,
-                    p.workflow, p.workflow_sha, jobs.runner_deployment_id AS deployment_id
+                    p.workflow, p.workflow_sha, jobs.runner_deployment_id AS deployment_id,
+                    EXISTS (SELECT 1 FROM ci_secrets s WHERE s.repo_id = p.repo_id) AS has_secrets
              FROM jobs JOIN pipelines p ON p.id = jobs.pipeline_id
              JOIN repos r ON r.id = p.repo_id
              JOIN users u ON u.id = r.owner_id
@@ -364,6 +387,7 @@ impl Store {
             ($tx:expr) => {{
                 let mut tx = $tx;
                 let at = Timestamp::now();
+                let timing = forged_concurrency::CiTiming::capture();
                 let finished_at = now();
                 let updated: Option<(i64, Option<i64>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(job_id)
@@ -398,8 +422,14 @@ impl Store {
                         RunnerCompletion::Rejected
                     });
                 };
-                record_result!(tx, pipeline_id, deployment_id, status);
+                record_deployment!(tx, pipeline_id, deployment_id, status, &finished_at);
+                let pending = advance_after_result!(tx, pipeline_id, &finished_at);
                 tx.commit().await.context("commit external job result")?;
+                timing.record("finished", job_id);
+                if pending {
+                    self.runner_dispatch.notify_one();
+                }
+                self.runner_jobs.notify_waiters();
                 Ok(RunnerCompletion::Recorded {
                     pipeline_id,
                     finished_at,
@@ -455,12 +485,14 @@ impl Store {
         macro_rules! expire {
             ($tx:expr) => {{
                 let mut tx = $tx;
+                let finished_at = now();
                 let jobs: Vec<(i64, i64, Option<i64>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(at.as_millisecond())
-                    .bind(now())
+                    .bind(&finished_at)
                     .fetch_all(&mut *tx)
                     .await
                     .context("fail expired external jobs")?;
+                let mut affected = std::collections::BTreeSet::new();
                 for (job_id, pipeline_id, deployment_id) in jobs {
                     sqlx::query(
                         "INSERT INTO job_logs (job_id, seq, timestamp, stream, line)
@@ -473,9 +505,19 @@ impl Store {
                     .execute(&mut *tx)
                     .await
                     .context("log expired runner lease")?;
-                    record_result!(tx, pipeline_id, deployment_id, "failure");
+                    record_deployment!(tx, pipeline_id, deployment_id, "failure", &finished_at);
+                    affected.insert(pipeline_id);
                 }
-                tx.commit().await.context("commit expired runner leases")
+                let mut pending = false;
+                for &id in &affected {
+                    pending |= advance_after_result!(tx, id, &finished_at);
+                }
+                tx.commit().await.context("commit expired runner leases")?;
+                if pending { self.runner_dispatch.notify_one(); }
+                if !affected.is_empty() {
+                    self.runner_jobs.notify_waiters();
+                }
+                Ok(())
             }};
         }
         for_pool!(self, |pool| expire!(pool.begin().await?))

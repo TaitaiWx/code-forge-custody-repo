@@ -201,6 +201,7 @@ async fn blob(git: &ReadRepository, commit: &str, path: &str) -> Result<String, 
     }
     let mut child = git
         .spawn_read(&["cat-file", "blob", &object])
+        .await
         .map_err(unavailable)?;
     let mut bytes = Vec::new();
     child

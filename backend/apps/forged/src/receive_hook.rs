@@ -1,7 +1,8 @@
 use std::{
     collections::HashSet,
     env,
-    io::{self, Read},
+    io::{self, Read, Write},
+    os::unix::{ffi::OsStrExt, net::UnixStream},
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -9,107 +10,109 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use forged_git::{
-    ReceiveUpdate, SshCertificateValidity, SshReceiveCredential, git_push_command,
-    parse_received_updates, scan_push_secrets, selected_repository,
+    ReceiveUpdate, SshReceiveCredential, git_push_command, parse_received_updates,
+    scan_push_secrets, selected_repository, validated_push_quarantine,
 };
 use forged_store::{PushRefPolicy, SecretProtectionMode, Store};
 
-use crate::{Access, Config, journal_repo, open_store, repository_storage::repository_bytes};
+use crate::repository_storage::repository_bytes;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const MAX_UPDATE_BYTES: u64 = 512 * 1024;
 const HOOK_TIMEOUT: Duration = Duration::from_secs(60);
 
-pub(crate) async fn run(config: &Config) -> Result<()> {
-    let updates = read_updates().context("invalid or oversized Git update list")?;
-    // Git forwards hook stderr to the client. Keep platform and database
-    // errors out of the response, including paths and connection strings.
-    match tokio::time::timeout(HOOK_TIMEOUT, check(config, &updates)).await {
-        Ok(Ok(None)) => Ok(()),
-        Ok(Ok(Some(message))) => bail!("{message}"),
-        Ok(Err(_)) | Err(_) => bail!("push policy unavailable"),
+const MAX_PATH_BYTES: usize = 4096;
+
+pub(crate) fn run() -> Result<()> {
+    let (rejection, notice) = request().map_err(|_| anyhow::anyhow!("push policy unavailable"))?;
+    if let Some(message) = notice {
+        eprintln!("{message}");
     }
+    if let Some(message) = rejection {
+        bail!("{message}");
+    }
+    Ok(())
 }
 
-fn read_updates() -> Result<Vec<ReceiveUpdate>> {
-    let mut raw = Vec::new();
+fn request() -> Result<(Option<String>, Option<String>)> {
+    let repo = PathBuf::from(env::var_os("FORGED_REPO_PATH").context("missing repository")?);
+    ensure!(
+        repo.is_absolute() && repo == env::current_dir()?,
+        "invalid repository"
+    );
+    let quarantine = env::var_os("GIT_QUARANTINE_PATH").unwrap_or_default();
+    let mut data = quarantine.as_bytes().to_vec();
+    ensure!(data.len() <= MAX_PATH_BYTES, "quarantine path too long");
+    data.push(0);
+    let header = data.len();
     io::stdin()
         .lock()
         .take(MAX_UPDATE_BYTES + 1)
-        .read_to_end(&mut raw)?;
+        .read_to_end(&mut data)?;
     ensure!(
-        raw.len() as u64 <= MAX_UPDATE_BYTES,
-        "update list exceeds the size limit"
+        data.len() - header <= MAX_UPDATE_BYTES as usize,
+        "too many updates"
     );
-    parse_received_updates(raw.as_slice())
+    let mut peer = UnixStream::connect(
+        env::var_os("FORGED_RECEIVE_SOCKET").context("missing policy channel")?,
+    )?;
+    peer.set_write_timeout(Some(HOOK_TIMEOUT))?;
+    peer.set_read_timeout(Some(HOOK_TIMEOUT + Duration::from_secs(1)))?;
+    peer.write_all(&u32::try_from(data.len())?.to_be_bytes())?;
+    peer.write_all(&data)?;
+    let mut response = Vec::new();
+    peer.take(MAX_UPDATE_BYTES).read_to_end(&mut response)?;
+    Ok(serde_json::from_slice(&response)?)
 }
 
-async fn check(config: &Config, updates: &[ReceiveUpdate]) -> Result<Option<String>> {
-    let repo_id = journal_repo()?;
-    let actor_id = env::var("FORGED_PUSHER_ID")?.parse::<i64>()?;
-    let pusher = env::var("FORGED_PUSHER")?;
-    let ssh_fingerprint = match env::var("FORGED_PUSHER_SSH_FINGERPRINT") {
-        Ok(value) => Some(value),
-        Err(env::VarError::NotPresent) => None,
-        Err(error) => return Err(error.into()),
+pub(crate) async fn serve(mut peer: tokio::net::UnixStream, context: PushContext<'_>) {
+    let check = async {
+        let size = peer.read_u32().await? as usize;
+        ensure!(
+            size <= MAX_PATH_BYTES + 1 + MAX_UPDATE_BYTES as usize,
+            "invalid request length"
+        );
+        let mut data = vec![0; size];
+        peer.read_exact(&mut data).await?;
+        let (path, raw) = data.split_at(data.iter().position(|b| *b == 0).context("missing path")?);
+        let raw = &raw[1..];
+        ensure!(
+            path.len() <= MAX_PATH_BYTES && raw.len() <= MAX_UPDATE_BYTES as usize,
+            "invalid policy request"
+        );
+        let quarantine = validated_push_quarantine(
+            context.path,
+            Some(Path::new(std::ffi::OsStr::from_bytes(path))),
+        )?;
+        let updates = parse_received_updates(raw)?;
+        ensure!(!updates.is_empty(), "empty push");
+        let mut notice = None;
+        let result = check(&context, &updates, quarantine.as_deref(), &mut notice).await?;
+        peer.write_all(&serde_json::to_vec(&(result, notice))?)
+            .await?;
+        Ok::<_, anyhow::Error>(())
     };
-    let validity = match env::var("FORGED_PUSHER_SSH_CERT_VALIDITY") {
-        Ok(value) => {
-            ensure!(
-                ssh_fingerprint.is_some(),
-                "missing SSH credential for certificate validity"
-            );
-            let (after, before) = value
-                .split_once(':')
-                .context("invalid SSH certificate validity")?;
-            Some(SshCertificateValidity {
-                valid_after: after.parse()?,
-                valid_before: before.parse()?,
-            })
-        }
-        Err(env::VarError::NotPresent) => None,
-        Err(error) => return Err(error.into()),
-    };
-    let ssh = ssh_fingerprint
-        .as_deref()
-        .map(|fingerprint| SshReceiveCredential {
-            fingerprint,
-            validity,
-        });
-    let path = PathBuf::from(env::var_os("FORGED_REPO_PATH").context("missing repository path")?);
-    ensure!(
-        repo_id > 0 && actor_id > 0 && !pusher.is_empty(),
-        "invalid receiver identity"
-    );
-    ensure!(
-        path.is_absolute() && path == env::current_dir()?,
-        "invalid receiver directory"
-    );
-    if config.uses_postgres() {
-        // This dedicated hook process resolves TLS and pgpass paths the same
-        // way as the server opening its own database connection.
-        let server_dir =
-            env::var_os("FORGED_HOOK_SERVER_DIR").context("missing server directory")?;
-        env::set_current_dir(server_dir)?;
+    if !matches!(tokio::time::timeout(HOOK_TIMEOUT, check).await, Ok(Ok(()))) {
+        eprintln!(
+            "Git push policy unavailable for repository {}",
+            context.repo_id
+        );
     }
-    let root = config.repos_dir().canonicalize()?;
-    ensure!(
-        config.uses_postgres() || config.db_path().is_file(),
-        "Forge database unavailable"
-    );
-    let store = open_store(config, Access::ReadWrite).await?;
-    let result = check_policy(
-        PushContext {
-            store: &store,
-            root: &root,
-            path: &path,
-            repo_id,
-            actor_id,
-            pusher: &pusher,
-            ssh,
-        },
-        updates,
-    )
-    .await?;
+}
+
+async fn check(
+    context: &PushContext<'_>,
+    updates: &[ReceiveUpdate],
+    quarantine: Option<&Path>,
+    notice: &mut Option<String>,
+) -> Result<Option<String>> {
+    let PushContext {
+        store,
+        repo_id,
+        actor_id,
+        ..
+    } = *context;
+    let result = check_policy(context, updates, quarantine, notice).await?;
     if result.is_some() {
         let logged = tokio::time::timeout(
             Duration::from_secs(2),
@@ -124,19 +127,21 @@ async fn check(config: &Config, updates: &[ReceiveUpdate]) -> Result<Option<Stri
     Ok(result)
 }
 
-struct PushContext<'a> {
-    store: &'a Store,
-    root: &'a Path,
-    path: &'a Path,
-    repo_id: i64,
-    actor_id: i64,
-    pusher: &'a str,
-    ssh: Option<SshReceiveCredential<'a>>,
+pub(crate) struct PushContext<'a> {
+    pub(crate) store: &'a Store,
+    pub(crate) root: &'a Path,
+    pub(crate) path: &'a Path,
+    pub(crate) repo_id: i64,
+    pub(crate) actor_id: i64,
+    pub(crate) pusher: &'a str,
+    pub(crate) ssh: Option<SshReceiveCredential<'a>>,
 }
 
 async fn check_policy(
-    context: PushContext<'_>,
+    context: &PushContext<'_>,
     updates: &[ReceiveUpdate],
+    quarantine: Option<&Path>,
+    notice: &mut Option<String>,
 ) -> Result<Option<String>> {
     let PushContext {
         store,
@@ -146,7 +151,7 @@ async fn check_policy(
         actor_id,
         pusher,
         ssh,
-    } = context;
+    } = *context;
     if !ssh_key_current(store, ssh, actor_id).await? {
         return Ok(Some("SSH key no longer authorized".into()));
     }
@@ -166,7 +171,7 @@ async fn check_policy(
         return Ok(Some("Forge is in maintenance mode".into()));
     }
 
-    let advertised_default = if repo.org_id.is_some() {
+    let advertised_default = if repo.approval_root().is_some() {
         tokio::fs::read_to_string(path.join("HEAD"))
             .await?
             .trim()
@@ -175,30 +180,47 @@ async fn check_policy(
     } else {
         None
     };
-    let quarantine = env::var_os("GIT_QUARANTINE_PATH").map(PathBuf::from);
     let mut tips = Vec::new();
     let mut seen = HashSet::new();
-    for update in updates {
-        if is_symbolic_ref(path, &update.name).await? {
-            return Ok(Some(format!(
-                "push to symbolic reference {} is restricted",
-                update.name
-            )));
-        }
-        match store
-            .check_push_ref(
-                &repo,
-                advertised_default.as_deref(),
-                &update.name,
-                &update.before,
-                &update.after,
+    let policies = store.check_push_refs(
+        &repo,
+        advertised_default.as_deref(),
+        updates.iter().map(|update| {
+            (
+                update.name.as_str(),
+                update.before.as_str(),
+                update.after.as_str(),
             )
-            .await?
-        {
+        }),
+    );
+    let check_aliases = async {
+        for update in updates {
+            if is_symbolic_ref(path, &update.name).await? {
+                return Ok(Some(format!(
+                    "push to symbolic reference {} is restricted",
+                    update.name
+                )));
+            }
+        }
+        Ok::<_, anyhow::Error>(None)
+    };
+    let locks = crate::lfs_policy::conflict(store, repo_id, actor_id, |paths| async move {
+        crate::lfs_policy::push(path, quarantine, updates, &paths).await
+    });
+    let (policies, rejection, locked) = tokio::try_join!(policies, check_aliases, locks)?;
+    if locked {
+        return Ok(Some(crate::lfs_policy::CONFLICT.to_owned()));
+    }
+    if rejection.is_some() {
+        return Ok(rejection);
+    }
+    ensure!(updates.len() == policies.len(), "incomplete push policy");
+    for (update, policy) in updates.iter().zip(policies) {
+        match policy {
             PushRefPolicy::Allow => (),
             PushRefPolicy::Reject(message) => return Ok(Some(message)),
             PushRefPolicy::RequireFastForward => {
-                if !is_fast_forward(path, quarantine.as_deref(), update).await? {
+                if !is_fast_forward(path, quarantine, update).await? {
                     return Ok(Some(format!(
                         "{} is protected: force-push not allowed",
                         update.name
@@ -213,9 +235,9 @@ async fn check_policy(
     let scanned_mode = if tips.is_empty() {
         None
     } else {
-        let mode = store.repo_secret_protection(repo_id).await?;
+        let mode = repo.secret_mode()?;
         if mode != SecretProtectionMode::Disabled {
-            let result = scan_push_secrets(root, path, quarantine.as_deref(), &tips).await;
+            let result = scan_push_secrets(root, path, quarantine, &tips).await;
             let blocked = mode == SecretProtectionMode::Block
                 && (!result.complete() || result.has_findings());
             if !result.complete() || result.has_findings() {
@@ -230,10 +252,10 @@ async fn check_policy(
                         |alert| format!("secret push protection blocked the change: {alert}"),
                     )));
                 }
-                eprintln!(
+                *notice = Some(format!(
                     "Forge secret protection: {}",
                     alert.as_deref().unwrap_or("scan incomplete")
-                );
+                ));
             }
         }
         Some(mode)
@@ -256,7 +278,7 @@ async fn check_policy(
             "repository is no longer writable by this account".into(),
         ));
     }
-    if repo.can_admin && !current.can_admin {
+    if repo.approval_root() != current.approval_root() || (repo.can_admin && !current.can_admin) {
         return Ok(Some(
             "repository permissions changed; retry the push".into(),
         ));
@@ -265,7 +287,7 @@ async fn check_policy(
         return Ok(Some("Forge is in maintenance mode".into()));
     }
     if let Some(mode) = scanned_mode {
-        if store.repo_secret_protection(repo_id).await? != mode {
+        if current.secret_mode()? != mode {
             return Ok(Some(
                 "secret protection policy changed; retry the push".into(),
             ));

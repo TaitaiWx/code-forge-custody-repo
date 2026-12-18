@@ -1,5 +1,3 @@
-use std::fs::File;
-
 use axum::{
     Json, Router,
     http::{HeaderMap, StatusCode},
@@ -95,7 +93,10 @@ async fn require_admin(
     Ok(())
 }
 
-pub(super) async fn lock_write_policy(state: &RepositoryState, id: i64) -> Result<File, Response> {
+pub(super) async fn lock_write_policy(
+    state: &RepositoryState,
+    id: i64,
+) -> Result<forged_git::MergeQueueGuard, Response> {
     forged_git::lock_repository_merge_queue(
         state.repositories(),
         id,

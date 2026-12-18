@@ -50,6 +50,9 @@ macro_rules! delivery_query {
     };
 }
 
+pub(crate) const ACTIVE_SUBSCRIPTIONS: &str =
+    "SELECT id, events FROM webhooks WHERE repo_id = $1 AND active <> 0 ORDER BY id";
+
 /// Persists deliveries alongside the change that emitted them.
 pub(crate) async fn enqueue_webhooks_in_transaction(
     tx: &mut UploadTransaction,
@@ -57,35 +60,66 @@ pub(crate) async fn enqueue_webhooks_in_transaction(
     event: &str,
     payload: &impl serde::Serialize,
 ) -> Result<()> {
-    let sql = tx.locking_sql(
-        "SELECT id, events FROM webhooks WHERE repo_id = $1 AND active <> 0 ORDER BY id",
-        "SELECT id, events FROM webhooks WHERE repo_id = $1 AND active <> 0 ORDER BY id FOR SHARE",
-    );
-    let hooks: Vec<(i64, String)> =
-        storage_query!(&mut *tx, sqlx::query_as(sql).bind(repo_id), fetch_all)
-            .context("load repository webhook subscriptions")?;
+    enqueue_event(tx, repo_id, event, payload, None).await
+}
+
+pub(crate) async fn enqueue_event(
+    tx: &mut UploadTransaction,
+    repo_id: i64,
+    event: &str,
+    payload: &impl serde::Serialize,
+    receipt: Option<(&str, Timestamp)>,
+) -> Result<()> {
+    let hooks = subscriptions(tx, repo_id).await?;
+    enqueue_subscriptions(tx, repo_id, event, payload, &hooks, receipt).await
+}
+
+pub(crate) async fn subscriptions(
+    tx: &mut UploadTransaction,
+    repo_id: i64,
+) -> Result<Vec<(i64, String)>> {
+    let lock = tx.locking_sql("", " FOR SHARE");
+    let hooks: Vec<(i64, String)> = storage_query!(
+        &mut *tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{ACTIVE_SUBSCRIPTIONS}{lock}"))).bind(repo_id),
+        fetch_all
+    )
+    .context("load repository webhook subscriptions")?;
+    Ok(hooks)
+}
+
+pub(crate) async fn enqueue_subscriptions(
+    tx: &mut UploadTransaction,
+    repo_id: i64,
+    event: &str,
+    payload: &impl serde::Serialize,
+    hooks: &[(i64, String)],
+    receipt: Option<(&str, Timestamp)>,
+) -> Result<()> {
     if hooks.is_empty() {
         return Ok(());
     }
     let at = Timestamp::now();
-    let body = webhook_body(event, payload, at)?;
+    let body = webhook_body(event, payload, receipt.map_or(at, |(_, ts)| ts))?;
     let created = fixed_utc(at);
     for (hook_id, subscriptions) in hooks {
-        if !subscribes(&subscriptions, event) {
+        if !subscribes(subscriptions, event) {
             continue;
         }
         storage_query!(
             &mut *tx,
             sqlx::query(
                 "INSERT INTO webhook_deliveries (webhook_id, repo_id, event, payload, status,
-                         attempts, attempt_max, next_run_at, created_at)
-                 VALUES ($1, $2, $3, $4, 'pending', 0, 5, $5, $5)"
+                         attempts, attempt_max, next_run_at, created_at, push_event_key)
+                 VALUES ($1, $2, $3, $4, 'pending', 0, 5, $5, $5, $6)
+                 ON CONFLICT(webhook_id, push_event_key) DO NOTHING"
             )
             .bind(hook_id)
             .bind(repo_id)
             .bind(event)
             .bind(&body)
-            .bind(&created),
+            .bind(&created)
+            .bind(receipt.map(|(key, _)| key)),
             execute
         )
         .with_context(|| format!("enqueue {event} webhook {hook_id}"))?;

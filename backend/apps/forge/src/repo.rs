@@ -70,6 +70,20 @@ pub(crate) struct CloneOptions {
     /// Clone with Git's SSH configuration and keys.
     #[arg(long)]
     ssh: bool,
+    #[arg(long, help = "Check out a specific branch or tag")]
+    branch: Option<String>,
+    #[arg(long, help = "Fetch only the selected branch")]
+    single_branch: bool,
+    #[arg(
+        long,
+        help = "Limit history to N commits on one branch",
+        value_name = "N"
+    )]
+    depth: Option<std::num::NonZeroU32>,
+    #[arg(long, help = "Start with only top-level files in the working tree")]
+    sparse: bool,
+    #[arg(long, help = "Leave Git LFS pointers in place during clone")]
+    skip_lfs: bool,
     /// Destination directory, defaulting to the repository name.
     #[arg(long)]
     dir: Option<PathBuf>,
@@ -197,7 +211,23 @@ fn clone_repo(options: CloneOptions) -> Result<()> {
         (url, Some(credential))
     };
     let mut command = process::Command::new("git");
-    command.args(["clone", "--", url.as_str()]);
+    command.args(["-c", "fetch.unpackLimit=1", "clone"]);
+    if let Some(branch) = options.branch {
+        command.arg("--branch").arg(branch);
+    }
+    if options.single_branch {
+        command.arg("--single-branch");
+    }
+    if let Some(depth) = options.depth {
+        command.arg("--depth").arg(depth.to_string());
+    }
+    if options.sparse {
+        command.arg("--sparse");
+    }
+    if options.skip_lfs {
+        command.env("GIT_LFS_SKIP_SMUDGE", "1");
+    }
+    command.args(["--", url.as_str()]);
     if let Some(dir) = options.dir.filter(|dir| !dir.as_os_str().is_empty()) {
         command.arg(dir);
     }

@@ -1,4 +1,4 @@
-use std::{fs::File, net::SocketAddr};
+use std::net::SocketAddr;
 
 use axum::{
     Json, Router,
@@ -42,6 +42,10 @@ pub(super) fn router() -> Router<RepositoryState> {
         .route(
             "/api/repos/{owner}/{name}/deployments/{id}",
             patch(report_deployment),
+        )
+        .route(
+            "/api/repos/{owner}/{name}/deployments/{id}/redeploy",
+            post(redeploy),
         )
         .route(
             "/api/repos/{owner}/{name}/deployments/{id}/approve",
@@ -285,6 +289,48 @@ async fn create_deployment(
     ))
 }
 
+#[derive(Deserialize)]
+struct RedeployRequest {
+    expected_latest_id: i64,
+    expected_latest_state: String,
+}
+
+async fn redeploy(
+    State(state): State<RepositoryState>,
+    Path((owner, name, id)): Path<(String, String, String)>,
+    request: Request,
+) -> Result<Response, Response> {
+    let (repo, previous_actor) = authorize_admin(&state, request.headers(), &owner, &name).await?;
+    let metadata = ChangeMetadata::from_request(&request);
+    let input: RedeployRequest = decode_json(request, 4096).await?;
+    if input.expected_latest_id <= 0
+        || !matches!(
+            input.expected_latest_state.as_str(),
+            "success" | "failed" | "rejected"
+        )
+    {
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "expected latest terminal deployment required",
+        ));
+    }
+    let (_policy, repo, actor) =
+        guarded_repository(&state, &metadata.headers, &repo, previous_actor.id, true).await?;
+    let id = load_deployment_id(&state, repo.id, &id).await?;
+    let (new_pipeline_id, deployment_id) = state
+        .store
+        .redeploy_ci_deployment(
+            &repo,
+            &metadata.for_actor(&actor),
+            id,
+            input.expected_latest_id,
+            &input.expected_latest_state,
+        )
+        .await
+        .map_err(|error| control_error(error, "could not redeploy"))?;
+    Ok(private_response(Json(serde_json::json!({ "new_pipeline_id": new_pipeline_id, "deployment_id": deployment_id })).into_response()))
+}
+
 #[derive(Default, Deserialize)]
 struct DeploymentStateRequest {
     state: Option<String>,
@@ -368,7 +414,7 @@ async fn guarded_repository(
     previous: &ReadableRepository,
     actor_id: i64,
     admin: bool,
-) -> Result<(File, ReadableRepository, Identity), Response> {
+) -> Result<(forged_git::MergeQueueGuard, ReadableRepository, Identity), Response> {
     let policy = lock_write_policy(state, previous.id).await?;
     let (repo, actor) = if admin {
         authorize_admin(state, headers, &previous.namespace, &previous.name).await?

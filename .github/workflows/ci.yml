@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
   workflow_call:
+  workflow_dispatch:
+    inputs:
+      mixed_users:
+        type: number
+        description: Concurrent Git, PR and Runner journeys (1–200)
+        default: 30
+        required: true
 
 permissions:
   contents: read
@@ -33,7 +40,8 @@ jobs:
           git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/paths"
           while IFS= read -r -d '' path; do
             case "$path" in
-              web/*|.forge/workflows/web.yaml) web=true ;;
+              web/*) web=true ;;
+              .forge/*|.github/*|Dockerfile|Makefile) web=true rust=true ;;
               docs/*|*.md) ;;
               *) rust=true ;;
             esac
@@ -81,9 +89,10 @@ jobs:
         id: server
         with:
           path: |
+            backend/target/debug/forge
             backend/target/debug/forged
             backend/target/debug/forged-runner
-          key: browser-linux-1.94.1-${{ hashFiles('backend/Cargo.*', 'backend/apps/**', 'backend/crates/**', 'resources/**') }}
+          key: integration-linux-1.94.1-${{ hashFiles('backend/Cargo.*', 'backend/apps/**', 'backend/crates/**', 'resources/**') }}
       - uses: actions/cache@v5
         if: needs.changes.outputs.rust == 'true' || steps.server.outputs.cache-hit != 'true'
         with:
@@ -121,10 +130,25 @@ jobs:
         env:
           CARGO_PROFILE_DEV_DEBUG: '0'
         run: cargo +1.94.1 test --locked --workspace -- --skip migrations::tests
+      - name: Export the Linux deployment recovery test
+        if: needs.changes.outputs.rust == 'true'
+        working-directory: backend
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          binary=$(cargo +1.94.1 test --locked -p forged-agent --no-run --message-format=json | jq -r 'select(.executable and .target.name == "forged-agent") | .executable')
+          install -m 0755 "$binary" "$RUNNER_TEMP/agent-test"
+      - uses: actions/upload-artifact@v6
+        if: needs.changes.outputs.rust == 'true'
+        with:
+          name: linux-agent-test
+          path: ${{ runner.temp }}/agent-test
+          retention-days: 1
       - uses: actions/upload-artifact@v6
         with:
           name: forged-rust-integration
           path: |
+            backend/target/debug/forge
             backend/target/debug/forged
             backend/target/debug/forged-runner
           if-no-files-found: error
@@ -285,7 +309,12 @@ jobs:
         run: |
           docker exec -i -e FORGED_POSTGRES_PASSWORD=runner-test-database-password \
             "$POSTGRES_CONTAINER" sh -s < deploy/postgres-init.sh
-          echo "FORGED_TEST_RUNNER_POSTGRES_URL=postgres://forged:runner-test-database-password@127.0.0.1:$POSTGRES_PORT/forged_runner?sslmode=disable" >> "$GITHUB_ENV"
+          dsn="postgres://forged:runner-test-database-password@127.0.0.1:$POSTGRES_PORT"
+          echo "FORGED_TEST_RUNNER_POSTGRES_URL=$dsn/forged_runner?sslmode=disable" >> "$GITHUB_ENV"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            docker exec "$POSTGRES_CONTAINER" createdb -U postgres -O forged -T forged_runner forged_mixed
+            echo "MIXED_POSTGRES_URL=$dsn/forged_mixed?sslmode=disable" >> "$GITHUB_ENV"
+          fi
       - name: verify independent Docker Runner and embedded shell jobs
         env:
           FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
@@ -293,6 +322,24 @@ jobs:
         run: |
           chmod +x "$FORGED_BIN" "$FORGED_RUNNER_BIN"
           python3 backend/tests/acceptance/test-runner.py
+      - name: Measure mixed workload on a dedicated database
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
+          FORGED_RUNNER_BIN: ${{ runner.temp }}/forged-rust/forged-runner
+          USERS_COUNT: ${{ inputs.mixed_users }}
+        run: |
+          export FORGED_TEST_RUNNER_POSTGRES_URL="${MIXED_POSTGRES_URL:-}"
+          python3 -m venv "$RUNNER_TEMP/load"
+          "$RUNNER_TEMP/load/bin/python" -m pip install --only-binary=:all: -r backend/tests/performance/requirements.txt
+          "$RUNNER_TEMP/load/bin/python" backend/tests/acceptance/test-runner.py --mixed-users "$USERS_COUNT" --report "$RUNNER_TEMP/mixed.json"
+      - uses: actions/upload-artifact@v6
+        if: always() && github.event_name == 'workflow_dispatch'
+        with:
+          name: mixed-workload-${{ matrix.database }}
+          path: ${{ runner.temp }}/mixed.json
+          if-no-files-found: error
+          retention-days: 7
 
   rust-upgrade:
     name: Rust installation and upgrade (${{ matrix.installation }})
@@ -336,6 +383,11 @@ jobs:
         run: |
           chmod +x "$RUNNER_TEMP/previous-version/previous-forged"
           echo "FORGED_TEST_PREVIOUS_BINARY=$RUNNER_TEMP/previous-version/previous-forged" >> "$GITHUB_ENV"
+      - name: install Git LFS for private asset clones
+        if: matrix.installation == 'sqlite'
+        uses: ./.github/actions/ubuntu-packages
+        with:
+          packages: git-lfs
       - name: install postgresql-client-16
         if: matrix.installation != 'sqlite'
         uses: ./.github/actions/ubuntu-packages
@@ -373,7 +425,11 @@ jobs:
         if: matrix.installation == 'sqlite'
         env:
           BINARY: ${{ runner.temp }}/forged-rust/forged
-        run: ./backend/tests/acceptance/test-repository-workflows.sh
+          FORGED_TEST_LFS_MIB: 64
+          FORGE_BIN: ${{ runner.temp }}/forged-rust/forge
+        run: |
+          chmod +x "$FORGE_BIN"
+          ./backend/tests/acceptance/test-repository-workflows.sh
       - name: verify organization quotas with Git pushes and browser writes
         if: matrix.installation == 'sqlite'
         env:
@@ -405,12 +461,13 @@ jobs:
         uses: ./.github/actions/ubuntu-packages
         with:
           packages: postgresql-16 postgresql-client-16
-      - name: promote a standby while the same Rust process is serving
+      - name: verify concurrent PR publication, Runner claims and PostgreSQL failover
         env:
           FORGED_BIN: ${{ runner.temp }}/forged-rust/forged
           FORGED_TEST_PG_BIN: /usr/lib/postgresql/16/bin
         run: |
           chmod +x "$FORGED_BIN"
+          python3 backend/tests/acceptance/test-shared-storage.py --process-failover
           python3 backend/tests/acceptance/test-shared-storage.py --postgres-failover
       - name: recover a committed pull request merge after the publishing process stops
         env:
@@ -452,6 +509,11 @@ jobs:
         run: |
           chmod +x "$FORGED_BIN"
           python3 backend/tests/acceptance/test-shared-storage.py --restore-drill "$DATABASE"
+          python3 backend/tests/acceptance/test-shared-storage.py --lfs-concurrency "$DATABASE"
+          python3 backend/tests/acceptance/test-shared-storage.py --lfs-batch "$DATABASE"
+          if [ "$DATABASE" = sqlite ]; then
+            python3 backend/tests/acceptance/test-shared-storage.py --push-protection "$DATABASE"
+          fi
 
   rust-shared-storage:
     name: Shared Git and S3 storage (Rust)
@@ -561,7 +623,7 @@ jobs:
           retention-days: 2
 
   docker:
-    needs: changes
+    needs: [changes, rust, frontend]
     if: needs.changes.outputs.rust == 'true'
     name: Docker build and Compose (rust)
     runs-on: ubuntu-24.04
@@ -576,6 +638,8 @@ jobs:
           target: rust-runtime
           load: true
           tags: forged:ci
+          build-args: VERSION=${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=forged-ci-rust
           cache-to: type=gha,mode=min,scope=forged-ci-rust
       - name: run the built image
@@ -586,6 +650,22 @@ jobs:
         env:
           FORGED_TEST_CONTAINER_IMAGE: forged:ci
         run: python3 backend/tests/acceptance/test-shared-storage.py
+      - uses: actions/download-artifact@v7
+        with:
+          name: linux-agent-test
+          path: ${{ runner.temp }}/agent
+      - uses: actions/download-artifact@v7
+        with:
+          name: forge-web
+          path: ${{ runner.temp }}/agent/site
+      - name: Recover an interrupted deployment and verify the next rollout
+        env:
+          FORGED_TEST_CONTAINER_IMAGE: forged:ci
+          FORGED_TEST_HOMEPAGE: ${{ runner.temp }}/agent/site/index.html
+          FORGED_AGENT_TEST_BIN: ${{ runner.temp }}/agent/agent-test
+        run: |
+          chmod +x "$FORGED_AGENT_TEST_BIN"
+          python3 backend/tests/acceptance/test-shared-storage.py --agent
       - name: verify Prometheus alert rules
         run: |
           docker run --rm --network none --entrypoint /bin/promtool -v "$PWD/deploy:/rules:ro" \

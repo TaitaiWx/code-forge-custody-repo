@@ -9,7 +9,7 @@ use crate::{
     catalog::now,
     lfs_write::{UploadTransaction, storage_query},
     push_ci::{QueuePipeline, ensure_dispatch_workspace, queue_pipeline},
-    queue_scan_gates::{QueueScanDecision, QueueScanInput, merge_queue_scan_gates_in},
+    queue_scan_gates::{QueueScanDecision, QueueScanInput, check_reports},
 };
 
 use super::{
@@ -94,9 +94,51 @@ struct QueuePolicy<'a> {
 }
 
 #[derive(Debug, sqlx::FromRow)]
-pub struct QueueValidationPipeline {
-    pub status: String,
-    pub finished_at: Option<String>,
+struct QueueValidationPipeline {
+    status: String,
+    finished_at: Option<String>,
+}
+
+impl QueueValidationPipeline {
+    fn decision(&self, start: Timestamp, deadline: Timestamp, now: Timestamp) -> QueueScanDecision {
+        use QueueScanDecision::*;
+        match self.status.as_str() {
+            "success" => match self.finished_at.as_deref().map(str::parse::<Timestamp>) {
+                None => Blocked("merge result pipeline has no completion time"),
+                Some(Err(_)) => Blocked("merge result pipeline has invalid completion time"),
+                Some(Ok(time)) if time < start => {
+                    Blocked("merge result pipeline finished before validation started")
+                }
+                Some(Ok(time)) if time > deadline => Blocked("merge result pipeline timed out"),
+                Some(Ok(_)) => Ready,
+            },
+            "failure" => Blocked("merge result pipeline failure"),
+            "canceled" => Blocked("merge result pipeline canceled"),
+            _ if now >= deadline => Blocked("merge result pipeline timed out"),
+            _ => Waiting,
+        }
+    }
+}
+
+fn validation_window(entry: &MergeQueueWork) -> Result<(Timestamp, Timestamp)> {
+    let start = entry
+        .started_at
+        .parse::<Timestamp>()
+        .context("read validation start")?;
+    Ok((start, start.checked_add(CHECK_TIMEOUT)?))
+}
+
+async fn check_locked_validation(
+    tx: &mut UploadTransaction,
+    input: QueueScanInput<'_>,
+) -> Result<QueueScanDecision, MergeQueueError> {
+    let pipeline = locked_pipeline(tx, input.entry).await?;
+    let (start, deadline) = validation_window(input.entry)?;
+    let decision = pipeline.decision(start, deadline, input.now);
+    if decision != QueueScanDecision::Ready {
+        return Ok(decision);
+    }
+    Ok(check_reports(tx, input, deadline).await?)
 }
 
 const PIPELINE: &str = "SELECT status, finished_at FROM pipelines WHERE id = $1 AND repo_id = $2
@@ -156,24 +198,42 @@ impl Store {
     }
 
     /// An entry's pipeline ID alone is not proof that CI checked its result.
-    pub async fn merge_queue_pipeline(
+    pub async fn merge_queue_scan_gates(
         &self,
-        entry: &MergeQueueWork,
-    ) -> Result<Option<QueueValidationPipeline>, MergeQueueError> {
+        input: QueueScanInput<'_>,
+    ) -> Result<QueueScanDecision, MergeQueueError> {
+        let entry = input.entry;
         let Some(id) = entry.pipeline_id else {
-            return Ok(None);
+            return Err(pipeline_mismatch());
         };
         let reference = format!("refs/heads/{}", entry.target_branch);
-        let result = on_pool!(self, |pool| sqlx::query_as(PIPELINE)
-            .bind(id)
-            .bind(entry.repo_id)
-            .bind(&entry.candidate_sha)
-            .bind(&entry.base_sha)
-            .bind(&entry.workflow)
-            .bind(&reference)
-            .fetch_optional(pool)
-            .await)?;
-        result.map(Some).ok_or_else(pipeline_mismatch)
+        let result: Option<QueueValidationPipeline> =
+            on_pool!(self, |pool| sqlx::query_as(PIPELINE)
+                .bind(id)
+                .bind(entry.repo_id)
+                .bind(&entry.candidate_sha)
+                .bind(&entry.base_sha)
+                .bind(&entry.workflow)
+                .bind(&reference)
+                .fetch_optional(pool)
+                .await)?;
+        let pipeline = result.ok_or_else(pipeline_mismatch)?;
+        let (start, deadline) = validation_window(entry)?;
+        let decision = pipeline.decision(start, deadline, input.now);
+        if decision != QueueScanDecision::Ready
+            || (input.dependency_job.is_empty() && input.sast_job.is_empty())
+        {
+            return Ok(decision);
+        }
+        let mut tx = self
+            .begin_authorization_snapshot()
+            .await
+            .context("begin merge queue scan snapshot")?;
+        let decision = check_locked_validation(&mut tx, input).await?;
+        tx.commit()
+            .await
+            .context("release merge queue scan gate locks")?;
+        Ok(decision)
     }
 
     /// Hold the authorized queue entry and an uncommitted pipeline until the
@@ -211,6 +271,7 @@ impl Store {
         )
         .await?;
 
+        let mut jobs = Vec::new();
         if entry.pipeline_id.is_some() {
             // A retry of the exact installed candidate must not create a
             // second pipeline. Any change invalidates the previous run.
@@ -219,9 +280,9 @@ impl Store {
                 && entry.workflow == plan.setting.workflow
             {
                 locked_pipeline(&mut tx, entry).await?;
-                return Ok(DirectMergeReservation(tx));
+                return Ok(tx.into());
             }
-            cancel_work_pipeline(&mut tx, entry).await?;
+            jobs = cancel_work_pipeline(&mut tx, entry).await?;
         }
         ensure_dispatch_workspace(&mut tx, repo.id).await?;
         let at = now();
@@ -246,7 +307,10 @@ impl Store {
             candidate_sha = $3, workflow = $4, status = 'checking', started_at = $5, pipeline_id = $6
             WHERE id = $1").bind(entry.id).bind(plan.base).bind(plan.candidate).bind(&plan.setting.workflow)
             .bind(at).bind(pipeline), execute)?;
-        Ok(DirectMergeReservation(tx))
+        Ok(DirectMergeReservation(
+            tx,
+            (!jobs.is_empty()).then(|| (self.pending_reads.clone(), jobs)),
+        ))
     }
 
     /// Recheck the same repository, reviews and exact successful CI result
@@ -283,43 +347,20 @@ impl Store {
         {
             return Err(MergeQueueError::QueueChanged);
         }
-        let pipeline = locked_pipeline(&mut tx, entry).await?;
-        if pipeline.status != "success" {
-            return Err(MergeQueueError::NotReady);
-        }
-        let started = entry
-            .started_at
-            .parse::<Timestamp>()
-            .context("read validation pipeline deadline")?;
-        let deadline = started + CHECK_TIMEOUT;
-        let finished = pipeline
-            .finished_at
-            .as_deref()
-            .and_then(|value| value.parse::<Timestamp>().ok());
-        if !finished.is_some_and(|time| time >= started && time <= deadline) {
-            return Err(MergeQueueError::MergeBlocked(
-                "merge result pipeline timed out".into(),
-            ));
-        }
-        let scan = merge_queue_scan_gates_in(
+        let scan = check_locked_validation(
             &mut tx,
             QueueScanInput {
-                repo_id: repo.id,
-                pipeline_id: entry.pipeline_id.context("missing merge result pipeline")?,
-                candidate_sha: &entry.candidate_sha,
-                base_sha: &entry.base_sha,
-                workflow: &entry.workflow,
+                entry,
                 dependency_job: &plan.setting.dependency_scan_job,
                 sast_job: &plan.setting.sast_scan_job,
                 advisory_source: plan.advisory_source,
                 now: Timestamp::now(),
-                deadline,
                 rescan_interval: plan.rescan_interval,
             },
         )
         .await?;
         match scan {
-            QueueScanDecision::Ready => Ok(Some(DirectMergeReservation(tx))),
+            QueueScanDecision::Ready => Ok(Some(tx.into())),
             QueueScanDecision::Waiting => Ok(None),
             QueueScanDecision::Blocked(reason) => Err(MergeQueueError::MergeBlocked(reason.into())),
         }
@@ -355,7 +396,7 @@ impl Store {
         if !current.is_active() || &current != expected {
             return Ok(false);
         }
-        if matches!(state, QueueTerminal::Merged) {
+        let jobs = if matches!(state, QueueTerminal::Merged) {
             let matches: bool = storage_query!(
                 &mut tx,
                 sqlx::query_scalar(
@@ -370,9 +411,10 @@ impl Store {
             if current.candidate_sha.is_empty() || !matches {
                 return Ok(false);
             }
+            Vec::new()
         } else {
-            cancel_work_pipeline(&mut tx, &current).await?;
-        }
+            cancel_work_pipeline(&mut tx, &current).await?
+        };
         let finished: Option<i64> = storage_query!(
             &mut tx,
             sqlx::query_scalar(
@@ -387,6 +429,7 @@ impl Store {
             fetch_optional
         )?;
         tx.commit().await.context("commit merge queue completion")?;
+        self.pending_reads.notify_canceled(jobs);
         Ok(finished.is_some())
     }
 
@@ -428,8 +471,8 @@ async fn reserve_work(
     {
         return Err(MergeQueueError::QueueChanged);
     }
-    let pr = validate_merge_request(tx, repo.id, review).await?;
-    lock_source(tx, repo.id, pr.source_repo_id, policy.source).await?;
+    let snapshot = validate_merge_request(tx, repo.id, review).await?;
+    lock_source(tx, repo.id, snapshot.request.source_repo_id, policy.source).await?;
     let current = lock_work(tx, queued.id)
         .await?
         .ok_or(MergeQueueError::QueueChanged)?;
@@ -457,8 +500,8 @@ async fn reserve_work(
     if current_setting.as_ref() != Some(setting) {
         return Err(MergeQueueError::QueueChanged);
     }
-    verify_merge_publication_policy(tx, repo.id, policy.secret_mode, policy.storage).await?;
-    verify_merge_review_gate(tx, repo.id, &pr, review).await
+    verify_merge_publication_policy(tx, &snapshot, policy.secret_mode, policy.storage).await?;
+    verify_merge_review_gate(tx, &snapshot, review).await
 }
 
 async fn lock_work(tx: &mut UploadTransaction, id: i64) -> Result<Option<MergeQueueWork>> {
@@ -498,9 +541,12 @@ fn pipeline_mismatch() -> MergeQueueError {
     MergeQueueError::MergeBlocked("validation pipeline does not match the merge candidate".into())
 }
 
-async fn cancel_work_pipeline(tx: &mut UploadTransaction, entry: &MergeQueueWork) -> Result<()> {
+async fn cancel_work_pipeline(
+    tx: &mut UploadTransaction,
+    entry: &MergeQueueWork,
+) -> Result<Vec<i64>> {
     let Some(id) = entry.pipeline_id else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let at = now();
     let canceled: Option<i64> = storage_query!(&mut *tx, sqlx::query_scalar("UPDATE pipelines
@@ -511,19 +557,9 @@ async fn cancel_work_pipeline(tx: &mut UploadTransaction, entry: &MergeQueueWork
         .bind(id).bind(entry.repo_id).bind(&at).bind(&entry.candidate_sha).bind(&entry.base_sha)
         .bind(&entry.workflow).bind(format!("refs/heads/{}", entry.target_branch)), fetch_optional)?;
     if canceled.is_some() {
-        storage_query!(
-            tx,
-            sqlx::query(
-                "UPDATE jobs SET status = 'canceled', finished_at = $2,
-            runner_token_hash = '', runner_lease_until = 0
-            WHERE pipeline_id = $1 AND status NOT IN ('success','failure','canceled')"
-            )
-            .bind(id)
-            .bind(at),
-            execute
-        )?;
+        return Ok(tx.cancel_active_jobs(id, &at).await?);
     }
-    Ok(())
+    Ok(Vec::new())
 }
 
 fn is_object_id(sha: &str) -> bool {
@@ -532,4 +568,38 @@ fn is_object_id(sha: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         && sha.bytes().any(|byte| byte != b'0')
+}
+
+#[test]
+fn validation_distinguishes_bad_clocks_from_a_missed_deadline() {
+    use QueueScanDecision::*;
+    let start = Timestamp::from_second(10).unwrap();
+    let end = start + CHECK_TIMEOUT;
+    let decide = |status: &str, finished_at: Option<String>, now| {
+        QueueValidationPipeline {
+            status: status.to_owned(),
+            finished_at,
+        }
+        .decision(start, end, now)
+    };
+    let timeout = Blocked("merge result pipeline timed out");
+    assert_eq!(decide("running", None, start), Waiting);
+    assert_eq!(decide("running", None, end), timeout);
+    assert_eq!(
+        decide("success", None, end),
+        Blocked("merge result pipeline has no completion time")
+    );
+    assert_eq!(
+        decide("success", Some("invalid".into()), end),
+        Blocked("merge result pipeline has invalid completion time")
+    );
+    let completed = |at: Timestamp| decide("success", Some(at.to_string()), end + CHECK_TIMEOUT);
+    let tick = SignedDuration::from_nanos(1);
+    assert_eq!(
+        completed(start - tick),
+        Blocked("merge result pipeline finished before validation started")
+    );
+    assert_eq!(completed(start), Ready);
+    assert_eq!(completed(end), Ready);
+    assert_eq!(completed(end + tick), timeout);
 }

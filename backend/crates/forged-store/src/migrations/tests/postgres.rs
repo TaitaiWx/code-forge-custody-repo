@@ -14,6 +14,9 @@ async fn postgres_concurrent_startup_applies_schema_once() -> Result<()> {
         let Pool::Postgres(pool) = &first.pool else {
             unreachable!("expected a PostgreSQL store");
         };
+        let startup_pool = pool.current();
+        assert_eq!(startup_pool.size(), 1);
+        assert_eq!(startup_pool.num_idle(), 1);
         let citext_present: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM pg_catalog.pg_extension WHERE extname = 'citext')",
         )
@@ -140,7 +143,7 @@ async fn with_schema(test: impl AsyncFnOnce(Database) -> Result<()>) -> Result<(
         .query_pairs_mut()
         .append_pair("search_path", &schema)
         .append_pair("default_transaction_isolation", "repeatable read");
-    let outcome = test(Database::Postgres(scoped.into())).await;
+    let outcome = Box::pin(test(Database::Postgres(scoped.into()))).await;
     let cleanup = sqlx::query(AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
         .execute(&mut admin)
         .await;
@@ -163,6 +166,91 @@ async fn inbox_only_notifications_do_not_trigger_delivery() -> Result<()> {
         let store = Store::open(&dsn, Access::ReadWrite).await?;
         store.migrate().await?;
         verify_inbox_only_notification(&store).await
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
+async fn postgres_runner_claims() -> Result<()> {
+    with_schema(crate::runner_claim::verify_runner_claims).await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
+async fn postgres_pull_request_lifecycle() -> Result<()> {
+    with_schema(crate::pull_requests::verify_pull_request_lifecycle).await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
+async fn postgres_snapshot_borrows_idle_capacity() -> Result<()> {
+    with_schema(async |dsn| {
+        let store = Store::open(&dsn, Access::ReadWrite).await?;
+        store.migrate().await?;
+        let Pool::Postgres(pg) = &store.pool else {
+            unreachable!()
+        };
+        if pg.metrics().0 < 4 {
+            return Ok(());
+        }
+        let reserved = pg.snapshot_pool();
+        let mut readers = Vec::new();
+        for _ in 0..reserved.options().get_max_connections() {
+            readers.push(reserved.acquire().await?);
+        }
+        let regular = pg.current();
+        let mut first = regular.acquire().await?;
+        let mut second = regular.acquire().await?;
+        first.return_to_pool().await;
+        second.return_to_pool().await;
+        let access = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            store.read_repository("owner", "project", None),
+        )
+        .await
+        .expect("idle transaction connections did not serve queued reads")?;
+        assert!(matches!(access, crate::RepoRead::NotFound));
+        assert!(regular.num_idle() >= 1);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
+async fn postgres_writes_lock_site_until_transaction_end() -> Result<()> {
+    with_schema(async |dsn| {
+        let store = Store::open(&dsn, Access::ReadWrite).await?;
+        store.migrate().await?;
+        let observer = Store::open(&dsn, Access::ReadWrite).await?;
+        let Pool::Postgres(pool) = &observer.pool else {
+            unreachable!()
+        };
+        let site = "SELECT id FROM site_settings WHERE id=1 FOR UPDATE SKIP LOCKED";
+        for isolation in ["read committed", "repeatable read"] {
+            let mut tx = if isolation == "read committed" {
+                store.begin_storage_transaction().await?
+            } else {
+                store.begin_authorization_snapshot().await?
+            };
+            let crate::lfs_write::UploadTransaction::Postgres(db) = &mut tx else {
+                unreachable!()
+            };
+            let actual: String = sqlx::query_scalar("SHOW transaction_isolation")
+                .fetch_one(&mut **db)
+                .await?;
+            assert_eq!(actual, isolation);
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>(site)
+                    .fetch_optional(pool)
+                    .await?,
+                None
+            );
+            tx.commit().await?;
+            assert_eq!(sqlx::query_scalar::<_, i64>(site).fetch_one(pool).await?, 1);
+        }
+        Ok(())
     })
     .await
 }

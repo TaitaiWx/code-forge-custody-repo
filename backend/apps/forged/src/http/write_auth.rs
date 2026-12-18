@@ -137,6 +137,20 @@ impl Credential {
     }
 }
 
+#[derive(Clone)]
+pub(in crate::http) struct RequestIdentity(pub(super) Option<(Identity, Credential)>);
+
+impl axum::extract::FromRequestParts<RepositoryState> for RequestIdentity {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &RepositoryState,
+    ) -> Result<Self, Response> {
+        Self::resolve(parts.extensions.remove::<Self>(), state, &parts.headers).await
+    }
+}
+
 pub(super) async fn identify(
     store: &Store,
     headers: &HeaderMap,
@@ -200,16 +214,28 @@ pub(super) async fn require_mutation(
     credential: Credential,
     headers: &HeaderMap,
 ) -> Result<(), Response> {
-    if credential == Credential::Session {
+    verify_method(credential, headers)?;
+    if !actor.is_admin {
+        check_maintenance(
+            store
+                .storage_maintenance_message()
+                .await
+                .map_err(auth_unavailable)?
+                .is_some(),
+        )?;
+    }
+    Ok(())
+}
+
+fn verify_method(method: Credential, headers: &HeaderMap) -> Result<(), Response> {
+    if method == Credential::Session {
         verify_csrf(headers)?;
     }
-    if !actor.is_admin
-        && store
-            .storage_maintenance_message()
-            .await
-            .map_err(auth_unavailable)?
-            .is_some()
-    {
+    Ok(())
+}
+
+fn check_maintenance(active: bool) -> Result<(), Response> {
+    if active {
         return Err(api_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "Forge is in maintenance mode",
@@ -224,14 +250,61 @@ pub(super) async fn authorize_repository_read_mutation<'a>(
     owner: &str,
     name: &str,
 ) -> Result<(ReadableRepository, Identity, AccountCredential<'a>), Response> {
-    let unauthorized = || api_error(StatusCode::UNAUTHORIZED, "unauthorized");
-    let (actor, method) = identify(&state.store, headers)
-        .await?
-        .ok_or_else(unauthorized)?;
-    require_mutation(&state.store, &actor, method, headers).await?;
-    let repo = state.lookup(owner, name, Some(actor.id), false).await?;
-    let credential = method.account(headers).ok_or_else(unauthorized)?;
-    Ok((repo, actor, credential))
+    let identity = RequestIdentity(identify(&state.store, headers).await?);
+    let mutation = identity
+        .repository_mutation(state, headers, owner, name)
+        .await?;
+    Ok((mutation.repository, mutation.actor, mutation.credential))
+}
+
+pub(super) struct RepositoryMutation<'a> {
+    pub(super) actor: Identity,
+    pub(super) credential: AccountCredential<'a>,
+    pub(super) repository: ReadableRepository,
+    pub(super) pool_wait: std::time::Duration,
+    pub(super) query: std::time::Duration,
+}
+
+impl RequestIdentity {
+    pub(super) async fn resolve(
+        cached: Option<Self>,
+        state: &RepositoryState,
+        headers: &HeaderMap,
+    ) -> Result<Self, Response> {
+        match cached {
+            Some(identity) => Ok(identity),
+            None => identify(&state.store, headers).await.map(Self),
+        }
+    }
+
+    pub(super) async fn repository_mutation<'a>(
+        self,
+        state: &RepositoryState,
+        headers: &'a HeaderMap,
+        owner: &str,
+        name: &str,
+    ) -> Result<RepositoryMutation<'a>, Response> {
+        let unauthorized = || api_error(StatusCode::UNAUTHORIZED, "unauthorized");
+        let (actor, method) = self.0.ok_or_else(unauthorized)?;
+        verify_method(method, headers)?;
+        let credential = method.account(headers).ok_or_else(unauthorized)?;
+        let error = |err| super::repository::access_error(err, false);
+        crate::git_access::validate(owner, name).map_err(error)?;
+        let access = state
+            .store
+            .repository_mutation_access(owner, name, actor.id)
+            .await
+            .map_err(auth_unavailable)?;
+        check_maintenance(!actor.is_admin && access.maintenance)?;
+        let repository = crate::git_access::access(Ok(access.read)).map_err(error)?;
+        Ok(RepositoryMutation {
+            repository,
+            actor,
+            credential,
+            pool_wait: access.pool_wait,
+            query: access.query,
+        })
+    }
 }
 
 pub(super) fn repository_discussion_error(

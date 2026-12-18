@@ -7,7 +7,6 @@ use crate::push_ci::{MergeQueueWorkflow, plan_merge_queue_workflow};
 use super::{
     RepositoryState, ReviewContext, finish,
     policy::{handle_git, handle_policy, handle_store, review_requirements, scan_candidate},
-    timestamp,
 };
 use crate::http::git_changes::{check_storage, reconcile_candidate_storage, require_clean_scan};
 
@@ -95,7 +94,7 @@ pub(super) async fn start_candidate(
                 author_name: &review.actor.username,
                 author_email: &review.actor.email,
                 message: &message,
-                at: timestamp(&entry.created_at)?,
+                at: entry.created_at.parse()?,
                 drivers: state
                     .receive
                     .as_ref()

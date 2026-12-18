@@ -1,6 +1,5 @@
 use std::{
     collections::BTreeMap,
-    env,
     future::Future,
     io,
     path::{Path, PathBuf},
@@ -43,6 +42,7 @@ type DatabaseCheck = Arc<dyn Fn() -> DatabaseProbe + Send + Sync>;
 pub struct HealthState {
     data_dir: PathBuf,
     push_journal_dir: Option<PathBuf>,
+    push_channel: Option<forged_git::ReceiveChannel>,
     version: &'static str,
     readiness: DeploymentReadiness,
     check_database: DatabaseCheck,
@@ -54,6 +54,7 @@ impl HealthState {
     pub fn new<Fut>(
         data_dir: PathBuf,
         push_journal_dir: Option<PathBuf>,
+        push_channel: Option<forged_git::ReceiveChannel>,
         version: &'static str,
         readiness: DeploymentReadiness,
         check_database: impl Fn() -> Fut + Send + Sync + 'static,
@@ -64,6 +65,7 @@ impl HealthState {
         Self {
             data_dir,
             push_journal_dir,
+            push_channel,
             version,
             readiness,
             check_database: Arc::new(move || Box::pin(check_database())),
@@ -117,9 +119,14 @@ async fn health(State(state): State<HealthState>) -> impl IntoResponse {
 async fn readyz(State(state): State<HealthState>) -> impl IntoResponse {
     let data_dir = state.data_dir.clone();
     let push_journal_dir = state.push_journal_dir.clone();
+    let channel = state.push_channel.clone();
     let (database, checks) = tokio::join!(
         state.database_status(),
-        task::spawn_blocking(move || check_host(&data_dir, push_journal_dir.as_deref()))
+        task::spawn_blocking(move || check_host(
+            &data_dir,
+            push_journal_dir.as_deref(),
+            channel.as_ref()
+        ))
     );
 
     let mut checks =
@@ -145,7 +152,11 @@ async fn readyz(State(state): State<HealthState>) -> impl IntoResponse {
     (code, Json(json!({ "status": status, "checks": checks })))
 }
 
-fn check_host(data_dir: &Path, push_journal_dir: Option<&Path>) -> BTreeMap<&'static str, String> {
+fn check_host(
+    data_dir: &Path,
+    push_journal_dir: Option<&Path>,
+    channel: Option<&forged_git::ReceiveChannel>,
+) -> BTreeMap<&'static str, String> {
     let mut checks = BTreeMap::new();
     for (key, name) in [("git_cli", "git"), ("curl_cli", "curl")] {
         let status = if executable_in_path(name) {
@@ -154,6 +165,14 @@ fn check_host(data_dir: &Path, push_journal_dir: Option<&Path>) -> BTreeMap<&'st
             "fail: not in PATH"
         };
         checks.insert(key, status.into());
+    }
+    if let Some(channel) = channel {
+        let status = if channel.probe().is_ok() {
+            "ok"
+        } else {
+            "fail: unavailable"
+        };
+        checks.insert("git_push_policy", status.into());
     }
     if let Some(dir) = push_journal_dir {
         let status = if probe_directory(dir, ".pending-probe-").is_ok() {
@@ -178,28 +197,5 @@ pub fn probe_directory(dir: &Path, prefix: &str) -> io::Result<()> {
 }
 
 pub fn executable_in_path(name: &str) -> bool {
-    env::var_os("PATH").is_some_and(|path| {
-        env::split_paths(&path)
-            .find(|dir| is_executable(&dir.join(name)))
-            .is_some_and(|dir| dir.is_absolute())
-    })
-}
-
-#[cfg(unix)]
-fn is_executable(path: &Path) -> bool {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-
-    if !path.is_file() {
-        return false;
-    }
-    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
-        return false;
-    };
-    // The owned CString remains live for the duration of the syscall.
-    unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0 }
-}
-
-#[cfg(not(unix))]
-fn is_executable(path: &Path) -> bool {
-    path.is_file() || path.with_extension("exe").is_file()
+    forged_git::executable_in_path(name).is_some()
 }

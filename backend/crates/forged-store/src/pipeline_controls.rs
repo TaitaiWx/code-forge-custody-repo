@@ -6,6 +6,7 @@ use crate::{
     catalog::now,
     lfs_write::{UploadTransaction, storage_query},
     push_ci::{QueuePipeline, ensure_dispatch_workspace, queue_pipeline, record_workflow_plan},
+    repository_change::{ChangeGrant, ChangeScope, RepositoryLock},
     repository_tag_write::check_tag_write_access,
     webhooks::enqueue_webhooks_in_transaction,
 };
@@ -21,6 +22,9 @@ pub enum PipelineControlError {
     Maintenance(String),
     PipelineNotFound,
     PipelineChanged,
+    EnvironmentBusy,
+    DeploymentChanged,
+    RedeployUnsupported,
     ProtectedTag,
     TagPolicyUnavailable(anyhow::Error),
     MergeQueueRetry,
@@ -57,14 +61,35 @@ struct PipelineForControl {
     status: String,
 }
 
-#[derive(sqlx::FromRow)]
-struct PipelineRepository {
-    owner_id: i64,
-    org_id: Option<i64>,
-    namespace: String,
-    name: String,
-    default_branch: String,
-    archived: bool,
+impl UploadTransaction {
+    pub(crate) async fn cancel_active_jobs(
+        &mut self,
+        pipeline_id: i64,
+        ended_at: &str,
+    ) -> Result<Vec<i64>, sqlx::Error> {
+        storage_query!(
+            self,
+            sqlx::query_scalar(
+                "UPDATE jobs SET status = 'canceled', finished_at = $2,
+                        runner_token_hash = '', runner_lease_until = 0
+                 WHERE pipeline_id = $1 AND status NOT IN ('success', 'failure', 'canceled')
+                 RETURNING id"
+            )
+            .bind(pipeline_id)
+            .bind(ended_at),
+            fetch_all
+        )
+    }
+}
+
+impl crate::PendingReads {
+    pub(crate) fn notify_canceled(&self, jobs: Vec<i64>) {
+        for id in jobs {
+            if let Some(waiters) = self.runner_leases.take(&id) {
+                waiters.notify_waiters();
+            }
+        }
+    }
 }
 
 impl Store {
@@ -95,18 +120,10 @@ impl Store {
         if canceled.is_none() {
             return Ok(());
         }
-        storage_query!(
-            &mut tx,
-            sqlx::query(
-                "UPDATE jobs SET status = 'canceled', finished_at = $2,
-                        runner_token_hash = '', runner_lease_until = 0
-                 WHERE pipeline_id = $1 AND status NOT IN ('success', 'failure', 'canceled')"
-            )
-            .bind(pipeline_id)
-            .bind(&ended_at),
-            execute
-        )?;
+        let jobs = tx.cancel_active_jobs(pipeline_id, &ended_at).await?;
+        crate::ci_deployments::fail_active_deployments(&mut tx, pipeline_id, &ended_at).await?;
         tx.commit().await?;
+        self.pending_reads.notify_canceled(jobs);
         Ok(())
     }
 
@@ -154,6 +171,7 @@ impl Store {
         .await?
         .context("retry did not create a pipeline")?;
         tx.commit().await?;
+        self.runner_dispatch.notify_one();
         Ok(new_id)
     }
 
@@ -204,6 +222,7 @@ impl Store {
             .or(last)
             .context("dispatch did not create a pipeline")?;
         tx.commit().await?;
+        self.runner_dispatch.notify_one();
         Ok(pipeline_id)
     }
 
@@ -261,6 +280,7 @@ impl Store {
         )?;
         enqueue_manual_event(&mut tx, repository, actor, pipeline_id, job_id).await?;
         tx.commit().await?;
+        self.runner_dispatch.notify_one();
         Ok(())
     }
 
@@ -303,35 +323,59 @@ impl Store {
         allow_archived: bool,
         snapshot: bool,
     ) -> Result<(UploadTransaction, bool), PipelineControlError> {
+        self.begin_locked_change(
+            repository,
+            actor,
+            allow_archived,
+            snapshot,
+            RepositoryLock::Exclusive,
+        )
+        .await
+    }
+
+    pub(crate) async fn begin_locked_change(
+        &self,
+        repository: &ReadableRepository,
+        actor: &Identity,
+        allow_archived: bool,
+        snapshot: bool,
+        lock: RepositoryLock,
+    ) -> Result<(UploadTransaction, bool), PipelineControlError> {
         let mut retries = 2;
-        let mut tx = loop {
+        let (mut tx, scope) = loop {
             let mut tx = if snapshot {
                 self.begin_authorization_snapshot().await
             } else {
                 self.begin_storage_transaction().await
             }
             .context("begin repository change")?;
-            match tx.lock_repository_change(repository.id).await {
-                Ok(()) => break tx,
+            if !snapshot {
+                tx.lock_repository(repository.id, lock).await?;
+            }
+            match tx
+                .change_scope(repository.id, actor, snapshot.then_some(lock))
+                .await
+            {
+                Ok(Some(scope)) => break (tx, scope),
+                Ok(None) => return Err(PipelineControlError::RepositoryNotFound),
                 // A concurrent repository update can invalidate the snapshot taken
                 // at the site lock. Restart before authorization or any publication.
-                Err(PipelineControlError::Unavailable(error))
+                Err(error)
                     if snapshot
                         && retries > 0
                         && error
-                            .downcast_ref::<sqlx::Error>()
-                            .and_then(sqlx::Error::as_database_error)
+                            .as_database_error()
                             .and_then(|db| db.code())
                             .as_deref()
                             == Some("40001") =>
                 {
                     retries -= 1;
                 }
-                Err(error) => return Err(error),
+                Err(error) => return Err(error.into()),
             }
         };
         let admin = tx
-            .authorize_repository_change(repository, actor, allow_archived)
+            .authorize_change_scope(scope, repository, actor, allow_archived)
             .await?;
         Ok((tx, admin))
     }
@@ -342,9 +386,25 @@ impl UploadTransaction {
         &mut self,
         repo_id: i64,
     ) -> Result<(), PipelineControlError> {
+        self.lock_repository(repo_id, RepositoryLock::Exclusive)
+            .await
+    }
+
+    async fn lock_repository(
+        &mut self,
+        repo_id: i64,
+        lock: RepositoryLock,
+    ) -> Result<(), PipelineControlError> {
         let sql = self.locking_sql(
             "SELECT id FROM repos WHERE id = $1 AND deleted_at = ''",
-            "SELECT id FROM repos WHERE id = $1 AND deleted_at = '' FOR NO KEY UPDATE",
+            match lock {
+                RepositoryLock::Shared => {
+                    "SELECT id FROM repos WHERE id = $1 AND deleted_at = '' FOR SHARE"
+                }
+                RepositoryLock::Exclusive => {
+                    "SELECT id FROM repos WHERE id = $1 AND deleted_at = '' FOR NO KEY UPDATE"
+                }
+            },
         );
         let exists: Option<i64> =
             storage_query!(self, sqlx::query_scalar(sql).bind(repo_id), fetch_optional)?;
@@ -360,89 +420,35 @@ impl UploadTransaction {
         actor: &Identity,
         allow_archived: bool,
     ) -> Result<bool, PipelineControlError> {
-        let current: PipelineRepository = storage_query!(
-            &mut *self,
-            sqlx::query_as(
-                "SELECT r.owner_id, r.org_id, r.name, r.default_branch, r.is_archived <> 0 AS archived,
-                        CAST(COALESCE(o.name, u.username) AS TEXT) AS namespace
-                 FROM repos r JOIN users u ON u.id = r.owner_id
-                 LEFT JOIN orgs o ON o.id = r.org_id
-                 WHERE r.id = $1 AND r.deleted_at = ''"
-            )
-            .bind(repository.id),
-            fetch_optional
-        )?
-        .ok_or(PipelineControlError::RepositoryNotFound)?;
-        if current.namespace != repository.namespace
-            || current.name != repository.name
-            || current.default_branch != repository.default_branch
-        {
+        let scope = self
+            .change_scope(repository.id, actor, None)
+            .await?
+            .ok_or(PipelineControlError::RepositoryNotFound)?;
+        self.authorize_change_scope(scope, repository, actor, allow_archived)
+            .await
+    }
+
+    async fn authorize_change_scope(
+        &mut self,
+        scope: ChangeScope,
+        repository: &ReadableRepository,
+        actor: &Identity,
+        allow_archived: bool,
+    ) -> Result<bool, PipelineControlError> {
+        if !scope.matches(repository) {
             return Err(PipelineControlError::RepositoryChanged);
         }
-        if current.archived && !allow_archived {
+        if !scope.active(actor) || (scope.archived && !allow_archived) {
             return Err(PipelineControlError::Forbidden);
         }
-
-        let sql = self.locking_sql(
-            "SELECT CAST(username AS TEXT), is_admin <> 0 FROM users
-             WHERE id = $1 AND id > 0 AND deleted_at = '' AND retired_at = ''",
-            "SELECT CAST(username AS TEXT), is_admin <> 0 FROM users
-             WHERE id = $1 AND id > 0 AND deleted_at = '' AND retired_at = '' FOR SHARE",
-        );
-        let (username, site_admin): (String, bool) = storage_query!(
-            &mut *self,
-            sqlx::query_as(sql).bind(actor.id),
-            fetch_optional
-        )?
-        .ok_or(PipelineControlError::Forbidden)?;
-        if username != actor.username {
-            return Err(PipelineControlError::Forbidden);
-        }
-        if site_admin {
-            return Ok(true);
-        }
-        let maintenance: Option<String> = storage_query!(
-            &mut *self,
-            sqlx::query_scalar(
-                "SELECT maintenance_msg FROM site_settings WHERE id = 1 AND maintenance <> 0"
-            ),
-            fetch_optional
-        )?;
-        if let Some(message) = maintenance {
+        if let Some(message) = scope.maintenance {
             return Err(PipelineControlError::Maintenance(message));
         }
-        if current.org_id.is_none() && current.owner_id == actor.id {
-            return Ok(true);
+        match scope.grants(self, actor).await? {
+            Some(ChangeGrant::Admin) => Ok(true),
+            Some(ChangeGrant::Write) => Ok(false),
+            _ => Err(PipelineControlError::Forbidden),
         }
-        if let Some(org_id) = current.org_id {
-            let sql = self.locking_sql(
-                "SELECT role FROM org_members WHERE org_id = $1 AND user_id = $2",
-                "SELECT role FROM org_members WHERE org_id = $1 AND user_id = $2 FOR SHARE",
-            );
-            let role: Option<String> = storage_query!(
-                &mut *self,
-                sqlx::query_scalar(sql).bind(org_id).bind(actor.id),
-                fetch_optional
-            )?;
-            match role.as_deref() {
-                Some("owner" | "admin") => return Ok(true),
-                Some("member") => return Ok(false),
-                _ => {}
-            }
-        }
-        let sql = self.locking_sql(
-            "SELECT perm FROM repo_collaborators WHERE repo_id = $1 AND user_id = $2",
-            "SELECT perm FROM repo_collaborators WHERE repo_id = $1 AND user_id = $2 FOR SHARE",
-        );
-        let permission: Option<String> = storage_query!(
-            &mut *self,
-            sqlx::query_scalar(sql).bind(repository.id).bind(actor.id),
-            fetch_optional
-        )?;
-        if matches!(permission.as_deref(), Some("write" | "admin")) {
-            return Ok(false);
-        }
-        Err(PipelineControlError::Forbidden)
     }
 }
 
@@ -455,6 +461,9 @@ async fn retry_source(
     let pipeline = load_control_pipeline(tx, repo_id, pipeline_id, can_admin).await?;
     if pipeline.source.trigger == "merge_queue" {
         return Err(PipelineControlError::MergeQueueRetry);
+    }
+    if pipeline.source.trigger == "redeploy" {
+        return Err(PipelineControlError::RedeployUnsupported);
     }
     Ok(pipeline.source)
 }

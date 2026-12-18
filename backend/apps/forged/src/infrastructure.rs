@@ -10,7 +10,10 @@ use anyhow::{Context, Result, ensure};
 use axum::{Extension, Json, Router, extract::State, http::StatusCode, routing::get};
 use forged_store::{DatabaseStatus, RunnerRouting, Store};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
+use tokio::{
+    net::{TcpListener, TcpSocket, lookup_host},
+    task::JoinSet,
+};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -65,6 +68,63 @@ pub(crate) async fn serve_application(
     .await
 }
 
+async fn bind_http(
+    address: &str,
+    backlog: u32,
+    _user_timeout: std::time::Duration,
+) -> std::io::Result<TcpListener> {
+    let mut error = std::io::ErrorKind::AddrNotAvailable.into();
+    for addr in lookup_host(address).await? {
+        let bind = || {
+            let socket = if addr.is_ipv4() {
+                TcpSocket::new_v4()?
+            } else {
+                TcpSocket::new_v6()?
+            };
+            #[cfg(not(windows))]
+            socket.set_reuseaddr(true)?;
+            #[cfg(target_os = "linux")]
+            socket2::SockRef::from(&socket).set_tcp_user_timeout(Some(_user_timeout))?;
+            socket.bind(addr)?;
+            socket.listen(backlog)
+        };
+        match bind() {
+            Ok(listener) => return Ok(listener),
+            Err(e) => error = e,
+        }
+    }
+    Err(error)
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn http_listener_releases_stalled_writers() -> std::io::Result<()> {
+    use std::time::Duration;
+    use tokio::io::AsyncWriteExt;
+
+    let timeout = Duration::from_secs(1);
+    let listener = bind_http("127.0.0.1:0", 16, timeout).await?;
+    let client = TcpSocket::new_v4()?;
+    client.set_recv_buffer_size(4096)?;
+    let _reader = client.connect(listener.local_addr()?).await?;
+    let (mut writer, _) = listener.accept().await?;
+    let socket = socket2::SockRef::from(&writer);
+    assert_eq!(socket.tcp_user_timeout()?, Some(timeout));
+    socket.set_send_buffer_size(4096)?;
+    let block = vec![0; 128 << 10];
+    let error = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            if let Err(error) = writer.write_all(&block).await {
+                return error;
+            }
+        }
+    })
+    .await
+    .expect("stalled TCP connection remained open");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    Ok(())
+}
+
 async fn serve_inner(
     config: &Config,
     mode: Mode,
@@ -74,6 +134,7 @@ async fn serve_inner(
     http: HttpControl,
 ) -> Result<()> {
     config.validate()?;
+    let _pack_cache = forged_git::pack_cache::initialize()?;
     let standalone = matches!(readiness, health::DeploymentReadiness::Serving);
     let layout = config.new_repository_layout(if standalone {
         forged_git::RepositoryLayout::Id
@@ -129,10 +190,16 @@ async fn serve_inner(
             .ensure_dirs()
             .context("provision an uninitialized Forge data directory")?;
     }
+    let receive = if git_writes {
+        Some(Arc::new(ReceiveSettings::new(config).await?))
+    } else {
+        None
+    };
     let probe_store = store.clone();
     let probes = health::router(health::HealthState::new(
         config.data_dir.clone(),
         Some(config.repos_dir().join(".forged-push-outbox")),
+        receive.as_ref().map(|settings| settings.channel.clone()),
         VERSION,
         readiness,
         move || {
@@ -166,9 +233,6 @@ async fn serve_inner(
     } else {
         crate::object_storage::configured_s3(config).await?
     };
-    let receive = git_writes
-        .then(|| ReceiveSettings::new(config).map(Arc::new))
-        .transpose()?;
     if mode != Mode::Infrastructure {
         let mut repositories = crate::http::RepositoryState::new(
             store.clone(),
@@ -209,7 +273,7 @@ async fn serve_inner(
         Some(listener) => listener,
         None => {
             let address = config.http_bind_addr()?;
-            TcpListener::bind(&address)
+            bind_http(&address, config.http_backlog, config.http_tcp_user_timeout)
                 .await
                 .with_context(|| format!("listen on {address}"))?
         }
@@ -318,22 +382,33 @@ async fn serve_inner(
         let cache_retention = config.cache_retain_days;
         let alert_data_dir = config.data_dir.clone();
         let webhook_public_only = config.webhook_public_only;
-        Some(tokio::spawn(async move {
+        let mut workers = JoinSet::new();
+        crate::post_push::start(
+            &mut workers,
+            root.clone(),
+            store.clone(),
+            push_mirrors,
+            stop.clone(),
+        );
+        workers.spawn(auto_merge);
+        if mode == Mode::Ci {
+            workers.spawn(merge_queue);
+            workers.spawn(crate::runner_scheduler::run(
+                root.clone(),
+                store.clone(),
+                runner_routing,
+                stop.clone(),
+            ));
+        }
+        workers.spawn(async move {
             let ci = async {
                 if mode == Mode::Ci {
                     tokio::join!(
-                        merge_queue,
                         crate::dependency_rescan::run(
                             store.clone(),
                             dependency_rescan,
                             rescan_interval,
                             stop.clone(),
-                        ),
-                        crate::runner_scheduler::run(
-                            root.clone(),
-                            store.clone(),
-                            runner_routing,
-                            stop.clone()
                         ),
                         crate::ci_schedule::run(root.clone(), store.clone(), stop.clone()),
                         crate::http::runner::recover_expired_leases(store.clone(), stop.clone()),
@@ -354,7 +429,6 @@ async fn serve_inner(
                 }
             };
             tokio::join!(
-                crate::post_push::run(root.clone(), store.clone(), push_mirrors, stop.clone()),
                 crate::push_mirrors::run(
                     root.clone(),
                     mirror_data_dir,
@@ -386,10 +460,21 @@ async fn serve_inner(
                     }
                 },
                 storage_maintenance.run(store.clone(), stop.clone()),
-                auto_merge,
+                async {
+                    tokio::select! {
+                        _ = stop.cancelled()=>{},
+                        result = forged_git::adapt_git_concurrency(|| {
+                            let (limit, connected, idle) = store.database_pool_usage();
+                            connected >= limit && idle == 0
+                        }) => if let Err(error)=result {
+                            eprintln!("Git concurrency using fixed limits: {error:#}");
+                        }
+                    }
+                },
                 ci,
             );
-        }))
+        });
+        Some(tokio::spawn(supervise(workers, http_shutdown.clone())))
     } else {
         None
     };
@@ -469,7 +554,7 @@ async fn serve_inner(
         s3.drain_upload_aborts().await;
     }
     if let Some(worker) = background {
-        worker.await.context("join Git background workers")?;
+        worker.await.context("join Git background workers")??;
     }
     if let Some(worker) = release_cleanup {
         worker.await.context("join release asset cleanup")?;
@@ -483,6 +568,27 @@ async fn serve_inner(
     shutdown_store.close_sqlite().await?;
     local_result?;
     Ok(result?)
+}
+
+async fn supervise(mut workers: JoinSet<()>, shutdown: CancellationToken) -> Result<()> {
+    let mut failure = None;
+    while let Some(result) = workers.join_next().await {
+        let outcome = result
+            .context("Git background worker failed")
+            .and_then(|()| {
+                ensure!(
+                    shutdown.is_cancelled(),
+                    "Git background worker exited unexpectedly"
+                );
+                Ok(())
+            });
+        if let Err(error) = outcome {
+            eprintln!("{error:#}");
+            shutdown.cancel();
+            failure.get_or_insert(error);
+        }
+    }
+    failure.map_or(Ok(()), Err)
 }
 
 fn prepare_migration_storage(
@@ -548,4 +654,40 @@ pub(crate) async fn shutdown() {
         }
     }
     let _ = tokio::signal::ctrl_c().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CancellationToken, JoinSet, supervise};
+
+    #[tokio::test]
+    async fn worker_exit_stops_service_and_drains_peers() {
+        let shutdown = CancellationToken::new();
+        let drained = CancellationToken::new();
+        let mut workers = JoinSet::new();
+        let stop = shutdown.clone();
+        let done = drained.clone();
+        workers.spawn(async move {
+            stop.cancelled().await;
+            done.cancel();
+        });
+        workers.spawn(async {});
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            supervise(workers, shutdown.clone()),
+        )
+        .await
+        .unwrap();
+        assert!(result.is_err());
+        assert!(shutdown.is_cancelled() && drained.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn requested_shutdown_drains_without_error() {
+        let shutdown = CancellationToken::new();
+        let mut workers = JoinSet::new();
+        workers.spawn(shutdown.clone().cancelled_owned());
+        shutdown.cancel();
+        supervise(workers, shutdown).await.unwrap();
+    }
 }

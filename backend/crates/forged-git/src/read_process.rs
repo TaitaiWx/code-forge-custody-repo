@@ -1,4 +1,4 @@
-use crate::receive::RepositoryReceivePolicyLock;
+use crate::receive::{ReceiveHooks, RepositoryReceivePolicyLock};
 use crate::{
     REPOSITORY_LOCATION_LOCKS, RepositoryLayout, configure_git, open_git_lock, selected_repository,
 };
@@ -8,14 +8,71 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::runtime::Handle;
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::SemaphorePermit;
 use tokio::time::{Instant, sleep, timeout};
+
+pub(crate) async fn launch_transfer<T>(start: impl FnOnce() -> Result<T>) -> Result<T> {
+    static TRANSFERS: std::sync::LazyLock<tokio::sync::Semaphore> =
+        std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(start_capacity() - 1));
+    let _transfer = TRANSFERS.acquire().await?;
+    launch(start).await
+}
+
+fn start_capacity() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .clamp(2, 16)
+}
+
+pub(crate) async fn launch<T>(start: impl FnOnce() -> Result<T>) -> Result<T> {
+    static STARTS: std::sync::LazyLock<tokio::sync::Semaphore> =
+        std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(start_capacity()));
+    let _slot = STARTS.acquire().await?;
+    if Handle::current().runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
+        tokio::task::block_in_place(start)
+    } else {
+        start()
+    }
+}
+
+static CLONES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+static CHECKOUTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+pub(crate) async fn acquire_transfer<'a>(
+    queue: &tokio::sync::Semaphore,
+    capacity: &'a tokio::sync::Semaphore,
+) -> Result<SemaphorePermit<'a>> {
+    let _turn = queue.acquire().await?;
+    Ok(capacity.acquire().await?)
+}
+
+#[derive(Debug)]
+pub struct PackQueueFull;
+
+impl std::fmt::Display for PackQueueFull {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Git pack queue full")
+    }
+}
+
+pub fn pack_queue_wait() -> Result<Duration> {
+    Ok(crate::limits::packing()?.wait)
+}
+
+pub async fn shared_pack_slot(deadline: Instant) -> Result<SemaphorePermit<'static>> {
+    static STREAMS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let streams = &crate::limits::packing()?.streams;
+    let _admission = streams.track_admission();
+    tokio::time::timeout_at(deadline, acquire_transfer(&STREAMS, &streams.slots))
+        .await
+        .context(PackQueueFull)?
+}
 
 const JOURNAL_REF_CONFIG: &str = "transfer.hideRefs=refs/forged/";
 const FORK_REF_RECEIVE_CONFIG: &str = "receive.hideRefs=refs/forks/";
@@ -83,7 +140,34 @@ pub(crate) async fn lock_git_shared(
 }
 
 /// Serialize a repository mutation with transfers and policy changes.
-pub async fn lock_repository_merge_queue(root: &Path, id: i64, timeout: Duration) -> Result<File> {
+pub struct MergeQueueGuard {
+    _file: File,
+    _turn: tokio::sync::OwnedRwLockWriteGuard<()>,
+}
+
+pub(crate) fn policy_turn(root: &Path, id: i64) -> Arc<tokio::sync::RwLock<()>> {
+    type Turns = forged_concurrency::Batches<(PathBuf, i64), tokio::sync::RwLock<()>>;
+    static TURNS: std::sync::LazyLock<Turns> = std::sync::LazyLock::new(Turns::default);
+    TURNS.join((root.to_owned(), id))
+}
+
+pub(crate) async fn wait_for_turn<T>(
+    budget: Duration,
+    acquire: impl Future<Output = T>,
+) -> io::Result<(T, Duration)> {
+    let start = Instant::now();
+    let guard = timeout(budget, acquire)
+        .await
+        .map_err(|_| io::Error::from(io::ErrorKind::WouldBlock))?;
+    Ok((guard, budget.saturating_sub(start.elapsed())))
+}
+
+pub async fn lock_repository_merge_queue(
+    root: &Path,
+    id: i64,
+    timeout: Duration,
+) -> Result<MergeQueueGuard> {
+    let (turn, timeout) = wait_for_turn(timeout, policy_turn(root, id).write_owned()).await?;
     let (_, lock) = lock_git(
         root,
         ".forged-merge-queue",
@@ -93,7 +177,10 @@ pub async fn lock_repository_merge_queue(root: &Path, id: i64, timeout: Duration
     )
     .await
     .context("lock repository merge queue")?;
-    Ok(lock)
+    Ok(MergeQueueGuard {
+        _file: lock,
+        _turn: turn,
+    })
 }
 
 pub(crate) async fn lock_git(
@@ -203,6 +290,7 @@ impl RepositoryReadLock {
     }
 }
 
+#[derive(Clone)]
 pub struct ReadRepository {
     pub(crate) id: i64,
     pub(crate) root: PathBuf,
@@ -227,12 +315,8 @@ impl ReadRepository {
 
     pub(crate) fn inspect_candidate(&self, candidate_objects: Arc<TempDir>) -> Self {
         Self {
-            id: self.id,
-            root: self.root.clone(),
-            path: self.path.clone(),
-            name: self.name.clone(),
-            location: Arc::clone(&self.location),
             candidate_objects: Some(candidate_objects),
+            ..self.clone()
         }
     }
 
@@ -253,7 +337,7 @@ impl ReadRepository {
     /// Run a fixed Git read command supplied by the server, independently of
     /// transport-level Git protocol negotiation.
     pub async fn read_output(&self, args: &[&str]) -> Result<(ExitStatus, Vec<u8>)> {
-        self.spawn_read(args)?.capture_stdout().await
+        self.spawn_read(args).await?.capture_stdout().await
     }
 
     pub async fn read_listing(&self, args: &[&str]) -> Result<(ExitStatus, Vec<u8>)> {
@@ -288,21 +372,108 @@ impl ReadRepository {
     /// For policy checks, require the named branch to own the revision.
     /// A symbolic branch can redirect to a separately writable branch.
     pub async fn direct_ref_object_id(&self, reference: &str) -> Result<Option<String>> {
-        ensure!(
-            reference.starts_with("refs/"),
-            "expected a fully qualified Git reference"
-        );
-        let (status, _) = self
-            .read_output(&["symbolic-ref", "--quiet", reference])
-            .await?;
-        match status.code() {
-            Some(0) => Ok(None),
-            Some(1) => self.ref_object_id(reference).await,
-            _ => anyhow::bail!("could not inspect Git reference"),
+        self.direct_object(reference, false).await
+    }
+
+    pub(crate) async fn direct_object(
+        &self,
+        reference: &str,
+        commit_only: bool,
+    ) -> Result<Option<String>> {
+        let args = crate::exact_ref::query(reference)?;
+        let (status, bytes) = self.compare_output(&args, 8192).await?;
+        ensure!(status.success(), "could not inspect Git reference");
+        Ok(crate::exact_ref::ExactRef::parse(&bytes, reference, commit_only)?.direct())
+    }
+
+    pub async fn exact_commits(&self, ids: &[&str]) -> Result<Vec<bool>> {
+        Ok(self.inspect_commits(ids, false).await?.0)
+    }
+
+    pub async fn checkout_base<'a>(&self, ids: &[&'a str]) -> Result<Option<&'a str>> {
+        let (valid, parent) = self.inspect_commits(ids, ids.len() > 1).await?;
+        ensure!(valid[0], "the assigned commit is unavailable");
+        if let Some(index) = parent {
+            return Ok(Some(ids[index]));
         }
+        for (&base, is_commit) in ids.iter().zip(valid).skip(1) {
+            if !is_commit {
+                continue;
+            }
+            let ancestor = async {
+                let mut child = self
+                    .spawn_read(&["merge-base", "--is-ancestor", base, ids[0]])
+                    .await?;
+                Ok::<_, anyhow::Error>(child.wait().await?.success())
+            };
+            if matches!(
+                tokio::time::timeout(Duration::from_secs(5), ancestor).await,
+                Ok(Ok(true))
+            ) {
+                return Ok(Some(base));
+            }
+        }
+        Ok(None)
+    }
+
+    async fn inspect_commits(
+        &self,
+        ids: &[&str],
+        first_parent: bool,
+    ) -> Result<(Vec<bool>, Option<usize>)> {
+        ensure!(
+            !ids.is_empty() && ids.iter().all(|id| crate::journal::valid_object_id(id)),
+            "invalid commit IDs"
+        );
+        let child = launch(|| {
+            self.spawn_read_with_input(&["cat-file", "--batch-check=%(objectname) %(objecttype)"])
+        })
+        .await?;
+        let mut input = ids.join("\n");
+        input.push('\n');
+        if first_parent {
+            input.push_str(ids[0]);
+            input.push_str("^1\n");
+        }
+        let (status, output) = crate::merge_candidate::run_bounded(
+            child,
+            (ids.len() as u64 + u64::from(first_parent)) * 80,
+            Some(input.as_bytes()),
+        )
+        .await?;
+        ensure!(status.success(), "could not check Git commit objects");
+        let mut lines = std::str::from_utf8(&output)?.lines();
+        let mut result = Vec::with_capacity(ids.len());
+        for id in ids {
+            let line = lines.next().context("incomplete Git object check")?;
+            result.push(
+                line.strip_suffix(" commit")
+                    .is_some_and(|oid| oid.eq_ignore_ascii_case(id)),
+            );
+        }
+        let parent = if first_parent {
+            let line = lines.next().context("missing Git parent result")?;
+            line.strip_suffix(" commit").and_then(|oid| {
+                ids.iter()
+                    .enumerate()
+                    .skip(1)
+                    .find_map(|(i, id)| (result[i] && oid.eq_ignore_ascii_case(id)).then_some(i))
+            })
+        } else {
+            None
+        };
+        ensure!(lines.next().is_none(), "excess Git object check results");
+        Ok((result, parent))
     }
 
     pub async fn object_sizes(&self, ids: &str) -> Result<Vec<u64>> {
+        Self::object_sizes_with(ids, |args| self.spawn_read_with_input(args)).await
+    }
+
+    pub(crate) async fn object_sizes_with(
+        ids: &str,
+        spawn: impl FnOnce(&[&str]) -> Result<GitProcess>,
+    ) -> Result<Vec<u64>> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -314,7 +485,7 @@ impl ReadRepository {
             );
             count += 1;
         }
-        let child = self.spawn_read_with_input(&["cat-file", "--batch-check=%(objectsize)"])?;
+        let child = spawn(&["cat-file", "--batch-check=%(objectsize)"])?;
         let (status, sizes) =
             crate::merge_candidate::run_bounded(child, count as u64 * 24, Some(ids.as_bytes()))
                 .await?;
@@ -327,19 +498,26 @@ impl ReadRepository {
         Ok(values)
     }
 
-    pub fn spawn_read(&self, args: &[&str]) -> Result<GitProcess> {
-        let mut command = self.command();
-        command.args(args);
-        self.spawn(command)
+    pub async fn spawn_read(&self, args: &[&str]) -> Result<GitProcess> {
+        launch(|| {
+            let mut command = self.command();
+            command.args(args);
+            self.spawn(command)
+        })
+        .await
     }
 
-    pub fn spawn_read_with_input(&self, args: &[&str]) -> Result<GitProcess> {
+    pub async fn spawn_blob_reader(&self) -> Result<GitProcess> {
+        launch(|| self.spawn_read_with_input(&["cat-file", "--batch"])).await
+    }
+
+    pub(crate) fn spawn_read_with_input(&self, args: &[&str]) -> Result<GitProcess> {
         let mut command = self.command();
         command.args(args).stdin(Stdio::piped());
         self.spawn(command)
     }
 
-    pub(crate) fn spawn_source_verifier(&self) -> Result<GitProcess> {
+    pub(crate) fn spawn_ref_transaction(&self) -> Result<GitProcess> {
         let mut command = self.command();
         command
             .args(["update-ref", "--no-deref", "--stdin"])
@@ -358,8 +536,8 @@ impl ReadRepository {
         self.spawn(command)
     }
 
-    pub fn advertise_upload_pack(&self, protocol: Option<GitProtocol>) -> Result<GitProcess> {
-        self.start_upload_pack(protocol, PackTransport::Http, true)
+    pub async fn advertise_upload_pack(&self, protocol: Option<GitProtocol>) -> Result<GitProcess> {
+        launch_transfer(|| self.start_upload_pack(protocol, PackTransport::Http, true)).await
     }
 
     pub async fn spawn_upload_pack(
@@ -367,36 +545,35 @@ impl ReadRepository {
         protocol: Option<GitProtocol>,
         transport: PackTransport,
     ) -> Result<GitProcess> {
-        self.schedule_pack(|| self.start_upload_pack(protocol, transport, false))
-            .await
+        self.schedule_pack(&CLONES, || {
+            self.start_upload_pack(protocol, transport, false)
+        })
+        .await
     }
 
     pub async fn spawn_source_pack(&self) -> Result<GitProcess> {
-        self.schedule_pack(|| {
-            self.spawn_read_with_input(&[
-                "-c",
-                "pack.threads=1",
-                "pack-objects",
-                "--stdout",
-                "--revs",
-            ])
+        self.schedule_pack(&CHECKOUTS, || {
+            let mut command = self.command();
+            command.args(["-c", "pack.threads=1"]);
+            crate::pack_cache::configure(&mut command, self.repository_id(), true);
+            command.args(["--stdout", "--revs"]).stdin(Stdio::piped());
+            self.spawn(command)
         })
         .await
     }
 
     async fn schedule_pack(
         &self,
+        queue: &tokio::sync::Semaphore,
         start: impl FnOnce() -> Result<GitProcess>,
     ) -> Result<GitProcess> {
-        static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| {
-            let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-            // Upload sessions alternate between network I/O and single-threaded packing.
-            Semaphore::new(cpus.saturating_mul(2).clamp(2, 32))
-        });
-        let permit = timeout(Duration::from_secs(30), SLOTS.acquire())
+        let packing = crate::limits::packing()?;
+        let admission = packing.packs.track_admission();
+        let permit = timeout(packing.wait, acquire_transfer(queue, &packing.packs.slots))
             .await
-            .context("Git pack queue full")??;
-        let mut process = start()?;
+            .context(PackQueueFull)??;
+        drop(admission);
+        let mut process = launch_transfer(start).await?;
         process.pack_slot = Some(permit);
         Ok(process)
     }
@@ -412,6 +589,9 @@ impl ReadRepository {
             "cannot serve staged merge objects"
         );
         let mut command = self.command();
+        if !advertise {
+            crate::pack_cache::configure(&mut command, self.repository_id(), false);
+        }
         command.args([
             "-c",
             "pack.threads=1",
@@ -482,7 +662,10 @@ impl ReadRepository {
         command
             .args(["rev-parse", "--verify", "--quiet", "--end-of-options"])
             .arg(format!("{reference}^{{commit}}"));
-        let (status, bytes) = self.spawn(command)?.capture_stdout().await?;
+        let (status, bytes) = launch(|| self.spawn(command))
+            .await?
+            .capture_stdout()
+            .await?;
         if status.code() == Some(1) {
             return Ok(None);
         }
@@ -550,6 +733,7 @@ impl ReadRepository {
             location: Arc::clone(&self.location),
             runtime: Handle::current(),
             temporary_directory: None,
+            receive_hooks: None,
             receive_policy: None,
             publication_lock: None,
             candidate_objects: self.candidate_objects.clone(),
@@ -567,7 +751,7 @@ fn read_command_for_path(path: &Path) -> Command {
 }
 
 pub(crate) fn command_for_path(path: &Path) -> Command {
-    let mut command = std::process::Command::new("git");
+    let mut command = std::process::Command::new(crate::git_executable());
     command.env_clear().env("LC_ALL", "C").current_dir(path);
     for key in ["PATH", "TMPDIR"] {
         if let Some(value) = std::env::var_os(key) {
@@ -575,6 +759,9 @@ pub(crate) fn command_for_path(path: &Path) -> Command {
         }
     }
     configure_git(&mut command, path);
+    if crate::GIT_VERSION.get().is_some_and(|&v| v >= (2, 45)) {
+        command.args(["-c", "pack.allowPackReuse=multi"]);
+    }
     let mut command = Command::from(command);
     command
         .args([
@@ -608,6 +795,7 @@ pub struct GitProcess {
     location: Arc<File>,
     runtime: Handle,
     temporary_directory: Option<TempDir>,
+    receive_hooks: Option<ReceiveHooks>,
     receive_policy: Option<RepositoryReceivePolicyLock>,
     publication_lock: Option<Arc<File>>,
     candidate_objects: Option<Arc<TempDir>>,
@@ -619,15 +807,15 @@ pub struct GitProcess {
 impl GitProcess {
     pub(crate) fn hold_receive_resources(
         &mut self,
-        hooks: TempDir,
+        hooks: ReceiveHooks,
         policy: RepositoryReceivePolicyLock,
     ) {
-        self.hold_temporary_directory(hooks);
+        self.hold_receive_hooks(hooks);
         self.receive_policy = Some(policy);
     }
 
-    pub(crate) fn hold_temporary_directory(&mut self, directory: TempDir) {
-        self.temporary_directory = Some(directory);
+    pub(crate) fn hold_receive_hooks(&mut self, hooks: ReceiveHooks) {
+        self.receive_hooks = Some(hooks);
     }
 
     pub(crate) fn hold_publication_lock(&mut self, lock: Arc<File>) {
@@ -642,9 +830,40 @@ impl GitProcess {
         self.source_verification = Some(Box::new(verification));
     }
 
-    pub(crate) fn verification_pipes(&mut self) -> Option<(&mut ChildStdin, &mut ChildStdout)> {
-        let child = self.child.as_mut()?;
-        Some((child.stdin.as_mut()?, child.stdout.as_mut()?))
+    pub(crate) async fn prepare_ref_transaction(&mut self, commands: &str) -> Result<bool> {
+        let child = self.child.as_mut().context("Git process already reaped")?;
+        let input = child
+            .stdin
+            .as_mut()
+            .context("Git transaction input missing")?;
+        let output = child
+            .stdout
+            .as_mut()
+            .context("Git transaction output missing")?;
+        input.write_all(commands.as_bytes()).await?;
+        let mut start = [0; b"start: ok\n".len()];
+        output.read_exact(&mut start).await?;
+        ensure!(&start == b"start: ok\n", "Git transaction did not start");
+        let mut prepared = [0; b"prepare: ok\n".len()];
+        match output.read_exact(&mut prepared).await {
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+            Err(error) => Err(error.into()),
+            Ok(_) => {
+                ensure!(
+                    &prepared == b"prepare: ok\n",
+                    "invalid Git transaction response"
+                );
+                Ok(true)
+            }
+        }
+    }
+
+    pub(crate) async fn commit_ref_transaction(&mut self) -> Result<ExitStatus> {
+        let mut input = self.take_stdin().context("publication input unavailable")?;
+        self.finish_on_eof = false;
+        input.write_all(b"commit\n").await?;
+        drop(input);
+        Ok(self.wait().await?)
     }
 
     pub fn take_stdin(&mut self) -> Option<ChildStdin> {
@@ -667,6 +886,9 @@ impl GitProcess {
         let status = child.wait().await?;
         self.child = None;
         self.pack_slot = None;
+        if self.receive_policy.take().is_some() {
+            crate::journal_drain::PUSH_RECEIVED.notify_one();
+        }
         Ok(status)
     }
 
@@ -696,7 +918,6 @@ impl Drop for GitProcess {
         let pack_slot = self.pack_slot.take();
         let finish_on_eof = self.finish_on_eof;
         if finish_on_eof {
-            // EOF lets a verify-only transaction clear its Git ref lockfiles.
             drop(child.stdin.take());
         } else {
             // Cancel Git and its subprocesses before releasing their resources.
@@ -704,6 +925,7 @@ impl Drop for GitProcess {
         }
         let location = Arc::clone(&self.location);
         let temporary_directory = self.temporary_directory.take();
+        let receive_hooks = self.receive_hooks.take();
         let receive_policy = self.receive_policy.take();
         let publication_lock = self.publication_lock.take();
         let candidate_objects = self.candidate_objects.take();
@@ -720,7 +942,11 @@ impl Drop for GitProcess {
             }
             drop(pack_slot);
             drop(temporary_directory);
-            drop(receive_policy);
+            drop(receive_hooks);
+            if receive_policy.is_some() {
+                drop(receive_policy);
+                crate::journal_drain::PUSH_RECEIVED.notify_one();
+            }
             drop(publication_lock);
             drop(candidate_objects);
             drop(source_verification);
@@ -799,4 +1025,50 @@ pub(crate) fn literal_ref(value: &str) -> bool {
                 && !part.ends_with('.')
                 && !part.ends_with(".lock")
         })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn git_startup_yields_the_runtime_worker() -> Result<()> {
+    let (entered, ready) = tokio::sync::oneshot::channel();
+    let (resume, wait) = std::sync::mpsc::channel();
+    let startup = tokio::spawn(async move {
+        launch(move || {
+            entered.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(3))?;
+            Ok(())
+        })
+        .await
+    });
+    let request = tokio::spawn(async move {
+        ready.await?;
+        resume.send(())?;
+        Ok::<_, anyhow::Error>(())
+    });
+    let (started, served) = tokio::try_join!(startup, request)?;
+    started?;
+    served
+}
+
+#[tokio::test]
+async fn checkout_can_progress_during_a_clone_burst() -> Result<()> {
+    let capacity = tokio::sync::Semaphore::new(1);
+    let busy = capacity.acquire().await?;
+    let clones = tokio::sync::Semaphore::new(1);
+    let checkouts = tokio::sync::Semaphore::new(1);
+    let mut first = std::pin::pin!(acquire_transfer(&clones, &capacity));
+    let mut second = std::pin::pin!(acquire_transfer(&clones, &capacity));
+    let mut checkout = std::pin::pin!(acquire_transfer(&checkouts, &capacity));
+    for queued in [&mut first, &mut second, &mut checkout] {
+        assert!(futures_util::poll!(queued).is_pending());
+    }
+    drop(busy);
+    let first = first.await?;
+    assert!(futures_util::poll!(&mut second).is_pending());
+    drop(first);
+    let running = timeout(Duration::from_secs(1), checkout).await??;
+    assert!(futures_util::poll!(&mut second).is_pending());
+    drop(running);
+    drop(second.await?);
+    assert_eq!(capacity.available_permits(), 1);
+    Ok(())
 }
