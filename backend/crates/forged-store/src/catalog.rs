@@ -76,6 +76,7 @@ macro_rules! for_pool {
         }
     };
 }
+pub(crate) use for_pool;
 
 impl Store {
     pub async fn repositories(&self) -> Result<Vec<Repository>> {

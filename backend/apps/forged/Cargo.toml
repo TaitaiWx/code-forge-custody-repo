@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+forged-concurrency.workspace = true
 lru = "0.18"
 anyhow.workspace = true
 async-compression = { version = "0.4", features = ["gzip", "tokio"] }
@@ -58,3 +59,6 @@ uppsala = "0.12.1"
 url = "2"
 webauthn-rs-core = "=0.5.5"
 zeroize = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+socket2 = { version = "0.6", features = ["all"] }

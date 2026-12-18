@@ -259,6 +259,10 @@ impl Cache {
         Ok(Some(hit.restore_hit))
     }
 
+    pub fn has_pending_writes(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     pub async fn save(&self, http: &Client, job: &Job, redactor: &Redactor) {
         for input in &self.pending {
             if let Err(error) = self.save_one(http, job, input).await {

@@ -12,20 +12,22 @@ pub(super) async fn contributors(
     repo: &ReadRepository,
     oid: &str,
 ) -> Result<Vec<ContributorSnapshot>> {
-    let mut log = repo.spawn_read(&[
-        "log",
-        "--no-use-mailmap",
-        "--no-decorate",
-        "--no-notes",
-        "--no-patch",
-        "--no-show-signature",
-        "--max-count=50000",
-        "--encoding=UTF-8",
-        "-z",
-        "--format=tformat:%ae%x00%an%x00%at",
-        oid,
-        "--",
-    ])?;
+    let mut log = repo
+        .spawn_read(&[
+            "log",
+            "--no-use-mailmap",
+            "--no-decorate",
+            "--no-notes",
+            "--no-patch",
+            "--no-show-signature",
+            "--max-count=50000",
+            "--encoding=UTF-8",
+            "-z",
+            "--format=tformat:%ae%x00%an%x00%at",
+            oid,
+            "--",
+        ])
+        .await?;
     let mut output = BufReader::new(log.take_stdout().context("git log output unavailable")?);
     let mut result: HashMap<String, ContributorSnapshot> = HashMap::new();
     let (mut email, mut name, mut timestamp) = (Vec::new(), Vec::new(), Vec::new());

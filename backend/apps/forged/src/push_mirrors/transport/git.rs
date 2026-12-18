@@ -65,6 +65,7 @@ impl Source {
     pub(super) async fn read(repo: &ReadRepository) -> Result<Self> {
         let mut process = repo
             .spawn_read(&["rev-parse", "--show-object-format", "--absolute-git-dir"])
+            .await
             .map_err(|_| anyhow!(SOURCE_REF_ERROR))?;
         let stdout = process
             .take_stdout()
@@ -356,12 +357,9 @@ fn base_command(executable: &Path, scratch: &Path) -> Command {
 async fn stage_helpers(scratch: &Arc<Scratch>, helper: &str) -> Result<PathBuf> {
     const ERROR: &str = "could not prepare the Git HTTP transport";
     let path = env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
-    let git = env::split_paths(&path)
-        .filter(|directory| directory.is_absolute())
-        .map(|directory| directory.join("git"))
-        .find(|candidate| executable(candidate))
-        .ok_or_else(|| anyhow!(ERROR))?;
-    let mut command = base_command(&git, scratch.path());
+    let git = forged_git::git_executable();
+    ensure!(git.is_absolute(), "{ERROR}");
+    let mut command = base_command(git, scratch.path());
     command.arg("--exec-path").env("PATH", path);
     let output = run(command, scratch, MAX_DIAGNOSTIC_OUTPUT)
         .await
@@ -370,7 +368,7 @@ async fn stage_helpers(scratch: &Arc<Scratch>, helper: &str) -> Result<PathBuf> 
     let remote = output_path(&output.stdout)
         .ok_or_else(|| anyhow!(ERROR))?
         .join(helper);
-    ensure!(executable(&remote), "{ERROR}");
+    ensure!(forged_git::is_executable(&remote), "{ERROR}");
 
     // Git's WebDAV fallback does not pass leases to git-http-push.
     // Leave that helper outside Git's private executable search path.
@@ -381,7 +379,7 @@ async fn stage_helpers(scratch: &Arc<Scratch>, helper: &str) -> Result<PathBuf> 
         .join("exec");
     env::join_paths([&private]).map_err(|_| anyhow!(ERROR))?;
     fs::create_dir(&private).await.map_err(|_| anyhow!(ERROR))?;
-    stage_executable(&git, &private.join("git"))
+    stage_executable(git, &private.join("git"))
         .await
         .map_err(|_| anyhow!(ERROR))?;
     stage_executable(&remote, &private.join(helper))
@@ -398,18 +396,6 @@ async fn stage_executable(source: &Path, destination: &Path) -> io::Result<()> {
 #[cfg(not(unix))]
 async fn stage_executable(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
-}
-
-fn executable(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|metadata| {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-        }
-        #[cfg(not(unix))]
-        metadata.is_file()
-    })
 }
 
 fn output_path(output: &[u8]) -> Option<PathBuf> {

@@ -65,9 +65,16 @@ async fn me(State(state): State<RepositoryState>, headers: HeaderMap) -> Respons
 async fn repository(
     State(state): State<RepositoryState>,
     Path((namespace, name)): Path<(String, String)>,
-    headers: HeaderMap,
+    identity: super::write_auth::RequestIdentity,
 ) -> Result<Response, Response> {
-    let (repo, _) = state.authorize(&headers, &namespace, &name, false).await?;
+    let repo = state
+        .lookup(
+            &namespace,
+            &name,
+            identity.0.map(|(actor, _)| actor.id),
+            false,
+        )
+        .await?;
     Ok(private_response(
         Json(RepositoryDetail {
             can_write: repo.can_write,

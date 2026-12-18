@@ -48,10 +48,7 @@ async fn sqlite_shutdown_waits_for_returning_writer_to_checkpoint() -> Result<()
             })
         })
         .connect_lazy_with(options);
-    let store = Store {
-        pool: Pool::Sqlite(pool),
-        access: Access::ReadWrite,
-    };
+    let store = Store::from_pool(Pool::Sqlite(pool), Access::ReadWrite);
     sqlx::query("CREATE TABLE checkpoint_test (id INTEGER)")
         .execute(sqlite_pool(&store))
         .await?;

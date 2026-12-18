@@ -35,16 +35,47 @@ impl Store {
         if bytes == baseline {
             return Ok(true);
         }
+        if matches!(self.pool, Pool::Postgres(_)) {
+            for delay in [25, 100, 400] {
+                if self
+                    .try_reconcile_repository_size(repo_id, baseline, bytes, true)
+                    .await?
+                {
+                    return Ok(true);
+                }
+                if self.repository_size(repo_id).await? != Some(baseline) {
+                    return Ok(false);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            }
+        }
+        self.try_reconcile_repository_size(repo_id, baseline, bytes, false)
+            .await
+    }
+
+    pub(crate) async fn try_reconcile_repository_size(
+        &self,
+        repo_id: i64,
+        baseline: i64,
+        bytes: i64,
+        skip_locked: bool,
+    ) -> Result<bool> {
         let mut tx = self.begin_storage_transaction().await?;
+        let sql = if skip_locked {
+            "UPDATE repos SET size_bytes = $1 WHERE id = (
+                SELECT id FROM repos WHERE id = $2 AND size_bytes = $3 AND deleted_at = ''
+                FOR NO KEY UPDATE SKIP LOCKED
+            ) RETURNING id"
+        } else {
+            "UPDATE repos SET size_bytes = $1 WHERE id = $2 AND size_bytes = $3
+                AND deleted_at = '' RETURNING id"
+        };
         let updated = storage_query!(
             &mut tx,
-            sqlx::query_scalar::<_, i64>(
-                "UPDATE repos SET size_bytes = $1 WHERE id = $2 AND size_bytes = $3
-                    AND deleted_at = '' RETURNING id"
-            )
-            .bind(bytes)
-            .bind(repo_id)
-            .bind(baseline),
+            sqlx::query_scalar::<_, i64>(sql)
+                .bind(bytes)
+                .bind(repo_id)
+                .bind(baseline),
             fetch_optional
         )?;
         tx.commit()

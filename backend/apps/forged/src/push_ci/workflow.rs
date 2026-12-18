@@ -171,19 +171,32 @@ impl Workflow {
     pub(super) fn runner_plan(
         self,
         routing: RunnerRouting,
-        merge_queue: bool,
-        stored: &[PendingPushJob],
+        trigger: &str,
+        redeploy_job: Option<&str>,
     ) -> Option<RunnerPipelinePlan> {
-        let jobs = self.plan_jobs(&mut PlanBudget::default())?;
-        if jobs.len() != stored.len() {
-            return None;
+        let mut jobs = self.plan_jobs(&mut PlanBudget::default())?;
+        if trigger == "redeploy" {
+            jobs.retain(|planned| Some(planned.name.as_str()) == redeploy_job);
+            let [job] = jobs.as_slice() else { return None };
+            let environment = self.gates.get(&job.name)?.environment.as_ref()?;
+            if !job.needs.is_empty()
+                || !job.matrix_key.is_empty()
+                || self
+                    .gates
+                    .values()
+                    .filter(|gate| gate.environment.as_ref() == Some(environment))
+                    .count()
+                    != 1
+            {
+                return None;
+            }
         }
-        for (job, saved) in jobs.iter().zip(stored) {
+        for job in &jobs {
             let self_hosted = RunnerRouting::self_hosted(&job.labels);
             if !routing.accepts_all_jobs() && !self_hosted {
                 return None;
             }
-            if merge_queue {
+            if trigger == "merge_queue" {
                 let base = job
                     .name
                     .split_once(" (")
@@ -192,9 +205,6 @@ impl Workflow {
                 if level == ServiceLevel::HostPorts {
                     return None;
                 }
-            }
-            if !job.matches_stored(saved) {
-                return None;
             }
         }
         Some(RunnerPipelinePlan {

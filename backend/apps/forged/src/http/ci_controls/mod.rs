@@ -3,7 +3,7 @@ mod pipelines;
 mod repository_cache;
 mod secrets;
 
-use std::{fs::File, time::Duration};
+use std::time::Duration;
 
 use axum::{
     Router,
@@ -98,7 +98,10 @@ async fn require_admin(
     Ok(())
 }
 
-async fn lock_write_policy(state: &RepositoryState, repo_id: i64) -> Result<File, Response> {
+async fn lock_write_policy(
+    state: &RepositoryState,
+    repo_id: i64,
+) -> Result<forged_git::MergeQueueGuard, Response> {
     forged_git::lock_repository_merge_queue(state.repositories(), repo_id, Duration::from_secs(5))
         .await
         .map_err(|_| api_error(StatusCode::SERVICE_UNAVAILABLE, "repository policy is busy"))

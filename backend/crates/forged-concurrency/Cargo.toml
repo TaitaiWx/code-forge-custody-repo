@@ -1,0 +1,10 @@
+[package]
+name = "forged-concurrency"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+rustix = { version = "1", features = ["time"] }
+tokio = { workspace = true, features = ["sync"] }

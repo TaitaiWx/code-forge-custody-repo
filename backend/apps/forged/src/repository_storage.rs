@@ -1,6 +1,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -10,7 +11,10 @@ use forged_store::{
     PendingRepository, ReadableRepository, Repository, StorageMaintenanceJob, Store,
 };
 use jiff::{SignedDuration, Timestamp};
-use tokio::{io::AsyncReadExt, sync::mpsc};
+use tokio::{
+    io::AsyncReadExt,
+    sync::{OnceCell, mpsc},
+};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) async fn commit_publication(
@@ -90,10 +94,45 @@ pub(crate) async fn open_repository(
     Ok(Some((repo, git)))
 }
 
+type Check = (i64, Arc<OnceCell<()>>);
+
+pub(crate) struct IntegrityQueue {
+    pending: forged_concurrency::Batches<i64, OnceCell<()>>,
+    sender: mpsc::Sender<Check>,
+}
+
+impl IntegrityQueue {
+    pub(crate) fn channel(capacity: usize) -> (Self, mpsc::Receiver<Check>) {
+        let (sender, receiver) = mpsc::channel(capacity);
+        (
+            Self {
+                pending: Default::default(),
+                sender,
+            },
+            receiver,
+        )
+    }
+
+    pub(crate) async fn send(&self, id: i64) -> Result<()> {
+        let check = self.pending.join(id);
+        check
+            .get_or_try_init(|| self.sender.send((id, Arc::clone(&check))))
+            .await
+            .context("queue Git integrity check")?;
+        Ok(())
+    }
+
+    fn start(&self, (id, check): Check) -> i64 {
+        self.pending.seal(&id, &check);
+        id
+    }
+}
+
 pub(crate) async fn run_integrity_checks(
     store: &Store,
     root: &Path,
-    mut queue: mpsc::Receiver<i64>,
+    pending: &IntegrityQueue,
+    mut queue: mpsc::Receiver<Check>,
     shutdown: &CancellationToken,
 ) {
     let mut batch = Vec::with_capacity(queue.max_capacity());
@@ -105,7 +144,8 @@ pub(crate) async fn run_integrity_checks(
         if batch.is_empty() {
             break;
         }
-        for &id in &batch {
+        for check in batch.drain(..) {
+            let id = pending.start(check);
             let result = tokio::select! {
                 _ = shutdown.cancelled() => return,
                 result = inspect(store, root, id) => result,
@@ -117,23 +157,8 @@ pub(crate) async fn run_integrity_checks(
     }
 }
 
-async fn integrity_batch(queue: &mut mpsc::Receiver<i64>, batch: &mut Vec<i64>) {
-    batch.clear();
-    let limit = queue.max_capacity();
-    if queue.recv_many(batch, limit).await == 0 {
-        return;
-    }
-    // Only combine pushes observed before inspection. New pushes require another pass.
-    let _ = tokio::time::timeout(Duration::from_millis(500), async {
-        while batch.len() < limit {
-            if queue.recv_many(batch, limit - batch.len()).await == 0 {
-                break;
-            }
-        }
-    })
-    .await;
-    batch.sort_unstable();
-    batch.dedup();
+async fn integrity_batch(queue: &mut mpsc::Receiver<Check>, batch: &mut Vec<Check>) {
+    forged_concurrency::receive_batch(queue, batch, Duration::from_millis(500)).await;
 }
 
 async fn inspect(store: &Store, root: &Path, id: i64) -> Result<()> {
@@ -231,7 +256,11 @@ impl SizeRefresh {
                 }
                 after = repo.id;
                 self.seen += 1;
-                match refresh_repository_size(store, root, repo.id).await {
+                let result = tokio::select! {
+                    _ = stop.cancelled() => anyhow::bail!("repository maintenance interrupted"),
+                    result = refresh_repository_size(store, root, repo.id) => result,
+                };
+                match result {
                     Ok(true) => self.measured += 1,
                     Ok(false) => {}
                     Err(error) => {
@@ -254,7 +283,10 @@ async fn refresh_repository_size(store: &Store, root: &Path, id: i64) -> Result<
     let Some(baseline) = store.repository_size(id).await? else {
         return Ok(false);
     };
-    reconcile_size(store, &git, id, baseline).await
+    let indexes = git.maintain_indexes().await;
+    let measured = reconcile_size(store, &git, id, baseline).await?;
+    indexes?;
+    Ok(measured)
 }
 
 async fn fsck(repo: &ReadRepository) -> Result<(bool, String)> {
@@ -321,18 +353,62 @@ pub(crate) fn repository_bytes(repository: &Path) -> Result<i64> {
 }
 
 #[tokio::test]
+async fn repeated_pushes_do_not_exhaust_the_integrity_queue() {
+    let (tx, mut rx) = IntegrityQueue::channel(2);
+    for _ in 0..2 {
+        tx.send(7).await.unwrap();
+    }
+    assert_eq!(rx.len(), 1);
+    tx.send(8).await.unwrap();
+    assert_eq!(rx.len(), 2);
+    let check = rx.recv().await.unwrap();
+    tx.send(7).await.unwrap();
+    assert_eq!(rx.len(), 1);
+    assert_eq!(tx.start(check), 7);
+    tx.send(7).await.unwrap();
+    assert_eq!(tx.start(rx.try_recv().unwrap()), 8);
+    assert_eq!(tx.start(rx.try_recv().unwrap()), 7);
+}
+
+#[tokio::test]
+async fn interrupted_integrity_admission_keeps_later_checks_eligible() {
+    let (tx, mut rx) = IntegrityQueue::channel(1);
+    tx.send(1).await.unwrap();
+    tokio::select! {
+        biased;
+        _ = tx.send(2) => panic!("queue exceeded capacity"),
+        _ = std::future::ready(()) => {}
+    }
+    assert_eq!(tx.start(rx.try_recv().unwrap()), 1);
+    let (a, b) = tokio::join!(tx.send(2), tx.send(2));
+    a.unwrap();
+    b.unwrap();
+    assert_eq!(tx.start(rx.try_recv().unwrap()), 2);
+    assert!(rx.is_empty());
+    drop(rx);
+    assert!(tx.send(2).await.is_err());
+}
+
+#[tokio::test]
 async fn integrity_batch_coalesces_repositories_but_keeps_later_pushes() {
-    let (tx, mut rx) = mpsc::channel(8);
+    let (tx, mut rx) = IntegrityQueue::channel(3);
     for repo in [7, 3, 7, 3, 3, 5, 7, 3] {
         tx.send(repo).await.unwrap();
     }
     let mut batch = Vec::new();
     integrity_batch(&mut rx, &mut batch).await;
-    assert_eq!(batch, [3, 5, 7]);
+    assert_eq!(
+        batch
+            .drain(..)
+            .map(|check| tx.start(check))
+            .collect::<Vec<_>>(),
+        [7, 3, 5]
+    );
     tx.send(7).await.unwrap();
     drop(tx);
     integrity_batch(&mut rx, &mut batch).await;
-    assert_eq!(batch, [7]);
+    assert_eq!(batch.len(), 1);
+    assert_eq!(batch[0].0, 7);
     integrity_batch(&mut rx, &mut batch).await;
     assert!(batch.is_empty());
 }

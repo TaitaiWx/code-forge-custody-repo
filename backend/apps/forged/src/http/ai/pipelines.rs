@@ -97,17 +97,12 @@ async fn prepare_diagnosis(
     id: i64,
     allow_last_job: bool,
 ) -> Result<(Prompt, usize), Response> {
-    let pipeline = state
+    let (pipeline, jobs) = state
         .store
-        .repository_pipeline(repo.id, actor, id)
+        .repository_pipeline_detail(forged_store::RepositoryKey::Known(repo), actor, id)
         .await
         .map_err(context_error)?
         .ok_or_else(missing_pipeline)?;
-    let jobs = state
-        .store
-        .repository_pipeline_jobs(repo.id, actor, id)
-        .await
-        .map_err(context_error)?;
     let job = jobs
         .iter()
         .find(|job| job.status == "failure")

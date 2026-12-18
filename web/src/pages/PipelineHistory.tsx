@@ -14,7 +14,7 @@ import styles from './PipelineHistory.module.css'
 
 type Scope = { repo: Repo; canWrite: boolean }
 const filters = { '': 'history.all', active: 'history.active', failure: 'history.failed', success: 'history.success', canceled: 'history.canceled' }
-const triggerLabels: Record<string, string> = { manual: 'history.trigger.manual', dispatch: 'history.trigger.manual', workflow_dispatch: 'history.trigger.manual', push: 'history.trigger.push', merge_queue: 'history.trigger.merge_queue', schedule: 'history.trigger.schedule' }
+const triggerLabels: Record<string, string> = { manual: 'history.trigger.manual', dispatch: 'history.trigger.manual', workflow_dispatch: 'history.trigger.manual', push: 'history.trigger.push', merge_queue: 'history.trigger.merge_queue', schedule: 'history.trigger.schedule', redeploy: 'history.trigger.redeploy' }
 
 export function RepositoryPipelineHistory() {
   const { repo } = useOutletContext<Omit<Scope, 'canWrite'>>()

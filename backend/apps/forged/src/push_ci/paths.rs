@@ -16,7 +16,7 @@ pub(super) async fn pull_request_paths(
         object_id(target) && object_id(head),
         "invalid PR comparison commits"
     );
-    let mut process = repo.spawn_read(&["merge-base", target, head])?;
+    let mut process = repo.spawn_read(&["merge-base", target, head]).await?;
     let mut merge_base = Vec::new();
     process
         .take_stdout()

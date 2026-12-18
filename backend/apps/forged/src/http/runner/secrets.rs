@@ -21,9 +21,13 @@ pub(super) async fn variables(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    let access = state.job_access(&headers, &id).await?;
-    let job = state.context(&access).await?;
-    if !matches!(job.trigger.as_str(), "push" | "manual" | "schedule") {
+    let (access, job) = state.running_job(&headers, &id).await?;
+    if !job.has_secrets
+        || !matches!(
+            job.trigger.as_str(),
+            "push" | "manual" | "schedule" | "redeploy"
+        )
+    {
         return Ok(empty());
     }
 
@@ -37,7 +41,7 @@ pub(super) async fn variables(
         )
         .await
         .map_err(store_unavailable)?;
-        let (current, repository) = source::open_repository(&state, &access).await?;
+        let (current, repository) = source::open_repository(&state, &access, &job).await?;
         if current.pipeline_id != job.pipeline_id
             || current.repo_id != job.repo_id
             || current.commit_sha != job.commit_sha

@@ -1,33 +1,69 @@
-use std::{ffi::OsString, fmt, fs, path::Path, process::Stdio, sync::Arc, time::Duration};
+use std::{ffi::OsString, fmt, fs, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::value::RawValue;
-use tokio::{io::AsyncWriteExt, task::spawn_blocking, time::timeout};
+use tokio::{task::spawn_blocking, time::timeout};
 
 use crate::{
     ReadRepository, ReceiveUpdate, ReceivedPush, RecordedMerge,
     compare::{pull_refs, stored_branch_ref, valid_branch_name},
     fork_snapshot::verify_fork_branch,
     journal::{
-        JOURNAL_REFS, confirm_direct_publication, new_event, persist_direct_intent, persist_locked,
-        remove_direct_intent, valid_object_id, valid_ref_name, zero_oid,
+        JOURNAL_REFS, StagedRecord, confirm_direct_publication, new_event, stage_direct_intent,
+        stage_locked, valid_object_id, valid_ref_name, zero_oid,
     },
     queue_candidate::merge_queue_candidate_ref,
     read_process::command_for_path,
-    receive::create_receive_hooks,
 };
 
 const REF_TIMEOUT: Duration = Duration::from_secs(5);
 const PUBLISH_TIMEOUT: Duration = Duration::from_secs(15);
 
-pub struct FastForwardPullRequest<'a> {
-    pub pr_id: i64,
-    pub pusher: &'a str,
-    pub target: &'a str,
-    pub source: &'a str,
-    pub before: &'a str,
-    pub head: &'a str,
-    pub payload: Box<RawValue>,
+pub struct PreparedPublication<'a> {
+    repo: &'a ReadRepository,
+    event: ReceivedPush,
+    intent: StagedRecord,
+    pin: Option<String>,
+    fork: Option<(&'a ReadRepository, &'a str)>,
+}
+
+pub struct StartedPublication<'a> {
+    ready: ReadyPublication<'a>,
+    pin: Option<String>,
+    reader: Option<crate::GitProcess>,
+}
+
+impl<'a> StartedPublication<'a> {
+    pub(crate) async fn lock(self) -> Result<ReadyPublication<'a>> {
+        self.ready.repo.lock_publication(self).await
+    }
+
+    pub async fn publish(self) -> Result<ReceivedPush> {
+        self.lock().await?.publish().await
+    }
+}
+
+pub(crate) struct ReadyPublication<'a> {
+    repo: &'a ReadRepository,
+    event: ReceivedPush,
+    intent: StagedRecord,
+    process: crate::GitProcess,
+}
+
+impl ReadyPublication<'_> {
+    pub async fn publish(self) -> Result<ReceivedPush> {
+        self.repo.publish_event(self).await
+    }
+}
+
+impl<'a> PreparedPublication<'a> {
+    pub async fn start(self) -> Result<StartedPublication<'a>> {
+        self.repo.start_publication(self).await
+    }
+
+    pub async fn publish(self) -> Result<ReceivedPush> {
+        self.start().await?.publish().await
+    }
 }
 
 pub struct PullRequestPublication<'a> {
@@ -71,58 +107,24 @@ impl fmt::Display for PublicationError {
 impl std::error::Error for PublicationError {}
 
 impl ReadRepository {
-    /// Publish a same-repository fast-forward after the caller has fenced the
-    /// repository and checked all write, review and secret protection policies.
-    /// `executable` is the Forge server with the Git reference-transaction hook.
-    /// The caller retains its merge queue and organization locks through this call.
-    pub async fn publish_fast_forward_pull_request(
-        &self,
-        executable: &Path,
-        request: FastForwardPullRequest<'_>,
-    ) -> Result<ReceivedPush> {
-        self.publish_pull_request_merge(
-            executable,
-            PullRequestPublication {
-                pr_id: request.pr_id,
-                pusher: request.pusher,
-                target: request
-                    .target
-                    .strip_prefix("refs/heads/")
-                    .unwrap_or(request.target),
-                source: request
-                    .source
-                    .strip_prefix("refs/heads/")
-                    .unwrap_or(request.source),
-                before: request.before,
-                head: request.head,
-                result: request.head,
-                auto: false,
-                payload: request.payload,
-            },
-        )
-        .await
-    }
-
-    /// Advance a target to an admitted merge result and verify both pinned
-    /// refs in the same transaction as the durable publication receipt.
-    pub async fn publish_pull_request_merge(
-        &self,
-        executable: &Path,
-        request: PullRequestPublication<'_>,
-    ) -> Result<ReceivedPush> {
-        self.publish_checked_merge(executable, request, None, None)
-            .await
-    }
-
-    /// Publish a direct merge of an admitted fork snapshot.
-    pub async fn publish_fork_pull_request_merge(
-        &self,
-        executable: &Path,
-        request: PullRequestPublication<'_>,
-        fork: &ReadRepository,
-    ) -> Result<ReceivedPush> {
-        self.publish_checked_merge(executable, request, None, Some(fork))
-            .await
+    pub async fn prepare_publication<'a>(
+        &'a self,
+        request: PullRequestPublication<'a>,
+        fork: Option<&'a ReadRepository>,
+        candidate: Option<&crate::PreparedMergeCandidate>,
+    ) -> Result<PreparedPublication<'a>> {
+        let objects = if let Some(candidate) = candidate {
+            ensure!(
+                candidate.repository().id == self.id
+                    && candidate.repository().path == self.path
+                    && candidate.oid() == request.result,
+                "invalid merge candidate"
+            );
+            candidate.repository()
+        } else {
+            self
+        };
+        self.prepare_merge(request, None, fork, objects).await
     }
 
     /// Publish an admitted fast-forward edit to an existing branch.
@@ -170,10 +172,7 @@ impl ReadRepository {
                 && !(zero_oid(before) && zero_oid(after)),
             "invalid single reference publication"
         );
-        self.check_receive_hooks().await?;
-
-        let root = self.root.clone();
-        let hooks = spawn_blocking(move || create_receive_hooks(&root)).await??;
+        let hooks = self.prepare_receive_hooks().await?;
         let mut receive_id = [0; 16];
         getrandom::fill(&mut receive_id)
             .map_err(|_| anyhow::anyhow!("could not generate Git publication identifier"))?;
@@ -201,8 +200,8 @@ impl ReadRepository {
             command.args([reference, after, before]);
         }
 
-        let mut process = self.spawn(command)?;
-        process.hold_temporary_directory(hooks);
+        let mut process = crate::read_process::launch(|| self.spawn(command)).await?;
+        process.hold_receive_hooks(hooks);
         match timeout(PUBLISH_TIMEOUT, process.wait()).await {
             Ok(Ok(status)) if status.success() => return Ok(()),
             Ok(Ok(_)) => (),
@@ -231,38 +230,23 @@ impl ReadRepository {
         anyhow::bail!("reference publication outcome requires journal reconciliation");
     }
 
-    /// Publish a queued merge while comparing the target, source, and candidate refs.
-    /// The caller retains the repository queue lock and authorization transaction.
-    pub async fn publish_merge_queue_candidate(
-        &self,
-        executable: &Path,
+    pub async fn prepare_queue_publication<'a>(
+        &'a self,
         entry_id: i64,
-        request: PullRequestPublication<'_>,
-    ) -> Result<ReceivedPush> {
-        self.publish_checked_merge(executable, request, Some(entry_id), None)
+        request: PullRequestPublication<'a>,
+        fork: Option<&'a ReadRepository>,
+    ) -> Result<PreparedPublication<'a>> {
+        self.prepare_merge(request, Some(entry_id), fork, self)
             .await
     }
 
-    /// The source in the request is the stored fork snapshot ref. Hold a
-    /// verify-only transaction on the original fork branch while publishing.
-    pub async fn publish_fork_merge_queue_candidate(
-        &self,
-        executable: &Path,
-        entry_id: i64,
-        request: PullRequestPublication<'_>,
-        fork: &ReadRepository,
-    ) -> Result<ReceivedPush> {
-        self.publish_checked_merge(executable, request, Some(entry_id), Some(fork))
-            .await
-    }
-
-    async fn publish_checked_merge(
-        &self,
-        executable: &Path,
-        request: PullRequestPublication<'_>,
+    async fn prepare_merge<'a>(
+        &'a self,
+        request: PullRequestPublication<'a>,
         queue_entry: Option<i64>,
-        fork: Option<&ReadRepository>,
-    ) -> Result<ReceivedPush> {
+        fork: Option<&'a ReadRepository>,
+        objects: &ReadRepository,
+    ) -> Result<PreparedPublication<'a>> {
         self.require_live_objects()?;
         let target = stored_branch_ref(request.target).context("invalid target branch")?;
         let (source, fork_branch) = match fork {
@@ -295,17 +279,6 @@ impl ReadRepository {
                 && !zero_oid(request.result),
             "invalid pull request publication object IDs"
         );
-        let (base, head) = timeout(REF_TIMEOUT, async {
-            tokio::try_join!(
-                self.direct_ref_object_id(&target),
-                self.direct_ref_object_id(&source)
-            )
-        })
-        .await
-        .context("read pull request refs timed out")??;
-        if base.as_deref() != Some(request.before) || head.as_deref() != Some(request.head) {
-            return Err(PublicationError::RefChanged.into());
-        }
         let pin = queue_entry.map(merge_queue_candidate_ref).transpose()?;
         if let Some(pin) = &pin {
             if self.queue_candidate_oid(pin).await?.as_deref() != Some(request.result) {
@@ -332,103 +305,159 @@ impl ReadRepository {
             queue_entry: queue_entry.unwrap_or_default(),
             payload: request.payload,
         });
-        self.publish_event(executable, event, pin.as_deref(), fork_branch)
-            .await
+        let ((), (), (event, intent)) = tokio::try_join!(
+            objects.check_publication_ancestry(request.before, request.result),
+            self.check_receive_hooks(),
+            stage_publication_intent(&self.root, event)
+        )?;
+        Ok(PreparedPublication {
+            repo: self,
+            intent,
+            event,
+            pin,
+            fork: fork_branch,
+        })
     }
 
-    pub(crate) async fn publish_event(
-        &self,
-        executable: &Path,
-        event: ReceivedPush,
-        pin: Option<&str>,
-        fork_branch: Option<(&ReadRepository, &str)>,
-    ) -> Result<ReceivedPush> {
-        event.validate()?;
+    pub(crate) async fn publish_initial_event(&self, event: ReceivedPush) -> Result<ReceivedPush> {
+        ensure!(
+            event.initialization.is_some(),
+            "expected repository initialization"
+        );
+        let ((), (event, intent)) = tokio::try_join!(
+            self.check_receive_hooks(),
+            stage_publication_intent(&self.root, event)
+        )?;
+        PreparedPublication {
+            repo: self,
+            event,
+            intent,
+            pin: None,
+            fork: None,
+        }
+        .publish()
+        .await
+    }
+
+    async fn start_publication<'a>(
+        &'a self,
+        publication: PreparedPublication<'a>,
+    ) -> Result<StartedPublication<'a>> {
+        let PreparedPublication {
+            event,
+            intent,
+            pin,
+            fork: fork_branch,
+            ..
+        } = publication;
         let [update] = event.updates.as_slice() else {
             anyhow::bail!("branch publication requires one update");
         };
         ensure!(
-            executable.is_absolute() && !event.pusher.is_empty(),
+            !event.pusher.is_empty(),
             "missing branch publication identity"
         );
-        if event.initialization.is_none() {
-            self.check_publication_ancestry(&update.before, &update.after)
-                .await?;
-        }
-        self.check_receive_hooks().await?;
-
-        let root = self.root.clone();
-        let hooks = spawn_blocking(move || create_receive_hooks(&root)).await??;
-        let journal = self.root.join(".forged-push-outbox");
         let fork_verification = match fork_branch {
             Some((fork, branch)) => {
                 Some(verify_fork_branch(fork, branch, &update.verify_sha).await?)
             }
             None => None,
         };
-        let fenced = !event.prepared;
-        let journal_lock = Arc::new(write_publication_intent(&journal, &event, fenced).await?);
-        // Git's prepared hook records actual updates in the shared per-ref
-        // journal. It emits no ref change for a verify-only merge.
-        let receipt = (!fenced).then(|| format!("{JOURNAL_REFS}{}", event.id));
-        // Queue entries retain both tips as parents of the published candidate.
-        // Direct merges also need to retain the original commits after squash or rebase.
+        let (mut process, reader) = crate::read_process::launch(|| {
+            let reader = if event.merge.is_some() {
+                self.start_ref_reader()?
+            } else {
+                None
+            };
+            Ok((self.spawn_ref_transaction()?, reader))
+        })
+        .await?;
+        if let Some(verification) = fork_verification {
+            process.hold_source_verification(verification);
+        }
+        Ok(StartedPublication {
+            ready: ReadyPublication {
+                repo: self,
+                event,
+                intent,
+                process,
+            },
+            reader,
+            pin,
+        })
+    }
+
+    async fn lock_publication<'a>(
+        &'a self,
+        publication: StartedPublication<'a>,
+    ) -> Result<ReadyPublication<'a>> {
+        let StartedPublication {
+            mut ready,
+            reader,
+            pin,
+        } = publication;
+        let event = &ready.event;
+        let update = &event.updates[0];
+        let pin = pin.as_deref();
+        let receipt = event
+            .prepared
+            .then(|| format!("{JOURNAL_REFS}{}", event.id));
         let direct_pull = event
             .merge
             .as_ref()
             .filter(|m| m.queue_entry == 0)
             .map(|m| m.pr_id);
         let transaction = publication_command(update, receipt.as_deref(), pin, direct_pull);
-        let mut hooks_config = OsString::from("core.hooksPath=");
-        hooks_config.push(hooks.path());
-        let mut command = command_for_path(&self.path);
-        command.arg("-c").arg(hooks_config).args([
-            "-c",
-            "hook.reference-transaction.enabled=true",
-            "update-ref",
-            "--no-deref",
-            "--stdin",
-        ]);
-        command
-            .stdin(Stdio::piped())
-            .env("FORGED_REF_JOURNAL", &journal)
-            .env("FORGED_REF_EXECUTABLE", executable)
-            .env("FORGED_REPO_ID", self.id.to_string())
-            .env("FORGED_LITERAL_REF", &update.name)
-            .env("FORGED_PUSHER", &event.pusher);
-        if fenced {
-            command
-                .env("FORGED_DIRECT_EVENT_ID", &event.id)
-                .env("FORGED_PUSH_RECEIVE_ID", &event.id);
-        } else {
-            command
-                .env_remove("FORGED_DIRECT_EVENT_ID")
-                .env_remove("FORGED_PUSH_RECEIVE_ID");
+        let prepared = timeout(
+            PUBLISH_TIMEOUT,
+            ready.process.prepare_ref_transaction(&transaction),
+        )
+        .await
+        .context("Git reference preparation timed out")??;
+        if event.merge.is_some()
+            && !matches!(self.read_ref_tips(&update.name, &update.verify_ref, reader).await?,
+                         Some([base, head]) if base == update.before && head == update.verify_sha)
+        {
+            return Err(PublicationError::RefChanged.into());
         }
-        let mut process = self.spawn(command)?;
-        if let Some(verification) = fork_verification {
-            process.hold_source_verification(verification);
+        if !prepared {
+            if let Some(pin) = pin
+                && self.queue_candidate_oid(pin).await?.as_deref() != Some(update.after.as_str())
+            {
+                return Err(PublicationError::CandidateChanged.into());
+            }
+            if event.initialization.is_some()
+                && self.direct_ref_object_id(&update.name).await?.is_some()
+            {
+                return Err(PublicationError::RefChanged.into());
+            }
+            anyhow::bail!("Git rejected reference preparation");
         }
-        process.hold_temporary_directory(hooks);
-        // Retain the intent's inode lock in both this call and Git's
-        // cancellation cleanup until Git is reaped.
+        Ok(ready)
+    }
+
+    async fn publish_event(&self, publication: ReadyPublication<'_>) -> Result<ReceivedPush> {
+        let ReadyPublication {
+            event,
+            intent,
+            process,
+            ..
+        } = publication;
+        let repository = self.as_ref().to_owned();
+        let staged = spawn_blocking(move || {
+            let lock = if event.prepared {
+                intent.publish()?
+            } else {
+                intent.publish_direct(&repository, &event)?
+            };
+            Ok::<_, anyhow::Error>((process, event, Arc::new(lock)))
+        });
+        let (mut process, event, journal_lock) = timeout(PUBLISH_TIMEOUT, staged)
+            .await
+            .context("Git journal write timed out")?
+            .context("publish Git journal intent")??;
         process.hold_publication_lock(Arc::clone(&journal_lock));
-        let mut committing = false;
-        let completed = timeout(PUBLISH_TIMEOUT, async {
-            let mut input = process
-                .take_stdin()
-                .context("publication input unavailable")?;
-            // Older Git buffers the prepare reply when stdout is a pipe.
-            // The prepared hook verifies the target while Git holds the ref locks.
-            committing = true;
-            input.write_all(transaction.as_bytes()).await?;
-            drop(input);
-            Ok::<_, anyhow::Error>(process.wait().await?)
-        })
-        .await;
-        // Hold the caller's authorization transaction until Git has stopped.
-        // Killing the child asynchronously would allow it to commit while
-        // reviewer and membership locks are already being released.
+        let completed = timeout(PUBLISH_TIMEOUT, process.commit_ref_transaction()).await;
         let reaped = if matches!(completed, Ok(Ok(_))) {
             true
         } else {
@@ -440,63 +469,26 @@ impl ReadRepository {
         let succeeded = completed
             .as_ref()
             .is_ok_and(|status| status.as_ref().is_ok_and(|status| status.success()));
-        let confirmed = if reaped && fenced {
-            finish_direct_intent(&journal, self.as_ref(), &event, succeeded).await
-        } else {
-            false
-        };
-        if succeeded || confirmed {
+        if reaped && !event.prepared {
+            let journal = self.root.join(".forged-push-outbox");
+            return finish_direct_intent(&journal, self.as_ref(), event, succeeded).await;
+        }
+        if succeeded {
             return Ok(event);
         }
-        // The verify-only path still has a receipt. A changed branch by
-        // itself is never evidence for our publication.
-        if reaped {
+        if reaped && event.prepared {
+            let receipt = format!("{JOURNAL_REFS}{}", event.id);
+            let update = &event.updates[0];
             let state = timeout(REF_TIMEOUT, async {
                 tokio::try_join!(
-                    async {
-                        match receipt.as_deref() {
-                            Some(receipt) => self.direct_ref_object_id(receipt).await,
-                            None => Ok(None),
-                        }
-                    },
-                    self.direct_ref_object_id(&update.name),
-                    async {
-                        if update.verify_ref.is_empty() {
-                            Ok(true)
-                        } else {
-                            Ok(self
-                                .direct_ref_object_id(&update.verify_ref)
-                                .await?
-                                .as_deref()
-                                == Some(update.verify_sha.as_str()))
-                        }
-                    },
-                    async {
-                        match pin {
-                            Some(pin) => self.queue_candidate_oid(pin).await,
-                            None => Ok(Some(update.after.clone())),
-                        }
-                    },
+                    self.direct_ref_object_id(&receipt),
+                    self.direct_ref_object_id(&update.name)
                 )
             })
             .await;
-            if let Ok(Ok((receipt, target, source_unchanged, pinned))) = state {
-                if receipt.as_deref() == Some(update.after.as_str())
-                    && target.as_deref() == Some(update.after.as_str())
-                {
-                    return Ok(event);
-                }
-                if !committing
-                    && receipt.is_none()
-                    && target.as_deref() != Some(update.after.as_str())
-                {
-                    if !source_unchanged || target.as_deref() != Some(update.before.as_str()) {
-                        return Err(PublicationError::RefChanged.into());
-                    }
-                    if pinned.as_deref() != Some(update.after.as_str()) {
-                        return Err(PublicationError::CandidateChanged.into());
-                    }
-                }
+            if matches!(state, Ok(Ok((Some(receipt), Some(target)))) if receipt == update.after && target == update.after)
+            {
+                return Ok(event);
             }
         }
         Err(PublicationError::OutcomeUnknown { event_id: event.id }.into())
@@ -531,22 +523,22 @@ fn full_branch_ref(branch: &str) -> Option<String> {
     valid_branch_name(branch).then(|| format!("refs/heads/{branch}"))
 }
 
-async fn write_publication_intent(
-    directory: &Path,
-    event: &ReceivedPush,
-    fenced: bool,
-) -> Result<fs::File> {
-    let directory = directory.to_owned();
-    let event = event.clone();
+async fn stage_publication_intent(
+    root: &Path,
+    event: ReceivedPush,
+) -> Result<(ReceivedPush, StagedRecord)> {
+    event.validate()?;
+    let directory = root.join(".forged-push-outbox");
     spawn_blocking(move || {
         ensure!(
             directory.is_absolute() && fs::symlink_metadata(&directory)?.is_dir(),
             "invalid Git publication journal directory"
         );
-        if fenced {
-            persist_direct_intent(&directory, &event)
+        if !event.prepared {
+            stage_direct_intent(&directory, event)
         } else {
-            persist_locked(&directory, &format!("{}.ref", event.id), &event)
+            let intent = stage_locked(&directory, &format!("{}.ref", event.id), &event)?;
+            Ok((event, intent))
         }
     })
     .await
@@ -556,34 +548,26 @@ async fn write_publication_intent(
 async fn finish_direct_intent(
     journal: &Path,
     repository: &Path,
-    event: &ReceivedPush,
+    event: ReceivedPush,
     succeeded: bool,
-) -> bool {
+) -> Result<ReceivedPush> {
     let journal = journal.to_owned();
     let repository = repository.to_owned();
-    let event = event.clone();
-    match spawn_blocking(move || {
-        let confirmed = !succeeded
-            && confirm_direct_publication(&journal, &repository, &event).unwrap_or_else(|error| {
-                eprintln!("could not confirm Git publication {}: {error:#}", event.id);
-                false
-            });
-        if let Err(error) = remove_direct_intent(&journal, &event.id) {
-            eprintln!(
-                "could not remove Git publication intent {}: {error:#}",
-                event.id
-            );
-        }
-        confirmed
+    let event_id = event.id.clone();
+    let finished = spawn_blocking(move || {
+        let confirmed = confirm_direct_publication(&journal, &repository, &event, succeeded);
+        (event, confirmed)
     })
-    .await
-    {
-        Ok(confirmed) => confirmed,
-        Err(error) => {
-            eprintln!("could not reconcile Git publication intent: {error}");
-            false
+    .await;
+    if let Ok((event, confirmed)) = finished {
+        if let Err(error) = &confirmed {
+            eprintln!("could not confirm Git publication {event_id}: {error:#}");
+        }
+        if succeeded || matches!(confirmed, Ok(true)) {
+            return Ok(event);
         }
     }
+    Err(PublicationError::OutcomeUnknown { event_id }.into())
 }
 
 fn publication_command(
@@ -619,6 +603,6 @@ fn publication_command(
         format!("option no-deref\ncreate {receipt} {}\n", update.after)
     });
     format!(
-        "start\n{verify_source}{verify_candidate}option no-deref\n{target}\n{create_receipt}{snapshot}prepare\ncommit\n",
+        "start\n{verify_source}{verify_candidate}option no-deref\n{target}\n{create_receipt}{snapshot}prepare\n",
     )
 }

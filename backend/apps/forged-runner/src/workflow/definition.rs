@@ -36,6 +36,7 @@ pub struct WorkflowDefinition {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct WorkflowJob {
+    pub(super) lfs: crate::lfs::Selection,
     #[serde(rename = "name")]
     _name: Option<String>,
     #[serde(rename = "if", deserialize_with = "present")]
@@ -173,6 +174,7 @@ impl WorkflowDefinition {
                 job.when
             );
             ensure!(!job.steps.is_empty(), "job {name:?} has no steps");
+            job.lfs.patterns(&job.steps)?;
             validate_step_conditions(&job.steps).with_context(|| format!("job {name:?}"))?;
             let mut count = 1usize;
             if let Some(strategy) = &job.strategy {

@@ -117,6 +117,11 @@ impl Agent {
             docker::start(&tx.previous).await?
         }
         self.wait_ready(&tx.previous).await?;
+        if tx.server_run.is_some() {
+            self.api
+                .verify_revision(previous.deployed().context("missing previous revision")?)
+                .await?;
+        }
         self.api.verify_home(&self.web).await?;
         for (marker, run) in [(SERVER_FAILED, tx.server_run), (WEB_FAILED, tx.web_run)] {
             if let Some(id) = run {
@@ -163,6 +168,16 @@ impl Agent {
             docker::start(&id).await?
         }
         self.wait_ready(&id).await?;
+        if let Some(image) = image {
+            let candidate = self.container().await?;
+            ensure!(
+                candidate.id == id && candidate.raw["Image"] == image,
+                "candidate image changed"
+            );
+            self.api
+                .verify_revision(candidate.deployed().context("missing server revision")?)
+                .await?;
+        }
         self.api.verify_home(&self.web).await?;
         self.finish()?;
         if let Some(sha) = web {
@@ -227,9 +242,31 @@ impl Agent {
         let web = active(&self.web)?;
         self.api.verify_home(&self.web).await?;
         let snapshot = self.api.snapshot().await?;
+        let deployed = c.deployed().context("missing server revision")?;
+        self.api.verify_revision(deployed).await?;
+        let run = snapshot
+            .backend
+            .as_ref()
+            .context("missing backend pipeline")?;
+        ensure!(
+            self.api.migrations_match(deployed, &run.commit_sha).await?
+                && docker::schema_ready(&docker::deployed_schema(&c).await?),
+            "database change requires manual backup and upgrade"
+        );
         println!(
             "agent={}",
             option_env!("FORGED_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+        );
+        ensure!(
+            snapshot
+                .web
+                .as_ref()
+                .is_some_and(|web| web.commit_sha == run.commit_sha),
+            "server and Web candidates have different revisions"
+        );
+        ensure!(
+            web == deployed,
+            "server and Web are running different revisions"
         );
         for run in [snapshot.backend.as_ref(), snapshot.web.as_ref()] {
             let run = run.context("missing deployment pipeline")?;
@@ -239,15 +276,11 @@ impl Agent {
                 .context("no verified artifact for main")?;
             println!("verified {} #{} {}", run.workflow, run.id, run.commit_sha);
         }
-        println!(
-            "main={} server={} web={web}",
-            snapshot.head,
-            c.deployed().context("missing revision")?
-        );
+        println!("main={} server={} web={web}", snapshot.head, deployed);
         Ok(())
     }
-    fn eligible(&self, run: Option<&Run>) -> Result<bool> {
-        let Some(run) = run.filter(|r| r.status == "success") else {
+    fn eligible(&self, run: &Run) -> Result<bool> {
+        if run.status != "success" {
             return Ok(false);
         };
         let marker = self
@@ -255,6 +288,16 @@ impl Agent {
             .state
             .join(if run.web() { WEB_FAILED } else { SERVER_FAILED });
         Ok(!marker.try_exists()? || fs::read_to_string(marker)?.trim() != run.id.to_string())
+    }
+    fn block_upgrade(&self, run: &Run, reason: &str) -> Result<()> {
+        save(
+            &self.config.state.join(SERVER_FAILED),
+            run.id.to_string().as_bytes(),
+        )?;
+        anyhow::bail!(
+            "pipeline #{}: {reason}, manual backup and upgrade required",
+            run.id
+        )
     }
     pub async fn update(&self) -> Result<()> {
         let current = self.container().await?;
@@ -264,39 +307,21 @@ impl Agent {
         current.options(&self.config, &self.web)?;
         let old = active(&self.web)?;
         let s = self.api.snapshot().await?;
-        let backend = s
-            .backend
-            .as_ref()
-            .filter(|r| Some(r.commit_sha.as_str()) != current.deployed());
-        let web = s.web.as_ref().filter(|r| r.commit_sha != old);
-        let paired = web
-            .zip(backend)
-            .is_some_and(|(w, b)| w.commit_sha == b.commit_sha);
-        let server_ok = self.eligible(backend)?;
-        let web_ok = self.eligible(web)?;
-        if paired && !(server_ok && web_ok) {
+        let (Some(backend), Some(web)) = (&s.backend, &s.web) else {
+            return Ok(());
+        };
+        if backend.commit_sha != web.commit_sha
+            || !self.eligible(backend)?
+            || !self.eligible(web)?
+        {
             return Ok(());
         }
-        if !paired && web_ok {
-            let result = self.deploy(&current, &old, &s, None, web).await;
-            if !server_ok || self.transaction_path().try_exists()? {
-                return result;
-            }
-            if let Err(error) = result {
-                eprintln!("Web deployment: {error:#}")
-            }
-        }
-        if !server_ok {
+        let server = (Some(backend.commit_sha.as_str()) != current.deployed()).then_some(backend);
+        let site = (web.commit_sha != old).then_some(web);
+        if server.is_none() && site.is_none() {
             return Ok(());
         }
-        self.deploy(
-            &current,
-            &active(&self.web)?,
-            &s,
-            backend,
-            web.filter(|_| paired),
-        )
-        .await
+        self.deploy(&current, &old, &s, server, site).await
     }
     async fn deploy(
         &self,
@@ -307,6 +332,11 @@ impl Agent {
         web: Option<&Run>,
     ) -> Result<()> {
         let image = if let Some(run) = server {
+            let deployed = current.deployed().context("missing server revision")?;
+            self.api.verify_revision(deployed).await?;
+            if !self.api.migrations_match(deployed, &run.commit_sha).await? {
+                return self.block_upgrade(run, "PostgreSQL migrations changed");
+            }
             if docker::drain(&current.id).await?.is_none() {
                 return Ok(());
             }
@@ -314,15 +344,7 @@ impl Agent {
                 return Ok(());
             };
             let tag = format!("{}-ci:{}", self.config.service, run.commit_sha);
-            docker::build(work.path(), &run.commit_sha, &tag).await?;
-            if !docker::schema_matches(current, &tag).await? {
-                save(
-                    &self.config.state.join(SERVER_FAILED),
-                    run.id.to_string().as_bytes(),
-                )?;
-                anyhow::bail!("database change requires manual backup and upgrade")
-            }
-            Some(tag)
+            Some(docker::build(work.path(), &run.commit_sha, &tag).await?)
         } else {
             None
         };
@@ -338,6 +360,11 @@ impl Agent {
                 fs::remove_dir_all(&destination)?
             }
             fs::rename(site, destination)?;
+        }
+        if let (Some(run), Some(image)) = (server, image.as_deref())
+            && !docker::schema_matches(current, image).await?
+        {
+            return self.block_upgrade(run, "incompatible database schema status");
         }
         let _guard = self.transition.lock().await;
         if self.api.snapshot().await? != *s {
@@ -386,10 +413,14 @@ mod tests {
                 == 2,
             "test requires loopback ports"
         );
-        agent.api.snapshot().await?;
-        let image = current.raw["Config"]["Image"]
-            .as_str()
-            .context("missing image")?;
+        let snapshot = agent.api.snapshot().await?;
+        let image = current.raw["Image"].as_str().context("missing image")?;
+        let revision = current.deployed().context("missing image revision")?;
+        agent.api.verify_revision(revision).await?;
+        ensure!(
+            snapshot.head != revision && agent.api.verify_revision(&snapshot.head).await.is_err(),
+            "accepted a different live revision"
+        );
         ensure!(
             docker::schema_matches(&current, image).await?,
             "unexpected schema drift"
@@ -439,6 +470,11 @@ mod tests {
                 && !agent.config.state.join(SERVER_FAILED).exists()
                 && !agent.config.state.join(WEB_FAILED).exists(),
             "unfinished deployment"
+        );
+        let next = agent.container().await?;
+        ensure!(
+            next.options(&agent.config, &agent.web)? == options,
+            "container resource configuration changed"
         );
         agent.api.snapshot().await?;
         Ok(())

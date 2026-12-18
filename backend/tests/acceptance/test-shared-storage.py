@@ -3,9 +3,10 @@
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, ExitStack
+from contextlib import closing, contextmanager, ExitStack
 import hashlib
 import http.cookiejar
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -16,10 +17,11 @@ from shlex import quote
 from shutil import which
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
-from threading import Event, Thread
+from threading import Barrier, Event, Thread, local as thread_local
 import time
 from urllib.error import HTTPError
 from urllib.parse import parse_qsl, quote as quote_path, unquote, urlencode, urlsplit
@@ -60,7 +62,8 @@ class Client:
         self.jar = http.cookiejar.CookieJar()
         self.http = build_opener(HTTPCookieProcessor(self.jar))
 
-    def request(self, method, path, body=None, auth=None, expected=(200,), extra_headers=None, return_headers=False):
+    def request(self, method, path, body=None, auth=None, expected=(200,), extra_headers=None, return_headers=False,
+                return_status=False):
         headers = dict(extra_headers or {})
         if auth:
             headers["Authorization"] = auth
@@ -81,6 +84,8 @@ class Client:
                 expected = (expected,)
             if response.status not in expected:
                 raise RuntimeError(f"{method} {path}: HTTP {response.status}")
+            if return_status:
+                return response.status
             if return_headers:
                 return response.headers
             if response.status == 204:
@@ -209,6 +214,73 @@ def verify_organization_git_quota():
             assert git(checkout, basic, "ls-remote", limited, "refs/heads/main").stdout.split()[0] == sha
             git(checkout, basic, "push", "-q", limited, ":refs/tags/v1")
     print("Git storage quota verified: branch and tag growth rejected, another organization could push, raising the quota admitted the push, and a browser edit could not grow the capped repository.")
+
+
+def verify_agent(image, test_binary, homepage):
+    name = "forged-agent-test-" + secrets.token_hex(6)
+    network, volume = name + "-net", name + "-data"
+    database = name + "-pg"
+    http, ssh = port(), port()
+    env = dict(os.environ, POSTGRES_USER="postgres", POSTGRES_DB="forge_test",
+               POSTGRES_PASSWORD=secrets.token_hex(24), FORGED_POSTGRES_PASSWORD=secrets.token_hex(24))
+    env["FORGED_DATABASE_URL"] = f"postgres://forged:{env['FORGED_POSTGRES_PASSWORD']}@{database}/forge_test?sslmode=disable"
+
+    def docker(*args, check=True, body=None):
+        return subprocess.run(["docker", "--host", "unix:///var/run/docker.sock", *args], check=check,
+                              env=env, text=True, input=body, stdout=subprocess.PIPE, timeout=120).stdout.strip()
+
+    with tempfile.TemporaryDirectory(prefix=name) as directory, ExitStack() as cleanup:
+        state = Path(directory)
+        web = state / "web"
+        web.mkdir(mode=0o755)
+        for path in (ROOT / "web/index.html", Path(homepage)):
+            content = path.read_bytes()
+            revision = hashlib.sha256(content).hexdigest()
+            site = web / revision
+            site.mkdir(mode=0o755)
+            (site / "index.html").write_bytes(content)
+            if not (web / "current").exists():
+                (web / "current").symlink_to(revision)
+        docker("network", "create", network)
+        cleanup.callback(docker, "network", "rm", network)
+        docker("volume", "create", volume)
+        cleanup.callback(docker, "volume", "rm", volume)
+        docker("run", "-d", "--rm", "--name", database, "--network", network, "-e", "POSTGRES_USER",
+               "-e", "POSTGRES_DB", "-e", "POSTGRES_PASSWORD", "postgres:16-alpine")
+        cleanup.callback(docker, "rm", "-f", database)
+        until(lambda: "accepting connections" in docker("exec", database, "pg_isready", "-h", "127.0.0.1",
+                                                       "-U", "postgres", check=False))
+        docker("exec", "-i", "-e", "FORGED_POSTGRES_PASSWORD", database, "sh", "-s",
+               body=(ROOT / "deploy/postgres-init.sh").read_text())
+        original = docker("run", "-d", "--name", name, "--network", network,
+                          "--memory", "768m", "--cpus", "1.5", "--pids-limit", "256",
+                          "-p", f"127.0.0.1:{http}:8080", "-p", f"127.0.0.1:{ssh}:2222",
+                          "-v", f"{volume}:/data", "-v", f"{web}:/srv/forged-web:ro",
+                          "-e", "FORGED_DB_DRIVER=postgres", "-e", "FORGED_DATABASE_URL",
+                          "-e", "FORGED_BACKUP_SCHEDULE_HOURS=0", "-e", "FORGED_REPOSITORY_LAYOUT=id",
+                          "-e", "FORGED_WEB_DIR=/srv/forged-web/current", image, "serve", "--migrate")
+
+        def remove_containers():
+            for container in [name, name + "-previous-" + original[:12], name + "-candidate-" + original[:12]]:
+                if docker("ps", "-aq", "--filter", f"name=^/{container}$"):
+                    docker("rm", "-f", container)
+
+        cleanup.callback(remove_containers)
+        client = Client(f"http://127.0.0.1:{http}")
+        until(client.ready)
+        client.request("POST", "/api/setup/init", {
+            "username": "admin", "email": "admin@example.test", "password": secrets.token_hex(24),
+        })
+        client.request("POST", "/api/repos", {"name": "shared", "is_private": True}, expected=201)
+        token = client.request("POST", "/api/user/tokens", {"name": name, "scopes": ["repo"]}, expected=201)["plain"]
+        (state / "forge-token").write_text(token)
+        client.request("POST", "/api/repos/admin/shared/init", {"branch": "main"}, expected=201)
+        test_env = {k: v for k, v in os.environ.items() if not k.startswith("FORGED_")}
+        test_env.update(FORGED_UPDATE_SERVICE=name, FORGED_UPDATE_HTTP_PORT=str(http), FORGED_UPDATE_SSH_PORT=str(ssh),
+                        FORGED_UPDATE_REPOSITORY="shared", STATE_DIRECTORY=directory, CREDENTIALS_DIRECTORY=directory)
+        subprocess.run([test_binary, "--ignored", "--exact", "deploy::tests::isolated_deployment"],
+                       env=test_env, check=True, timeout=240)
+        assert client.request("GET", "/") == Path(homepage).read_bytes()
 
 
 def verify_compose(image, driver):
@@ -482,8 +554,11 @@ jobs:
         "-c", "tag.gpgSign=false", "tag", "-a", "release/v1", "-m", "Release v1")
     annotated_oid = git(checkout, admin_basic, "rev-parse", "refs/tags/release/v1").stdout.strip()
     remote = second.base + f"/admin/{name}.git"
-    refused = git(checkout, writer_basic, "push", remote, "refs/tags/release/v1", check=False)
+    additional = ("refs/heads/tag-preview", "refs/tags/trial")
+    refused = git(checkout, writer_basic, "push", "--atomic", remote,
+                  *("HEAD:" + ref for ref in additional), "refs/tags/release/v1", check=False)
     assert refused.returncode and "protected tag" in refused.stderr, refused.stderr
+    assert not git(checkout, writer_basic, "ls-remote", remote, *additional, "refs/tags/release/v1").stdout
     git(checkout, admin_basic, "push", remote, "refs/tags/release/v1")
 
     key = root / "tag-writer-key"
@@ -781,6 +856,227 @@ def upload_lfs(client, auth, payload, repo="admin/shared"):
     return path
 
 
+def asset_mib():
+    mib = int(os.environ.get("FORGED_TEST_LFS_MIB", "1"))
+    if not 1 <= mib <= 5120:
+        raise ValueError("FORGED_TEST_LFS_MIB must be in 1..5120")
+    return mib
+
+
+def verify_lfs_batch(admin, peer, root):
+    repo = admin.request("POST", "/api/repos", {"name": "textures", "is_private": True}, expected=201)
+    token = admin.request("POST", "/api/user/tokens", {"name": "LFS batch", "scopes": ["repo"]}, expected=201)
+    auth = "Basic " + base64.b64encode(f"admin:{token['plain']}".encode()).decode()
+    objects = "/admin/textures.git/info/lfs/objects/"
+    weights = (1, 1, 2, 4, 8, 16, 32, 64)
+    total = asset_mib() << 20
+    unit = total // (128 * sum(weights))
+    repeated = secrets.token_bytes(128)
+    client = Client(peer.base)
+    worker = thread_local()
+
+    def connect():
+        worker.writer = Client(admin.base)
+        worker.reader = Client(peer.base)
+
+    def upload(payload):
+        oid = hashlib.sha256(payload).hexdigest()
+        worker.writer.request("PUT", objects + oid, payload, auth)
+        return {"oid": oid, "size": len(payload)}
+
+    def upload_random(weight):
+        return upload(secrets.token_bytes(unit * weight))
+
+    with ThreadPoolExecutor(max_workers=16, initializer=connect) as pool:
+        began = time.monotonic()
+        entries = list(pool.map(upload_random, weights * 128))
+        upload_elapsed = time.monotonic() - began
+        assert sum(entry["size"] for entry in entries) == total
+        entries.append(pool.submit(upload, repeated).result())
+        assert pool.submit(upload, repeated).result() == entries[-1]
+        request = {"operation": "download", "objects": [*entries, entries[0],
+                   dict(entries[1], oid=entries[1]["oid"].upper()), dict(entries[2], size=0),
+                   {"oid": "f" * 64, "size": 1}, {"oid": "invalid", "size": 1}]}
+        client.request("POST", objects + "batch", request, expected=(401, 404))
+        uploaded = client.request("POST", objects + "batch", {"operation": "upload", "objects": entries}, auth)
+        assert uploaded["objects"] == entries
+        durations = []
+        for _ in range(9):
+            began = time.monotonic()
+            result = client.request("POST", objects + "batch", request, auth)
+            durations.append(time.monotonic() - began)
+        rows = result["objects"]
+        assert result["transfer"] == "basic" and len(rows) == len(entries) + 5
+        assert rows[-5:-3] == rows[:2]
+        assert [row["error"]["code"] for row in rows[-3:]] == [422, 404, 422]
+
+        def download(index):
+            row = rows[index]
+            assert (row["oid"], row["size"]) == (entries[index]["oid"], entries[index]["size"])
+            action = row["actions"]["download"]
+            assert action["href"] == peer.base + objects + row["oid"]
+            assert action["header"]["Authorization"] == auth
+            target = objects + row["oid"]
+            if index == len(entries) - 1:
+                client.request("HEAD", target, auth=auth)
+                client.request("GET", target, auth=auth, extra_headers={"Range": "bytes=999-"}, expected=416)
+                return
+            verify_lfs_download(worker.reader, target, auth, row["oid"])
+
+        began, cpu = time.monotonic(), time.process_time()
+        list(pool.map(download, range(len(entries))))
+        elapsed = time.monotonic() - began
+        print(f"LFS client cpu_s={time.process_time() - cpu:.2f}", flush=True)
+    print(f"LFS batch objects={len(entries)} bytes={total} median_ms={sorted(durations)[4] * 1000:.2f} "
+          f"uploads_s={upload_elapsed:.2f} downloads_s={elapsed:.2f}", flush=True)
+    texture, size, oid = make_asset(root, 16)
+    send_asset(client, objects + oid, auth, texture)
+    with closing(HTTPConnection(urlsplit(peer.base).netloc, timeout=30)) as partial:
+        partial.connect()
+        partial.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        partial.request("GET", objects + oid, headers={"Authorization": auth})
+        with partial.getresponse() as response:
+            assert response.status == 200 and response.length == size
+            assert len(response.read(1)) == 1
+    return repo["id"], entries[-1]["oid"], oid, len(entries) - 1
+
+
+def verify_download_records(root, env, repo_id, untouched, interrupted, completed):
+    query = (f"SELECT count(*), sum(CASE WHEN oid IN ('{untouched}','{interrupted}') THEN 1 ELSE 0 END), "
+             "count(DISTINCT last_used_at) FROM lfs_objects "
+             f"WHERE repo_id={int(repo_id)} AND last_used_at <> ''")
+    if env["FORGED_DB_DRIVER"] == "sqlite":
+        with closing(sqlite3.connect(f"file:{root}/node/forged.db?mode=ro", uri=True)) as connection:
+            counts = connection.execute(query).fetchone()
+    else:
+        _, pg = postgres_commands(env)
+        result = pg("psql", env["FORGED_DATABASE_URL"], "-XAtq", "-c", query, capture=True)
+        counts = tuple(map(int, result.split("|")))
+    assert counts[:2] == (completed, 0), counts
+    print(f"LFS access records={completed} timestamps={counts[2]}", flush=True)
+
+
+def make_asset(root, mib=None):
+    texture = root / "texture.bin"
+    digest = hashlib.sha256()
+    if mib is None:
+        mib = asset_mib()
+    with texture.open("wb") as file:
+        for _ in range(mib):
+            block = secrets.token_bytes(1 << 20)
+            file.write(block)
+            digest.update(block)
+    size, oid = texture.stat().st_size, digest.hexdigest()
+    return texture, size, oid
+
+
+def send_asset(client, path, auth, texture, start=None):
+    with texture.open("rb") as file:
+        if start is not None:
+            start.wait()
+        client.request("PUT", path, file, auth, extra_headers={"Content-Length": str(texture.stat().st_size)})
+
+
+def verify_lfs_download(client, path, auth, oid, texture=None, offset=None):
+    headers = {"Authorization": auth}
+    if offset is not None:
+        headers.update({"Range": f"bytes={offset}-", "If-Range": f'"{oid}"'})
+    received = hashlib.sha256()
+    with client.http.open(Request(client.base + path, headers=headers), timeout=90) as response:
+        if offset is None:
+            assert response.status == 200
+        else:
+            size = texture.stat().st_size
+            assert response.status == 206 and response.headers["Content-Range"] == f"bytes {offset}-{size - 1}/{size}"
+            with texture.open("rb") as local:
+                while offset:
+                    block = local.read(min(1 << 20, offset))
+                    assert block
+                    received.update(block)
+                    offset -= len(block)
+        while block := response.read(1 << 20):
+            received.update(block)
+    assert received.hexdigest() == oid
+
+
+def verify_lfs_concurrency(admin, peer, root):
+    count = 8
+    storage = "/api/orgs/assets/storage"
+    objects = "/assets/game.git/info/lfs/objects/"
+    admin.request("POST", "/api/orgs", {"name": "assets"}, expected=201)
+    admin.request("POST", "/api/repos", {"owner": "assets", "name": "game", "is_private": True}, expected=201)
+    members = []
+    for i in range(count):
+        name, password = f"artist-{i}", secrets.token_hex(16)
+        admin.request("POST", "/api/admin/users", {
+            "username": name, "email": f"{name}@example.test", "password": password,
+        }, expected=201)
+        admin.request("POST", "/api/orgs/assets/members", {"username": name, "role": "admin"}, expected=204)
+        member = Client(admin.base)
+        member.request("POST", "/api/auth/login", {"username": name, "password": password})
+        token = member.request("POST", "/api/user/tokens", {"name": "Git LFS", "scopes": ["repo"]}, expected=201)
+        members.append("Basic " + base64.b64encode(f"{name}:{token['plain']}".encode()).decode())
+
+    texture, size, oid = make_asset(root)
+    path = objects + oid
+    admin.request("PUT", storage, {"quota_bytes": size}, expected=204)
+    start = Barrier(count + 1, timeout=15)
+
+    def transfer(index):
+        client, auth = Client(peer.base if index % 2 else admin.base), members[index]
+        target = objects + (oid.upper() if index % 2 else oid)
+        send_asset(client, target, auth, texture, start)
+        client = Client(admin.base if index % 2 else peer.base)
+        batch = client.request("POST", objects + "batch", {
+            "operation": "upload", "objects": [{"oid": oid, "size": size}],
+        }, auth)
+        assert batch["objects"] == [{"oid": oid, "size": size}], batch
+        offset = index * size // count
+        verify_lfs_download(client, path, auth, oid, texture, offset)
+
+    with closing(HTTPConnection(urlsplit(admin.base).netloc, timeout=30)) as first:
+        first.putrequest("PUT", path)
+        first.putheader("Authorization", members[0])
+        first.putheader("Content-Length", "2")
+        first.endheaders(b"x")
+        staging = root / "node" / "lfs"
+        until(lambda: any(staging.rglob(".forged-object-*")))
+        with ThreadPoolExecutor(max_workers=count) as pool:
+            transfers = [pool.submit(transfer, index) for index in range(count)]
+            start.wait()
+            first.send(b"x")
+            with first.getresponse() as rejection:
+                assert rejection.status == 422
+            for transfer_result in transfers:
+                transfer_result.result()
+        assert not any(staging.rglob(".forged-object-*"))
+    client = Client(admin.base)
+    client.request("PUT", path, b"corrupt", members[0], expected=422)
+    client.request("GET", path, expected=(401, 404))
+    usage = admin.request("GET", storage)
+    assert usage["lfs_bytes"] == size and usage["reserved_bytes"] == 0, usage
+    admin.request("PUT", storage, {"quota_bytes": size + 8192}, expected=204)
+    start = Barrier(count, timeout=15)
+
+    def compete(index):
+        extra = secrets.token_bytes(8192)
+        client = Client(peer.base if index % 2 else admin.base)
+        target = objects + hashlib.sha256(extra).hexdigest()
+        start.wait()
+        status = client.request("PUT", target, extra, members[index], expected=(200, 507), return_status=True)
+        if status == 507:
+            client.request("GET", target, auth=members[index], expected=404)
+            return False
+        assert client.request("GET", target, auth=members[index]) == extra
+        return True
+
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        assert sum(pool.map(compete, range(count))) == 1
+    usage = admin.request("GET", storage)
+    assert usage["lfs_bytes"] == size + 8192 and usage["reserved_bytes"] == 0, usage
+    print(f"Git LFS verified {count} concurrent writers and resumed reads of {size} bytes at exact quota.", flush=True)
+
+
 def postgres_commands(env):
     pg_bin = os.environ.get("FORGED_TEST_PG_BIN")
     if pg_bin is None:
@@ -873,7 +1169,6 @@ def verify_restore_drill(driver):
     git_repo = "/restore-team/project.git"
     forge_key = "/api/setup/ssh-fingerprint"
     artifact_content = b"pipeline bytes at the recovery point\n"
-    lfs_content = b"LFS bytes at the recovery point\n"
     release_content = b"release bytes at the recovery point\n"
     package_content = b"package bytes at the recovery point\n"
     release_path = "/restore-team/project/releases/download/v1/restore-sample.txt"
@@ -884,6 +1179,10 @@ def verify_restore_drill(driver):
     with tempfile.TemporaryDirectory(prefix=f"forged-restore-drill-{driver}-") as scratch:
         root = Path(scratch)
         data, recovered_data, checkout = root / "original", root / "recovered", root / "checkout"
+        texture, asset_size, oid = make_asset(root)
+        quota = asset_size + (64 << 20)
+        archive_timeout = max(120, asset_size / (16 << 20))
+        lfs_path = f"{git_repo}/info/lfs/objects/{oid}"
         archive = root / "drill.tar.gz"
         password = secrets.token_hex(16)
         with restore_environments(root, driver) as (source_env, target_env):
@@ -899,7 +1198,7 @@ def verify_restore_drill(driver):
                 identities = seed_restore_organizations(original, root)
                 repo_id, basic, bearer, registry = identities["restore-team"]
                 other_id, other_basic, other_bearer, other_registry = identities["other-team"]
-                original.request("PUT", "/api/orgs/restore-team/storage", {"quota_bytes": 67108864}, expected=204)
+                original.request("PUT", "/api/orgs/restore-team/storage", {"quota_bytes": quota}, expected=204)
                 original.request("PUT", repo + "/secret-protection", {"mode": "block"})
                 original.request("POST", repo + "/tag-protections",
                                  {"pattern": "release/*", "allowed_to_create": "administrators"}, expected=201)
@@ -928,8 +1227,8 @@ def verify_restore_drill(driver):
                 credential_client.request("GET", "/api/auth/me", auth="Bearer " + read["plain"], expected=401)
                 key = original.request("GET", forge_key)["fingerprint"]
                 assert key
-                lfs_path = upload_lfs(credential_client, basic, lfs_content, repo="restore-team/project")
-                assert credential_client.request("GET", lfs_path, auth=read_auth) == lfs_content
+                send_asset(credential_client, lfs_path, basic, texture)
+                verify_lfs_download(credential_client, lfs_path, read_auth, oid)
                 original.request("POST", repo + "/releases", {"tag": "v1"}, expected=201)
                 original.request("PUT", repo + "/releases/v1/assets/restore-sample.txt", release_content, expected=201)
                 credential_client.request("PUT", package_path, package_content, auth=registry, expected=201)
@@ -1006,7 +1305,7 @@ def verify_restore_drill(driver):
             if driver == "postgres":
                 cmd.append("--pg-dump")
             began = time.monotonic()
-            subprocess.run([*cmd, str(archive)], env=source_env, check=True, timeout=120)
+            subprocess.run([*cmd, str(archive)], env=source_env, check=True, timeout=archive_timeout)
             backup_elapsed = time.monotonic() - began
             encrypted = archive.with_suffix(".gz.enc")
             assert encrypted.is_file() and not archive.exists()
@@ -1033,7 +1332,7 @@ def verify_restore_drill(driver):
             assert not recovered_data.exists()
             began = time.monotonic()
             for command in restore_commands:
-                subprocess.run(command, env=target_env, check=True, timeout=120)
+                subprocess.run(command, env=target_env, check=True, timeout=archive_timeout)
             assert not (recovered_data / abandoned_receive).exists()
             with server(binary, recovered_data, target_env) as recovered:
                 ready_elapsed = time.monotonic() - began
@@ -1042,7 +1341,8 @@ def verify_restore_drill(driver):
                 assert recovered.request("GET", forge_key)["fingerprint"] == key
                 assert credential_client.request("GET", repo, auth=bearer)["id"] == repo_id
                 assert credential_client.request("GET", "/api/repos/other-team/project", auth=other_bearer)["id"] == other_id
-                assert recovered.request("GET", "/api/orgs/restore-team/storage")["quota_bytes"] == 67108864
+                usage = recovered.request("GET", "/api/orgs/restore-team/storage")
+                assert usage["quota_bytes"] == quota and usage["lfs_bytes"] == asset_size and usage["reserved_bytes"] == 0
                 assert recovered.request("GET", repo + "/secret-protection")["effective_mode"] == "block"
                 rules = recovered.request("GET", repo + "/tag-protections")
                 assert len(rules) == 1 and rules[0]["pattern"] == "release/*"
@@ -1074,7 +1374,8 @@ def verify_restore_drill(driver):
                 assert "Recorded before backup" in json.dumps(credential_client.request("GET", logs, auth=bearer))
                 artifact_path = f"/api/ci/artifacts/download/{artifact_id}"
                 assert credential_client.request("GET", artifact_path, auth=bearer) == artifact_content
-                assert credential_client.request("GET", lfs_path, auth=basic) == lfs_content
+                verify_lfs_download(credential_client, lfs_path, basic, oid)
+                verify_lfs_download(credential_client, lfs_path, basic, oid, texture, asset_size - 4096)
                 assert credential_client.request("GET", release_path, auth=bearer) == release_content
                 assert credential_client.request("GET", package_path, auth=registry) == package_content
                 assert credential_client.request("GET", other_package, auth=other_registry) == b"other organization package"
@@ -1149,7 +1450,7 @@ def verify_restore_drill(driver):
                 assert "Write on restored instance" not in json.dumps(source_issues)
     print(f"Rust {driver} restore drill: encrypted backup {backup_elapsed:.2f}s, "
           f"restore to ready {ready_elapsed:.2f}s, "
-          f"restore through verification {verified_elapsed:.2f}s. Verified Git, SSH identity, LFS, CI, "
+          f"restore through verification {verified_elapsed:.2f}s. Verified Git, SSH identity, LFS ({asset_size} bytes), CI, "
           "issues, merged PRs, comments, release assets, packages, wrong-passphrase rejection, "
           "snapshot boundary and cross-organization access.")
 
@@ -1160,42 +1461,176 @@ def verify_postgres_replicas():
         data = root / "shared"
         password = secrets.token_hex(20)
         with restore_environments(root, "postgres") as (env, _):
+            env["FORGED_PR_PLAN_CONCURRENCY"] = "1"
+            env["FORGED_POSTGRES_POOL_LIMIT"] = "4"
             initialize(SERVER_BINARY, data, env, password)
             with server(SERVER_BINARY, data, env) as first, server(SERVER_BINARY, data, env) as second:
                 first.request("POST", "/api/auth/login", {"username": "admin", "password": password})
                 token = first.request("POST", "/api/user/tokens", {"name": "failover"}, expected=201)["plain"]
                 basic = "Basic " + base64.b64encode(f"admin:{token}".encode()).decode()
                 verify_process_failover(first, second, root / "checkout", password, basic, "Bearer " + token)
+                verify_contended_claim(second, root / "claim", basic, "Bearer " + token, env)
                 verify_concurrent_merge(second, root / "checkout", basic, "Bearer " + token, env)
 
 
-def verify_concurrent_merge(client, checkout, basic, bearer, env):
-    git(checkout, basic, "-c", "user.name=Forge", "-c", "user.email=forge@example.test",
-        "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Concurrent merge")
-    head = git(checkout, basic, "rev-parse", "HEAD").stdout.strip()
-    git(checkout, basic, "push", "-q", client.base + "/admin/failover.git", "HEAD:refs/heads/change")
-    path = "/api/repos/admin/failover/prs"
-    pull = client.request("POST", path, {"title": "Merge", "head": "change", "base": "main"},
-                          auth=bearer, expected=201)
-    path += f"/{pull['number']}"
+def verify_contended_claim(client, checkout, basic, bearer, env):
+    repo = client.request("POST", "/api/repos", {"name": "claim", "is_private": True}, auth=bearer, expected=201)
+    runner = client.request("POST", "/api/runners", {
+        "name": "claim-runner", "scope": "repo", "repo_id": repo["id"], "labels": ["self-hosted"],
+    }, auth=bearer, expected=201)
+    runner_auth = "Bearer " + runner["token"]
+    seed_git_repo(checkout, client.base, basic, "claim")
     psql = ["psql", "-XAtq", env["FORGED_DATABASE_URL"], "-v", "ON_ERROR_STOP=1"]
-    with ThreadPoolExecutor(1) as workers, subprocess.Popen(
+    ready = ("SELECT 1 FROM jobs j JOIN pipelines p ON p.id=j.pipeline_id "
+             f"WHERE p.repo_id={int(repo['id'])} AND j.status='queued-external'")
+    until(lambda: subprocess.check_output(psql + ["-c", ready], env=env, text=True).strip() == "1")
+    with ThreadPoolExecutor(1) as worker, subprocess.Popen(
         psql, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
     ) as writer:
-        writer.stdin.write("BEGIN; UPDATE repos SET description='Updated' WHERE name='failover'; SELECT pg_backend_pid();\n")
+        writer.stdin.write("BEGIN; SELECT 1 FROM ci_workspace_dispatch WHERE workspace_id IN "
+                           f"(SELECT workspace_id FROM repository_workspaces WHERE repo_id={int(repo['id'])}) FOR UPDATE;\n")
         writer.stdin.flush()
-        pid = int(writer.stdout.readline())
-        future = workers.submit(client.request, "POST", path + "/action", {"action": "merge"}, auth=bearer)
+        assert writer.stdout.readline().strip() == "1"
+        request = worker.submit(client.request, "POST", "/api/runners/claim", auth=runner_auth,
+                                extra_headers={"Prefer": "wait=2"})
         try:
-            query = f"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE {pid} = ANY(pg_blocking_pids(pid)))"
-            until(lambda: subprocess.check_output(psql + ["-c", query], env=env, text=True).strip() == "t", timeout=10)
+            request.result(timeout=0.3)
+            raise AssertionError("claimed a job while the workspace was locked")
+        except TimeoutError:
+            pass
         finally:
             writer.stdin.write("COMMIT;\n")
             writer.stdin.close()
-        future.result()
-    merged = client.request("GET", path, auth=bearer)
-    assert merged["state"] == "merged" and merged["merge_commit"] == head
-    print("PostgreSQL concurrent repository update and merge verified.")
+        assignment = request.result(timeout=3)
+    assert assignment["job"]["repo_id"] == repo["id"]
+    finish_shared_job(client, runner_auth, assignment)
+    print("Runner claimed queued work on the same long poll after workspace lock release.")
+
+
+def verify_concurrent_merge(client, checkout, basic, bearer, env):
+    burst = range(6)
+    git(checkout, basic, "-c", "user.name=Forge", "-c", "user.email=forge@example.test",
+        "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Concurrent merge")
+    head = git(checkout, basic, "rev-parse", "HEAD").stdout.strip()
+    git(checkout, basic, "push", "-q", client.base + "/admin/failover.git", "HEAD:refs/heads/change",
+        "HEAD^:refs/heads/stable", "HEAD:refs/heads/backport", "HEAD^:refs/heads/test", "HEAD:refs/heads/topic",
+        "HEAD^:refs/heads/review", "HEAD:refs/heads/revision", "HEAD:refs/heads/parallel",
+        "HEAD^:refs/heads/checkpoint", "HEAD^:refs/heads/advanced", "HEAD:refs/heads/same-result",
+        "HEAD^:refs/heads/original", "HEAD:refs/heads/moving-source",
+        *(ref for i in burst for ref in (f"HEAD:refs/heads/change-{i}", f"HEAD^:refs/heads/base-{i}")))
+    path = "/api/repos/admin/failover/prs"
+
+    def open_pull(source, target, endpoint=path):
+        pull = client.request("POST", endpoint, {"title": source, "head": source, "base": target},
+                              auth=bearer, expected=201)
+        return endpoint + f"/{pull['number']}"
+
+    def merge(pull, stale=False):
+        result = client.request("POST", pull + "/action", {"action": "merge"}, auth=bearer,
+                                expected=409 if stale else 200)
+        merged = client.request("GET", pull, auth=bearer)
+        if stale:
+            assert "branch changed" in result["error"] and merged["state"] == "open"
+        else:
+            assert merged["state"] == "merged" and merged["merge_commit"] == head
+
+    psql = ["psql", "-XAtq", env["FORGED_DATABASE_URL"], "-v", "ON_ERROR_STOP=1"]
+
+    def advance(parent):
+        return git(checkout, basic, "-c", "user.name=Forge", "-c", "user.email=forge@example.test",
+                   "commit-tree", "HEAD^{tree}", "-p", parent, "-m", "Competing change").stdout.strip()
+
+    competing = advance("HEAD^")
+    stale = {
+        open_pull("revision", "review"): ("review", competing),
+        open_pull("same-result", "advanced"): ("advanced", head),
+        open_pull("moving-source", "original"): ("moving-source", advance("HEAD")),
+    }
+    independent = open_pull("backport", "stable")
+    client.request("POST", "/api/orgs", {"name": "release"}, auth=bearer, expected=201)
+    client.request("POST", "/api/repos", {"owner": "release", "name": "service", "is_private": True},
+                   auth=bearer, expected=201)
+    remote = client.base + "/release/service.git"
+    git(checkout, basic, "push", "-q", remote, "HEAD^:refs/heads/main", "HEAD:refs/heads/change")
+    cases = [
+        (None, "SELECT 1 FROM repo_counters WHERE repo_id=(SELECT id FROM repos WHERE name='failover') FOR UPDATE"),
+        (open_pull("change", "main"), "UPDATE repos SET description='Updated' WHERE name='failover' RETURNING 1"),
+        (independent, "SELECT 1 FROM pull_requests WHERE source_branch='backport' FOR UPDATE"),
+        *((pull_path, f"SELECT 1 FROM pull_requests WHERE repo_id=(SELECT id FROM repos WHERE name='failover') "
+                       f"AND number={int(pull_path.rsplit('/', 1)[1])} FOR UPDATE") for pull_path in stale),
+    ]
+    for path_to_merge, statement in cases:
+        with ThreadPoolExecutor(len(burst) + 2) as workers, subprocess.Popen(
+            psql, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        ) as writer:
+            writer.stdin.write(f"BEGIN; {statement}; SELECT pg_backend_pid();\n")
+            writer.stdin.flush()
+            assert writer.stdout.readline().strip() == "1"
+            pid = int(writer.stdout.readline())
+            future = (workers.submit(merge, path_to_merge, path_to_merge in stale)
+                      if path_to_merge else workers.submit(client.request, "POST", path,
+                          {"title": "parallel", "head": "parallel", "base": "checkpoint"}, auth=bearer, expected=409))
+            try:
+                query = f"SELECT EXISTS (SELECT FROM pg_stat_activity WHERE {pid} = ANY(pg_blocking_pids(pid)))"
+                until(lambda: subprocess.check_output(psql + ["-c", query], env=env, text=True).strip() == "t", timeout=10)
+                if path_to_merge is None:
+                    waiting = [workers.submit(open_pull, f"change-{i}", f"base-{i}") for i in burst]
+                    pull = workers.submit(open_pull, "change", "main", "/api/repos/release/service/prs").result(timeout=8)
+                    workers.submit(git, checkout, basic, "push", "-q", client.base + "/admin/failover.git",
+                                   competing + ":refs/heads/checkpoint").result(timeout=8)
+                    assert not future.done()
+                    assert all(not request.done() for request in waiting)
+                elif path_to_merge == independent:
+                    workers.submit(merge, open_pull("topic", "test")).result(timeout=8)
+                    assert not future.done()
+                elif path_to_merge in stale:
+                    branch, commit = stale[path_to_merge]
+                    git(checkout, basic, "push", "-q", client.base + "/admin/failover.git", commit + ":refs/heads/" + branch)
+                    assert not future.done()
+            finally:
+                writer.stdin.write("COMMIT;\n")
+                writer.stdin.close()
+            result = future.result()
+            if path_to_merge is None:
+                assert "branches changed" in result["error"]
+                numbers = sorted(int(request.result(timeout=8).rsplit("/", 1)[1]) for request in waiting)
+                assert numbers == list(range(numbers[0], numbers[0] + len(burst)))
+                assert all(pr["source_branch"] != "parallel" for pr in client.request("GET", path, auth=bearer))
+                print("Independent PR creation verified while another repository counter was locked. Concurrent PRs exceeded pool capacity and received consecutive numbers.")
+                print("A blocked PR left its target writable and rolled back after the target changed.")
+    expected = {"refs/heads/" + branch: commit for branch, commit in stale.values()}
+    expected["refs/heads/original"] = git(checkout, basic, "rev-parse", "HEAD^").stdout.strip()
+    actual = git(checkout, basic, "ls-remote", client.base + "/admin/failover.git", *expected)
+    assert {ref: sha for sha, ref in (line.split() for line in actual.stdout.splitlines())} == expected
+    print("PostgreSQL concurrent publication verified, including source, target and same-result races.")
+    policy = "/api/groups/merge-approvals?path=release"
+    client.request("PUT", policy, {"branch": "main", "required_approvals": 1}, auth=bearer)
+    extra = ("refs/heads/publish-test", "refs/tags/publish-test")
+    denied_push = git(checkout, basic, "push", "--atomic", remote, "HEAD:refs/heads/main",
+                      *("HEAD:" + ref for ref in extra), check=False)
+    assert denied_push.returncode and "organization approval policy" in denied_push.stderr, denied_push.stderr
+    assert not git(checkout, basic, "ls-remote", remote, *extra).stdout
+    denied = client.request("POST", pull + "/action", {"action": "merge"}, auth=bearer, expected=403)
+    assert "organization approvals" in denied["error"]
+    assert client.request("GET", pull, auth=bearer)["state"] == "open"
+    assert git(checkout, basic, "ls-remote", remote, "refs/heads/main").stdout.split()[0] == git(
+        checkout, basic, "rev-parse", "HEAD^").stdout.strip()
+    client.request("PUT", policy, {"branch": "main", "required_approvals": 0}, auth=bearer)
+    merge(pull)
+    print("Organization approval changes verified at publication.")
+    (checkout / "revision.txt").write_text("Ready for review\n")
+    git(checkout, basic, "add", "revision.txt")
+    git(checkout, basic, "-c", "user.name=Forge", "-c", "user.email=forge@example.test",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "Prepare release")
+    git(checkout, basic, "push", "-q", remote, competing + ":refs/heads/next", "HEAD:refs/heads/proposal")
+    pull = open_pull("proposal", "next", "/api/repos/release/service/prs")
+    client.request("POST", pull + "/action", {"action": "merge", "style": "rebase"}, auth=bearer)
+    git(checkout, basic, "fetch", "-q", remote, "refs/heads/next")
+    merged = client.request("GET", pull, auth=bearer)
+    assert merged["state"] == "merged" and merged["merge_commit"] == git(checkout, basic, "rev-parse", "FETCH_HEAD").stdout.strip()
+    git(checkout, basic, "merge-base", "--is-ancestor", competing, "FETCH_HEAD")
+    assert git(checkout, basic, "show", "FETCH_HEAD:revision.txt").stdout == "Ready for review\n"
+    print("Rebased publication preserved the target and proposed content.")
 
 
 def verify_process_failover(first, second, checkout, password, basic, bearer):
@@ -1529,6 +1964,12 @@ exec {quote(git_binary)} "$@"
     hook.write_text(f"""#!/bin/sh
 case "$1" in
   git-check-receive)
+    test -S "$FORGED_RECEIVE_SOCKET" || exit 1
+    test -z "${{FORGED_DATABASE_URL+x}}${{PGPASSWORD+x}}${{PGPASSFILE+x}}" || exit 1
+    if [ -f {quote(str(gate / "disconnect"))} ]; then
+      unset FORGED_RECEIVE_SOCKET
+      exec "$RECOVERY_REAL_FORGE_HOOK" "$@"
+    fi
     "$RECOVERY_REAL_FORGE_HOOK" "$@" || exit $?
     : > {quote(str(gate / "push-authorized"))}
     while [ ! -f {quote(str(gate / "finish-push"))} ]; do sleep 0.1; done
@@ -1562,6 +2003,12 @@ def stage_push_during_failure(stack, gate, git_dir, journal, repo_id, client, ch
     stack.callback(release_commit.touch)
     ref = "refs/heads/during-switch"
     expected = git(checkout, basic, "rev-parse", "HEAD").stdout.strip()
+    disconnect = gate / "disconnect"
+    disconnect.touch()
+    denied = git(checkout, basic, "push", "-q", client.base + "/admin/switch.git", "HEAD:" + ref, check=False)
+    disconnect.unlink()
+    assert denied.returncode and "push policy unavailable" in denied.stderr, denied.stderr
+    assert git(checkout, basic, "--git-dir", str(git_dir), "show-ref", "--verify", "--quiet", ref, check=False).returncode == 1
     running = executor.submit(
         git, checkout, basic, "push", "-q", client.base + "/admin/switch.git", "HEAD:" + ref, check=False,
     )
@@ -1801,19 +2248,27 @@ esac
     assert "refs/forged/outbox/" not in advertised
     merged_sha, = (line.split()[0] for line in advertised.splitlines() if line.endswith("\trefs/heads/main"))
     assert merged_sha not in (published, deleted)
-    merge_journal = None
-    for candidate in outbox.glob("*.json"):
-        try:
-            record = json.loads(candidate.read_bytes())
-        except FileNotFoundError:
-            continue
-        if (record.get("Merge") or {}).get("PRID") == pr["id"] and any(
-            update["Name"] == "refs/heads/main" and update["After"] == merged_sha
-            for update in record["Updates"]
-        ):
-            assert merge_journal is None, "a second journal record exists for the same merge"
-            merge_journal = candidate
-    assert merge_journal is not None, "Git committed before Forge wrote the merge journal"
+
+    def durable_merge():
+        records = []
+        for candidate in outbox.iterdir():
+            if candidate.suffix not in (".json", ".txn"):
+                continue
+            try:
+                record = json.loads(candidate.read_bytes())
+            except FileNotFoundError:
+                continue
+            if (record.get("Merge") or {}).get("PRID") == pr["id"] and any(
+                update["Name"] == "refs/heads/main" and update["After"] == merged_sha
+                for update in record["Updates"]
+            ):
+                records.append(candidate)
+        live = [entry for entry in records if entry.exists()]
+        assert len(live) <= 1, "a second journal record exists for the same merge"
+        return live[0] if live else None
+
+    merge_journal = until(durable_merge)
+    assert client.request("GET", pr_path)["state"] == "open"
     peer.process.kill()
     assert peer.process.wait(timeout=10) == -signal.SIGKILL
     release.touch()
@@ -2035,10 +2490,35 @@ def verify_postgres_failover(crash_forge=False, web_journal=False):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--restore-drill"]:
+    if sys.argv[1:2] in (["--lfs-concurrency"], ["--lfs-batch"], ["--push-protection"]):
+        if len(sys.argv) != 3 or sys.argv[2] not in ("sqlite", "postgres"):
+            sys.exit("usage: test-shared-storage.py {--lfs-concurrency|--lfs-batch|--push-protection} {sqlite|postgres}")
+        with tempfile.TemporaryDirectory(prefix="forged-repository-") as scratch:
+            root = Path(scratch)
+            password = secrets.token_hex(16)
+            with restore_environments(root, sys.argv[2]) as (env, _):
+                initialize(SERVER_BINARY, root / "node", env, password)
+                with ExitStack() as servers:
+                    admin = servers.enter_context(server(SERVER_BINARY, root / "node", env))
+                    peer = servers.enter_context(server(SERVER_BINARY, root / "node", env)) if sys.argv[2] == "postgres" else admin
+                    admin.request("POST", "/api/auth/login", {"username": "admin", "password": password})
+                    if sys.argv[1] == "--push-protection":
+                        token = admin.request("POST", "/api/user/tokens", {"name": "push-protection"}, expected=201)["plain"]
+                        auth = "Basic " + base64.b64encode(f"admin:{token}".encode()).decode()
+                        verify_protected_tags(root, root / "node", admin, peer, auth)
+                    elif sys.argv[1] == "--lfs-batch":
+                        records = verify_lfs_batch(admin, peer, root)
+                    else:
+                        verify_lfs_concurrency(admin, peer, root)
+                if sys.argv[1] == "--lfs-batch":
+                    verify_download_records(root, env, *records)
+    elif sys.argv[1:2] == ["--restore-drill"]:
         if len(sys.argv) != 3 or sys.argv[2] not in ("sqlite", "postgres"):
             sys.exit("usage: test-shared-storage.py --restore-drill {sqlite|postgres}")
         verify_restore_drill(sys.argv[2])
+    elif sys.argv[1:] == ["--agent"]:
+        verify_agent(os.environ["FORGED_TEST_CONTAINER_IMAGE"], os.environ["FORGED_AGENT_TEST_BIN"],
+                     os.environ["FORGED_TEST_HOMEPAGE"])
     elif image := os.environ.get("FORGED_TEST_CONTAINER_IMAGE"):
         for driver in ("sqlite", "postgres"):
             verify_compose(image, driver)

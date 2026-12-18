@@ -94,20 +94,41 @@ impl Api {
         .await
         .unwrap_or(false)
     }
-    pub async fn verify_home(&self, web: &Path) -> Result<()> {
-        let html = std::fs::read(web.join("current/index.html"))?;
-        let mut response = self.http.get(&self.base).send().await?;
+    pub async fn verify_revision(&self, revision: &str) -> Result<()> {
+        ensure!(valid_hash(revision), "expected a full server commit");
+        let health: Value = self
+            .http
+            .get(format!("{}/api/health", self.base))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
         ensure!(
-            response.status() == 200 && !html.is_empty(),
-            "homepage unavailable"
+            health["status"] == "ok" && health["version"] == revision,
+            "live server does not match revision {revision}"
         );
-        let mut rest = html.as_slice();
+        Ok(())
+    }
+    pub async fn verify_home(&self, web: &Path) -> Result<()> {
+        use tokio::io::{AsyncReadExt, BufReader};
+        let mut html = BufReader::new(tokio::fs::File::open(web.join("current/index.html")).await?);
+        let mut response = self.http.get(&self.base).send().await?;
+        ensure!(response.status() == 200, "homepage unavailable");
+        let mut buffer = [0; 16384];
+        let mut received = false;
         while let Some(chunk) = response.chunk().await? {
-            rest = rest
-                .strip_prefix(chunk.as_ref())
-                .context("unexpected Web release")?;
+            for bytes in chunk.chunks(buffer.len()) {
+                received = true;
+                let local = &mut buffer[..bytes.len()];
+                html.read_exact(local).await?;
+                ensure!(local == bytes, "unexpected Web release");
+            }
         }
-        ensure!(rest.is_empty(), "incomplete homepage");
+        ensure!(
+            received && html.read(&mut buffer).await? == 0,
+            "incomplete homepage"
+        );
         Ok(())
     }
     fn get(&self, path: &str) -> RequestBuilder {
@@ -193,6 +214,16 @@ impl Api {
         }
         let list: Vec<Entry> = self.repo(&format!("/tree/{sha}/{path}")).await?;
         Ok(list.into_iter().map(|e| (e.name, e.hash)).collect())
+    }
+    pub async fn migrations_match(&self, deployed: &str, revision: &str) -> Result<bool> {
+        ensure!(
+            valid_hash(deployed) && valid_hash(revision),
+            "invalid server commit"
+        );
+        let path = "backend/crates/forged-store/migrations";
+        let (current, candidate) =
+            tokio::try_join!(self.tree(deployed, path), self.tree(revision, path))?;
+        postgres_matches(&current, &candidate)
     }
     async fn inputs(&self, revision: &str, run: &Run) -> Result<BTreeMap<String, String>> {
         let (dir, name) = run.workflow.rsplit_once('/').context("invalid workflow")?;
@@ -319,4 +350,29 @@ impl Api {
         })
         .await?
     }
+}
+
+fn postgres_matches(
+    current: &BTreeMap<String, String>,
+    candidate: &BTreeMap<String, String>,
+) -> Result<bool> {
+    let [old, new] =
+        [current, candidate].map(|entries| entries.get("postgres").filter(|hash| valid_hash(hash)));
+    Ok(old.context("missing deployed PostgreSQL migration tree")?
+        == new.context("missing candidate PostgreSQL migration tree")?)
+}
+
+#[test]
+fn postgres_release_requires_matching_migration_content() -> Result<()> {
+    let current = BTreeMap::from([("postgres".to_owned(), "a".repeat(40))]);
+    let mut candidate = current.clone();
+    candidate.insert("sqlite".to_owned(), "b".repeat(40));
+    assert!(postgres_matches(&current, &candidate)?);
+    candidate.insert("postgres".to_owned(), "c".repeat(40));
+    assert!(!postgres_matches(&current, &candidate)?);
+    candidate.remove("postgres");
+    assert!(postgres_matches(&current, &candidate).is_err());
+    candidate.insert("postgres".to_owned(), "invalid".to_owned());
+    assert!(postgres_matches(&candidate, &candidate).is_err());
+    Ok(())
 }

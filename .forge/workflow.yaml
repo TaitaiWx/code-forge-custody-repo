@@ -9,14 +9,17 @@ on:
       - backend/Cargo.*
       - resources/api/**
       - resources/systemd/**
+      - web/**
+      - '!web/e2e/**'
       - .forge/workflow.yaml
+      - .forge/workflows/web.yaml
   workflow_dispatch:
 
 jobs:
   binaries:
     name: Build Linux binaries
     runs-on: [self-hosted, forge-build]
-    image: forged-ci-rust:1.94.1-02a94b30550f
+    image: forged-ci-rust:1.94.1-6ebca1154ef6
     timeout-minutes: 90
     steps:
       - name: Prepare isolated Cargo target
@@ -80,7 +83,7 @@ jobs:
     name: Verify downloaded binaries
     needs: [binaries]
     runs-on: [self-hosted, forge-build]
-    image: forged-ci-rust:1.94.1-02a94b30550f
+    image: forged-ci-rust:1.94.1-6ebca1154ef6
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v4

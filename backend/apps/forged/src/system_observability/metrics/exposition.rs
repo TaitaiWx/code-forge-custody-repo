@@ -37,6 +37,113 @@ pub(super) fn render(
         "Forge HTTP service uptime in seconds.",
         uptime_seconds,
     );
+    if let Some(stats) = forged_git::git_concurrency() {
+        counter(
+            &mut out,
+            "git_io_pressure_samples_total",
+            "Git admission samples with sustained cgroup I/O pressure.",
+            forged_git::io_pressure_samples(),
+        );
+        for (name, stats) in ["git_pack", "git_receive", "git_pack_stream"]
+            .into_iter()
+            .zip(stats)
+        {
+            gauge(
+                &mut out,
+                &format!("{name}_limit"),
+                "Current Git concurrency limit.",
+                stats.limit,
+            );
+            gauge(
+                &mut out,
+                &format!("{name}_waiting"),
+                "Git requests waiting for admission.",
+                stats.waiting,
+            );
+            counter(
+                &mut out,
+                &format!("{name}_reductions_total"),
+                "Applied reductions of the Git concurrency limit.",
+                stats.reductions,
+            );
+            counter(
+                &mut out,
+                &format!("{name}_admissions_total"),
+                "Git admission attempts ended, including cancellations and failures.",
+                stats.attempts,
+            );
+            counter(
+                &mut out,
+                &format!("{name}_wait_seconds_total"),
+                "Cumulative Git admission time in seconds.",
+                stats.elapsed_us as f64 / 1e6,
+            );
+        }
+    }
+    let [
+        memory,
+        disk,
+        fallbacks,
+        timeouts,
+        read,
+        reused,
+        chunks,
+        batches,
+    ] = crate::http::pack_metrics();
+    counter(
+        &mut out,
+        "git_pack_stream_bytes_total",
+        "Shared Git pack bytes yielded to HTTP, including partial responses.",
+        forged_git::shared_pack_bytes(),
+    );
+    counter(
+        &mut out,
+        "git_pack_stream_timeouts_total",
+        "Shared Git pack requests refused after the delivery queue deadline.",
+        timeouts,
+    );
+    counter(
+        &mut out,
+        "git_pack_memory_responses_total",
+        "HTTP Git responses served from shared memory.",
+        memory,
+    );
+    counter(
+        &mut out,
+        "git_pack_disk_responses_total",
+        "HTTP Git responses served from shared spool files.",
+        disk,
+    );
+    counter(
+        &mut out,
+        "git_pack_spool_read_bytes_total",
+        "Git response bytes loaded from spool files.",
+        read,
+    );
+    counter(
+        &mut out,
+        "git_pack_spool_reused_bytes_total",
+        "Git response bytes reused from live spool blocks.",
+        reused,
+    );
+    counter(
+        &mut out,
+        "git_pack_spool_chunks_total",
+        "Git response chunks successfully stored in spool files.",
+        chunks,
+    );
+    counter(
+        &mut out,
+        "git_pack_spool_batches_total",
+        "Completed batches of vectored Git spool writes.",
+        batches,
+    );
+    counter(
+        &mut out,
+        "git_pack_spool_fallbacks_total",
+        "Git packs returned to streaming after spool fallback.",
+        fallbacks,
+    );
     write_process(&mut out, &snapshot.process);
     write_request_metrics(&mut out, requests);
     write_database_metrics(&mut out, &snapshot.database, local_workers);
@@ -125,6 +232,24 @@ fn write_request_metrics(out: &mut String, requests: RequestMetrics) {
 }
 
 fn write_database_metrics(out: &mut String, database: &DatabaseMetrics, local_workers: i64) {
+    gauge(
+        out,
+        "db_pool_limit",
+        "Maximum connections in the active database pool.",
+        database.pool_limit,
+    );
+    gauge(
+        out,
+        "db_pool_size",
+        "Open connections in the active database pool.",
+        database.pool_size,
+    );
+    gauge(
+        out,
+        "db_pool_idle",
+        "Idle connections in the active database pool.",
+        database.pool_idle,
+    );
     let MetricCounts {
         users,
         repositories,

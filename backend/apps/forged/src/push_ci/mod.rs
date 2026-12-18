@@ -5,10 +5,10 @@ mod scheduled;
 mod source;
 mod workflow;
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use anyhow::{Context, Result, ensure};
-use forged_git::{ReadRepository, ReceiveUpdate};
+use forged_git::{ReadRepository, ReceiveUpdate, ReceivedPush, valid_stored_branch_name};
 use forged_runner::WorkflowYaml;
 use forged_store::{
     PendingPushJob, PendingPushWorkflow, PushWorkflowEvent, PushWorkflowTrigger,
@@ -20,7 +20,7 @@ use yaml_serde::Value;
 use filters::TriggerMatch;
 use source::{
     ExactWorkflowSource, WorkflowDiscovery, WorkflowSources, discover_workflow_files,
-    exact_workflow_source, read_bounded, workflow_path,
+    exact_workflow_source, workflow_path,
 };
 use workflow::{PlanBudget, Workflow};
 
@@ -28,13 +28,10 @@ pub(crate) use scheduled::{ScheduledWorkflow, scheduled_workflow_files};
 
 static WORKFLOW_PLANNERS: Semaphore = Semaphore::const_new(2);
 
-pub struct PullRequestSync<'a> {
-    pub repo_id: i64,
-    pub event_id: &'a str,
-    pub reference: &'a str,
-    pub head: &'a str,
-    pub target: &'a str,
-    pub target_tip: &'a str,
+pub(crate) struct PreparedPushes<'a> {
+    push: &'a ReceivedPush,
+    updates: Vec<&'a ReceiveUpdate>,
+    targets: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -78,87 +75,119 @@ impl WorkflowSelection {
     }
 }
 
-pub async fn queue_push(
+pub(crate) async fn prepare_pushes<'a>(
     store: &Store,
     repo: &ReadRepository,
-    repo_id: i64,
-    event_id: &str,
-    update: &ReceiveUpdate,
-) -> Result<()> {
-    let reference = &update.name;
-    let oid = &update.after;
-    ensure!(object_id(oid), "invalid push object ID");
-    if oid.bytes().all(|byte| byte == b'0') {
-        return Ok(());
-    }
-
-    // Resolve workflows from the recorded object, bypassing replacement refs.
-    let is_tag = reference.starts_with("refs/tags/");
-    let is_branch = reference.starts_with("refs/heads/");
-    let Some(commit) = repo.resolve_commit(oid).await? else {
-        if !is_branch {
-            return Ok(());
+    push: &'a ReceivedPush,
+    updates: Vec<&'a ReceiveUpdate>,
+) -> Result<PreparedPushes<'a>> {
+    let (branches, heads): (Vec<_>, Vec<_>) = updates
+        .iter()
+        .filter_map(|update| {
+            Some((
+                update.name.strip_prefix("refs/heads/")?,
+                update.after.as_str(),
+            ))
+        })
+        .unzip();
+    let verify = async {
+        if !heads.is_empty() {
+            ensure!(
+                repo.exact_commits(&heads)
+                    .await?
+                    .into_iter()
+                    .all(|valid| valid),
+                "journaled branch commit could not be resolved; retry push effects"
+            );
         }
-        anyhow::bail!("journaled branch commit could not be resolved; retry push effects");
+        Ok::<_, anyhow::Error>(())
     };
-    if !is_tag && !oid.eq_ignore_ascii_case(&commit) {
-        if !is_branch {
-            return Ok(());
-        }
-        anyhow::bail!("journaled branch commit could not be resolved; retry push effects");
-    }
-    let event = PushWorkflowEvent {
-        repo_id,
-        id: event_id,
-        reference,
-        commit: &commit,
-        trigger: PushWorkflowTrigger::Push,
-    };
-    queue_workflows(
-        store,
-        repo,
-        event,
-        WorkflowSelection::Push {
-            reference: reference.as_str().into(),
-            before: update.before.as_str().into(),
-        },
-    )
-    .await
+    let (_, targets) = tokio::try_join!(
+        verify,
+        store.open_pr_targets_for_push(push.repo_id, &branches, push.at)
+    )?;
+    Ok(PreparedPushes {
+        push,
+        updates,
+        targets,
+    })
 }
 
-pub async fn queue_pr_synchronize(
-    store: &Store,
-    repo: &ReadRepository,
-    event: PullRequestSync<'_>,
-) -> Result<()> {
-    let Some(source) = event.reference.strip_prefix("refs/heads/") else {
-        return Ok(());
-    };
-    if source.starts_with("refs/forks/") {
-        return Ok(());
+impl PreparedPushes<'_> {
+    pub(crate) async fn publish(self, store: &Store, repo: &ReadRepository) -> Result<()> {
+        let Self {
+            push,
+            updates,
+            targets,
+        } = self;
+        for update in updates {
+            let reference = &update.name;
+            let resolved;
+            let commit = if reference.starts_with("refs/heads/") {
+                &update.after
+            } else {
+                ensure!(object_id(&update.after), "invalid push object ID");
+                let Some(peeled) = repo.resolve_commit(&update.after).await? else {
+                    continue;
+                };
+                if !reference.starts_with("refs/tags/")
+                    && !update.after.eq_ignore_ascii_case(&peeled)
+                {
+                    continue;
+                }
+                resolved = peeled;
+                &resolved
+            };
+            let event = PushWorkflowEvent {
+                repo_id: push.repo_id,
+                id: &push.id,
+                reference,
+                commit,
+                trigger: PushWorkflowTrigger::Push,
+            };
+            queue_workflows(
+                store,
+                repo,
+                event,
+                WorkflowSelection::Push {
+                    reference: reference.as_str().into(),
+                    before: update.before.as_str().into(),
+                },
+            )
+            .await?;
+            let Some(source) = reference.strip_prefix("refs/heads/") else {
+                continue;
+            };
+            if source.starts_with("refs/forks/") {
+                continue;
+            }
+            for target in targets.get(source).into_iter().flatten() {
+                if !valid_stored_branch_name(target) {
+                    continue;
+                }
+                let Some(target_tip) = repo.resolve_stored_branch_commit(target).await? else {
+                    continue;
+                };
+                let queued = PushWorkflowEvent {
+                    repo_id: push.repo_id,
+                    id: &push.id,
+                    reference,
+                    commit,
+                    trigger: PushWorkflowTrigger::PullRequest {
+                        source,
+                        target_scope: target,
+                    },
+                };
+                let selection = WorkflowSelection::PullRequest {
+                    action: "synchronize",
+                    target: target.as_str().into(),
+                    target_tip: target_tip.into(),
+                };
+                queue_workflows(store, repo, queued, selection).await?;
+            }
+        }
+        Ok(())
     }
-    ensure!(object_id(event.head), "invalid pull request head object ID");
-    let commit = repo
-        .resolve_commit(event.head)
-        .await?
-        .filter(|commit| event.head.eq_ignore_ascii_case(commit))
-        .context("journaled pull request commit could not be resolved; retry push effects")?;
-    let queued = PushWorkflowEvent {
-        repo_id: event.repo_id,
-        id: event.event_id,
-        reference: event.reference,
-        commit: &commit,
-        trigger: PushWorkflowTrigger::PullRequest {
-            source,
-            target_scope: event.target,
-        },
-    };
-    let selection = WorkflowSelection::PullRequest {
-        action: "synchronize",
-        target: event.target.into(),
-        target_tip: event.target_tip.into(),
-    };
-    queue_workflows(store, repo, queued, selection).await
 }
 
 pub(crate) async fn plan_pull_request_lifecycle(
@@ -230,23 +259,12 @@ async fn plan_workflow_files(
             plan: WorkflowPlan::Invalid(reason),
         });
     }
+    if sources.files.is_empty() {
+        return Ok(workflows);
+    }
+    let mut blobs = None;
     for file in sources.files {
-        let Some(data) = read_bounded(
-            repo,
-            &["cat-file", "blob", &file.object],
-            file.size,
-            "read workflow",
-        )
-        .await
-        .with_context(|| format!("read workflow {}", file.path))?
-        else {
-            workflows.push(PendingPushWorkflow {
-                path: file.path,
-                plan: WorkflowPlan::Invalid("The workflow file exceeds its input limit."),
-            });
-            continue;
-        };
-        let data = Arc::new(data);
+        let data = file.read_cached(repo, &mut blobs).await?;
         let cached = changed_paths.get().and_then(Option::as_ref).cloned();
         let (mut plan, mut remaining) =
             plan_file(data.clone(), selection.clone(), cached, budget).await?;
@@ -276,6 +294,9 @@ async fn plan_workflow_files(
             path: file.path,
             plan,
         });
+    }
+    if let Some(batch) = blobs {
+        batch.finish().await?;
     }
     Ok(workflows)
 }
@@ -362,7 +383,6 @@ pub(crate) async fn plan_runner_pipeline(
     repo: &ReadRepository,
     pipeline: &RunnerDispatchCandidate,
     routing: RunnerRouting,
-    stored: Vec<PendingPushJob>,
 ) -> Result<Option<RunnerPipelinePlan>> {
     let path = pipeline.workflow.as_str();
     let commit = pipeline.commit_sha.as_str();
@@ -374,35 +394,32 @@ pub(crate) async fn plan_runner_pipeline(
     {
         return Ok(None);
     }
+    let commits = [commit, pinned];
+    let ids = if pinned.is_empty() {
+        &commits[..1]
+    } else {
+        &commits[..]
+    };
     if !repo
-        .resolve_commit(commit)
+        .exact_commits(ids)
         .await?
-        .is_some_and(|resolved| resolved.eq_ignore_ascii_case(commit))
+        .into_iter()
+        .all(|valid| valid)
     {
         return Ok(None);
     }
-    let workflow_commit = if pinned.is_empty() {
-        commit
-    } else {
-        if !repo
-            .resolve_commit(pinned)
-            .await?
-            .is_some_and(|resolved| resolved.eq_ignore_ascii_case(pinned))
-        {
-            return Ok(None);
-        }
-        pinned
-    };
+    let workflow_commit = ids[ids.len() - 1];
     let ExactWorkflowSource::Source(data) =
         exact_workflow_source(repo, workflow_commit, path).await?
     else {
         return Ok(None);
     };
-    let merge_queue = pipeline.trigger == "merge_queue";
+    let trigger = pipeline.trigger.clone();
+    let redeploy_job = pipeline.redeploy_job.clone();
     let permit = WORKFLOW_PLANNERS.acquire().await?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        Workflow::parse(&data)?.runner_plan(routing, merge_queue, &stored)
+        Workflow::parse(&data)?.runner_plan(routing, &trigger, redeploy_job.as_deref())
     })
     .await
     .context("join Runner workflow planner")

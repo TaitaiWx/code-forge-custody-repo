@@ -1,4 +1,3 @@
-use anyhow::Context;
 use axum::{
     Json, Router,
     body::to_bytes,
@@ -155,9 +154,6 @@ async fn apply(
     }
     let storage = check_storage(state, repo.id, git.as_ref()).await?;
     let publication = async {
-        let executable = std::env::current_exe()
-            .context("find the Git journal hook")
-            .map_err(unavailable)?;
         let reservation = state
             .store
             .reserve_initial_branch(
@@ -177,7 +173,6 @@ async fn apply(
         candidate.promote().await.map_err(unavailable)?;
         let event = git
             .publish_repository_initialization(
-                &executable,
                 &actor.username,
                 &branch,
                 &sha,

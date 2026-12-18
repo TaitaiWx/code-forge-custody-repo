@@ -32,6 +32,8 @@ mod gpg_keys;
 mod issues;
 pub use issues::work_tracking;
 mod ldap_accounts;
+mod lfs_locks;
+pub use lfs_locks::LfsLock;
 mod lfs_read;
 mod lfs_write;
 mod migrations;
@@ -61,6 +63,7 @@ mod release_asset_upload;
 mod releases;
 mod repository_activity;
 mod repository_branch_write;
+mod repository_change;
 mod repository_ci_cache;
 mod repository_collaborators;
 mod repository_creation;
@@ -158,7 +161,7 @@ pub use issues::{
 };
 pub use ldap_accounts::LdapIdentityClaim;
 pub use lfs_read::LfsObject;
-pub use lfs_write::{LfsUploadError, LfsUploadReservation};
+pub use lfs_write::{LfsUploadError, LfsUploadMode, LfsUploadReservation};
 pub use migrations::SchemaStatus;
 pub use notifications::{
     InboxNotification, MailOutcome, NotificationMail, NotificationPreferences,
@@ -191,10 +194,10 @@ pub use pipeline_read::{
 };
 pub use profiles::{PublicProfile, PublicProfileUser};
 pub use pull_request_queue::{
-    CodeownerAssignment, CodeownerRequirements, DirectMergePolicy, DirectMergeReservation,
-    MergeQueueEntry, MergeQueueError, MergeQueueSetting, MergeQueueWork, MergeReviewProtection,
-    MergeStorageAdmission, OrganizationApprovals, QueueMergeCandidate, QueuePublication,
-    QueueTerminal, QueueValidationPipeline, QueueValidationPlan,
+    CodeownerAssignment, CodeownerRequirements, DirectMergePlan, DirectMergePolicy,
+    DirectMergeReservation, MergeQueueEntry, MergeQueueError, MergeQueueSetting, MergeQueueWork,
+    MergeReviewProtection, MergeStorageAdmission, OrganizationApprovals, QueueMergeCandidate,
+    QueuePublication, QueueTerminal, QueueValidationPlan,
 };
 pub use pull_request_reviews::{
     PullRequestReviewError, ReviewChange, ReviewChangeResult, ReviewComment, ReviewCommentInput,
@@ -204,7 +207,8 @@ pub use pull_request_reviews::{
 pub use pull_requests::{
     ArmedPullRequest, AutoMergeArmOutcome, AutoMergeSettings, CrossForkChange, CrossForkError,
     CrossForkReservation, CrossForkSnapshot, NewPullRequest, PullRequest, PullRequestAutoMerge,
-    PullRequestChange, PullRequestComment, PullRequestError, PullRequestWorkflows,
+    PullRequestChange, PullRequestComment, PullRequestCreation, PullRequestError,
+    PullRequestWorkflows,
 };
 pub use push_ci::{
     PendingPushJob, PendingPushWorkflow, PushWorkflowEvent, PushWorkflowTrigger, WorkflowPlan,
@@ -243,7 +247,7 @@ pub use repository_protections::{
     BranchProtectionRule, BranchProtectionUpdate, SecretProtectionPolicy, SecretProtectionReport,
     TagProtectionAccess, TagProtectionRule,
 };
-pub use repository_read::{ReadableRepository, RepoRead};
+pub use repository_read::{ReadableRepository, RepoRead, RepositoryAccess, RepositoryKey};
 pub use repository_settings::{PendingRepositoryDeletion, RepositorySettings};
 pub use repository_stars::RepositoryStar;
 pub use repository_tag_write::{
@@ -257,8 +261,8 @@ pub use runner_artifact::{
     RunnerArtifactReservation, valid_runner_artifact_name,
 };
 pub use runner_claim::{
-    ClaimedJob, RUNNER_HEARTBEAT_GRACE, RUNNER_TOKEN_PREFIX, Runner, RunnerExecutor, RunnerScope,
-    normalize_runner_label,
+    ClaimedJob, RUNNER_HEARTBEAT_GRACE, RUNNER_TOKEN_PREFIX, Runner, RunnerClaim, RunnerExecutor,
+    RunnerScope, normalize_runner_label,
 };
 pub use runner_lease::{
     MAX_RUNNER_LOG_LINE_BYTES, MAX_RUNNER_LOG_LINES, RUNNER_JOB_LEASE, RunnerCompletion,
@@ -331,10 +335,35 @@ pub enum DatabaseStatus {
     ReadOnly,
 }
 
+#[derive(Default)]
+struct PendingReads {
+    runner_leases: forged_concurrency::Batches<i64, tokio::sync::Notify>,
+    lfs: lfs_read::PendingObjects,
+    tokens: authentication::PendingTokens,
+    usage: authentication::PendingUsage,
+    sessions: forged_concurrency::InFlight<[u8; 32], (), Option<Identity>, sqlx::Error>,
+    repositories: repository_read::PendingAccess,
+}
+
+macro_rules! snapshot_read {
+    ($store:expr, $group:ident, $scope:expr, $key:expr, $conn:ident, $keys:tt, $read:block) => {{
+        let reads = &$store.pending_reads.$group;
+        match &$store.pool {
+            crate::Pool::Sqlite(pool) => reads.execute($scope, $key, pool.acquire(), |mut $conn, $keys| async move $read).await,
+            crate::Pool::Postgres(pool) => reads.execute($scope, $key, pool.snapshot_pool().acquire(), |mut $conn, $keys| async move $read).await,
+        }
+    }};
+}
+use snapshot_read;
+
 #[derive(Clone)]
 pub struct Store {
+    pending_reads: std::sync::Arc<PendingReads>,
     pool: Pool,
     access: Access,
+    runner_dispatch: std::sync::Arc<tokio::sync::Notify>,
+    runner_jobs: std::sync::Arc<tokio::sync::Notify>,
+    runner_claimed: std::sync::Arc<tokio::sync::Notify>,
 }
 
 #[derive(Clone)]
@@ -344,6 +373,25 @@ enum Pool {
 }
 
 impl Store {
+    fn requested_values<T: serde::Serialize + std::fmt::Display>(
+        &self,
+        parameter: &str,
+        values: &[T],
+    ) -> Result<(String, String), sqlx::Error> {
+        if let [value] = values {
+            return Ok((
+                format!("(SELECT CAST({parameter} AS TEXT) AS value)"),
+                value.to_string(),
+            ));
+        }
+        let rows = match self.pool {
+            Pool::Sqlite(_) => format!("json_each({parameter})"),
+            Pool::Postgres(_) => format!("jsonb_array_elements_text(CAST({parameter} AS JSONB))"),
+        };
+        let input = serde_json::to_string(values).map_err(|e| sqlx::Error::Encode(e.into()))?;
+        Ok((rows, input))
+    }
+
     pub async fn open(database: &Database, access: Access) -> Result<Self> {
         let pool = match database {
             Database::Sqlite(path) => {
@@ -372,7 +420,18 @@ impl Store {
             }
             Database::Postgres(dsn) => Pool::Postgres(postgres::connect(dsn, access).await?),
         };
-        Ok(Self { pool, access })
+        Ok(Self::from_pool(pool, access))
+    }
+
+    fn from_pool(pool: Pool, access: Access) -> Self {
+        Self {
+            pool,
+            access,
+            pending_reads: Default::default(),
+            runner_dispatch: Default::default(),
+            runner_jobs: Default::default(),
+            runner_claimed: Default::default(),
+        }
     }
 
     /// Wait for SQLite's connection to close so its final WAL checkpoint can finish.

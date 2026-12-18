@@ -37,7 +37,7 @@ pub(super) async fn branches(repo: &ReadRepository, query: ListingQuery) -> Resp
         .map(|page| Json(page).into_response())
         .unwrap_or_else(|err| err);
     }
-    stream_listing(repo.spawn_read(args), b'\n', parse_branch, Pass::All)
+    stream_listing(repo.spawn_read(args).await, b'\n', parse_branch, Pass::All)
         .await
         .unwrap_or_else(browse_failed)
 }
@@ -140,7 +140,7 @@ async fn listing_page<T>(
             total: 0,
             focus: None,
         };
-        let mut reader = listing_reader(repo.spawn_read(args)?).await?;
+        let mut reader = listing_reader(repo.spawn_read(args).await?).await?;
         let mut record = Vec::new();
         let mut file_count = 0;
         while next_record(&mut reader, delimiter, &mut record).await? {
@@ -172,7 +172,7 @@ async fn listing_page<T>(
         // If the tree outgrows the index, only the file offset needs a second pass.
         let directories = listing.total - file_count;
         if file_count > 0 && range.end > directories && range.start < listing.total {
-            let mut reader = listing_reader(repo.spawn_read(args)?).await?;
+            let mut reader = listing_reader(repo.spawn_read(args).await?).await?;
             let mut position = directories;
             while position < range.end && next_record(&mut reader, delimiter, &mut record).await? {
                 if is_blob(&record) {
@@ -211,7 +211,8 @@ async fn stream_listing<T: Serialize + 'static>(
         while bytes.len() < 32 * 1024 {
             if !next_record(&mut reader, delimiter, &mut record).await? {
                 if let Pass::Directories(source, tree) = pass {
-                    reader = listing_reader(source.spawn_read(&["ls-tree", "-zl", &tree])?).await?;
+                    reader = listing_reader(source.spawn_read(&["ls-tree", "-zl", &tree]).await?)
+                        .await?;
                     pass = Pass::Files;
                     continue;
                 }
@@ -361,7 +362,7 @@ pub(super) async fn tree(
         Err(error) if matches!(error.downcast_ref(), Some(CompareError::TooLarge)) => {
             let tree = tree_spec(&commit, subpath);
             stream_listing(
-                repo.spawn_read(&["ls-tree", "-z", &tree]),
+                repo.spawn_read(&["ls-tree", "-z", &tree]).await,
                 0,
                 parse_tree_entry,
                 Pass::Directories(repo, tree),
@@ -471,7 +472,7 @@ pub(super) async fn blob_body(repo: &ReadRepository, object: &str) -> Result<Opt
     if !object_has_type(repo, object, b"blob\n").await? {
         return Ok(None);
     }
-    let process = repo.spawn_read(&["cat-file", "blob", object])?;
+    let process = repo.spawn_read(&["cat-file", "blob", object]).await?;
     Ok(Some(
         stream_git_body(process).await?.unwrap_or_else(Body::empty),
     ))

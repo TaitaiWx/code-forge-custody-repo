@@ -1,3 +1,4 @@
+use crate::exact_ref::{self, ExactRef};
 use crate::{git, nofollow_options};
 use anyhow::{Context, Result, bail, ensure};
 use fs2::FileExt;
@@ -5,16 +6,15 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::Output;
 use tempfile::Builder;
 
 #[path = "journal_native.rs"]
 mod direct;
 
-pub use direct::record_direct_ref_transaction;
-pub(crate) use direct::{confirm_direct_publication, persist_direct_intent, remove_direct_intent};
+pub(crate) use direct::{confirm_direct_publication, stage_direct_intent};
 
 pub(crate) const JOURNAL_REFS: &str = "refs/forged/outbox/";
 pub(crate) const PENDING_PREFIX: &str = ".pending-";
@@ -151,7 +151,11 @@ pub fn record_ref_transaction(
         {
             continue;
         }
-        let current = read_ref(repo_path, &update)?;
+        let current = if previous.is_none() && !zero_oid(&update.after) {
+            inspect_ref(repo_path, &update)?.direct()
+        } else {
+            read_ref(repo_path, &update)?
+        };
         if let Some(previous) = previous {
             if current.as_deref() == Some(&previous.push.updates[0].after) {
                 promote_pending_ref(directory, &pending_path, &previous.push.id)?;
@@ -377,7 +381,20 @@ pub(crate) fn promote_pending_ref(directory: &Path, path: &Path, id: &str) -> Re
     Ok(())
 }
 
+fn inspect_ref(path: &Path, update: &ReceiveUpdate) -> Result<ExactRef> {
+    let output = git(path)
+        .args(exact_ref::query(&update.name)?)
+        .output()
+        .context("run git for-each-ref")?;
+    ExactRef::checked(&output, &update.name, update.after.len())
+}
+
 fn read_ref(path: &Path, update: &ReceiveUpdate) -> Result<Option<String>> {
+    match inspect_ref(path, update)? {
+        ExactRef::Object(oid) => return Ok(Some(oid)),
+        ExactRef::Symbolic => return Ok(None),
+        ExactRef::Missing => {}
+    }
     let run = |args: &[&str]| {
         git(path)
             .args(args)
@@ -386,10 +403,6 @@ fn read_ref(path: &Path, update: &ReceiveUpdate) -> Result<Option<String>> {
     };
     if symbolic_result(&run(&["symbolic-ref", "--quiet", &update.name])?)? {
         return Ok(None);
-    }
-    let hash = run(&["show-ref", "--verify", "--hash", &update.name])?;
-    if let Some(oid) = hash_result(&hash, update.after.len())? {
-        return Ok(Some(oid));
     }
     confirm_missing(&run(&["show-ref", "--verify", "--quiet", &update.name])?)?;
     Ok(Some("0".repeat(update.after.len())))
@@ -405,18 +418,6 @@ pub(crate) fn symbolic_result(output: &Output) -> Result<bool> {
         String::from_utf8_lossy(&output.stderr).trim()
     );
     Ok(false)
-}
-
-pub(crate) fn hash_result(output: &Output, len: usize) -> Result<Option<String>> {
-    if !output.status.success() {
-        return Ok(None);
-    }
-    let oid = std::str::from_utf8(&output.stdout)?.trim();
-    ensure!(
-        oid.len() == len && valid_object_id(oid) && !zero_oid(oid),
-        "invalid Git reference object ID"
-    );
-    Ok(Some(oid.to_owned()))
 }
 
 pub(crate) fn confirm_missing(output: &Output) -> Result<()> {
@@ -443,7 +444,7 @@ pub(crate) fn new_event(
     let mut entropy = [0; 16];
     getrandom::fill(&mut entropy).map_err(|error| anyhow::anyhow!("journal entropy: {error}"))?;
     let id = format!(
-        "{}-{}",
+        "{}-{}-r{repo_id}",
         at.strftime("%Y%m%dT%H%M%S%.9fZ"),
         hex::encode(entropy)
     );
@@ -465,21 +466,57 @@ pub(crate) fn persist_locked(
     name: &str,
     record: &impl Serialize,
 ) -> Result<File> {
+    stage_locked(directory, name, record)?.publish()
+}
+
+pub(crate) struct StagedRecord {
+    temporary: tempfile::NamedTempFile,
+    destination: PathBuf,
+}
+
+impl StagedRecord {
+    pub(crate) fn publish(self) -> Result<File> {
+        let directory = self
+            .destination
+            .parent()
+            .context("missing Git journal directory")?;
+        let file = self.temporary.persist(&self.destination)?;
+        File::open(directory)?.sync_all()?;
+        Ok(file)
+    }
+}
+
+pub(crate) fn stage_locked(
+    directory: &Path,
+    name: &str,
+    record: &impl Serialize,
+) -> Result<StagedRecord> {
     let mut temporary = Builder::new()
         .prefix(PENDING_PREFIX)
         .tempfile_in(directory)?;
     FileExt::lock_exclusive(temporary.as_file())?;
-    serde_json::to_writer(&mut temporary, record)?;
-    temporary.write_all(b"\n")?;
+    {
+        let mut writer = BufWriter::new(&mut temporary);
+        serde_json::to_writer(&mut writer, record)?;
+        writer.write_all(b"\n")?;
+        writer.flush()?;
+    }
     temporary.as_file().sync_all()?;
-    let file = temporary.persist(directory.join(name))?;
-    File::open(directory)?.sync_all()?;
-    Ok(file)
+    Ok(StagedRecord {
+        temporary,
+        destination: directory.join(name),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{PendingRef, RecordedMerge, new_event};
+
+    pub(super) fn git_output(path: &std::path::Path, args: &[&str]) -> anyhow::Result<String> {
+        let output = crate::git(path).args(args).output()?;
+        anyhow::ensure!(output.status.success(), "Git command failed: {args:?}");
+        Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+    }
 
     #[test]
     fn pending_merge_preserves_raw_webhook_payload() -> anyhow::Result<()> {
@@ -499,6 +536,73 @@ mod tests {
         let decoded: PendingRef = serde_json::from_reader(encoded.as_slice())?;
         assert_eq!(decoded.receive_id, pending.receive_id);
         assert_eq!(decoded.push.merge.unwrap().payload.get(), payload);
+        Ok(())
+    }
+
+    #[test]
+    fn creation_only_journals_an_actual_change() -> anyhow::Result<()> {
+        let repo = tempfile::tempdir()?;
+        let journal = tempfile::tempdir()?;
+        let run = |args: &[&str]| git_output(repo.path(), args);
+        run(&["init", "--bare", "-q"])?;
+        let oid = run(&["mktree"])?;
+        let name = "refs/tags/release";
+        let absent = "0".repeat(oid.len());
+        let pending = journal.path().join(super::pending_filename(1, name));
+        let record = |phase, before: &str, after: &str| {
+            super::record_ref_transaction(
+                journal.path(),
+                repo.path(),
+                phase,
+                "push",
+                1,
+                "owner",
+                format!("{before} {after} {name}\n").as_bytes(),
+            )
+        };
+        use super::Phase::{Committed, Prepared};
+        record(Prepared, &absent, &oid)?;
+        assert!(pending.exists());
+        run(&["update-ref", name, &oid])?;
+        record(Committed, &absent, &oid)?;
+        assert!(!pending.exists());
+        run(&["pack-refs", "--all"])?;
+        record(Prepared, &absent, &oid)?;
+        assert!(!pending.exists());
+        record(Prepared, &oid, &absent)?;
+        assert!(pending.exists());
+        run(&["update-ref", "-d", name])?;
+        record(Committed, &oid, &absent)?;
+        assert!(!pending.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn staging_never_exposes_an_unpublished_record() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let dir = root.path();
+        let name = "merge.ref";
+        let path = dir.join(name);
+        let staged = super::stage_locked(dir, name, &42)?;
+        assert!(!path.exists());
+        assert!(
+            staged
+                .temporary
+                .path()
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with(super::PENDING_PREFIX)
+        );
+        drop(staged);
+        assert_eq!(dir.read_dir()?.count(), 0);
+        let published = super::stage_locked(dir, name, &43)?.publish()?;
+        assert_eq!(std::fs::read_to_string(&path)?, "43\n");
+        let reader = std::fs::File::open(path)?;
+        assert!(fs2::FileExt::try_lock_exclusive(&reader).is_err());
+        drop(published);
+        fs2::FileExt::try_lock_exclusive(&reader)?;
         Ok(())
     }
 }

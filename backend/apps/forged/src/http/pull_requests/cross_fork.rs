@@ -1,4 +1,4 @@
-use std::{fs::File, net::SocketAddr};
+use std::net::SocketAddr;
 
 use anyhow::Context;
 use axum::{
@@ -444,7 +444,7 @@ async fn lock_repositories(
     state: &RepositoryState,
     target: i64,
     source: i64,
-) -> Result<(File, File), Response> {
+) -> Result<(forged_git::MergeQueueGuard, forged_git::MergeQueueGuard), Response> {
     if target == source {
         return Err(fork_error(CrossForkError::Unrelated));
     }

@@ -1,22 +1,21 @@
-use std::env;
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
 use anyhow::{Context, Result, bail, ensure};
-use futures_util::{StreamExt, stream::FuturesUnordered};
-use reqwest::Response;
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
+use futures_util::{
+    StreamExt, TryStreamExt,
+    stream::{self, FuturesUnordered},
+};
+use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
 use crate::cache::{Cache, Pod};
 use crate::client::{Client, Job, LogLine, Values, claim_expired, lease_lost};
-use crate::docker::DockerExecutor;
+use crate::docker::{DockerClaim, DockerExecutor};
 use crate::kubernetes::KubernetesExecutor;
 use crate::shell::ShellJob;
 use crate::state::{JobDirectory, State};
@@ -37,6 +36,85 @@ pub enum Executor {
     Shell,
 }
 
+struct CacheWrite {
+    job: Job,
+    cache: Cache,
+    redactor: Redactor,
+    directory: JobDirectory,
+    deadline: Instant,
+}
+
+impl CacheWrite {
+    async fn save(self, client: &Client, active: &CancellationToken) -> JobDirectory {
+        tokio::select! {
+            biased;
+            _ = active.cancelled() => {}
+            _ = tokio::time::sleep_until(self.deadline) => {
+                eprintln!("runner job {}: cache save deadline exceeded", self.job.id);
+            }
+            _ = self.cache.save(client, &self.job, &self.redactor) => {}
+        }
+        self.directory
+    }
+}
+
+async fn enqueue_cleanup(
+    cleanup: &mpsc::Sender<JobDirectory>,
+    directory: JobDirectory,
+) -> Result<()> {
+    cleanup
+        .send(directory)
+        .await
+        .map_err(|_| anyhow::anyhow!("workspace cleanup unavailable"))
+}
+
+struct ClaimWindow {
+    capacity: usize,
+    parallel: usize,
+}
+
+impl ClaimWindow {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            parallel: 1,
+        }
+    }
+
+    fn available(&self, running: usize, pending: usize) -> usize {
+        self.capacity
+            .saturating_sub(running)
+            .min(self.parallel)
+            .saturating_sub(pending)
+    }
+
+    fn observe(&mut self, claimed: bool) {
+        self.parallel = if claimed {
+            (self.parallel + 1).min(4)
+        } else {
+            1
+        };
+    }
+}
+
+#[test]
+fn claims_reserve_capacity_and_back_off_when_idle() {
+    let mut window = ClaimWindow::new(8);
+    assert_eq!(window.available(0, 0), 1);
+    window.observe(true);
+    assert_eq!(window.available(1, 0), 2);
+    for _ in 0..8 {
+        window.observe(true);
+    }
+    assert_eq!(window.available(2, 0), 4);
+    assert_eq!(window.available(5, 2), 1);
+    assert_eq!(window.available(5, 3), 0);
+    window.observe(false);
+    assert_eq!(window.available(4, 2), 0);
+    assert_eq!(window.available(4, 0), 1);
+    assert_eq!(window.available(8, 0), 0);
+}
+
 impl Worker {
     pub async fn run(
         &self,
@@ -55,10 +133,16 @@ impl Worker {
             let state = State::open(&self.work_dir, &self.client.state_key())
                 .context("open runner state")?;
             match &self.executor {
-                Executor::Docker(docker) => docker
-                    .cleanup(&state.owner)
-                    .await
-                    .context("recover runner Docker resources")?,
+                Executor::Docker(docker) => {
+                    docker
+                        .cleanup(&state.owner)
+                        .await
+                        .context("recover runner Docker resources")?;
+                    docker
+                        .preload()
+                        .await
+                        .context("preload configured Docker images")?;
+                }
                 Executor::Kubernetes(kube) => kube
                     .recover(&state.owner)
                     .await
@@ -96,6 +180,12 @@ impl Worker {
         if let Some(timer) = timer {
             timer.abort();
         }
+        if let Executor::Docker(docker) = &self.executor {
+            docker
+                .cleanup(&state.owner)
+                .await
+                .context("release runner Docker resources")?;
+        }
         result
     }
 
@@ -108,65 +198,181 @@ impl Worker {
         once: bool,
         concurrency: usize,
     ) -> Result<()> {
-        let mut jobs = FuturesUnordered::new();
-        let mut result = Ok(());
-        while !shutdown.is_cancelled() {
-            if jobs.len() == concurrency {
-                jobs.next().await;
-                continue;
+        let (local, group) = match &self.executor {
+            Executor::Docker(docker) if concurrency > 1 => {
+                let group = docker.limits.slice.as_ref().map(|s| s.path.clone());
+                (
+                    group.is_some() || docker.local_socket().await.is_some(),
+                    group,
+                )
             }
-            // Finish each claim even if a running job completes during its HTTP request.
-            let claim = timeout(Duration::from_secs(30), self.client.claim(service_level));
-            tokio::pin!(claim);
-            let claimed = loop {
-                tokio::select! {
-                    _ = active.cancelled() => break Ok(None),
-                    _ = jobs.next(), if !jobs.is_empty() => {},
-                    response = &mut claim => break response.context("runner claim timed out").and_then(|r| r),
+            _ => (false, None),
+        };
+        let resources = crate::resources::Admission::new(concurrency, local, &state.owner, group)?;
+        let changes = stream::unfold(
+            (resources, concurrency),
+            |(mut resources, mut limit)| async move {
+                while resources.enabled() {
+                    resources.tick().await;
+                    if let Some((next, reason)) = resources.sample(limit).await {
+                        limit = next;
+                        return Some(((limit, reason), (resources, limit)));
+                    }
                 }
-            };
-            match claimed {
-                Ok(Some(job)) if once => return self.run_claim(active, state, &job).await,
-                Ok(Some(job)) => {
-                    jobs.push(async move {
-                        if let Err(error) = self.run_claim(active, state, &job).await {
-                            eprintln!("runner job {} report failed: {error:#}", job.id);
-                        }
-                    });
-                    continue;
+                None
+            },
+        )
+        .fuse();
+        let background = concurrency.clamp(1, 2);
+        let (cleanup, directories) = mpsc::channel::<JobDirectory>(concurrency.max(1));
+        let (writes, pending) = mpsc::channel::<CacheWrite>(concurrency.max(1));
+        let saved = cleanup.clone();
+        let save_caches = async move {
+            stream::unfold(pending, |mut queue| async move {
+                queue.recv().await.map(|write| (write, queue))
+            })
+            .map(Ok::<_, anyhow::Error>)
+            .try_for_each_concurrent(background, |write| async {
+                enqueue_cleanup(&saved, write.save(&self.client, active).await).await
+            })
+            .await
+        };
+        let cleanup_workspaces = stream::unfold(directories, |mut queue| async move {
+            queue.recv().await.map(|dir| (dir, queue))
+        })
+        .map(Ok::<_, anyhow::Error>)
+        .try_for_each_concurrent(background, |directory| async move {
+            tokio::task::spawn_blocking(move || drop(directory)).await?;
+            Ok(())
+        });
+        let poll = async move {
+            tokio::pin!(changes);
+            let mut jobs = FuturesUnordered::new();
+            let mut claims = FuturesUnordered::new();
+            let mut window = ClaimWindow::new(concurrency);
+            let mut result = Ok(());
+            let mut retry = Instant::now();
+            loop {
+                let accepting = result.is_ok() && !shutdown.is_cancelled();
+                if accepting && Instant::now() >= retry {
+                    for _ in 0..window.available(jobs.len(), claims.len()) {
+                        claims.push(timeout(
+                            Duration::from_secs(30),
+                            self.client.claim(service_level, !once),
+                        ));
+                    }
                 }
-                Err(error) if once || lease_lost(&error) => {
-                    result = Err(error);
+                if !accepting && claims.is_empty() {
                     break;
                 }
-                Err(error) => eprintln!("runner claim failed: {error:#}"),
-                Ok(None) => {}
+                let claimed = tokio::select! {
+                    _ = shutdown.cancelled(), if accepting => continue,
+                    _ = jobs.next(), if !jobs.is_empty() => continue,
+                    Some((limit,reason))=changes.next(), if accepting => {
+                        forged_concurrency::CiTiming::capture().record(reason,limit as i64);
+                        eprintln!("Runner execution capacity {} -> {limit} (maximum {concurrency}, {reason})",window.capacity);
+                        window.capacity=limit;
+                        continue;
+                    }
+                    _ = tokio::time::sleep_until(retry), if accepting && claims.is_empty() && jobs.len() < window.capacity => continue,
+                    Some(response) = claims.next(), if !claims.is_empty() => response.context("runner claim timed out").and_then(|r| r),
+                };
+                if matches!(claimed, Ok((Some(_), _))) {
+                    retry = Instant::now();
+                    window.observe(true);
+                } else if claims.is_empty() {
+                    window.observe(false);
+                }
+                match claimed {
+                    Ok((Some(job), _)) if once => {
+                        return self.run_claim(active, state, job, &cleanup, &writes).await;
+                    }
+                    Ok((Some(job), _)) => {
+                        let cleanup = &cleanup;
+                        let writes = &writes;
+                        jobs.push(async move {
+                            let id = job.id;
+                            if let Err(error) =
+                                self.run_claim(active, state, job, cleanup, writes).await
+                            {
+                                eprintln!("runner job {id} report failed: {error:#}");
+                            }
+                        });
+                        continue;
+                    }
+                    Err(error) if once || lease_lost(&error) => {
+                        result = Err(error);
+                        continue;
+                    }
+                    Err(error) => eprintln!("runner claim failed: {error:#}"),
+                    Ok((None, _)) if once => break,
+                    Ok((None, true)) => continue,
+                    Ok((None, false)) => {}
+                }
+                retry = Instant::now() + Duration::from_secs(2);
             }
-            if once {
-                break;
-            }
-            tokio::select! {
-                _ = shutdown.cancelled() => break,
-                _ = jobs.next(), if !jobs.is_empty() => {},
-                _ = sleep(Duration::from_secs(2)) => {}
-            }
-        }
-        while jobs.next().await.is_some() {}
+            while jobs.next().await.is_some() {}
+            result
+        };
+        let (result, saved, cleaned) = tokio::join!(poll, save_caches, cleanup_workspaces);
+        cleaned?;
+        saved?;
         result
     }
 
-    async fn run_claim(&self, active: &CancellationToken, state: &State, job: &Job) -> Result<()> {
-        let directory = state
-            .job_directory()
-            .and_then(|dir| Ok((dir, crate::random_hex()?)));
-        let (result, canceled, cleaned) = match &directory {
+    async fn run_claim(
+        &self,
+        active: &CancellationToken,
+        state: &State,
+        job: Job,
+        cleanup: &mpsc::Sender<JobDirectory>,
+        writes: &mpsc::Sender<CacheWrite>,
+    ) -> Result<()> {
+        let directory = crate::random_hex()
+            .context("create job scope")
+            .and_then(|scope| state.job_directory().map(|dir| (dir, scope)));
+        let result = self.process_claim(active, state, &job, &directory).await;
+        let Ok((directory, _)) = directory else {
+            return result.map(drop);
+        };
+        match result {
+            Ok(Some((cache, redactor))) if cache.has_pending_writes() => {
+                let write = CacheWrite {
+                    job,
+                    cache,
+                    redactor,
+                    directory,
+                    deadline: Instant::now() + Duration::from_secs(55),
+                };
+                if let Err(error) = writes.try_send(write) {
+                    let directory = error.into_inner().save(&self.client, active).await;
+                    enqueue_cleanup(cleanup, directory).await?;
+                }
+                Ok(())
+            }
+            other => {
+                enqueue_cleanup(cleanup, directory).await?;
+                other.map(drop)
+            }
+        }
+    }
+
+    async fn process_claim(
+        &self,
+        active: &CancellationToken,
+        state: &State,
+        job: &Job,
+        directory: &Result<(JobDirectory, String)>,
+    ) -> Result<Option<(Cache, Redactor)>> {
+        let mut resources = DockerClaim::default();
+        let (result, canceled, cleaned) = match directory {
             Ok((directory, scope)) => tokio::select! {
                 biased;
                 _ = active.cancelled() => (Err(anyhow::anyhow!("runner shutdown canceled the job")), true, false),
                 error = self.maintain_lease(job) => (Err(error), true, false),
                 result = async {
-                    let result = self.execute((&state.owner, scope), directory, job).await;
-                    let cleanup = self.cleanup_claim(&state.owner, scope, job).await;
+                    let result = self.execute((state, scope), directory, job, &mut resources).await;
+                    let cleanup = self.cleanup_claim(&state.owner, scope, job, &resources, result.is_ok()).await;
                     result.and_then(|outcome| cleanup.map(|()| outcome))
                 } => (result, false, true),
             },
@@ -179,10 +385,11 @@ impl Worker {
 
         // A remote exec can survive cancellation of the local CLI.
         if !cleaned && let Ok((_, scope)) = &directory {
-            self.cleanup_claim(&state.owner, scope, job).await?;
+            self.cleanup_claim(&state.owner, scope, job, &resources, false)
+                .await?;
             if result.as_ref().is_err_and(claim_expired) {
                 // A revoked lease cannot accept another terminal status.
-                return Ok(());
+                return Ok(None);
             }
         }
 
@@ -212,16 +419,8 @@ impl Worker {
             .context("runner status report timed out")
             .and_then(|result| result)
             {
-                Ok(()) => {
-                    if let Some((cache, redactor)) = cache {
-                        tokio::select! {
-                            _ = active.cancelled() => {}
-                            _ = timeout(Duration::from_secs(55), cache.save(&self.client, job, &redactor)) => {}
-                        }
-                    }
-                    return Ok(());
-                }
-                Err(error) if claim_expired(&error) => return Ok(()),
+                Ok(()) => return Ok(cache),
+                Err(error) if claim_expired(&error) => return Ok(None),
                 Err(error) if lease_lost(&error) => return Err(error),
                 Err(error) => last_error = Some(error),
             }
@@ -230,9 +429,16 @@ impl Worker {
         Err(last_error.expect("at least one status report was attempted"))
     }
 
-    async fn cleanup_claim(&self, owner: &str, scope: &str, job: &Job) -> Result<()> {
+    async fn cleanup_claim(
+        &self,
+        owner: &str,
+        scope: &str,
+        job: &Job,
+        resources: &DockerClaim,
+        completed: bool,
+    ) -> Result<()> {
         let result = match &self.executor {
-            Executor::Docker(docker) => docker.cleanup_claim(scope).await,
+            Executor::Docker(docker) => docker.cleanup_claim(scope, resources, completed).await,
             Executor::Kubernetes(kube) => kube.cleanup(owner, Some(scope)).await,
             Executor::Shell => Ok(()),
         };
@@ -243,42 +449,48 @@ impl Worker {
                 job.id,
                 redactor.mask(&format!("{error:#}")),
             );
-            if matches!(self.executor, Executor::Kubernetes(_)) {
-                bail!("Kubernetes Pod cleanup failed");
-            }
+            bail!("job resource cleanup failed");
         }
         Ok(())
     }
 
     async fn maintain_lease(&self, job: &Job) -> anyhow::Error {
         let mut last_renewal = Instant::now();
+        let mut next = last_renewal + Duration::from_secs(3);
         loop {
-            sleep(Duration::from_secs(15)).await;
+            tokio::time::sleep_until(next).await;
+            let started = Instant::now();
             let renewal = timeout(
-                Duration::from_secs(8),
+                Duration::from_secs(20)
+                    .min(Duration::from_secs(40).saturating_sub(last_renewal.elapsed())),
                 self.client.status(job, "running", 0),
             )
             .await
             .context("runner lease renewal timed out")
             .and_then(|result| result);
             match renewal {
-                Ok(()) => last_renewal = Instant::now(),
+                Ok(()) => {
+                    last_renewal = Instant::now();
+                    next = started + Duration::from_secs(15);
+                }
                 Err(error)
                     if lease_lost(&error) || last_renewal.elapsed() > Duration::from_secs(40) =>
                 {
                     return error.context("job lease could not be renewed");
                 }
-                Err(_) => {}
+                Err(_) => next = Instant::now() + Duration::from_secs(3),
             }
         }
     }
 
     async fn execute(
         &self,
-        owner: (&str, &str),
+        (state, scope): (&State, &str),
         directory: &JobDirectory,
         job: &Job,
+        resources: &mut DockerClaim,
     ) -> Result<(i32, Option<(Cache, Redactor)>)> {
+        let owner = (state.owner.as_str(), scope);
         let container = !matches!(&self.executor, Executor::Shell);
         ensure!(
             container || job.trigger != "merge_queue",
@@ -291,35 +503,62 @@ impl Worker {
             .create(&workspace)
             .context("create job checkout")?;
 
+        let start = Instant::now();
         let prepare = async {
-            self.checkout(&workspace, job).await?;
-            let alternate = if job.trigger == "merge_queue" {
-                Some(
+            let checkout = async {
+                let source = crate::source::checkout(
+                    &workspace,
+                    job,
+                    &self.client,
+                    container.then_some(&state.sources),
+                )
+                .await?;
+                Ok::<_, anyhow::Error>((start.elapsed(), source))
+            };
+            let alternate = async {
+                if job.trigger == "merge_queue" {
                     self.client
                         .workflow(job)
                         .await
-                        .context("load merge queue workflow")?,
-                )
-            } else {
-                None
+                        .context("load merge queue workflow")
+                        .map(Some)
+                } else {
+                    Ok(None)
+                }
             };
-            let plan = workflow::load(&workspace, job, alternate.as_deref())?;
-            match &self.executor {
-                Executor::Docker(docker) => docker.policy.check_job(job, &plan)?,
-                Executor::Kubernetes(kube) => kube.check_job(job, &plan)?,
-                Executor::Shell => {}
-            }
-            let secrets = self
-                .client
-                .variables(job)
-                .await
-                .context("load job variables")?;
-            Ok::<_, anyhow::Error>((plan, secrets))
+            let network = async {
+                if let Executor::Docker(docker) = &self.executor {
+                    docker.reserve_network(owner.0, owner.1, resources).await?;
+                }
+                Ok::<_, anyhow::Error>(start.elapsed())
+            };
+            let inputs = async {
+                let (checkout, alternate) = tokio::try_join!(checkout, alternate)?;
+                let plan = workflow::load(&workspace, job, alternate.as_deref())?;
+                match &self.executor {
+                    Executor::Docker(docker) => docker.policy.check_job(job, &plan)?,
+                    Executor::Kubernetes(kube) => kube.check_job(job, &plan)?,
+                    Executor::Shell => {}
+                }
+                let (secrets, ()) = tokio::try_join!(
+                    async {
+                        self.client
+                            .variables(job)
+                            .await
+                            .context("load job variables")
+                    },
+                    crate::lfs::hydrate(&workspace, job, &self.client, plan.lfs.as_ref())
+                )?;
+                Ok::<_, anyhow::Error>((plan, secrets, checkout))
+            };
+            tokio::try_join!(inputs, network)
         };
-        let (plan, secrets) = timeout(Duration::from_secs(600), prepare)
-            .await
-            .context("job preparation timed out")??;
+        let ((plan, secrets, (checkout, source)), network) =
+            timeout(Duration::from_secs(600), prepare)
+                .await
+                .context("job preparation timed out")??;
 
+        let prepared = start.elapsed();
         let redactor = Redactor::new(&job.token, &secrets);
         let mut logger = JobLogger::new(&self.client, job, &redactor);
         let mut cache = Cache::new(&workspace, job, &plan.steps, container);
@@ -358,7 +597,14 @@ impl Worker {
                 }
                 Executor::Docker(docker) => {
                     let container = docker
-                        .prepare(owner, &workspace, job, &plan, &secrets, cache.as_ref())
+                        .prepare(
+                            (owner.0, owner.1, resources),
+                            &workspace,
+                            job,
+                            &plan,
+                            &secrets,
+                            cache.as_ref(),
+                        )
                         .await?;
                     let code = self
                         .run_steps(
@@ -404,78 +650,21 @@ impl Worker {
             Err(error) if lease_lost(&error) => return Err(error),
             Err(error) => bail!("{}", redactor.mask(&format!("{error:#}"))),
         };
+        if std::env::var_os("FORGED_CI_TRACE_TIMINGS").is_some_and(|value| value == "1") {
+            eprintln!(
+                "runner timing {}",
+                serde_json::json!({
+                    "job_id": job.id,
+                    "source": source,
+                    "checkout_us": checkout.as_micros(),
+                    "network_us": network.as_micros(),
+                    "setup_us": (prepared - checkout).as_micros(),
+                    "execute_us": (start.elapsed() - prepared).as_micros(),
+                })
+            );
+        }
         Ok((code, cache.map(|cache| (cache, redactor))))
     }
-
-    async fn checkout(&self, dir: &Path, job: &Job) -> Result<()> {
-        ensure!(
-            matches!(job.commit_sha.len(), 40 | 64)
-                && job.commit_sha.bytes().all(|byte| byte.is_ascii_hexdigit()),
-            "job commit is not a valid Git revision"
-        );
-        let init = if job.commit_sha.len() == 64 {
-            &["init", "-q", "--object-format=sha256"][..]
-        } else {
-            &["init", "-q"][..]
-        };
-        git(dir, init, None).await?;
-        let source = self.client.source(job).await.context("load job source")?;
-        git(dir, &["index-pack", "--stdin", "--strict"], Some(source)).await?;
-        git(
-            dir,
-            &["checkout", "--quiet", "--detach", &job.commit_sha],
-            None,
-        )
-        .await
-    }
-}
-
-async fn git(dir: &Path, args: &[&str], source: Option<Response>) -> Result<()> {
-    let mut command = Command::new("git");
-    command
-        .args(args)
-        .current_dir(dir)
-        .env_clear()
-        .env("PATH", env::var_os("PATH").unwrap_or_default())
-        .env("HOME", dir.parent().context("checkout has no parent")?)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(if source.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let mut child = command
-        .spawn()
-        .with_context(|| format!("start git {}", args[0]))?;
-    let input = child.stdin.take();
-    let write = async {
-        if let (Some(mut response), Some(mut input)) = (source, input) {
-            while let Some(chunk) = response
-                .chunk()
-                .await
-                .map_err(reqwest::Error::without_url)?
-            {
-                input.write_all(&chunk).await?;
-            }
-            input.shutdown().await?;
-        }
-        Ok::<_, anyhow::Error>(())
-    };
-    let (output, written) = tokio::join!(child.wait_with_output(), write);
-    let output = output?;
-    ensure!(
-        output.status.success(),
-        "git {}: {}: {}",
-        args[0],
-        output.status,
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
-    written.context("stream Git source pack")
 }
 
 pub struct Redactor(Option<AhoCorasick>);

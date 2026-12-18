@@ -1,5 +1,3 @@
-use std::fs::File;
-
 use axum::{
     Json, Router,
     extract::{Path, Request, State},
@@ -194,7 +192,7 @@ async fn authorize_with_policy(
     headers: &HeaderMap,
     owner: &str,
     name: &str,
-) -> Result<(File, ReadableRepository, Identity), Response> {
+) -> Result<(forged_git::MergeQueueGuard, ReadableRepository, Identity), Response> {
     let (repository, actor) = authorize_write(state, headers, owner, name).await?;
     let policy = lock_write_policy(state, repository.id).await?;
     let (repository, actor) = reauthorize(state, headers, owner, name, &repository, &actor).await?;
@@ -248,6 +246,15 @@ pub(super) fn control_error(error: PipelineControlError, operation: &'static str
         ),
         PipelineNotFound => api_error(StatusCode::NOT_FOUND, "pipeline not found"),
         PipelineChanged => api_error(StatusCode::CONFLICT, "pipeline changed"),
+        EnvironmentBusy => api_error(
+            StatusCode::CONFLICT,
+            "environment already has an active deployment",
+        ),
+        DeploymentChanged => api_error(StatusCode::CONFLICT, "latest deployment changed"),
+        RedeployUnsupported => api_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "redeployment requires a successful independent deployment job",
+        ),
         ProtectedTag => api_error(
             StatusCode::FORBIDDEN,
             "protected tag requires an authorized publisher",

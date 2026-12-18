@@ -15,6 +15,7 @@ use tokio::sync::Semaphore;
 use crate::{
     Pool, RunnerAuditContext, Store,
     catalog::now,
+    lfs_write::{UploadTransaction, storage_query},
     runner_lease::{
         DISPATCHABLE_RUNNER_PIPELINE, RUNNER_JOB_LEASE, RUNNER_JOB_SCOPE, runner_job_token_hash,
     },
@@ -25,6 +26,7 @@ pub const RUNNER_HEARTBEAT_GRACE: Duration = Duration::from_secs(90);
 pub const RUNNER_TOKEN_PREFIX: &str = "forged_runner_";
 const CI_ADMISSION_KEY: &str =
     "hashtextextended(current_database() || ':' || current_schema() || ':forged-ci-admission', 0)";
+const CLAIM_ATTEMPTS: usize = 4;
 static RUNNER_CREDENTIAL_CHECKS: Semaphore = Semaphore::const_new(8);
 
 // Only memoize the deterministic digest. Every request still reads current runner state.
@@ -130,14 +132,18 @@ pub struct ClaimedJob {
     pub job_token: String,
 }
 
+pub enum RunnerClaim {
+    Job(Box<ClaimedJob>),
+    Empty,
+    Contended,
+}
+
 #[derive(sqlx::FromRow)]
 struct ClaimCandidate {
     #[sqlx(flatten)]
     job: ClaimedJob,
     job_labels: String,
-    runner_labels: String,
     workspace_id: String,
-    managed: bool,
 }
 
 const RUNNER_COLUMNS: &str = "id, repo_id, org_id, name, labels AS labels_csv, last_seen,
@@ -289,14 +295,97 @@ impl Store {
         Ok(Some(tx))
     }
 
+    async fn matching_runner_labels(&self, runner_labels: &str) -> Result<Option<String>> {
+        let available = label_set(runner_labels);
+        let mut matching = Vec::new();
+        macro_rules! collect {
+            ($pool:expr) => {{
+                let mut labels = sqlx::query_scalar::<_, String>(
+                    "WITH RECURSIVE queued(label) AS (
+                         SELECT MIN(labels) FROM jobs WHERE status = 'queued-external'
+                         UNION ALL
+                         SELECT (SELECT MIN(labels) FROM jobs
+                                 WHERE status = 'queued-external' AND labels > queued.label)
+                         FROM queued WHERE label IS NOT NULL
+                     ) SELECT label FROM queued WHERE label IS NOT NULL",
+                )
+                .fetch($pool);
+                while let Some(csv) = labels
+                    .try_next()
+                    .await
+                    .context("read queued runner labels")?
+                {
+                    if label_set(&csv).is_subset(&available) {
+                        matching.push(csv);
+                    }
+                }
+            }};
+        }
+        for_pool!(self, |pool| collect!(pool));
+        if matching.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::to_string(&matching)?))
+    }
+
+    pub fn runner_claim_finished(&self) -> impl std::future::Future<Output = ()> + '_ {
+        self.runner_claimed.notified()
+    }
+
     pub async fn claim_next_job_for_runner(
         &self,
-        runner_id: i64,
+        runner: &Runner,
         supports_pinned_workflow: bool,
         supports_sha256_source: bool,
         supported_service_level: i32,
-    ) -> Result<Option<ClaimedJob>> {
+    ) -> Result<RunnerClaim> {
         self.require_write_access()?;
+        let runner_id = runner.id;
+        let runner_labels = runner.labels.join(",");
+        let (queue, label_filter, matching) = match runner.executor.as_str() {
+            "external" => {
+                let Some(matching) = self.matching_runner_labels(&runner_labels).await? else {
+                    return Ok(RunnerClaim::Empty);
+                };
+                let filter = match &self.pool {
+                    Pool::Sqlite(_) => "j.labels IN (SELECT value FROM json_each($7))",
+                    Pool::Postgres(_) => {
+                        "j.labels IN (SELECT jsonb_array_elements_text(CAST($7 AS jsonb)))"
+                    }
+                };
+                ("queued-external", filter, matching)
+            }
+            "docker" | "shell" => (
+                if runner.executor == "docker" {
+                    "queued-local"
+                } else {
+                    "queued-shell"
+                },
+                "(',' || j.labels || ',') NOT LIKE $7",
+                "%,self-hosted,%".into(),
+            ),
+            _ => return Ok(RunnerClaim::Empty),
+        };
+        let (repository_scope, priority, capacity_filter, picked_filter) = if runner
+            .repo_id
+            .is_some()
+        {
+            (
+                "AND r.id = $9 LIMIT 1",
+                "j.id",
+                "",
+                "WHERE NOT EXISTS (SELECT 1 FROM workspace_usage active
+                    WHERE active.workspace_id = picked.workspace_id AND active.running >= picked.runner_job_limit)",
+            )
+        } else {
+            (
+                "AND CAST($9 AS BIGINT) IS NULL",
+                "e.last_runner_dispatch, j.id",
+                "AND NOT EXISTS (SELECT 1 FROM workspace_usage active
+                    WHERE active.workspace_id = w.workspace_id AND active.running >= w.runner_job_limit)",
+                "",
+            )
+        };
         let candidates_sql = format!(
             "WITH workspace_usage AS (
                 SELECT rw.workspace_id, COUNT(*) AS running
@@ -304,31 +393,34 @@ impl Store {
                 JOIN repository_workspaces rw ON rw.repo_id = p.repo_id
                 WHERE j.status = 'running' AND j.runner_id IS NOT NULL
                 GROUP BY rw.workspace_id
-            )
-            SELECT j.id AS job_id, j.name, j.image, j.matrix_key, j.runner_service_level, j.labels AS job_labels,
-                j.pipeline_id, p.repo_id, p.ref, p.commit_sha, p.workflow, p.trigger,
-                CAST(COALESCE(o.name, u.username) AS TEXT) AS repo_owner, r.name AS repo_name,
-                rr.labels AS runner_labels, rw.workspace_id, rr.executor <> 'external' AS managed
-            FROM jobs j JOIN pipelines p ON p.id = j.pipeline_id
-            JOIN repos r ON r.id = p.repo_id
-            JOIN repository_workspaces rw ON rw.repo_id = r.id
-            JOIN ci_workspace_dispatch w ON w.workspace_id = rw.workspace_id
-            LEFT JOIN workspace_usage active ON active.workspace_id = w.workspace_id
-            JOIN users u ON u.id = r.owner_id
-            LEFT JOIN orgs o ON o.id = r.org_id
-            JOIN runners rr ON rr.id = $1 AND {RUNNER_JOB_SCOPE}
-            WHERE j.status = CASE rr.executor WHEN 'docker' THEN 'queued-local' WHEN 'shell' THEN 'queued-shell' ELSE 'queued-external' END
-                AND (rr.executor = 'external' OR (',' || j.labels || ',') NOT LIKE '%,self-hosted,%')
-                AND (rr.executor <> 'shell' OR p.trigger <> 'merge_queue')
+            ), eligible AS (
+                SELECT r.id, r.name AS repo_name, r.owner_id, r.org_id, rw.workspace_id,
+                       w.last_runner_dispatch, w.runner_job_limit, rr.executor, rr.repo_id AS runner_repo
+                FROM repos r JOIN repository_workspaces rw ON rw.repo_id = r.id
+                JOIN ci_workspace_dispatch w ON w.workspace_id = rw.workspace_id
+                JOIN runners rr ON rr.id = $1 AND {RUNNER_JOB_SCOPE}
+                WHERE rr.executor = $5 AND rr.labels = $6 AND rw.workspace_id <> $8
+                    {capacity_filter} {repository_scope}
+            ), picked AS (
+                SELECT j.id AS job_id, j.name, j.image, j.matrix_key, j.runner_service_level, j.labels AS job_labels,
+                    j.pipeline_id, p.repo_id, p.ref, p.commit_sha, p.workflow, p.trigger,
+                    e.repo_name, e.workspace_id, e.owner_id, e.org_id, e.runner_job_limit
+                FROM jobs j JOIN pipelines p ON p.id = j.pipeline_id
+                JOIN eligible e ON e.id = p.repo_id
+                WHERE j.status = '{queue}' AND {label_filter}
+                AND (e.executor <> 'shell' OR p.trigger <> 'merge_queue')
                 AND j.runner_service_level <= $4
                 AND (j.runner_service_level < 3 OR (
-                    p.trigger <> 'merge_queue' AND (rr.executor = 'docker' OR rr.repo_id = r.id)
+                    p.trigger <> 'merge_queue' AND (e.executor = 'docker' OR e.runner_repo = e.id)
                 ))
                 AND {DISPATCHABLE_RUNNER_PIPELINE}
-                AND COALESCE(active.running, 0) < w.runner_job_limit
                 AND (p.workflow_sha = '' OR $2)
                 AND (length(p.commit_sha) = 40 OR ($3 AND length(p.commit_sha) = 64))
-            ORDER BY w.last_runner_dispatch, j.id"
+                ORDER BY {priority} LIMIT 1
+            )
+            SELECT picked.*, CAST(COALESCE(o.name, u.username) AS TEXT) AS repo_owner
+            FROM picked JOIN users u ON u.id = picked.owner_id
+            LEFT JOIN orgs o ON o.id = picked.org_id {picked_filter}"
         );
         let claim_sql = format!(
             "UPDATE jobs SET status = 'running', runner_id = $1, claimed_at = $2, started_at = $2,
@@ -341,7 +433,7 @@ impl Store {
                     AND (p.workflow_sha = '' OR $8) AND rr.labels = $10
                     AND p.commit_sha = $12
                     AND (length(p.commit_sha) = 40 OR ($11 AND length(p.commit_sha) = 64))
-                    AND jobs.status = CASE rr.executor WHEN 'docker' THEN 'queued-local' WHEN 'shell' THEN 'queued-shell' ELSE 'queued-external' END
+                    AND jobs.status = '{queue}' AND rr.executor = $15
                     AND (rr.executor = 'external' OR (',' || jobs.labels || ',') NOT LIKE '%,self-hosted,%')
                     AND (rr.executor <> 'shell' OR p.trigger <> 'merge_queue')
                     AND jobs.runner_service_level <= $13
@@ -353,91 +445,117 @@ impl Store {
                 SELECT COUNT(*) FROM jobs j JOIN pipelines p ON p.id = j.pipeline_id
                 JOIN repository_workspaces rw ON rw.repo_id = p.repo_id
                 WHERE rw.workspace_id = $6 AND j.status = 'running' AND j.runner_id IS NOT NULL
-            ) < $7"
+            ) < $7 RETURNING id"
         );
 
-        macro_rules! first_matching_job {
-            ($pool:ident) => {{
-                // A runner with specialized labels may skip many jobs. Read
-                // candidates before acquiring SQLite's shared writer slot.
-                let mut candidates =
-                    sqlx::query_as::<_, ClaimCandidate>(sqlx::AssertSqlSafe(candidates_sql))
-                        .bind(runner_id)
-                        .bind(supports_pinned_workflow)
-                        .bind(supports_sha256_source)
-                        .bind(supported_service_level)
-                        .fetch($pool);
-                let mut picked = None;
-                let mut runner_labels = None;
-                while let Some(mut candidate) = candidates
-                    .try_next()
-                    .await
-                    .context("read runner claim candidates")?
-                {
-                    let available =
-                        runner_labels.get_or_insert_with(|| label_set(&candidate.runner_labels));
-                    let needed = label_set(&candidate.job_labels);
-                    if candidate.managed || needed.is_subset(available) {
-                        candidate.job.labels = needed.into_iter().collect();
-                        picked = Some(candidate);
-                        break;
-                    }
-                }
-                picked
-            }};
-        }
-        let Some(ClaimCandidate {
-            mut job,
-            workspace_id,
-            job_labels,
-            runner_labels,
-            ..
-        }) = (match &self.pool {
-            Pool::Sqlite(pool) => first_matching_job!(pool),
-            Pool::Postgres(pool) => first_matching_job!(pool),
-        })
-        else {
-            return Ok(None);
+        let workspace = match &self.pool {
+            Pool::Sqlite(_) => "$2".to_owned(),
+            Pool::Postgres(_) => format!(
+                "(SELECT workspace_id FROM ci_workspace_dispatch WHERE workspace_id = $2
+                  AND pg_try_advisory_xact_lock_shared({CI_ADMISSION_KEY}) FOR UPDATE SKIP LOCKED)"
+            ),
         };
-
-        macro_rules! claim {
-            ($transaction:expr, $lock_workspace:expr) => {{
-                let mut tx = $transaction;
-
-                // Holding the workspace row serializes the capacity recheck and
-                // fairness update. On SQLite the immediate transaction gives the
-                // same protection against concurrent writes.
-                let limit: Option<i64> = sqlx::query_scalar(AssertSqlSafe(format!(
-                    "SELECT CAST(runner_job_limit AS BIGINT) FROM ci_workspace_dispatch
-                    WHERE workspace_id = $1{}", $lock_workspace
-                )))
-                .bind(&workspace_id)
-                .fetch_optional(&mut *tx)
-                .await
-                .context("lock runner dispatch workspace")?;
-                let Some(limit) = limit else {
-                    return Ok(None);
-                };
-
-                // Acquire the pipeline before its job, as cancellation and completion do.
-                // A lost job claim rolls this status change back with the transaction.
-                let started = sqlx::query(
-                    "UPDATE pipelines SET status = 'running' WHERE id = $1
-                     AND status IN ('pending', 'running', 'awaiting_approval')",
-                )
-                .bind(job.pipeline_id)
-                .execute(&mut *tx)
-                .await
-                .context("mark claimed pipeline running")?;
-                if started.rows_affected() == 0 {
-                    return Ok(None);
+        let reserve = format!(
+            "UPDATE ci_workspace_dispatch SET last_runner_dispatch =
+                 CASE WHEN last_runner_dispatch >= $1 THEN last_runner_dispatch + 1 ELSE $1 END
+             WHERE workspace_id = {workspace} RETURNING CAST(runner_job_limit AS BIGINT) AS capacity"
+        );
+        let start = |id: &str| {
+            format!(
+                "UPDATE pipelines AS p SET status = 'running' WHERE p.id = {id} AND {DISPATCHABLE_RUNNER_PIPELINE} RETURNING id"
+            )
+        };
+        let reserve_sql = match &self.pool {
+            Pool::Sqlite(_) => reserve,
+            Pool::Postgres(_) => format!(
+                "WITH reserved AS ({reserve}), started AS ({})
+                 SELECT capacity, EXISTS (SELECT 1 FROM started) FROM reserved",
+                start("(SELECT CAST($3 AS BIGINT) FROM reserved)")
+            ),
+        };
+        let mut busy_workspace = String::new();
+        for _ in 0..CLAIM_ATTEMPTS {
+            let candidate = for_pool!(self, |pool| sqlx::query_as::<_, ClaimCandidate>(
+                AssertSqlSafe(candidates_sql.as_str())
+            )
+            .bind(runner_id)
+            .bind(supports_pinned_workflow)
+            .bind(supports_sha256_source)
+            .bind(supported_service_level)
+            .bind(&runner.executor)
+            .bind(&runner_labels)
+            .bind(&matching)
+            .bind(&busy_workspace)
+            .bind(runner.repo_id)
+            .fetch_optional(pool)
+            .await)
+            .context("read runner claim candidate")?;
+            let Some(ClaimCandidate {
+                mut job,
+                workspace_id,
+                job_labels,
+            }) = candidate
+            else {
+                if !busy_workspace.is_empty() {
+                    busy_workspace.clear();
+                    continue;
                 }
+                return Ok(RunnerClaim::Empty);
+            };
+            busy_workspace.clear();
+            let mut tx = match &self.pool {
+                Pool::Sqlite(pool) => {
+                    UploadTransaction::Sqlite(pool.begin_with("BEGIN IMMEDIATE").await?)
+                }
+                Pool::Postgres(pool) => UploadTransaction::Postgres(
+                    pool.begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+                        .await?,
+                ),
+            };
+            let served_at = i64::try_from(Timestamp::now().as_nanosecond())
+                .context("runner dispatch timestamp out of range")?;
+            let reservation: Option<(i64, bool)> = match &mut tx {
+                UploadTransaction::Postgres(tx) => {
+                    sqlx::query_as(AssertSqlSafe(reserve_sql.as_str()))
+                        .bind(served_at)
+                        .bind(&workspace_id)
+                        .bind(job.pipeline_id)
+                        .fetch_optional(&mut **tx)
+                        .await
+                        .context("reserve workspace and start pipeline")?
+                }
+                UploadTransaction::Sqlite(tx) => {
+                    let Some(limit) = sqlx::query_scalar(AssertSqlSafe(reserve_sql.as_str()))
+                        .bind(served_at)
+                        .bind(&workspace_id)
+                        .fetch_optional(&mut **tx)
+                        .await
+                        .context("lock runner dispatch workspace")?
+                    else {
+                        continue;
+                    };
+                    let started: Option<i64> = sqlx::query_scalar(AssertSqlSafe(start("$1")))
+                        .bind(job.pipeline_id)
+                        .fetch_optional(&mut **tx)
+                        .await
+                        .context("mark claimed pipeline running")?;
+                    Some((limit, started.is_some()))
+                }
+            };
+            let Some((limit, started)) = reservation else {
+                busy_workspace = workspace_id;
+                continue;
+            };
+            if !started {
+                continue;
+            }
 
-                let claimed_at = Timestamp::now();
-                let served_at = i64::try_from(claimed_at.as_nanosecond())
-                    .context("runner dispatch timestamp out of range")?;
-                let token = new_token("forged_job_")?;
-                let updated = sqlx::query(sqlx::AssertSqlSafe(claim_sql))
+            let timing = forged_concurrency::CiTiming::capture();
+            let claimed_at = Timestamp::now();
+            let token = new_token("forged_job_")?;
+            let updated: Option<i64> = storage_query!(
+                &mut tx,
+                sqlx::query_scalar(AssertSqlSafe(claim_sql.as_str()))
                     .bind(runner_id)
                     .bind(format!("{claimed_at:.9}"))
                     .bind(runner_job_token_hash(&token))
@@ -452,37 +570,21 @@ impl Store {
                     .bind(&job.commit_sha)
                     .bind(supported_service_level)
                     .bind(job.runner_service_level)
-                    .execute(&mut *tx)
-                    .await
-                    .context("record runner job claim")?;
-                if updated.rows_affected() == 0 {
-                    return Ok(None);
-                }
-                sqlx::query(
-                    "UPDATE ci_workspace_dispatch SET last_runner_dispatch =
-                         CASE WHEN last_runner_dispatch >= $1 THEN last_runner_dispatch + 1 ELSE $1 END
-                     WHERE workspace_id = $2",
-                )
-                .bind(served_at)
-                .bind(&workspace_id)
-                .execute(&mut *tx)
-                .await
-                .context("record runner workspace dispatch")?;
-                tx.commit().await.context("commit runner job claim")?;
-                job.job_token = token;
-                Ok(Some(job))
-            }};
+                    .bind(&runner.executor),
+                fetch_optional
+            )
+            .context("record runner job claim")?;
+            if updated.is_none() {
+                continue;
+            }
+            tx.commit().await.context("commit runner job claim")?;
+            self.runner_claimed.notify_one();
+            timing.record("claimed", job.job_id);
+            job.job_token = token;
+            job.labels = label_set(&job_labels).into_iter().collect();
+            return Ok(RunnerClaim::Job(Box::new(job)));
         }
-
-        match &self.pool {
-            Pool::Sqlite(pool) => claim!(pool.begin_with("BEGIN IMMEDIATE").await?, ""),
-            Pool::Postgres(pool) => claim!(
-                pool.begin().await?,
-                format_args!(
-                    " AND pg_try_advisory_xact_lock_shared({CI_ADMISSION_KEY}) FOR UPDATE SKIP LOCKED"
-                )
-            ),
-        }
+        Ok(RunnerClaim::Contended)
     }
 
     pub async fn create_runner(
@@ -836,5 +938,351 @@ async fn known_runner_rechecks_revocation_without_rehashing() -> Result<()> {
     );
     store.delete_runner(runner.id).await?;
     assert!(store.find_runner_by_token(&token).await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_runner_claims() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    verify_runner_claims(crate::Database::Sqlite(dir.path().join("forge.db"))).await
+}
+
+#[cfg(test)]
+pub(crate) async fn verify_runner_claims(database: crate::Database) -> Result<()> {
+    use crate::{Access, RunnerJobGate, RunnerPipelinePlan, RunnerRouting};
+    use tokio::time::timeout;
+    let store = Store::open(&database, Access::ReadWrite).await?;
+    store.migrate().await?;
+    for_pool!(store, |pool| {
+        sqlx::raw_sql(
+        "INSERT INTO users(id, username, email, password_hash, created_at, updated_at) VALUES
+            (1,'first','one@example.test','hash','t','t'), (2,'second','two@example.test','hash','t','t');
+         INSERT INTO repos(id, owner_id, name, created_at, updated_at) VALUES
+            (1,1,'one','t','t'), (2,2,'two','t','t');
+         INSERT INTO ci_workspace_dispatch(workspace_id,runner_job_limit) VALUES
+            ('personal:1',2), ('personal:2',1);
+         INSERT INTO pipelines(id,repo_id,commit_sha,ref,created_at,dispatch_ready) VALUES
+            (1,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','main','t',0),
+            (2,2,'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','main','t',1);
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 1024)
+         INSERT INTO jobs(pipeline_id,name,status,labels)
+             SELECT 1,'skip-' || i,'queued-external','gpu' FROM n;
+         INSERT INTO jobs(pipeline_id,name,status,labels) VALUES
+            (1,'a','queued-external','Linux, X64,linux'),
+            (1,'b','queued-external','linux'), (1,'c','queued-external',''),
+            (2,'d','pending','x64');"
+    ).execute(pool).await.map(|_| ())
+    })?;
+    let (runner, _) = store
+        .create_runner(
+            RunnerScope::default(),
+            "linux",
+            &["linux".into(), "x64".into()],
+        )
+        .await?;
+    let attempt = || store.claim_next_job_for_runner(&runner, true, true, 2);
+    let claim = || async {
+        Ok::<_, anyhow::Error>(match attempt().await? {
+            RunnerClaim::Job(job) => Some(*job),
+            RunnerClaim::Empty | RunnerClaim::Contended => None,
+        })
+    };
+    let changed = store.runner_jobs_changed();
+    let routing = RunnerRouting::External;
+    let mut candidate = store
+        .runner_dispatch_candidates(None, routing)
+        .await?
+        .pop()
+        .unwrap();
+    let plan = RunnerPipelinePlan {
+        jobs: vec![crate::PendingPushJob {
+            name: "d".into(),
+            labels: "x64".into(),
+            image: String::new(),
+            needs: String::new(),
+            matrix_key: String::new(),
+            runner_service_level: 0,
+        }],
+        gates: [(
+            "d".into(),
+            RunnerJobGate {
+                manual: false,
+                environment: None,
+            },
+        )]
+        .into(),
+        routing,
+    };
+    assert!(store.advance_runner_pipeline(&mut candidate, &plan).await?);
+    timeout(Duration::from_secs(1), changed).await?;
+    let single = if matches!(database, crate::Database::Postgres(_)) {
+        let peer = Store::open(&database, Access::ReadWrite).await?;
+        let drain = peer.try_drain_ci().await?.unwrap();
+        assert!(matches!(attempt().await?, RunnerClaim::Contended));
+        drop(drain);
+        let Pool::Postgres(pool) = &peer.pool else {
+            unreachable!()
+        };
+        let mut lock = pool.begin().await?;
+        sqlx::query("UPDATE ci_workspace_dispatch SET last_runner_dispatch = 1 WHERE workspace_id='personal:1'")
+            .execute(&mut *lock).await?;
+        let mut writer = store.begin_storage_transaction().await?;
+        timeout(
+            Duration::from_secs(2),
+            crate::push_ci::ensure_dispatch_workspace(&mut writer, 1),
+        )
+        .await
+        .context("pipeline creation waited for an existing workspace's dispatch counter")??;
+        writer.commit().await?;
+        let job = claim().await?.unwrap();
+        assert!(matches!(attempt().await?, RunnerClaim::Contended));
+        lock.rollback().await?;
+        job
+    } else {
+        let first = claim().await?.unwrap();
+        assert_eq!(first.name, "a");
+        assert_eq!(first.labels, ["linux", "x64"]);
+        claim().await?.unwrap()
+    };
+    assert_eq!(single.name, "d");
+    let (a, b, c) = tokio::try_join!(claim(), claim(), claim())?;
+    let mut claimed = [a, b, c].into_iter().flatten().collect::<Vec<_>>();
+    claimed.sort_by_key(|job| job.job_id);
+    let last = claimed.pop().unwrap();
+    assert_eq!(last.name, "b");
+    let running = || store.runner_job_context(runner.id, last.job_id, &last.job_token);
+    assert!(!running().await?.unwrap().has_secrets);
+    for_pool!(store, |pool| sqlx::query(
+        "INSERT INTO ci_secrets (repo_id,name,encrypted,created_at,updated_at)
+         VALUES (1,'BUILD_KEY','sealed','t','t')"
+    )
+    .execute(pool)
+    .await
+    .map(|_| ()))?;
+    assert!(running().await?.unwrap().has_secrets);
+    assert!(
+        !store
+            .runner_job_context(runner.id, single.job_id, &single.job_token)
+            .await?
+            .unwrap()
+            .has_secrets
+    );
+    assert!(
+        store
+            .runner_job_context(runner.id, last.job_id, &single.job_token)
+            .await?
+            .is_none()
+    );
+    assert!(matches!(attempt().await?, RunnerClaim::Empty));
+    let (dedicated, _) = store
+        .create_runner(
+            RunnerScope {
+                repo_id: Some(1),
+                org_id: None,
+            },
+            "dedicated",
+            &["linux".into()],
+        )
+        .await?;
+    assert!(matches!(
+        store
+            .claim_next_job_for_runner(&dedicated, true, true, 2)
+            .await?,
+        RunnerClaim::Empty
+    ));
+    let changed = store.runner_jobs_changed();
+    store
+        .complete_external_job(runner.id, last.job_id, &last.job_token, "success", 0)
+        .await?;
+    assert!(running().await?.is_none());
+    timeout(Duration::from_secs(1), changed).await?;
+    timeout(Duration::from_secs(1), store.wait_for_runner_dispatch()).await?;
+    let state = async |id: i64| {
+        for_pool!(store, |pool| sqlx::query_as::<_, (String, i64)>(
+            "SELECT status, CAST(dispatch_ready AS BIGINT) FROM pipelines WHERE id = $1"
+        )
+        .bind(id)
+        .fetch_one(pool)
+        .await)
+    };
+    assert_eq!(state(1).await?, ("running".to_owned(), 1));
+    let complete =
+        || store.complete_external_job(runner.id, single.job_id, &single.job_token, "success", 0);
+    assert!(matches!(
+        complete().await?,
+        crate::RunnerCompletion::Recorded { .. }
+    ));
+    assert_eq!(state(2).await?, ("success".to_owned(), 0));
+    assert!(matches!(
+        complete().await?,
+        crate::RunnerCompletion::Replayed
+    ));
+    store.set_runner_disabled(runner.id, "paused").await?;
+    assert!(matches!(attempt().await?, RunnerClaim::Empty));
+    store.set_runner_disabled(runner.id, "").await?;
+    for repo_id in [2, 1] {
+        let (scoped, _) = store
+            .create_runner(
+                RunnerScope {
+                    repo_id: Some(repo_id),
+                    org_id: None,
+                },
+                &format!("scoped-{repo_id}"),
+                &["linux".into()],
+            )
+            .await?;
+        let candidate = store
+            .claim_next_job_for_runner(&scoped, true, true, 2)
+            .await?;
+        if repo_id == 2 {
+            assert!(matches!(candidate, RunnerClaim::Empty));
+        } else {
+            let RunnerClaim::Job(job) = candidate else {
+                anyhow::bail!("missing scoped job");
+            };
+            assert_eq!(job.name, "c");
+            assert_eq!(job.repo_id, repo_id);
+            assert_eq!(job.repo_owner, "first");
+        }
+    }
+    for_pool!(store, |pool| sqlx::raw_sql(
+        "INSERT INTO pipelines(id,repo_id,commit_sha,ref,created_at,started_at) VALUES
+            (3,2,'cccccccccccccccccccccccccccccccccccccccc','main','t','t'),
+            (4,2,'dddddddddddddddddddddddddddddddddddddddd','main','t','t');
+         INSERT INTO jobs(pipeline_id,name,status,labels) VALUES
+            (3,'cancel','queued-external','x64'), (4,'expire','queued-external','x64');"
+    )
+    .execute(pool)
+    .await
+    .map(|_| ()))?;
+    let canceled = claim().await?.unwrap();
+    assert_eq!(canceled.name, "cancel");
+    store
+        .complete_external_job(
+            runner.id,
+            canceled.job_id,
+            &canceled.job_token,
+            "canceled",
+            1,
+        )
+        .await?;
+    assert_eq!(state(3).await?, ("failure".to_owned(), 0));
+    assert_eq!(claim().await?.unwrap().name, "expire");
+    store
+        .expire_runner_leases(Timestamp::now() + Duration::from_secs(120))
+        .await?;
+    assert_eq!(state(4).await?, ("failure".to_owned(), 0));
+    assert_eq!(state(2).await?, ("success".to_owned(), 0));
+    for_pool!(store, |pool| sqlx::raw_sql(
+        "INSERT INTO pipelines(id,repo_id,commit_sha,ref,created_at,dispatch_ready) VALUES
+            (5,2,'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee','main','t',1);
+         INSERT INTO jobs(pipeline_id,name,status,labels) VALUES (5,'d','pending','unexpected');"
+    )
+    .execute(pool)
+    .await
+    .map(|_| ()))?;
+    let mut changed_job = store
+        .runner_dispatch_candidates(None, routing)
+        .await?
+        .into_iter()
+        .find(|entry| entry.id == 5)
+        .unwrap();
+    assert!(
+        store
+            .advance_runner_pipeline(&mut changed_job, &plan)
+            .await?
+    );
+    assert_eq!(state(5).await?, ("failure".to_owned(), 0));
+    assert!(
+        !store
+            .advance_runner_pipeline(&mut changed_job, &plan)
+            .await?
+    );
+    for_pool!(store, |pool| sqlx::raw_sql(
+        "INSERT INTO pipelines(id,repo_id,commit_sha,ref,created_at,dispatch_ready) VALUES
+            (6,2,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','main','t',1),
+            (7,2,'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','main','t',1);
+         INSERT INTO jobs(pipeline_id,name,status,labels) VALUES
+            (6,'d','pending','x64'), (7,'d','pending','x64');"
+    )
+    .execute(pool)
+    .await
+    .map(|_| ()))?;
+    let page = store.runner_dispatch_candidates(None, routing).await?;
+    assert!(!crate::RunnerDispatchCandidate::single_workspace_page(
+        &page
+    ));
+    let batch: Vec<_> = page
+        .into_iter()
+        .filter(|candidate| candidate.id >= 6)
+        .collect();
+    assert!(crate::RunnerDispatchCandidate::single_workspace_page(
+        &batch
+    ));
+    let mut batch = batch.into_iter();
+    let mut first = batch.next().unwrap();
+    let mut next = batch.next().unwrap();
+    assert!(store.advance_runner_pipeline(&mut first, &plan).await?);
+    assert!(!store.advance_runner_pipeline(&mut next, &plan).await?);
+    assert!(next.follow(&first));
+    assert!(store.advance_runner_pipeline(&mut next, &plan).await?);
+    assert!(!store.advance_runner_pipeline(&mut first, &plan).await?);
+    for_pool!(store, |pool| {
+        sqlx::raw_sql(
+        "UPDATE ci_workspace_dispatch SET last_pipeline_dispatch = CASE WHEN workspace_id = 'personal:2' THEN 0 ELSE 1 END;
+         WITH RECURSIVE n(i) AS (SELECT 8 UNION ALL SELECT i+1 FROM n WHERE i < 39)
+         INSERT INTO pipelines(id,repo_id,commit_sha,ref,created_at,dispatch_ready)
+             SELECT i,2,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','main','t',1 FROM n;
+         INSERT INTO jobs(pipeline_id,name,status,labels)
+             SELECT id,'d','pending','x64' FROM pipelines WHERE id BETWEEN 8 AND 39;"
+    )
+    .execute(pool)
+    .await
+    .map(|_| ())
+    })?;
+    let mut full = store.runner_dispatch_candidates(None, routing).await?;
+    assert_eq!(full.len(), 32);
+    assert!(full.iter().all(|c| c.repo_id == 2));
+    assert!(crate::RunnerDispatchCandidate::single_workspace_page(&full));
+    assert!(store.advance_runner_pipeline(&mut full[0], &plan).await?);
+    let rotated = store.runner_dispatch_candidates(None, routing).await?;
+    assert!(!rotated[0].same_workspace(&full[0]));
+    let sql = format!("{} WHERE u.id = 2", crate::authentication::ACTIVE_IDENTITY);
+    let owner: crate::Identity = for_pool!(store, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .fetch_one(pool)
+        .await)?;
+    let crate::RepoRead::Allowed(repo) = store
+        .read_repository("second", "two", Some(owner.id))
+        .await?
+    else {
+        anyhow::bail!("repository owner cannot read the pipeline");
+    };
+    let ids: Vec<i64> = for_pool!(store, |pool| sqlx::query_scalar(
+        "SELECT id FROM jobs WHERE pipeline_id IN (38, 39) ORDER BY pipeline_id"
+    )
+    .fetch_all(pool)
+    .await)?;
+    let other = store.runner_job_canceled(ids[0]);
+    let revoked = store.runner_job_canceled(ids[1]);
+    let concurrent = store.runner_job_canceled(ids[1]);
+    store
+        .cancel_repository_pipeline(&repo, &owner, 39)
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(1), async {
+        tokio::join!(revoked, concurrent)
+    })
+    .await?;
+    let repeated = store.runner_job_canceled(ids[1]);
+    store
+        .cancel_repository_pipeline(&repo, &owner, 39)
+        .await
+        .unwrap();
+    tokio::select! {
+        biased;
+        _ = other => anyhow::bail!("unrelated pipeline was signaled"),
+        _ = repeated => anyhow::bail!("duplicate cancellation signaled a new waiter"),
+        _ = std::future::ready(()) => {}
+    }
     Ok(())
 }

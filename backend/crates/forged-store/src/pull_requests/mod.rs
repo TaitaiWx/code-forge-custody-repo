@@ -10,13 +10,28 @@ use crate::{
     AccountCredential, Identity, Pool, ReadableRepository, Store,
     account_credentials::lock_account_credential,
     lfs_write::{UploadTransaction, storage_query},
+    repository_change::{ChangeGrant, RepositoryLock},
 };
 
 pub use auto_merge::{ArmedPullRequest, AutoMergeArmOutcome, AutoMergeSettings};
 pub use cross_fork::{CrossForkChange, CrossForkError, CrossForkReservation, CrossForkSnapshot};
-pub use lifecycle::{NewPullRequest, PullRequestChange, PullRequestWorkflows};
+pub use lifecycle::{NewPullRequest, PullRequestChange, PullRequestCreation, PullRequestWorkflows};
 
-const SELECT_PR: &str = "SELECT p.id, p.repo_id, p.number, p.title, p.description, p.source_branch,
+macro_rules! returning_pr {
+    ($statement:literal, $author:literal) => {
+        concat!(
+            $statement,
+            " RETURNING id, repo_id, number, title, description, source_branch, source_repo_id,
+            target_branch, state, is_draft <> 0 AS is_draft, author_id, ",
+            $author,
+            " AS author, github_key, github_base_sha, github_head_sha, merge_event_id,
+            NULLIF(merge_commit, '') AS merge_commit, created_at, updated_at, closed_at"
+        )
+    };
+}
+pub(crate) use returning_pr;
+
+pub(crate) const SELECT_PR: &str = "SELECT p.id, p.repo_id, p.number, p.title, p.description, p.source_branch,
     p.source_repo_id, p.target_branch, p.state, p.is_draft <> 0 AS is_draft, p.author_id,
     COALESCE(p.github_author, CAST(u.username AS TEXT)) AS author, p.github_key, p.github_base_sha, p.github_head_sha, p.merge_event_id, NULLIF(p.merge_commit, '') AS merge_commit,
     p.created_at, p.updated_at, p.closed_at FROM pull_requests p JOIN users u ON u.id = p.author_id";
@@ -101,15 +116,9 @@ impl From<sqlx::Error> for PullRequestError {
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct Scope {
-    owner_id: i64,
-    org_id: Option<i64>,
-    namespace: String,
-    name: String,
-    default_branch: String,
-    private: bool,
-    archived: bool,
+enum DiscussionLock {
+    PullRequest,
+    Repository { allow_archived: bool },
 }
 
 macro_rules! pr_query {
@@ -192,97 +201,67 @@ impl Store {
         credential: AccountCredential<'_>,
         allow_archived: bool,
     ) -> Result<(UploadTransaction, bool), PullRequestError> {
-        use PullRequestError::*;
-        let mut tx = self
+        self.begin_discussion(
+            repo,
+            actor,
+            credential,
+            DiscussionLock::Repository { allow_archived },
+        )
+        .await
+    }
+
+    async fn begin_discussion(
+        &self,
+        repo: &ReadableRepository,
+        actor: &Identity,
+        credential: AccountCredential<'_>,
+        lock: DiscussionLock,
+    ) -> Result<(UploadTransaction, bool), PullRequestError> {
+        let tx = self
             .begin_storage_transaction()
             .await
             .context("begin repository discussion change")?;
-        let tail = tx.locking_sql("", " FOR NO KEY UPDATE OF r");
-        let sql = format!("SELECT r.owner_id, r.org_id, CAST(COALESCE(o.name, u.username) AS TEXT) AS namespace,
-            r.name, r.default_branch, r.is_private <> 0 AS private, r.is_archived <> 0 AS archived FROM repos r
-            JOIN users u ON u.id = r.owner_id LEFT JOIN orgs o ON o.id = r.org_id
-            WHERE r.id = $1 AND r.deleted_at = ''{tail}");
-        let scope: Scope = storage_query!(
-            &mut tx,
-            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(repo.id),
-            fetch_optional
-        )?
-        .ok_or(NotFound)?;
-        if scope.namespace != repo.namespace
-            || scope.name != repo.name
-            || scope.default_branch != repo.default_branch
-        {
+        Self::authorize_discussion(tx, repo, actor, credential, lock).await
+    }
+
+    async fn authorize_discussion(
+        mut tx: UploadTransaction,
+        repo: &ReadableRepository,
+        actor: &Identity,
+        credential: AccountCredential<'_>,
+        lock: DiscussionLock,
+    ) -> Result<(UploadTransaction, bool), PullRequestError> {
+        use PullRequestError::*;
+        let (lock, allow_archived) = match lock {
+            DiscussionLock::PullRequest => (RepositoryLock::Shared, false),
+            DiscussionLock::Repository { allow_archived } => {
+                (RepositoryLock::Exclusive, allow_archived)
+            }
+        };
+        let scope = tx
+            .change_scope(repo.id, actor, Some(lock))
+            .await?
+            .ok_or(NotFound)?;
+        if !scope.matches(repo) {
             return Err(Changed);
         }
-        let tail = tx.locking_sql("", " FOR SHARE");
-        let sql = format!(
-            "SELECT CAST(username AS TEXT), is_admin <> 0 FROM users
-            WHERE id = $1 AND id > 0 AND deleted_at = '' AND retired_at = ''{tail}"
-        );
-        let account: Option<(String, bool)> = storage_query!(
-            &mut tx,
-            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(actor.id),
-            fetch_optional
-        )?;
-        let (username, site_admin) = account.ok_or(Unauthorized)?;
-        if username != actor.username
-            || !lock_account_credential(&mut tx, actor.id, credential).await?
-        {
+        if !scope.active(actor) || !lock_account_credential(&mut tx, actor.id, credential).await? {
             return Err(Unauthorized);
         }
-        if !site_admin {
-            let maintenance: Option<String> = storage_query!(
-                &mut tx,
-                sqlx::query_scalar(
-                    "SELECT maintenance_msg FROM site_settings WHERE id = 1 AND maintenance <> 0"
-                ),
-                fetch_optional
-            )?;
-            if let Some(message) = maintenance {
-                return Err(Maintenance(message));
-            }
+        if let Some(message) = scope.maintenance {
+            return Err(Maintenance(message));
         }
-        if site_admin || (scope.org_id.is_none() && scope.owner_id == actor.id) {
-            return if scope.archived && !allow_archived {
-                Err(Archived)
-            } else {
-                Ok((tx, true))
-            };
-        }
-        let member: Option<String> = if let Some(organization) = scope.org_id {
-            let sql = format!(
-                "SELECT role FROM org_members
-                 WHERE org_id = $1 AND user_id = $2 AND role <> ''{tail}"
-            );
-            storage_query!(
-                &mut tx,
-                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-                    .bind(organization)
-                    .bind(actor.id),
-                fetch_optional
-            )?
-        } else {
-            None
-        };
-        let sql = format!(
-            "SELECT perm FROM repo_collaborators WHERE repo_id = $1 AND user_id = $2{tail}"
-        );
-        let collaborator: Option<String> = storage_query!(
-            &mut tx,
-            sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-                .bind(repo.id)
-                .bind(actor.id),
-            fetch_optional
-        )?;
-        if scope.private && member.is_none() && collaborator.is_none() {
+        let grant = scope.grants(&mut tx, actor).await?;
+        if scope.private && grant.is_none() {
             return Err(Forbidden);
         }
         if scope.archived && !allow_archived {
             return Err(Archived);
         }
-        let writer = matches!(member.as_deref(), Some("owner" | "admin" | "member"))
-            || matches!(collaborator.as_deref(), Some("write" | "admin"));
-        Ok((tx, writer))
+        Ok((
+            tx,
+            matches!(grant, Some(ChangeGrant::Admin | ChangeGrant::Write)),
+        ))
     }
 }
 
@@ -323,3 +302,8 @@ pub(crate) fn optional_seconds<S: Serializer>(
         .map(formatted_seconds)
         .serialize(serializer)
 }
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+pub(crate) use tests::verify_pull_request_lifecycle;

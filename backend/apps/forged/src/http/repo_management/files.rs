@@ -318,6 +318,17 @@ async fn apply(
         .repo_secret_protection(repo.id)
         .await
         .map_err(unavailable)?;
+    if crate::lfs_policy::conflict(&state.store, repo.id, actor.id, |paths| {
+        std::future::ready(Ok(input
+            .changes
+            .iter()
+            .any(|edit| paths.iter().any(|path| edit.edit().0 == path))))
+    })
+    .await
+    .map_err(unavailable)?
+    {
+        return Err(api_error(StatusCode::CONFLICT, crate::lfs_policy::CONFLICT));
+    }
     let mut candidate = git
         .prepare_file_changes(FileChangeBatch {
             before: &before,

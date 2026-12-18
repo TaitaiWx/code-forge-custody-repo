@@ -16,17 +16,16 @@ use crate::{
 };
 
 pub(crate) struct ReceiveSettings {
-    data: PathBuf,
+    _hooks: forged_git::ReceiveHooks,
+    pub(crate) channel: forged_git::ReceiveChannel,
     repositories: PathBuf,
     journal: PathBuf,
     executable: PathBuf,
-    database_driver: &'static str,
-    database_url: String,
     merge_drivers: MergeDriverPolicy,
 }
 
 pub(crate) struct PreparedReceive {
-    repo_id: i64,
+    store: Store,
     repository: ReadRepository,
     policy: RepositoryReceivePolicyLock,
 }
@@ -40,15 +39,10 @@ pub(crate) enum ReceiveError {
 }
 
 impl ReceiveSettings {
-    pub(crate) fn new(config: &Config) -> Result<Self> {
+    pub(crate) async fn new(config: &Config) -> Result<Self> {
         forged_git::check_receive_git()?;
         let merge_drivers = MergeDriverPolicy::from_json(&config.git_merge_drivers)
             .context("configure Git merge drivers")?;
-        let (database_driver, database_url) = if config.uses_postgres() {
-            ("postgres", config.postgres_dsn()?)
-        } else {
-            ("sqlite", String::new())
-        };
         let repositories = config
             .repos_dir()
             .canonicalize()
@@ -69,15 +63,11 @@ impl ReceiveSettings {
             "invalid Git push journal directory"
         );
         Ok(Self {
-            data: config
-                .data_dir
-                .canonicalize()
-                .context("resolve Forge data directory")?,
+            _hooks: forged_git::receive_hooks(&repositories).await?,
+            channel: forged_git::ReceiveChannel::new()?,
             journal,
             repositories,
             executable: std::env::current_exe().context("resolve Forge hook executable")?,
-            database_driver,
-            database_url,
             merge_drivers,
         })
     }
@@ -100,13 +90,11 @@ impl ReceiveSettings {
             return Err(ReceiveError::ReadOnly);
         }
         // Acquire locks in queue → repository location → group policy order.
-        let queue = forged_git::lock_repository_receive_policy(
-            &self.repositories,
-            repository.id,
-            LOCK_TIMEOUT,
-        )
-        .await
-        .map_err(ReceiveError::PolicyUnavailable)?;
+        let queue =
+            forged_git::PushAdmission::acquire(&self.repositories, repository.id, LOCK_TIMEOUT)
+                .await
+                .map_err(ReceiveError::PolicyUnavailable)?;
+        forged_concurrency::CiTiming::capture().record("push_admitted", actor.id);
         let (current, git) =
             git_access::open_authorized(store, &self.repositories, repository, Some(actor.id))
                 .await
@@ -128,16 +116,12 @@ impl ReceiveSettings {
         if policy.maintenance_message.is_some() {
             return Err(ReceiveError::Maintenance);
         }
-        let approval_root = store
-            .push_approval_root(current.id)
-            .await
-            .map_err(ReceiveError::PolicyUnavailable)?;
         let policy = queue
-            .lock_approvals(approval_root, LOCK_TIMEOUT)
+            .lock_approvals(policy.approval_root(), LOCK_TIMEOUT)
             .await
             .map_err(ReceiveError::PolicyUnavailable)?;
         Ok(PreparedReceive {
-            repo_id: current.id,
+            store: store.clone(),
             repository: git,
             policy,
         })
@@ -149,25 +133,49 @@ impl ReceiveSettings {
         actor: &Identity,
         ssh: Option<SshReceiveCredential<'_>>,
     ) -> Result<GitProcess> {
+        let repo_id = prepared.repository.repository_id();
         let environment = ReceiveEnvironment {
-            data_dir: &self.data,
-            db_driver: self.database_driver,
-            database_url: &self.database_url,
+            channel: &self.channel,
             executable: &self.executable,
             journal_dir: &self.journal,
-            repo_id: prepared.repo_id,
+            repo_id,
             pusher: &actor.username,
             pusher_id: actor.id,
-            ssh,
         };
         let transport = if ssh.is_some() {
             PackTransport::Ssh
         } else {
             PackTransport::Http
         };
+        let ssh = ssh.map(|key| (key.fingerprint.to_owned(), key.validity));
+        let actor = actor.clone();
+        let root = self.repositories.clone();
+        let store = prepared.store;
         prepared
             .repository
-            .spawn_receive_pack(&environment, prepared.policy, transport)
+            .spawn_receive_pack(
+                &environment,
+                prepared.policy,
+                transport,
+                move |peer, path| async move {
+                    let ssh = ssh
+                        .as_ref()
+                        .map(|(fingerprint, validity)| SshReceiveCredential {
+                            fingerprint,
+                            validity: *validity,
+                        });
+                    let context = crate::receive_hook::PushContext {
+                        store: &store,
+                        root: &root,
+                        path: &path,
+                        repo_id,
+                        actor_id: actor.id,
+                        pusher: &actor.username,
+                        ssh,
+                    };
+                    crate::receive_hook::serve(peer, context).await;
+                },
+            )
             .await
     }
 }

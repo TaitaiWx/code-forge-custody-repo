@@ -5,6 +5,7 @@ use argon2::{
 };
 use jiff::{SignedDuration, Timestamp};
 use sha2::{Digest, Sha256};
+use std::{collections::HashMap, sync::Arc};
 
 use crate::{Access, PERSONAL_ACCESS_TOKEN_PREFIX, Pool, Store, TokenScopes};
 
@@ -17,6 +18,43 @@ const USE_UPDATE_INTERVAL: SignedDuration = SignedDuration::from_mins(5);
 const USE_UPDATE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
 
 #[derive(sqlx::FromRow)]
+pub(super) struct TokenViewer {
+    #[sqlx(flatten)]
+    identity: Identity,
+    token_hash: String,
+    scopes: String,
+    seen_at: Option<String>,
+    expires_at: Option<i64>,
+}
+
+pub(super) type PendingTokens =
+    forged_concurrency::InFlight<(), String, Arc<HashMap<String, TokenViewer>>, sqlx::Error>;
+
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+pub(crate) enum Usage {
+    PersonalToken,
+    Session,
+    RegistryToken,
+}
+
+pub(super) type PendingUsage =
+    forged_concurrency::InFlight<(Usage, String), String, (), sqlx::Error>;
+
+impl Usage {
+    fn update(self, requested: &str) -> String {
+        let (table, column, key) = match self {
+            Self::PersonalToken => ("tokens", "last_used_at", "token_hash"),
+            Self::Session => ("sessions", "last_seen_at", "token"),
+            Self::RegistryToken => ("registry_tokens", "last_used_at", "token_hash"),
+        };
+        format!(
+            "UPDATE {table} SET {column} = $1 WHERE {key} IN (SELECT value FROM {requested})
+                 AND COALESCE({column}, '') = $3"
+        )
+    }
+}
+
+#[derive(Clone, sqlx::FromRow)]
 pub struct Identity {
     pub id: i64,
     pub username: String,
@@ -95,7 +133,7 @@ impl Store {
             Pool::Postgres(pool) => {
                 sqlx::query_as(sqlx::AssertSqlSafe(sql))
                     .bind(fingerprint)
-                    .fetch_optional(pool)
+                    .fetch_optional(&pool.snapshot_pool())
                     .await
             }
         }
@@ -140,47 +178,44 @@ impl Store {
             return Ok(None);
         }
         let digest = hex::encode(Sha256::digest(token));
-        #[derive(sqlx::FromRow)]
-        struct TokenViewer {
-            #[sqlx(flatten)]
-            identity: Identity,
-            scopes: String,
-            seen_at: Option<String>,
-        }
-        let sql = format!(
-            "SELECT u.id, CAST(u.username AS TEXT) AS username, CAST(u.email AS TEXT) AS email,
-                    u.is_admin <> 0 AS is_admin, u.email_verified_at, t.scopes, t.last_used_at AS seen_at
-             FROM users u JOIN tokens t ON t.user_id = u.id
-             WHERE t.token_hash = $1 AND (t.expires_at IS NULL OR t.expires_at > $2) AND {ACTIVE_USER}"
-        );
-        let viewer: Option<TokenViewer> = match &self.pool {
-            Pool::Sqlite(pool) => {
-                sqlx::query_as(sqlx::AssertSqlSafe(sql))
-                    .bind(&digest)
-                    .bind(Timestamp::now().as_second())
-                    .fetch_optional(pool)
-                    .await?
-            }
-            Pool::Postgres(pool) => {
-                sqlx::query_as(sqlx::AssertSqlSafe(sql))
-                    .bind(&digest)
-                    .bind(Timestamp::now().as_second())
-                    .fetch_optional(pool)
-                    .await?
-            }
+        let viewers = crate::snapshot_read!(self, tokens, (), digest.clone(), conn, hashes, {
+            let (requested, input) = self.requested_values("$1", &hashes)?;
+            let sql = format!(
+                "SELECT u.id, CAST(u.username AS TEXT) AS username, CAST(u.email AS TEXT) AS email,
+                    u.is_admin <> 0 AS is_admin, u.email_verified_at, t.token_hash, t.scopes,
+                    t.last_used_at AS seen_at, t.expires_at
+                 FROM users u JOIN tokens t ON t.user_id = u.id
+                 WHERE t.token_hash IN (SELECT value FROM {requested})
+                 AND (t.expires_at IS NULL OR t.expires_at > $2) AND {ACTIVE_USER}"
+            );
+            let rows: Vec<TokenViewer> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(input)
+                .bind(Timestamp::now().as_second())
+                .fetch_all(&mut *conn)
+                .await?;
+            Ok(Arc::new(
+                rows.into_iter()
+                    .map(|mut row| (std::mem::take(&mut row.token_hash), row))
+                    .collect(),
+            ))
+        })?;
+        let Some(viewer) = viewers.get(&digest) else {
+            return Ok(None);
         };
-        if let Some(mut viewer) = viewer
-            && let Some(scopes) = TokenScopes::parse(&viewer.scopes)
+        let Some(scopes) = TokenScopes::parse(&viewer.scopes) else {
+            return Ok(None);
+        };
+        if viewer
+            .expires_at
+            .is_some_and(|expiry| expiry <= Timestamp::now().as_second())
         {
-            viewer.identity.is_admin &= scopes.admin;
-            let sql = "UPDATE tokens SET last_used_at = $1
-                WHERE token_hash = $2 AND COALESCE(last_used_at, '') = $3";
-            self.record_credential_use(sql, &digest, viewer.seen_at.as_deref())
-                .await;
-            Ok(Some((viewer.identity, scopes)))
-        } else {
-            Ok(None)
+            return Ok(None);
         }
+        let mut identity = viewer.identity.clone();
+        identity.is_admin &= scopes.admin;
+        self.record_credential_use(Usage::PersonalToken, &digest, viewer.seen_at.as_deref())
+            .await;
+        Ok(Some((identity, scopes)))
     }
 
     pub async fn identity_for_session(&self, session: &str) -> Result<Option<Identity>> {
@@ -191,43 +226,35 @@ impl Store {
             expires_at: String,
             last_seen_at: Option<String>,
         }
-        let sql = format!(
-            "SELECT u.id, CAST(u.username AS TEXT) AS username, CAST(u.email AS TEXT) AS email,
+        let key: [u8; 32] = Sha256::digest(session.as_bytes()).into();
+        Ok(crate::snapshot_read!(self, sessions, key, (), conn, _, {
+            let sql = format!(
+                "SELECT u.id, CAST(u.username AS TEXT) AS username, CAST(u.email AS TEXT) AS email,
                     u.is_admin <> 0 AS is_admin, u.email_verified_at, s.expires_at, s.last_seen_at
              FROM sessions s JOIN users u ON u.id = s.user_id
              WHERE s.token = $1 AND {ACTIVE_USER}"
-        );
-        let result: Option<Session> = match &self.pool {
-            Pool::Sqlite(pool) => {
-                sqlx::query_as(sqlx::AssertSqlSafe(sql))
-                    .bind(session)
-                    .fetch_optional(pool)
-                    .await?
-            }
-            Pool::Postgres(pool) => {
-                sqlx::query_as(sqlx::AssertSqlSafe(sql))
-                    .bind(session)
-                    .fetch_optional(pool)
-                    .await?
-            }
-        };
-        let Some(row) = result.filter(|row| {
-            row.expires_at
-                .parse::<Timestamp>()
-                .is_ok_and(|expires| expires >= Timestamp::now())
-        }) else {
-            return Ok(None);
-        };
-        let sql = "UPDATE sessions SET last_seen_at = $1
-            WHERE token = $2 AND COALESCE(last_seen_at, '') = $3";
-        self.record_credential_use(sql, session, row.last_seen_at.as_deref())
-            .await;
-        Ok(Some(row.identity))
+            );
+            let result: Option<Session> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(session)
+                .fetch_optional(&mut *conn)
+                .await?;
+            drop(conn);
+            let Some(row) = result.filter(|row| {
+                row.expires_at
+                    .parse::<Timestamp>()
+                    .is_ok_and(|expires| expires >= Timestamp::now())
+            }) else {
+                return Ok(None);
+            };
+            self.record_credential_use(Usage::Session, session, row.last_seen_at.as_deref())
+                .await;
+            Ok(Some(row.identity))
+        })?)
     }
 
     pub(crate) async fn record_credential_use(
         &self,
-        sql: &'static str,
+        usage: Usage,
         selector: &str,
         previous: Option<&str>,
     ) {
@@ -238,26 +265,36 @@ impl Store {
         {
             return;
         }
-        let now = crate::catalog::now();
+        let previous = previous.unwrap_or_default();
+        let scope = (usage, previous.to_owned());
         let update = async {
             macro_rules! update_usage {
                 ($pool:expr) => {
-                    sqlx::query(sql)
-                        .bind(&now)
-                        .bind(selector)
-                        .bind(previous.unwrap_or_default())
-                        .execute($pool)
+                    self.pending_reads
+                        .usage
+                        .execute(
+                            scope,
+                            selector.to_owned(),
+                            $pool.acquire(),
+                            |mut conn, keys| async move {
+                                let (requested, input) = self.requested_values("$2", &keys)?;
+                                sqlx::query(sqlx::AssertSqlSafe(usage.update(&requested)))
+                                    .bind(crate::catalog::now())
+                                    .bind(input)
+                                    .bind(previous)
+                                    .execute(&mut *conn)
+                                    .await
+                                    .map(|_| ())
+                            },
+                        )
                         .await
-                        .map(|_| ())
                 };
             }
             match &self.pool {
                 Pool::Sqlite(pool) => update_usage!(pool),
-                Pool::Postgres(pool) => update_usage!(pool),
+                Pool::Postgres(pool) => update_usage!(pool.current()),
             }
         };
-        // Metadata is best effort and a busy database must not slow every
-        // API request that presents a long-idle credential.
         let _ = tokio::time::timeout(USE_UPDATE_TIMEOUT, update).await;
     }
 

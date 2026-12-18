@@ -43,6 +43,9 @@ struct Query {
 fn snapshot(last_backup: u64) -> Snapshot {
     Snapshot {
         database: DatabaseMetrics {
+            pool_limit: 8,
+            pool_size: 5,
+            pool_idle: 3,
             counts: MetricCounts {
                 users: 1,
                 repositories: 2,
@@ -108,6 +111,9 @@ fn alerts_and_dashboard_query_metrics_exported_by_rust() -> anyhow::Result<()> {
     );
     let body = exposition::render(&snapshot(0), EMPTY_REQUESTS, 0, 10, 0);
     let samples = samples(&body);
+    assert_eq!(samples["forged_db_pool_limit"], "8");
+    assert_eq!(samples["forged_db_pool_size"], "5");
+    assert_eq!(samples["forged_db_pool_idle"], "3");
     let exported: BTreeSet<_> = samples
         .keys()
         .map(|&name| name.split_once('{').map_or(name, |(metric, _)| metric))
@@ -142,6 +148,16 @@ fn counts_login_failures_and_exports_cumulative_latency() {
     assert_eq!(samples[r#"forged_http_duration_ms_bucket{le="+Inf"}"#], "5");
     assert_eq!(samples["forged_http_duration_ms_count"], "5");
     assert_eq!(samples["forged_http_duration_ms_sum"], "4033");
+    for metric in ["bytes_total", "timeouts_total"] {
+        let name = format!("forged_git_pack_stream_{metric}");
+        assert!(samples[name.as_str()].parse::<u64>().is_ok());
+    }
+    for operation in ["pack", "receive", "pack_stream"] {
+        for metric in ["limit", "waiting", "admissions_total", "wait_seconds_total"] {
+            let name = format!("forged_git_{operation}_{metric}");
+            assert!(samples[name.as_str()].parse::<f64>().unwrap() >= 0.0);
+        }
+    }
 }
 
 #[test]

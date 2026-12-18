@@ -46,7 +46,11 @@ impl Container {
                 continue;
             }
             ensure!(
-                (key.starts_with("FORGED_") || key == "PUBLIC_URLS")
+                (key.starts_with("FORGED_")
+                    || matches!(
+                        key,
+                        "PUBLIC_URLS" | "MALLOC_ARENA_MAX" | "MALLOC_MMAP_THRESHOLD_"
+                    ))
                     && key
                         .bytes()
                         .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'),
@@ -95,6 +99,7 @@ impl Container {
             "--volume".into(),
             mount,
         ];
+        args.extend(resource_options(host)?);
         if has_secret {
             args.extend(["--volume".into(), secret]);
         }
@@ -124,6 +129,73 @@ impl Container {
         Ok(args)
     }
 }
+fn resource_options(host: &Value) -> Result<Vec<String>> {
+    let mut args = Vec::new();
+    for (field, flag) in [
+        ("Memory", "--memory"),
+        ("MemorySwap", "--memory-swap"),
+        ("MemoryReservation", "--memory-reservation"),
+        ("MemorySwappiness", "--memory-swappiness"),
+        ("NanoCpus", "--cpus"),
+        ("CpuPeriod", "--cpu-period"),
+        ("CpuQuota", "--cpu-quota"),
+        ("CpuShares", "--cpu-shares"),
+        ("PidsLimit", "--pids-limit"),
+        ("BlkioWeight", "--blkio-weight"),
+    ] {
+        if host[field].is_null() {
+            continue;
+        }
+        let n = host[field]
+            .as_i64()
+            .with_context(|| format!("invalid {field}"))?;
+        if n == 0 && field != "MemorySwappiness" {
+            continue;
+        }
+        let value = if field == "NanoCpus" {
+            ensure!(n > 0, "invalid CPU limit");
+            format!("{}.{:09}", n / 1_000_000_000, n % 1_000_000_000)
+        } else {
+            n.to_string()
+        };
+        args.extend([flag.to_owned(), value]);
+    }
+    for (field, flag) in [
+        ("CpusetCpus", "--cpuset-cpus"),
+        ("CpusetMems", "--cpuset-mems"),
+    ] {
+        if let Some(set) = host[field].as_str().filter(|s| !s.is_empty()) {
+            args.extend([flag.to_owned(), set.to_owned()]);
+        }
+    }
+    Ok(args)
+}
+
+#[test]
+fn rollout_keeps_resource_limits() -> Result<()> {
+    let limits = serde_json::json!({"Memory":536870912,"MemorySwap":-1,"NanoCpus":1250000000,"CpuQuota":0,"PidsLimit":256,"CpusetCpus":"1-3","MemorySwappiness":0});
+    assert_eq!(
+        resource_options(&limits)?,
+        [
+            "--memory",
+            "536870912",
+            "--memory-swap",
+            "-1",
+            "--memory-swappiness",
+            "0",
+            "--cpus",
+            "1.250000000",
+            "--pids-limit",
+            "256",
+            "--cpuset-cpus",
+            "1-3"
+        ]
+    );
+    assert!(resource_options(&serde_json::json!({"Memory":"unknown"})).is_err());
+    assert!(resource_options(&serde_json::json!({"Memory":0,"PidsLimit":null} ))?.is_empty());
+    Ok(())
+}
+
 impl Docker {
     pub async fn connect() -> Result<Self> {
         let http = client().unix_socket("/var/run/docker.sock").build()?;
@@ -237,7 +309,7 @@ pub async fn drain(id: &str) -> Result<Option<Child>> {
     Ok(Some(child))
 }
 
-pub async fn build(dir: &Path, revision: &str, image: &str) -> Result<()> {
+pub async fn build(dir: &Path, revision: &str, tag: &str) -> Result<String> {
     std::fs::write(
         dir.join("Dockerfile"),
         format!(
@@ -245,6 +317,7 @@ pub async fn build(dir: &Path, revision: &str, image: &str) -> Result<()> {
             BINARIES.join(" ")
         ),
     )?;
+    let iid = dir.join("image.id");
     execute(
         cli()
             .env("DOCKER_BUILDKIT", "0")
@@ -253,15 +326,25 @@ pub async fn build(dir: &Path, revision: &str, image: &str) -> Result<()> {
                 "--network",
                 "none",
                 "--tag",
-                image,
+                tag,
                 "--label",
                 &format!("org.opencontainers.image.revision={revision}"),
+                "--iidfile",
             ])
+            .arg(&iid)
             .arg(dir),
         180,
     )
     .await
     .context("build candidate")?;
+    let id = std::fs::read_to_string(iid)?;
+    let image = id.trim();
+    ensure!(
+        image
+            .strip_prefix("sha256:")
+            .is_some_and(|s| s.len() == 64 && valid_hash(s)),
+        "invalid built image ID"
+    );
     for bin in BINARIES {
         let version = command(
             &[
@@ -287,7 +370,38 @@ pub async fn build(dir: &Path, revision: &str, image: &str) -> Result<()> {
         30,
     )
     .await?;
-    Ok(())
+    Ok(image.to_owned())
+}
+pub fn schema_ready(status: &Value) -> bool {
+    let Some(applied) = status["applied"].as_array() else {
+        return false;
+    };
+    applied.first().and_then(Value::as_i64) == Some(1)
+        && applied
+            .windows(2)
+            .all(|pair| matches!((pair[0].as_i64(), pair[1].as_i64()), (Some(a), Some(b)) if a < b))
+        && ["pending", "unknown"]
+            .iter()
+            .all(|key| status[key].as_array().is_some_and(Vec::is_empty))
+}
+pub async fn deployed_schema(current: &Container) -> Result<Value> {
+    Ok(serde_json::from_str(
+        &command(&["exec", &current.id, "forged", "schema", "status"], 30).await?,
+    )?)
+}
+#[test]
+fn release_requires_complete_schema_status() {
+    let mut status = serde_json::json!({"applied":[1,3],"pending":[],"unknown":[]});
+    assert!(schema_ready(&status));
+    for key in ["pending", "unknown"] {
+        status[key] = serde_json::json!([2]);
+        assert!(!schema_ready(&status));
+        status[key] = serde_json::json!([]);
+    }
+    for applied in ["null", "[]", "[2]", "[1,1]", "[1,3,2]", "[1,\"2\"]"] {
+        status["applied"] = serde_json::from_str(applied).unwrap();
+        assert!(!schema_ready(&status));
+    }
 }
 pub async fn schema_matches(current: &Container, image: &str) -> Result<bool> {
     let vars = current.env()?;
@@ -313,13 +427,7 @@ pub async fn schema_matches(current: &Container, image: &str) -> Result<bool> {
     }
     let candidate: Value =
         serde_json::from_str(&execute(cmd.args([image, "schema", "status"]), 30).await?)?;
-    let deployed: Value = serde_json::from_str(
-        &command(&["exec", &current.id, "forged", "schema", "status"], 30).await?,
-    )?;
-    Ok(deployed == candidate
-        && ["pending", "unknown"]
-            .iter()
-            .all(|key| candidate[key].as_array().is_some_and(Vec::is_empty)))
+    Ok(deployed_schema(current).await? == candidate && schema_ready(&candidate))
 }
 impl Agent {
     pub async fn container(&self) -> Result<Container> {
@@ -368,11 +476,20 @@ impl Agent {
     }
     pub async fn wait_ready(&self, id: &str) -> Result<()> {
         timeout(Duration::from_secs(45), async {
+            let mut successes = 0;
             loop {
                 let c = self.container().await?;
-                ensure!(c.id == id && c.running, "container stopped or replaced");
+                ensure!(
+                    c.id == id && c.running && !c.restarting && !c.paused,
+                    "container stopped or replaced"
+                );
                 if self.api.ready().await {
-                    return Ok(());
+                    successes += 1;
+                    if successes == 3 {
+                        return Ok(());
+                    }
+                } else {
+                    successes = 0;
                 }
                 sleep(Duration::from_secs(1)).await;
             }

@@ -12,7 +12,17 @@ use crate::{
     pull_request_reviews::codeowners::CODEOWNER_GROUP_SCOPE,
     pull_requests::lock_pull_request,
     push_policy::{APPROVAL_SCOPE, branch_pattern_matches, quarantined_write_policy_matches},
+    push_secrets::{REPOSITORY_POLICY, RepositoryPolicy},
 };
+
+pub struct DirectMergePlan {
+    pub request: PullRequest,
+    pub require_codeowner_review: bool,
+    pub approval_root: Option<i64>,
+    pub queued: bool,
+    pub secret_mode: SecretProtectionMode,
+    pub storage_limit: i64,
+}
 
 const SETTINGS: &str =
     "SELECT branch, workflow, dependency_scan_job, sast_scan_job FROM merge_queue_settings";
@@ -21,6 +31,44 @@ const ENTRY: &str = "SELECT q.id, p.number AS pr_number, q.target_branch, q.head
     FROM merge_queue_entries q JOIN pull_requests p ON p.id = q.pr_id AND p.repo_id = q.repo_id";
 const LATEST: &str = "WHERE q.repo_id = $1 AND q.pr_id = $2 ORDER BY q.id DESC LIMIT 1";
 const ACTIVE: &str = "status IN ('queued','checking')";
+
+#[derive(sqlx::FromRow)]
+struct MergeSnapshot {
+    #[sqlx(flatten)]
+    request: PullRequest,
+    #[sqlx(flatten)]
+    policy: RepositoryPolicy,
+    workflow: Option<String>,
+    active: bool,
+    has_protections: bool,
+}
+
+impl MergeSnapshot {
+    fn requires_queue(&self) -> bool {
+        self.active
+            || self
+                .workflow
+                .as_ref()
+                .is_some_and(|workflow| !workflow.is_empty())
+    }
+}
+
+fn merge_snapshot_sql(lock: &str) -> String {
+    format!(
+        "WITH requested AS ({} WHERE p.repo_id = $1 AND p.number = $2{lock}),
+            policy AS ({REPOSITORY_POLICY}),
+            snapshot AS (
+                SELECT requested.*, policy.*, settings.workflow,
+                    EXISTS(SELECT 1 FROM branch_protections WHERE repo_id = $1) AS has_protections,
+                    EXISTS(SELECT 1 FROM merge_queue_entries
+                        WHERE repo_id = $1 AND pr_id = requested.id AND {ACTIVE}) AS active
+                FROM requested CROSS JOIN policy
+                LEFT JOIN merge_queue_settings settings
+                    ON settings.repo_id = $1 AND settings.branch = requested.target_branch
+            )",
+        crate::pull_requests::SELECT_PR,
+    )
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, sqlx::FromRow)]
 pub struct MergeQueueSetting {
@@ -138,12 +186,27 @@ pub struct QueueMergeCandidate<'a> {
 }
 
 /// Holds the database locks while the verified Git ref is published.
-pub struct DirectMergeReservation(pub(crate) UploadTransaction);
+pub struct DirectMergeReservation(
+    pub(crate) UploadTransaction,
+    Option<(std::sync::Arc<crate::PendingReads>, Vec<i64>)>,
+);
+
+impl From<UploadTransaction> for DirectMergeReservation {
+    fn from(tx: UploadTransaction) -> Self {
+        Self(tx, None)
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct MergeStorageAdmission {
     pub limit: i64,
     pub staged_size: Option<i64>,
+}
+
+impl MergeStorageAdmission {
+    pub(crate) fn matches(&self, limit: i64, bytes: i64) -> bool {
+        self.limit == limit && self.staged_size.is_none_or(|expected| bytes == expected)
+    }
 }
 
 pub struct DirectMergePolicy<'a> {
@@ -157,7 +220,11 @@ impl DirectMergeReservation {
         self.0
             .commit()
             .await
-            .context("release direct merge reservation")
+            .context("release direct merge reservation")?;
+        if let Some((pending, jobs)) = self.1 {
+            pending.notify_canceled(jobs);
+        }
+        Ok(())
     }
 }
 
@@ -172,9 +239,7 @@ macro_rules! on_pool {
 
 mod worker;
 
-pub use worker::{
-    MergeQueueWork, QueuePublication, QueueTerminal, QueueValidationPipeline, QueueValidationPlan,
-};
+pub use worker::{MergeQueueWork, QueuePublication, QueueTerminal, QueueValidationPlan};
 
 impl Store {
     /// Resolve reviewers to current users and same-root groups after excluding
@@ -208,6 +273,58 @@ impl Store {
             fetch_all
         )
         .context("load current code owner approvals")
+    }
+
+    pub async fn direct_merge_plan(
+        &self,
+        repo: i64,
+        number: i64,
+    ) -> Result<Option<DirectMergePlan>> {
+        self.require_write_access()?;
+        #[derive(sqlx::FromRow)]
+        struct Plan {
+            #[sqlx(flatten)]
+            snapshot: MergeSnapshot,
+            patterns: String,
+            storage_limit: i64,
+        }
+        let patterns = match &self.pool {
+            Pool::Sqlite(_) => "json_group_array(pattern)",
+            Pool::Postgres(_) => "COALESCE(CAST(json_agg(pattern) AS TEXT), '[]')",
+        };
+        let sql = format!(
+            "{},
+                quota AS ({})
+             SELECT snapshot.*, quota.storage_limit,
+                (SELECT {patterns} FROM branch_protections
+                    WHERE repo_id = $1 AND require_codeowner_review <> 0) AS patterns
+             FROM snapshot CROSS JOIN quota",
+            merge_snapshot_sql(""),
+            crate::push_policy::merge_storage_sql(""),
+        );
+        let row: Option<Plan> = on_pool!(self, |pool| sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(repo)
+            .bind(number)
+            .fetch_optional(pool)
+            .await)
+        .context("load direct merge plan")?;
+        let Some(row) = row else { return Ok(None) };
+        let snapshot = row.snapshot;
+        anyhow::ensure!(
+            snapshot.policy.valid_root(),
+            "repository organization has no approval root"
+        );
+        let require_codeowner_review = serde_json::from_str::<Vec<String>>(&row.patterns)?
+            .iter()
+            .any(|pattern| branch_pattern_matches(pattern, &snapshot.request.target_branch));
+        Ok(Some(DirectMergePlan {
+            queued: snapshot.requires_queue(),
+            request: snapshot.request,
+            require_codeowner_review,
+            approval_root: snapshot.policy.approval_root,
+            secret_mode: snapshot.policy.effective_mode()?,
+            storage_limit: row.storage_limit,
+        }))
     }
 
     pub async fn merge_queue_setting(
@@ -352,52 +469,15 @@ impl Store {
             .begin_reviewable_repository_change(repo, request.actor)
             .await?;
         verify_credential(&mut tx, request, credential).await?;
-        let current = lock_pull_request(&mut tx, repo.id, candidate.request.number).await?;
-        if (
-            current.id,
-            &current.source_branch,
-            &current.target_branch,
-            current.source_repo_id,
-        ) != (
-            candidate.request.id,
-            &candidate.request.source_branch,
-            &candidate.request.target_branch,
-            candidate.request.source_repo_id,
-        ) {
-            return Err(MergeQueueError::QueueChanged);
-        }
-        if current.state != "open"
-            || current.is_draft
-            || current.source_branch == current.target_branch
+        let snapshot = validate_merge_request(&mut tx, repo.id, &candidate).await?;
+        if candidate.workflow.is_empty() || snapshot.workflow.as_deref() != Some(candidate.workflow)
         {
-            return Err(MergeQueueError::NotReady);
-        }
-        let setting: Option<String> = storage_query!(
-            &mut tx,
-            sqlx::query_scalar(
-                "SELECT workflow FROM merge_queue_settings WHERE repo_id = $1 AND branch = $2"
-            )
-            .bind(repo.id)
-            .bind(&current.target_branch),
-            fetch_optional
-        )?;
-        if candidate.workflow.is_empty() || setting.as_deref() != Some(candidate.workflow) {
             return Err(MergeQueueError::QueueChanged);
         }
-        let sql = format!(
-            "{APPROVAL_SCOPE} SELECT (SELECT id FROM approval_groups WHERE parent_id IS NULL) FROM target"
-        );
-        let approval_root: Option<i64> = storage_query!(
-            &mut tx,
-            sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(repo.id),
-            fetch_one
-        )?;
-        if approval_root != candidate.approval_root {
-            return Err(MergeQueueError::QueueChanged);
-        }
-        verify_merge_review_gate(&mut tx, repo.id, &current, &candidate).await?;
+        verify_merge_review_gate(&mut tx, &snapshot, &candidate).await?;
+        let current = snapshot.request;
         let previous = latest_entry(&mut tx, repo.id, current.id).await?;
-        if current.source_repo_id.is_some()
+        let jobs = if current.source_repo_id.is_some()
             && let Some(entry) = previous.as_ref()
             && entry.is_active()
             && entry.head_sha != candidate.head
@@ -408,8 +488,10 @@ impl Store {
                 entry,
                 "fork branch changed; replaced by the reviewed head",
             )
-            .await?;
-        }
+            .await?
+        } else {
+            Vec::new()
+        };
         let insert = format!("INSERT INTO merge_queue_entries (repo_id, pr_id, queued_by, target_branch, head_sha, created_at)
             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT(pr_id) WHERE {ACTIVE} DO NOTHING");
         storage_query!(
@@ -440,6 +522,7 @@ impl Store {
         )
         .await?;
         tx.commit().await?;
+        self.pending_reads.notify_canceled(jobs);
         Ok(entry)
     }
 
@@ -451,12 +534,18 @@ impl Store {
         candidate: QueueMergeCandidate<'_>,
         policy: DirectMergePolicy<'_>,
     ) -> Result<DirectMergeReservation, MergeQueueError> {
+        use crate::repository_change::RepositoryLock;
+        let lock = if policy.source.is_none() && policy.storage.staged_size.is_none() {
+            RepositoryLock::Shared
+        } else {
+            RepositoryLock::Exclusive
+        };
         let (mut tx, _) = self
-            .begin_reviewable_repository_change(repo, request.actor)
+            .begin_locked_change(repo, request.actor, false, true, lock)
             .await?;
         verify_credential(&mut tx, request, credential).await?;
         check_direct_pull_request_merge(&mut tx, repo.id, &candidate, policy).await?;
-        Ok(DirectMergeReservation(tx))
+        Ok(tx.into())
     }
 
     pub async fn remove_queued_pull_request(
@@ -491,7 +580,7 @@ impl Store {
                 return Err(MergeQueueError::AlreadyPublished);
             }
         }
-        cancel_entry(
+        let jobs = cancel_entry(
             &mut tx,
             repo.id,
             &entry,
@@ -507,6 +596,7 @@ impl Store {
         )
         .await?;
         tx.commit().await?;
+        self.pending_reads.notify_canceled(jobs);
         Ok(())
     }
 }
@@ -517,22 +607,19 @@ pub(crate) async fn check_direct_pull_request_merge(
     candidate: &QueueMergeCandidate<'_>,
     policy: DirectMergePolicy<'_>,
 ) -> Result<(), MergeQueueError> {
-    let current = validate_merge_request(tx, repo_id, candidate).await?;
+    let snapshot = validate_merge_request(tx, repo_id, candidate).await?;
+    let current = &snapshot.request;
     if current.source_repo_id.is_none() && current.source_branch.starts_with("refs/forks/") {
         return Err(MergeQueueError::NotReady);
     }
     lock_source(tx, repo_id, current.source_repo_id, policy.source).await?;
-    let queued: bool = storage_query!(&mut *tx, sqlx::query_scalar("SELECT EXISTS (
-            SELECT 1 FROM merge_queue_settings WHERE repo_id = $1 AND branch = $2 AND workflow <> ''
-            UNION ALL SELECT 1 FROM merge_queue_entries WHERE repo_id = $1 AND pr_id = $3 AND status IN ('queued','checking'))")
-        .bind(repo_id).bind(&current.target_branch).bind(current.id), fetch_one)?;
-    if queued {
+    if snapshot.requires_queue() {
         return Err(MergeQueueError::MergeBlocked(
             "target branch requires the merge queue".into(),
         ));
     }
-    verify_merge_publication_policy(tx, repo_id, policy.secret_mode, policy.storage).await?;
-    verify_merge_review_gate(tx, repo_id, &current, candidate).await
+    verify_merge_publication_policy(tx, &snapshot, policy.secret_mode, policy.storage).await?;
+    verify_merge_review_gate(tx, &snapshot, candidate).await
 }
 
 pub(crate) async fn lock_source(
@@ -570,11 +657,23 @@ pub(crate) async fn lock_source(
 
 async fn verify_merge_publication_policy(
     tx: &mut UploadTransaction,
-    repo_id: i64,
+    snapshot: &MergeSnapshot,
     expected_secret_mode: SecretProtectionMode,
     storage: MergeStorageAdmission,
 ) -> Result<(), MergeQueueError> {
-    if !quarantined_write_policy_matches(tx, repo_id, expected_secret_mode, storage).await? {
+    let repo_id = snapshot.request.repo_id;
+    let matches = if snapshot.policy.org_id.is_none() {
+        let sql = crate::push_policy::merge_storage_sql(tx.locking_sql("", " FOR SHARE"));
+        let (limit, bytes) = storage_query!(
+            tx,
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(repo_id),
+            fetch_one
+        )?;
+        snapshot.policy.effective_mode()? == expected_secret_mode && storage.matches(limit, bytes)
+    } else {
+        quarantined_write_policy_matches(tx, repo_id, expected_secret_mode, storage).await?
+    };
+    if !matches {
         return Err(MergeQueueError::QueueChanged);
     }
     Ok(())
@@ -584,9 +683,18 @@ async fn validate_merge_request(
     tx: &mut UploadTransaction,
     repo_id: i64,
     candidate: &QueueMergeCandidate<'_>,
-) -> Result<PullRequest, MergeQueueError> {
+) -> Result<MergeSnapshot, MergeQueueError> {
     let request = candidate.request;
-    let current = lock_pull_request(tx, repo_id, request.number).await?;
+    let sql = merge_snapshot_sql(tx.locking_sql("", " FOR UPDATE OF p"));
+    let snapshot: MergeSnapshot = storage_query!(
+        tx,
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{sql} SELECT * FROM snapshot")))
+            .bind(repo_id)
+            .bind(request.number),
+        fetch_optional
+    )?
+    .ok_or(PullRequestError::NotFound)?;
+    let current = &snapshot.request;
     if (
         current.id,
         &current.source_branch,
@@ -604,18 +712,10 @@ async fn validate_merge_request(
     {
         return Err(MergeQueueError::NotReady);
     }
-    let sql = format!(
-        "{APPROVAL_SCOPE} SELECT (SELECT id FROM approval_groups WHERE parent_id IS NULL) FROM target"
-    );
-    let approval_root: Option<i64> = storage_query!(
-        tx,
-        sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(repo_id),
-        fetch_one
-    )?;
-    if approval_root != candidate.approval_root {
+    if snapshot.policy.approval_root != candidate.approval_root || !snapshot.policy.valid_root() {
         return Err(MergeQueueError::QueueChanged);
     }
-    Ok(current)
+    Ok(snapshot)
 }
 
 async fn verify_credential(
@@ -650,7 +750,8 @@ async fn cancel_entry(
     repo_id: i64,
     entry: &MergeQueueEntry,
     reason: &str,
-) -> Result<()> {
+) -> Result<Vec<i64>> {
+    let mut jobs = Vec::new();
     if let Some(pipeline_id) = entry.pipeline_id {
         let ended_at = now();
         let canceled: Option<i64> = storage_query!(&mut *tx, sqlx::query_scalar("UPDATE pipelines
@@ -660,10 +761,7 @@ async fn cancel_entry(
                 AND status IN ('pending', 'running', 'awaiting_approval') RETURNING id")
             .bind(pipeline_id).bind(repo_id).bind(&ended_at).bind(entry.id), fetch_optional)?;
         if canceled.is_some() {
-            storage_query!(&mut *tx, sqlx::query("UPDATE jobs
-                SET status = 'canceled', finished_at = $2, runner_token_hash = '', runner_lease_until = 0
-                WHERE pipeline_id = $1 AND status NOT IN ('success', 'failure', 'canceled')")
-                .bind(pipeline_id).bind(ended_at), execute)?;
+            jobs = tx.cancel_active_jobs(pipeline_id, &ended_at).await?;
         }
     }
     let sql = format!(
@@ -678,7 +776,8 @@ async fn cancel_entry(
             .bind(reason),
         execute
     )
-    .context("cancel merge queue entry")
+    .context("cancel merge queue entry")?;
+    Ok(jobs)
 }
 
 const MERGE_RULES: &str = "SELECT pattern, require_pr <> 0 AS require_pr,
@@ -717,35 +816,45 @@ fn org_approval_sql() -> String {
 
 async fn verify_merge_review_gate(
     tx: &mut UploadTransaction,
-    repo_id: i64,
-    pr: &PullRequest,
+    snapshot: &MergeSnapshot,
     candidate: &QueueMergeCandidate<'_>,
 ) -> Result<(), MergeQueueError> {
     use MergeQueueError::MergeBlocked;
-    lock_merge_review_access(tx, repo_id, pr.id).await?;
-    let org_sql = org_approval_sql();
-    let org: OrganizationApprovals = storage_query!(
-        &mut *tx,
-        sqlx::query_as(sqlx::AssertSqlSafe(org_sql))
-            .bind(repo_id)
-            .bind(pr.id)
-            .bind(&pr.target_branch)
-            .bind(candidate.head)
-            .bind(candidate.advertised_default),
-        fetch_one
-    )?;
-    if org.approved < org.required {
-        return Err(MergeBlocked(format!(
-            "need {} organization approvals; have {}",
-            org.required, org.approved
-        )));
+    let pr = &snapshot.request;
+    let repo_id = pr.repo_id;
+    let protection = if snapshot.has_protections {
+        let rules = storage_query!(
+            &mut *tx,
+            sqlx::query_as(MERGE_RULES).bind(repo_id),
+            fetch_all
+        )?;
+        effective_protection(rules, &pr.target_branch)
+    } else {
+        MergeReviewProtection::default()
+    };
+    let organization = candidate.approval_root.is_some();
+    if organization || protection.require_pr || protection.require_codeowner_review {
+        lock_merge_review_access(tx, repo_id, pr.id, organization).await?;
     }
-    let rules = storage_query!(
-        &mut *tx,
-        sqlx::query_as(MERGE_RULES).bind(repo_id),
-        fetch_all
-    )?;
-    let protection = effective_protection(rules, &pr.target_branch);
+    if organization {
+        let org_sql = org_approval_sql();
+        let org: OrganizationApprovals = storage_query!(
+            &mut *tx,
+            sqlx::query_as(sqlx::AssertSqlSafe(org_sql))
+                .bind(repo_id)
+                .bind(pr.id)
+                .bind(&pr.target_branch)
+                .bind(candidate.head)
+                .bind(candidate.advertised_default),
+            fetch_one
+        )?;
+        if org.approved < org.required {
+            return Err(MergeBlocked(format!(
+                "need {} organization approvals; have {}",
+                org.required, org.approved
+            )));
+        }
+    }
     if protection.require_codeowner_review {
         let requirements = candidate
             .codeowners
@@ -833,17 +942,21 @@ async fn lock_merge_review_access(
     tx: &mut UploadTransaction,
     repo_id: i64,
     pr_id: i64,
+    organization: bool,
 ) -> Result<()> {
     let UploadTransaction::Postgres(tx) = tx else {
         return Ok(());
     };
-    let _: Vec<i64> = sqlx::query_scalar(
+    let reviewers: Vec<i64> = sqlx::query_scalar(
         "SELECT u.id FROM pr_reviewers v JOIN users u ON u.id = v.user_id
         WHERE v.pr_id = $1 ORDER BY u.id FOR SHARE OF v, u",
     )
     .bind(pr_id)
     .fetch_all(&mut **tx)
     .await?;
+    if reviewers.is_empty() {
+        return Ok(());
+    }
     let _: Vec<i64> = sqlx::query_scalar(
         "SELECT c.user_id FROM repo_collaborators c
         JOIN pr_reviewers v ON v.user_id = c.user_id AND v.pr_id = $2
@@ -853,6 +966,9 @@ async fn lock_merge_review_access(
     .bind(pr_id)
     .fetch_all(&mut **tx)
     .await?;
+    if !organization {
+        return Ok(());
+    }
     let scope = format!(
         "{APPROVAL_SCOPE}, review_orgs(id) AS (
         SELECT id FROM approval_groups WHERE parent_id IS NULL

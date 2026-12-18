@@ -1,9 +1,16 @@
-use crate::{Pool, Repository, Store, catalog::now, lfs_write::UploadTransaction};
-use anyhow::{Context, Result, ensure};
+use crate::{
+    Pool, PullRequest, Repository, Store,
+    catalog::now,
+    lfs_write::{UploadTransaction, storage_query},
+    pull_requests::{SELECT_PR, returning_pr},
+    webhooks::{enqueue_subscriptions, subscriptions},
+};
+use anyhow::{Context, Result};
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
 pub struct PushRefEffect<'a> {
     pub event_id: &'a str,
@@ -15,12 +22,8 @@ pub struct PushRefEffect<'a> {
 }
 
 pub struct RecordedMergeEffect<'a> {
-    pub event_id: &'a str,
     pub pr_id: i64,
-    pub commit: &'a str,
-    pub at: Timestamp,
     pub auto: bool,
-    pub pusher: &'a str,
     pub queue_entry: i64,
     pub payload: &'a RawValue,
 }
@@ -75,18 +78,44 @@ struct WebhookBody<'a, T> {
 }
 
 macro_rules! push_query {
-    ($store:expr, $query:expr, execute) => {
-        match &$store.pool {
-            Pool::Sqlite(pool) => ($query).execute(pool).await.map(|_| ()),
-            Pool::Postgres(pool) => ($query).execute(pool).await.map(|_| ()),
-        }
-    };
     ($store:expr, $query:expr, $fetch:ident) => {
         match &$store.pool {
             Pool::Sqlite(pool) => ($query).$fetch(pool).await,
             Pool::Postgres(pool) => ($query).$fetch(pool).await,
         }
     };
+}
+
+impl crate::DirectMergeReservation {
+    pub async fn finish_merge(
+        mut self,
+        repo_id: i64,
+        pr_id: i64,
+        event_id: &str,
+        commit: &str,
+        at: Timestamp,
+    ) -> Result<PullRequest> {
+        let updated =
+            match Store::finalize_merge(&mut self.0, repo_id, pr_id, event_id, commit, at).await? {
+                Some(updated) => updated,
+                None => {
+                    let sql = format!(
+                        "{SELECT_PR} WHERE p.id = $1 AND p.repo_id = $2 AND p.merge_event_id = $3"
+                    );
+                    storage_query!(
+                        &mut self.0,
+                        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                            .bind(pr_id)
+                            .bind(repo_id)
+                            .bind(event_id),
+                        fetch_one
+                    )
+                    .context("published merge does not match the recorded pull request")?
+                }
+            };
+        self.finish().await?;
+        Ok(updated)
+    }
 }
 
 impl Store {
@@ -140,204 +169,210 @@ impl Store {
             .context("look up push activity actor")
     }
 
-    /// Persists webhook deliveries and activity for one changed ref.
     pub async fn persist_push_ref_effects(
         &self,
         repo: &Repository,
         actor_id: Option<i64>,
-        effect: PushRefEffect<'_>,
+        effects: &[PushRefEffect<'_>],
+        merge: Option<RecordedMergeEffect<'_>>,
     ) -> Result<()> {
-        if effect.before == effect.after {
+        if merge.is_none() && effects.iter().all(|e| e.before == e.after) {
             return Ok(());
         }
         self.require_write_access()?;
-        let payload = PushPayload {
-            deleted: zero_object_id(effect.after),
-            new_sha: effect.after,
-            old_sha: if zero_object_id(effect.before) {
-                ""
-            } else {
-                effect.before
-            },
-            pusher: effect.pusher,
-            reference: effect.reference,
-            repo: repo.into(),
-        };
-        let event_key = push_event_key(effect.event_id, effect.reference, "push");
-        self.enqueue_repository_webhooks(repo.id, "push", Some(&event_key), &payload, effect.at)
-            .await?;
-
-        let body = serde_json::to_string(&payload)?;
         let created = now();
         let mut tx = self.begin_storage_transaction().await?;
-        let entry: Option<i64> = crate::lfs_write::storage_query!(
-            &mut tx,
-            sqlx::query_scalar(
-                "INSERT INTO activity_log (repo_id, actor_id, kind, payload, created_at, push_event_key)
-                 VALUES ($1, $2, 'push', $3, $4, $5) ON CONFLICT(push_event_key) DO NOTHING RETURNING id"
+        let winner = match (merge, effects) {
+            (Some(merge), [update]) => Self::recover_merge(&mut tx, repo.id, merge.pr_id, update)
+                .await?
+                .then_some((merge, update)),
+            (Some(_), _) => anyhow::bail!("a recorded merge requires one reference update"),
+            (None, _) => None,
+        };
+        let hooks = subscriptions(&mut tx, repo.id).await?;
+        if let Some((merge, update)) = winner {
+            let event = if merge.auto {
+                "pr.auto_merged"
+            } else {
+                "pr.merged"
+            };
+            let event_key = push_event_key(update.event_id, event, event);
+            let payload = MergePayload {
+                armed_by: merge.auto.then_some(update.pusher),
+                merge_commit: update.after,
+                merge_queue_entry_id: merge.queue_entry,
+                pr: merge.payload,
+                repo: repo.into(),
+            };
+            enqueue_subscriptions(
+                &mut tx,
+                repo.id,
+                event,
+                &payload,
+                &hooks,
+                Some((&event_key, update.at)),
             )
-            .bind(repo.id)
-            .bind(actor_id.filter(|&id| id != 0))
-            .bind(&body)
-            .bind(&created)
-            .bind(&event_key),
-            fetch_optional
-        )
-        .context("record push activity")?;
-        if let Some(id) = entry {
-            crate::notifications::Event::Push
-                .notify(&mut tx, id, actor_id.unwrap_or_default(), &created)
+            .await?;
+        }
+        for effect in effects {
+            if effect.before == effect.after {
+                continue;
+            }
+            let payload = PushPayload {
+                deleted: zero_object_id(effect.after),
+                new_sha: effect.after,
+                old_sha: if zero_object_id(effect.before) {
+                    ""
+                } else {
+                    effect.before
+                },
+                pusher: effect.pusher,
+                reference: effect.reference,
+                repo: repo.into(),
+            };
+            let event_key = push_event_key(effect.event_id, effect.reference, "push");
+            let body = serde_json::to_string(&payload)?;
+            let entry: Option<i64> = storage_query!(
+                &mut tx,
+                sqlx::query_scalar(
+                    "INSERT INTO activity_log (repo_id, actor_id, kind, payload, created_at, push_event_key)
+                     VALUES ($1, $2, 'push', $3, $4, $5) ON CONFLICT(push_event_key) DO NOTHING RETURNING id"
+                )
+                .bind(repo.id)
+                .bind(actor_id.filter(|&id| id != 0))
+                .bind(&body)
+                .bind(&created)
+                .bind(&event_key),
+                fetch_optional
+            )
+            .context("record push activity")?;
+            if let Some(id) = entry {
+                enqueue_subscriptions(
+                    &mut tx,
+                    repo.id,
+                    "push",
+                    &payload,
+                    &hooks,
+                    Some((&event_key, effect.at)),
+                )
                 .await?;
+                crate::notifications::Event::Push
+                    .notify(&mut tx, id, actor_id.unwrap_or_default(), &created)
+                    .await?;
+            }
         }
         tx.commit().await?;
         Ok(())
     }
 
-    /// Finalizes the PR for the winning Git publication and queues its webhook.
-    pub async fn persist_recorded_merge_effects(
-        &self,
-        repo: &Repository,
-        effect: RecordedMergeEffect<'_>,
-    ) -> Result<()> {
-        self.require_write_access()?;
-        let when = format!("{:.9}", effect.at);
-        let mut tx = self.begin_storage_transaction().await?;
-        let updated: Option<i64> = crate::lfs_write::storage_query!(
-            &mut tx,
-            sqlx::query_scalar(
-                "UPDATE pull_requests SET state = 'merged', merge_commit = $1, merge_event_id = $2,
+    async fn finalize_merge(
+        tx: &mut UploadTransaction,
+        repo_id: i64,
+        pr_id: i64,
+        event_id: &str,
+        commit: &str,
+        at: Timestamp,
+    ) -> Result<Option<PullRequest>> {
+        let when = format!("{:.9}", at);
+        use crate::notifications::Event;
+        const UPDATE: &str = returning_pr!(
+            "UPDATE pull_requests SET state = 'merged', merge_commit = $1, merge_event_id = $2,
                     closed_at = $3, updated_at = $3, auto_merge_enabled = 0, auto_merge_style = '',
                     auto_merge_by = NULL, auto_merge_title = '', auto_merge_body = '',
                     auto_merge_armed_at = NULL, auto_merge_armed_head_sha = ''
-                 WHERE id = $4 AND repo_id = $5 AND state <> 'merged'
-                 RETURNING id"
-            )
-            .bind(effect.commit)
-            .bind(effect.event_id)
-            .bind(&when)
-            .bind(effect.pr_id)
-            .bind(repo.id),
+                 WHERE id = $4 AND repo_id = $5 AND state <> 'merged'",
+            "COALESCE(github_author, (SELECT CAST(username AS TEXT) FROM users WHERE users.id = pull_requests.author_id))"
+        );
+        let statement = match tx {
+            UploadTransaction::Sqlite(_) => sqlx::AssertSqlSafe(UPDATE.to_owned()),
+            UploadTransaction::Postgres(_) => Event::merge_update(UPDATE),
+        };
+        let updated = storage_query!(
+            &mut *tx,
+            sqlx::query_as(statement)
+                .bind(commit)
+                .bind(event_id)
+                .bind(&when)
+                .bind(pr_id)
+                .bind(repo_id),
             fetch_optional
         )
         .context("finalize recorded pull request merge")?;
-        if updated.is_some() {
-            crate::notifications::Event::Merge
-                .notify(&mut tx, effect.pr_id, 0, &when)
-                .await?;
+        if updated.is_some() && matches!(tx, UploadTransaction::Sqlite(_)) {
+            Event::Merge.notify(tx, pr_id, 0, &when).await?;
         }
-        tx.commit().await?;
-        if updated.is_none() {
-            // The publication winner can still enqueue the webhook after a
-            // request handler committed the PR, or after interruption.
-            let existing: Option<String> = push_query!(
-                self,
-                sqlx::query_scalar(
-                    "SELECT merge_event_id FROM pull_requests WHERE id = $1 AND repo_id = $2"
-                )
-                .bind(effect.pr_id)
-                .bind(repo.id),
-                fetch_optional
-            )
-            .context("load recorded pull request merge receipt")?;
-            if existing.as_deref() != Some(effect.event_id) {
-                return Ok(());
-            }
-        }
-
-        let event = if effect.auto {
-            "pr.auto_merged"
-        } else {
-            "pr.merged"
-        };
-        let event_key = push_event_key(effect.event_id, event, event);
-        let payload = MergePayload {
-            armed_by: effect.auto.then_some(effect.pusher),
-            merge_commit: effect.commit,
-            merge_queue_entry_id: effect.queue_entry,
-            pr: effect.payload,
-            repo: repo.into(),
-        };
-        self.enqueue_repository_webhooks(repo.id, event, Some(&event_key), &payload, effect.at)
-            .await
+        Ok(updated)
     }
 
-    pub(crate) async fn enqueue_repository_webhooks(
-        &self,
+    async fn recover_merge(
+        tx: &mut UploadTransaction,
         repo_id: i64,
-        event: &str,
-        event_key: Option<&str>,
-        payload: &impl Serialize,
-        at: Timestamp,
-    ) -> Result<()> {
-        let hooks: Vec<(i64, String)> = push_query!(
-            self,
-            sqlx::query_as(
-                "SELECT id, events FROM webhooks WHERE repo_id = $1 AND active <> 0 ORDER BY id"
-            )
-            .bind(repo_id),
-            fetch_all
-        )
-        .context("load repository webhooks")?;
-        if hooks.is_empty() {
-            return Ok(());
-        }
-        let body = webhook_body(event, payload, at)?;
-
-        // Individual inserts let the journal retry incomplete dispatches.
-        // Continue through every subscription after an individual failure.
-        let mut failures = Vec::new();
-        for (hook_id, subscriptions) in hooks {
-            if !subscribes(&subscriptions, event) {
-                continue;
+        pr_id: i64,
+        update: &PushRefEffect<'_>,
+    ) -> Result<bool> {
+        let lock = tx.locking_sql("", " FOR NO KEY UPDATE");
+        let sql = format!(
+            "SELECT state, merge_event_id, merge_commit FROM pull_requests
+            WHERE id = $1 AND repo_id = $2{lock}"
+        );
+        let current: Option<(String, String, Option<String>)> = storage_query!(
+            &mut *tx,
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(pr_id)
+                .bind(repo_id),
+            fetch_optional
+        )?;
+        let Some((state, event_id, commit)) = current else {
+            return Ok(false);
+        };
+        if state == "merged" {
+            if event_id != update.event_id {
+                return Ok(false);
             }
-            let created = now();
-            let result = push_query!(
-                self,
-                sqlx::query(
-                    "INSERT INTO webhook_deliveries (webhook_id, repo_id, event, payload, status,
-                         attempts, attempt_max, next_run_at, created_at, push_event_key)
-                     VALUES ($1, $2, $3, $4, 'pending', 0, 5, $5, $5, $6)
-                     ON CONFLICT(webhook_id, push_event_key) DO NOTHING"
-                )
-                .bind(hook_id)
-                .bind(repo_id)
-                .bind(event)
-                .bind(&body)
-                .bind(&created)
-                .bind(event_key),
-                execute
+            anyhow::ensure!(
+                commit.as_deref() == Some(update.after),
+                "recorded merge commit differs from its published revision"
             );
-            if let Err(err) = result {
-                failures.push(format!("enqueue repository webhook {hook_id}: {err}"));
-            }
+            return Ok(true);
         }
-        ensure!(failures.is_empty(), "{}", failures.join("\n"));
-        Ok(())
+        Ok(
+            Self::finalize_merge(tx, repo_id, pr_id, update.event_id, update.after, update.at)
+                .await?
+                .is_some(),
+        )
     }
 
     /// Returns targets of open same-repository PRs that existed at push time.
     pub async fn open_pr_targets_for_push(
         &self,
         repo_id: i64,
-        source: &str,
+        sources: &[&str],
         pushed_at: Timestamp,
-    ) -> Result<Vec<String>> {
-        // Both runtimes store PR creation times as fixed-width UTC timestamps.
-        let pushed_at = format!("{pushed_at:.9}");
-        push_query!(
+    ) -> Result<BTreeMap<String, Vec<String>>> {
+        let mut targets = BTreeMap::new();
+        if sources.is_empty() {
+            return Ok(targets);
+        }
+        let (requested, input) = self.requested_values("$2", sources)?;
+        let sql = format!(
+            "SELECT DISTINCT source_branch, target_branch FROM pull_requests
+             WHERE repo_id = $1 AND source_branch IN (SELECT value FROM {requested} AS branches)
+                AND state = 'open' AND source_repo_id IS NULL AND created_at <= $3
+             ORDER BY source_branch, target_branch"
+        );
+        let rows: Vec<(String, String)> = push_query!(
             self,
-            sqlx::query_scalar(
-                "SELECT DISTINCT target_branch FROM pull_requests
-                 WHERE repo_id = $1 AND source_branch = $2
-                    AND state = 'open' AND source_repo_id IS NULL AND created_at <= $3
-                 ORDER BY target_branch"
-            )
-            .bind(repo_id)
-            .bind(source)
-            .bind(pushed_at),
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(repo_id)
+                .bind(input)
+                .bind(format!("{pushed_at:.9}")),
             fetch_all
         )
-        .context("load push pull request targets")
+        .context("load push pull request targets")?;
+        for (source, target) in rows {
+            targets.entry(source).or_default().push(target);
+        }
+        Ok(targets)
     }
 }
 

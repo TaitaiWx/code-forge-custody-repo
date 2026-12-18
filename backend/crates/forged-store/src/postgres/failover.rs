@@ -1,8 +1,8 @@
 use std::sync::RwLock;
 use std::time::Duration;
 
+use super::pool::Pools;
 use anyhow::Result;
-use sqlx::PgPool;
 use tokio::time::{MissedTickBehavior, interval, timeout};
 
 use crate::migrations::check_postgres_schema;
@@ -15,7 +15,7 @@ pub(crate) struct Failover {
     endpoints: Vec<Endpoint>,
     access: Access,
     target: Target,
-    active: RwLock<(usize, PgPool)>,
+    active: RwLock<(usize, Pools)>,
 }
 
 impl Failover {
@@ -25,7 +25,7 @@ impl Failover {
         access: Access,
         active: usize,
     ) -> Self {
-        let pool = endpoints[active].pool(current_target(target), access, true);
+        let pool = endpoints[active].switching_pool(target.required(), access);
         Self {
             endpoints,
             access,
@@ -34,7 +34,7 @@ impl Failover {
         }
     }
 
-    pub(super) fn pool(&self) -> PgPool {
+    pub(super) fn pool(&self) -> Pools {
         self.active
             .read()
             .expect("read active PostgreSQL pool")
@@ -52,10 +52,10 @@ impl Failover {
                 .read()
                 .expect("read active PostgreSQL pool")
                 .clone();
-            if pool.acquire().await.is_ok() {
+            if pool.regular.acquire().await.is_ok() {
                 continue;
             }
-            let target = current_target(self.target);
+            let target = self.target.required();
             // A busy pool can also time out. Confirm that the original server
             // has stopped accepting suitable sessions before replacing it.
             if accepts(&self.endpoints[active], target, self.access).await {
@@ -86,13 +86,13 @@ impl Failover {
         }
     }
 
-    async fn find_replacement(&self, active: usize, target: Target) -> Option<(usize, PgPool)> {
+    async fn find_replacement(&self, active: usize, target: Target) -> Option<(usize, Pools)> {
         for &preferred in self.target.preferences() {
             for (index, endpoint) in self.endpoints.iter().enumerate() {
                 if index == active || !accepts(endpoint, preferred, self.access).await {
                     continue;
                 }
-                let replacement = endpoint.pool(target, self.access, true);
+                let replacement = endpoint.switching_pool(target, self.access);
                 if timeout(endpoint.timeout, self.verify_replacement(&replacement))
                     .await
                     .is_ok_and(|result| result.is_ok())
@@ -104,18 +104,11 @@ impl Failover {
         None
     }
 
-    async fn verify_replacement(&self, pool: &PgPool) -> Result<()> {
-        let mut connection = pool.acquire().await?;
+    async fn verify_replacement(&self, pool: &Pools) -> Result<()> {
+        let mut connection = pool.regular.acquire().await?;
         if self.access == Access::ReadWrite {
             check_postgres_schema(&mut connection).await?;
         }
         Ok(())
-    }
-}
-
-fn current_target(target: Target) -> Target {
-    match target {
-        Target::PreferStandby => Target::Any,
-        target => target,
     }
 }

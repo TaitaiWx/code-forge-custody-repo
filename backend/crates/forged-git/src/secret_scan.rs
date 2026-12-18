@@ -175,7 +175,7 @@ pub fn validated_push_quarantine(
 /// Open Git for policy inspection with the same object visibility as receive-pack.
 pub fn git_push_command(repo_path: &Path, quarantine: Option<&Path>) -> Result<Command> {
     let quarantine = validated_push_quarantine(repo_path, quarantine)?;
-    let mut command = Command::new("git");
+    let mut command = Command::new(crate::git_executable());
     command
         .env_clear()
         .env("GIT_ALLOW_PROTOCOL", "")
@@ -298,10 +298,12 @@ async fn scan_objects(
         collect_objects(reader, &mut ids).await
     })
     .await;
-    if matches!(
-        walk_result,
-        Err(ScanFailure::Timeout | ScanFailure::Unavailable)
-    ) {
+    if ids.is_empty()
+        || matches!(
+            walk_result,
+            Err(ScanFailure::Timeout | ScanFailure::Unavailable)
+        )
+    {
         return walk_result;
     }
 

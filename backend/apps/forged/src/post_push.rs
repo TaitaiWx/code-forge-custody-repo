@@ -1,5 +1,6 @@
 use std::{
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -7,30 +8,37 @@ use anyhow::{Context, Result};
 use forged_git::{ReceivedPush, drain_push_journal};
 use forged_store::{InitialBranchEffect, PushRefEffect, RecordedMergeEffect, Store};
 use jiff::Timestamp;
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    git_access::LOCK_TIMEOUT, push_ci, push_pull_request, repository_index, repository_storage,
+    git_access::LOCK_TIMEOUT,
+    push_ci, repository_index,
+    repository_storage::{self, IntegrityQueue},
 };
 
-pub(crate) async fn run(
+pub(crate) fn start(
+    workers: &mut tokio::task::JoinSet<()>,
     root: PathBuf,
     store: Store,
     push_mirrors: bool,
     shutdown: CancellationToken,
 ) {
-    let (fsck, queue) = mpsc::channel(64);
-    tokio::join!(
-        drain(&root, &store, &fsck, push_mirrors, &shutdown),
-        repository_storage::run_integrity_checks(&store, &root, queue, &shutdown),
-    );
+    let (fsck, queue) = IntegrityQueue::channel(64);
+    let fsck = Arc::new(fsck);
+    workers.spawn({
+        let (root, store, fsck, shutdown) =
+            (root.clone(), store.clone(), fsck.clone(), shutdown.clone());
+        async move { drain(&root, &store, &fsck, push_mirrors, &shutdown).await }
+    });
+    workers.spawn(async move {
+        repository_storage::run_integrity_checks(&store, &root, &fsck, queue, &shutdown).await
+    });
 }
 
 async fn drain(
     root: &Path,
     store: &Store,
-    fsck: &mpsc::Sender<i64>,
+    fsck: &IntegrityQueue,
     push_mirrors: bool,
     shutdown: &CancellationToken,
 ) {
@@ -56,6 +64,7 @@ async fn drain(
             _ = shutdown.cancelled() => break,
             result = pass => result,
         };
+        let succeeded = result.is_ok();
         let delay = match result {
             Ok(()) => Duration::from_secs(1),
             Err(error) => {
@@ -65,6 +74,7 @@ async fn drain(
         };
         tokio::select! {
             _ = shutdown.cancelled() => break,
+            _ = forged_git::wait_for_push(), if succeeded => (),
             _ = tokio::time::sleep(delay) => (),
         }
     }
@@ -73,7 +83,7 @@ async fn drain(
 async fn apply(
     store: &Store,
     root: &Path,
-    fsck: &mpsc::Sender<i64>,
+    fsck: &IntegrityQueue,
     push_mirrors: bool,
     event: ReceivedPush,
 ) -> Result<()> {
@@ -84,12 +94,13 @@ async fn apply(
     } else {
         None
     };
-    let Some((mut repo, git)) =
-        repository_storage::open_repository(store, root, event.repo_id).await?
-    else {
+    let (opened, actor_id) = tokio::try_join!(
+        repository_storage::open_repository(store, root, event.repo_id),
+        store.push_effect_actor(&event.pusher)
+    )?;
+    let Some((mut repo, git)) = opened else {
         return Ok(());
     };
-    let actor_id = store.push_effect_actor(&event.pusher).await?;
     let initialized_tip = if let Some(initialization) = &event.initialization {
         let update = event
             .updates
@@ -145,62 +156,50 @@ async fn apply(
             .schedule_push_mirrors(repo.id, &event.id, Timestamp::now())
             .await?;
     }
-    if let Some(merge) = event.merge.as_ref() {
-        let commit = &event
-            .updates
-            .first()
-            .context("merge journal entry has no reference update")?
-            .after;
-        store
-            .persist_recorded_merge_effects(
-                &repo,
-                RecordedMergeEffect {
-                    event_id: &event.id,
-                    pr_id: merge.pr_id,
-                    commit,
-                    at: event.at,
-                    auto: merge.auto,
-                    pusher: &event.pusher,
-                    queue_entry: merge.queue_entry,
-                    payload: &merge.payload,
-                },
-            )
-            .await?;
-    }
-
     let mut check_integrity = false;
     let mut default_tip = None;
-    for update in event
-        .updates
-        .iter()
-        .filter(|update| update.before != update.after)
-    {
-        store
-            .persist_push_ref_effects(
-                &repo,
-                actor_id,
-                PushRefEffect {
-                    event_id: &event.id,
-                    pusher: &event.pusher,
-                    at: event.at,
-                    reference: &update.name,
-                    before: &update.before,
-                    after: &update.after,
-                },
-            )
-            .await?;
-
-        let branch = update.name.strip_prefix("refs/heads/");
-        if update.after.bytes().all(|byte| byte == b'0') {
+    for batch in event.updates.chunks(32) {
+        let effects = batch
+            .iter()
+            .map(|update| PushRefEffect {
+                event_id: &event.id,
+                pusher: &event.pusher,
+                at: event.at,
+                reference: &update.name,
+                before: &update.before,
+                after: &update.after,
+            })
+            .collect::<Vec<_>>();
+        let live = batch
+            .iter()
+            .filter(|update| {
+                update.before != update.after && !update.after.bytes().all(|byte| byte == b'0')
+            })
+            .collect::<Vec<_>>();
+        let merge = event.merge.as_ref().map(|merge| RecordedMergeEffect {
+            pr_id: merge.pr_id,
+            auto: merge.auto,
+            queue_entry: merge.queue_entry,
+            payload: &merge.payload,
+        });
+        let persist = store.persist_push_ref_effects(&repo, actor_id, &effects, merge);
+        if live.is_empty() {
+            persist.await?;
             continue;
         }
         check_integrity = true;
-        if branch == Some(repo.default_branch.as_str()) {
-            default_tip = initialized_tip.as_deref().or(Some(update.after.as_str()));
+        for update in &live {
+            if update.name.strip_prefix("refs/heads/") == Some(repo.default_branch.as_str()) {
+                default_tip = initialized_tip.as_deref().or(Some(update.after.as_str()));
+            }
         }
-        if !repo.is_archived {
-            push_ci::queue_push(store, &git, repo.id, &event.id, update).await?;
-            push_pull_request::queue_synchronizations(store, &git, &event, update).await?;
+        if repo.is_archived {
+            persist.await?;
+        } else {
+            let (recorded, prepared) =
+                tokio::join!(persist, push_ci::prepare_pushes(store, &git, &event, live));
+            recorded?;
+            prepared?.publish(store, &git).await?;
         }
     }
     if let Some(tip) = default_tip {
@@ -208,9 +207,7 @@ async fn apply(
     }
     if check_integrity {
         drop(git);
-        fsck.send(repo.id)
-            .await
-            .context("queue Git integrity check")?;
+        fsck.send(repo.id).await?;
     }
     Ok(())
 }

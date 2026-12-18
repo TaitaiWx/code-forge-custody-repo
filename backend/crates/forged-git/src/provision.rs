@@ -192,7 +192,7 @@ pub async fn provision_repository(
 }
 
 fn provision_command(cwd: &Path) -> tokio::process::Command {
-    let mut command = tokio::process::Command::new("git");
+    let mut command = tokio::process::Command::new(crate::git_executable());
     command
         .env_clear()
         .env("LC_ALL", "C")

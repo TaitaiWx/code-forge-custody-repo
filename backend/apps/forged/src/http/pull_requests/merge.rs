@@ -12,23 +12,21 @@ use forged_git::{
 };
 use forged_store::{
     AccountCredential, ArmedPullRequest, CiRequestContext, DirectMergePolicy, Identity,
-    PullRequest, QueueMergeCandidate, ReadableRepository, RecordedMergeEffect,
-    SecretProtectionMode,
+    PullRequest, QueueMergeCandidate, ReadableRepository, SecretProtectionMode,
 };
 
 use crate::git_access::LOCK_TIMEOUT;
 
 use super::super::{
     api_error,
-    git_changes::{check_storage, reconcile_candidate_storage, require_clean_scan},
+    git_changes::{check_storage_limit, reconcile_candidate_storage, require_clean_scan},
     private_response,
     write_auth::BrowserTransport,
 };
 use super::{
     RepositoryState, Summary,
     codeowners::requirements_for_result,
-    lifecycle::{Mutation, lock_queue, resolve},
-    load_from,
+    lifecycle::{Mutation, lock_branches, lock_queue, resolve, resolve_pair},
     queue::{queue_error, source_fork, target_is_advertised_default, verify_fork_head},
     unavailable,
 };
@@ -161,6 +159,7 @@ async fn run(
     input: MergeInput<'_>,
     authorization: Authorization<'_>,
 ) -> Result<Response, Response> {
+    let start = std::time::Instant::now();
     let style = match input.style {
         "" | "ff" => None,
         "squash" => Some(MergeCandidateStyle::Squash),
@@ -170,21 +169,50 @@ async fn run(
     if input.title.contains('\0') || input.body.contains('\0') {
         return Err(api_error(StatusCode::BAD_REQUEST, "invalid merge message"));
     }
-    let _queue = lock_queue(state, repository.id).await?;
-    let (repo, git) = state
-        .open_authorized(repository, Some(actor.id), false)
-        .await?;
+    let direct = style.is_none() && matches!(&authorization, Authorization::Manual { .. });
+    let (_policy, _queue) = if direct {
+        let guard = forged_git::lock_repository_receive_policy(
+            state.repositories(),
+            repository.id,
+            LOCK_TIMEOUT,
+        )
+        .await
+        .map_err(|_| api_error(StatusCode::CONFLICT, "repository review state is busy"))?;
+        (Some(guard), None)
+    } else {
+        (None, Some(lock_queue(state, repository.id).await?))
+    };
+    let policy_ready = start.elapsed();
+    let id = repository.id;
+    let (opened, plan) = tokio::join!(
+        state.open_authorized(repository, Some(actor.id), false),
+        state.store.direct_merge_plan(id, number)
+    );
+    let (repo, git) = opened?;
     if !repo.can_write {
         return Err(api_error(StatusCode::FORBIDDEN, "write access required"));
     }
-    let pull = load_from(state, repo.id, number).await?;
+    let plan = plan
+        .map_err(unavailable)?
+        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "PR not found"))?;
+    let pull = plan.request;
     if pull.state != "open" || pull.is_draft {
         return Err(api_error(
             StatusCode::CONFLICT,
             "pull request is closed or a draft",
         ));
     }
-    let head = source_head(&git, &pull).await?;
+    let loaded = start.elapsed();
+    let (head, base) = if matches!(&authorization, Authorization::Manual { .. })
+        && pull.source_repo_id.is_none()
+        && !pull.source_branch.starts_with("refs/forks/")
+        && pull.source_branch != pull.target_branch
+    {
+        let [head, base] = resolve_pair(&git, &pull.source_branch, &pull.target_branch).await?;
+        (head, Some(base))
+    } else {
+        (source_head(&git, &pull).await?, None)
+    };
     let fork = source_fork(state, &repo, &pull).await?;
     if let Authorization::Armed(arm) = &authorization {
         let observed_head = fork
@@ -210,22 +238,13 @@ async fn run(
         }
     }
     verify_fork_head(fork.as_ref(), &head)?;
-    let setting = state
-        .store
-        .merge_queue_setting(repo.id, &pull.target_branch)
-        .await
-        .map_err(unavailable)?;
-    if !setting.workflow.is_empty() {
+    let approval_root = plan.approval_root;
+    if plan.queued {
         return Err(api_error(
             StatusCode::CONFLICT,
             "target branch requires the merge queue",
         ));
     }
-    let approval_root = state
-        .store
-        .push_approval_root(repo.id)
-        .await
-        .map_err(unavailable)?;
     let _approval = if let Some(root) = approval_root {
         Some(
             forged_git::lock_repository_approval_policy(state.repositories(), root, LOCK_TIMEOUT)
@@ -235,15 +254,16 @@ async fn run(
     } else {
         None
     };
-    let base = resolve(&git, &pull.target_branch).await?;
-    let advertised_default = target_is_advertised_default(&git, &pull.target_branch)
-        .await
-        .map_err(unavailable)?;
-    let secret_mode = state
-        .store
-        .repo_secret_protection(repo.id)
-        .await
-        .map_err(unavailable)?;
+    let base = match base {
+        Some(base) => base,
+        None => resolve(&git, &pull.target_branch).await?,
+    };
+    let advertised_default = approval_root.is_some()
+        && target_is_advertised_default(&git, &pull.target_branch)
+            .await
+            .map_err(unavailable)?;
+    let secret_mode = plan.secret_mode;
+    let reviewed = start.elapsed();
     let mut candidate = if let Some(style) = style {
         let receive = state.receive.as_ref().ok_or_else(|| {
             api_error(
@@ -297,28 +317,63 @@ async fn run(
     let merge_repository = candidate
         .as_ref()
         .map_or(&git, |candidate| candidate.repository());
-    let protection = state
-        .store
-        .merge_review_protection(repo.id, &pull.target_branch)
-        .await
-        .map_err(unavailable)?;
-    let codeowners = if protection.require_codeowner_review {
+    let codeowners = if plan.require_codeowner_review {
         Some(requirements_for_result(merge_repository, &base, &result).await?)
     } else {
         None
     };
-    if secret_mode != SecretProtectionMode::Disabled {
-        let quarantine = candidate.as_ref().map(|candidate| candidate.quarantine());
-        let scan = scan_push_secrets(
-            state.repositories(),
-            git.as_ref(),
-            quarantine,
-            std::slice::from_ref(&result),
-        )
-        .await;
-        require_clean_scan(state, repo.id, &actor.username, secret_mode, scan).await?;
-    }
-    let storage = check_storage(state, repo.id, git.as_ref()).await?;
+
+    let payload = serde_json::value::to_raw_value(&Summary::from(&pull))
+        .context("encode recorded merge")
+        .map_err(unavailable)?;
+    let publication = PullRequestPublication {
+        pr_id: pull.id,
+        pusher: &actor.username,
+        target: &pull.target_branch,
+        source: &pull.source_branch,
+        before: &base,
+        head: &head,
+        result: &result,
+        auto: matches!(authorization, Authorization::Armed(_)),
+        payload,
+    };
+    let ready = start.elapsed();
+    let scan = async {
+        if crate::lfs_policy::merge(&state.store, merge_repository, actor.id, &base, &result)
+            .await
+            .map_err(unavailable)?
+        {
+            return Err(api_error(StatusCode::CONFLICT, crate::lfs_policy::CONFLICT));
+        }
+        if secret_mode != SecretProtectionMode::Disabled {
+            let quarantine = candidate.as_ref().map(|candidate| candidate.quarantine());
+            let scan = scan_push_secrets(
+                state.repositories(),
+                git.as_ref(),
+                quarantine,
+                std::slice::from_ref(&result),
+            )
+            .await;
+            require_clean_scan(state, repo.id, &actor.username, secret_mode, scan).await?;
+        }
+        Ok::<_, Response>(start.elapsed())
+    };
+    let prepare = async {
+        let prepared = git
+            .prepare_publication(
+                publication,
+                fork.as_ref().map(|source| &source.git),
+                candidate.as_ref(),
+            )
+            .await;
+        (prepared, start.elapsed())
+    };
+    let (scanned, (prepared, prepared_at)) = tokio::join!(scan, prepare);
+    let scanned = scanned?;
+    let prepared = prepared.map_err(publication_error)?;
+    let checked = start.elapsed();
+    let storage = check_storage_limit(state, repo.id, git.as_ref(), plan.storage_limit).await?;
+    let planned = start.elapsed();
     let outcome = async {
         let review = QueueMergeCandidate {
             request: &pull,
@@ -328,89 +383,98 @@ async fn run(
             codeowners: codeowners.as_ref(),
             workflow: "",
         };
-        let auto = matches!(authorization, Authorization::Armed(_));
         let policy = DirectMergePolicy {
             source: fork.as_ref().map(|source| &source.catalog),
             secret_mode,
             storage,
         };
-        let reservation = match authorization {
-            Authorization::Manual { credential, audit } => {
-                let request = audit.context(&actor);
-                state
-                    .store
-                    .reserve_direct_pull_request_merge(&repo, credential, &request, review, policy)
-                    .await
-            }
-            Authorization::Armed(arm) => {
-                state
-                    .store
-                    .reserve_armed_pull_request_merge(&repo, arm, &actor, review, policy)
-                    .await
-            }
-        }
-        .map_err(queue_error)?;
-        let executable = std::env::current_exe()
-            .context("find the Git journal hook")
-            .map_err(unavailable)?;
-        let payload = serde_json::value::to_raw_value(&Summary::from(&pull))
-            .context("encode recorded merge")
-            .map_err(unavailable)?;
-        if let Some(candidate) = &mut candidate {
-            candidate.promote().await.map_err(unavailable)?;
-        }
-        let publication = PullRequestPublication {
-            pr_id: pull.id,
-            pusher: &actor.username,
-            target: &pull.target_branch,
-            source: &pull.source_branch,
-            before: &base,
-            head: &head,
-            result: &result,
-            auto,
-            payload,
+        let turn = if direct {
+            Some(
+                lock_branches(
+                    state,
+                    repo.id,
+                    &pull.source_branch,
+                    &pull.target_branch,
+                    tokio::time::Instant::now() + LOCK_TIMEOUT,
+                )
+                .await?,
+            )
+        } else {
+            None
         };
-        let event = match &fork {
-            Some(source) => {
-                git.publish_fork_pull_request_merge(&executable, publication, &source.git)
-                    .await
+        let writing = start.elapsed();
+        let reserve = async {
+            match authorization {
+                Authorization::Manual { credential, audit } => {
+                    let request = audit.context(&actor);
+                    state
+                        .store
+                        .reserve_direct_pull_request_merge(
+                            &repo, credential, &request, review, policy,
+                        )
+                        .await
+                }
+                Authorization::Armed(arm) => {
+                    state
+                        .store
+                        .reserve_armed_pull_request_merge(&repo, arm, &actor, review, policy)
+                        .await
+                }
             }
-            None => {
-                git.publish_pull_request_merge(&executable, publication)
-                    .await
+            .map_err(queue_error)
+        };
+        let (reservation, publication, reserved) = if direct && fork.is_none() && base != result {
+            let (authorization, publication) = tokio::join!(reserve, prepared.start());
+            (
+                authorization?,
+                publication.map_err(publication_error)?,
+                start.elapsed(),
+            )
+        } else {
+            let reservation = reserve.await?;
+            let reserved = start.elapsed();
+            if let Some(candidate) = &mut candidate {
+                candidate.promote().await.map_err(unavailable)?;
             }
-        }
-        .map_err(publication_error)?;
-        reservation.finish().await.map_err(metadata_pending)?;
-        let catalog = state
-            .store
-            .repository(repo.id)
-            .await
-            .map_err(metadata_pending)?;
+            (
+                reservation,
+                prepared.start().await.map_err(publication_error)?,
+                reserved,
+            )
+        };
+        let event = publication.publish().await.map_err(publication_error)?;
+        let published = start.elapsed();
         let merge = event
             .merge
             .context("missing recorded merge")
             .map_err(metadata_pending)?;
-        state
-            .store
-            .persist_recorded_merge_effects(
-                &catalog,
-                RecordedMergeEffect {
-                    event_id: &event.id,
-                    pr_id: merge.pr_id,
-                    commit: &result,
-                    at: event.at,
-                    auto: merge.auto,
-                    pusher: &event.pusher,
-                    queue_entry: merge.queue_entry,
-                    payload: &merge.payload,
-                },
-            )
+        let updated = reservation
+            .finish_merge(repo.id, merge.pr_id, &event.id, &result, event.at)
             .await
             .map_err(metadata_pending)?;
-        let updated = load_from(state, repo.id, number).await?;
+        drop(turn);
+        let mut timings = super::lifecycle::server_timing([
+            ("merge_policy", policy_ready),
+            ("merge_load", loaded),
+            ("merge_review", reviewed),
+            ("merge_candidate", ready),
+            ("merge_checks", checked),
+            ("merge_storage", planned),
+            ("merge_writer", writing),
+            ("merge_reserve", reserved),
+            ("merge_publish", published),
+            ("merge_finish", start.elapsed()),
+        ]);
+        use std::fmt::Write;
+        let _ = write!(
+            timings,
+            ", merge_plan;dur={:.2}, merge_scan;dur={:.2}, merge_prepare;dur={:.2}",
+            (planned - policy_ready).as_secs_f64() * 1000.,
+            (scanned - ready).as_secs_f64() * 1000.,
+            (prepared_at - ready).as_secs_f64() * 1000.
+        );
         Ok(private_response(
-            Json(Summary::from(&updated)).into_response(),
+            ([("server-timing", timings)], Json(Summary::from(&updated))).into_response(),
         ))
     }
     .await;

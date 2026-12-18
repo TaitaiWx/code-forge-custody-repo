@@ -1,24 +1,26 @@
-use std::{collections::BTreeMap, io};
+use std::{io, time::Duration};
 
 use axum::{
     Json,
     body::{Body, to_bytes},
     extract::Request,
-    http::{Method, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use forged_objectstore::OpenedObject;
+use forged_objectstore::{ObjectRange, OpenedObject};
 use forged_store::{Identity, LfsObject, ReadableRepository, lfs_object_key};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc;
 use url::{Host, Url};
 
 use super::{
-    lfs_upload::require_upload,
+    lfs_upload::{MAX_UPLOAD_BYTES, require_upload},
+    local_download,
     public_urls::{http_url, repository_url, request_base},
     repository::RepositoryState,
 };
-use crate::object_storage::{lfs_local_root, open_recorded};
+use crate::object_storage::{lfs_local_root, open_recorded_range};
 
 const MAX_BATCH_BYTES: usize = 1024 * 1024;
 const LFS_JSON: &str = "application/vnd.git-lfs+json";
@@ -27,6 +29,8 @@ const LFS_JSON: &str = "application/vnd.git-lfs+json";
 struct BatchRequest {
     #[serde(default)]
     operation: String,
+    #[serde(default)]
+    transfers: Option<Vec<String>>,
     objects: Option<Vec<ObjectRequest>>,
 }
 
@@ -55,8 +59,15 @@ struct ObjectResponse<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum ObjectResult<'a> {
-    Actions(BTreeMap<&'static str, TransferAction<'a>>),
+    Actions(Transfer<'a>),
     Error { code: u16, message: &'static str },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Transfer<'a> {
+    Upload(TransferAction<'a>),
+    Download(TransferAction<'a>),
 }
 
 #[derive(Serialize)]
@@ -97,7 +108,28 @@ pub(super) async fn batch(
         return response;
     }
 
-    let objects = batch.objects.unwrap_or_default();
+    let tus = is_upload
+        && !batch
+            .objects
+            .iter()
+            .flatten()
+            .any(|object| object.size == 0)
+        && batch
+            .transfers
+            .as_ref()
+            .is_some_and(|names| names.iter().any(|v| v == "tus"));
+    if !tus
+        && batch
+            .transfers
+            .as_ref()
+            .is_some_and(|names| !names.is_empty() && !names.iter().any(|v| v == "basic"))
+    {
+        return super::git_error(StatusCode::NOT_ACCEPTABLE, "unsupported LFS transfer");
+    }
+    let mut objects = batch.objects.unwrap_or_default();
+    for object in &mut objects {
+        object.oid.make_ascii_lowercase();
+    }
     let mut oids: Vec<_> = objects
         .iter()
         .filter(|object| lfs_object_key(repo.id, &object.oid).is_some() && object.size >= 0)
@@ -120,6 +152,7 @@ pub(super) async fn batch(
             // inferred plaintext route unless the client is on loopback.
             url.scheme() == "https" || is_loopback(url)
         });
+    let base = base.map(|url| object_base(url, repo));
     let auth = parts
         .headers
         .get(header::AUTHORIZATION)
@@ -133,6 +166,8 @@ pub(super) async fn batch(
                 object_error(422, "invalid oid")
             } else if object.size < 0 {
                 object_error(422, "invalid size")
+            } else if is_upload && object.size as u64 > MAX_UPLOAD_BYTES {
+                object_error(413, "LFS object exceeds 5 GiB")
             } else if !is_upload && batch.operation != "download" {
                 object_error(400, "unknown operation")
             } else if let Some(stored) = &stored {
@@ -153,13 +188,21 @@ pub(super) async fn batch(
                             503,
                             "configure FORGED_PUBLIC_URL for authenticated LFS transfers",
                         ),
-                        Some(base) => Some(ObjectResult::Actions(BTreeMap::from([(
-                            if is_upload { "upload" } else { "download" },
-                            TransferAction {
-                                href: download_url(base.clone(), repo, &object.oid).into(),
+                        Some(base) => {
+                            let action = TransferAction {
+                                href: if tus {
+                                    format!("{base}/{}/tus/{}", object.oid, object.size)
+                                } else {
+                                    format!("{base}/{}", object.oid)
+                                },
                                 header: auth.map(|value| Authorization { value }),
-                            },
-                        )]))),
+                            };
+                            Some(ObjectResult::Actions(if is_upload {
+                                Transfer::Upload(action)
+                            } else {
+                                Transfer::Download(action)
+                            }))
+                        }
                         None => object_error(503, "object transfer URL unavailable"),
                     },
                 }
@@ -179,7 +222,7 @@ pub(super) async fn batch(
             (header::CACHE_CONTROL, "private, no-store"),
         ],
         Json(BatchResponse {
-            transfer: "basic",
+            transfer: if tus { "tus" } else { "basic" },
             objects,
         }),
     )
@@ -203,105 +246,154 @@ pub(super) async fn download(
     repo: &ReadableRepository,
     oid: &str,
     method: &Method,
+    headers: &HeaderMap,
 ) -> Response {
-    let Some(key) = lfs_object_key(repo.id, oid) else {
-        return super::git_error(StatusCode::BAD_REQUEST, "invalid oid");
-    };
-    let object = match state.store.lfs_object(repo.id, oid).await {
-        Ok(Some(object)) => object,
-        Ok(None) => return super::git_error(StatusCode::NOT_FOUND, "object not found"),
-        Err(_) => return storage_unavailable(),
-    };
-    let OpenedObject { reader, len: size } = match open_object(state, &object, &key).await {
-        Ok(Some(object)) => object,
-        Ok(None) => {
-            return super::git_error(StatusCode::NOT_FOUND, "LFS object not found");
-        }
-        Err(error) => {
-            eprintln!("LFS object could not be opened: {error:#}");
-            return storage_unavailable();
-        }
-    };
-    if u64::try_from(object.size) != Ok(size) {
-        return super::git_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "LFS object size mismatch",
-        );
+    Reader {
+        store: &state.store,
+        data_dir: &state.data_dir,
+        s3: state.s3.as_ref(),
+        touch: state.lfs_downloads.clone(),
     }
-    let body = if method == Method::HEAD {
-        Body::empty()
-    } else {
-        let stream = super::local_download::reader_stream(reader, size);
-        let mut consumed = 0;
-        let mut touch = state.uploads.as_ref().map(|uploads| {
-            (
-                uploads.clone(),
-                state.store.clone(),
-                repo.id,
-                oid.to_owned(),
-            )
-        });
-        if size == 0 {
-            mark_download(touch.take());
-        }
-        Body::from_stream(stream.map(move |result| {
-            if let Ok(bytes) = &result {
-                consumed += bytes.len() as u64;
-                if consumed == size {
-                    mark_download(touch.take());
-                }
-            }
-            result
-        }))
-    };
-    (
-        [
-            (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
-            (header::CONTENT_LENGTH, size.to_string()),
-            (header::ETAG, format!("\"{oid}\"")),
-            (
-                header::CACHE_CONTROL,
-                "private, max-age=31536000, immutable".to_owned(),
-            ),
-        ],
-        body,
-    )
-        .into_response()
-}
-
-async fn open_object(
-    state: &RepositoryState,
-    object: &LfsObject,
-    canonical: &str,
-) -> anyhow::Result<Option<OpenedObject>> {
-    let local_key = canonical
-        .strip_prefix("lfs/")
-        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    open_recorded(
-        state.s3.as_ref(),
-        &object.location,
-        canonical,
-        &lfs_local_root(&state.data_dir),
-        local_key,
-    )
+    .download(repo.id, oid, method, headers)
     .await
 }
 
-fn mark_download(
-    parameters: Option<(
-        tokio_util::task::TaskTracker,
-        forged_store::Store,
-        i64,
-        String,
-    )>,
-) {
-    if let Some((uploads, store, repo_id, oid)) = parameters {
-        uploads.spawn(async move {
-            if let Err(error) = store.touch_lfs_download(repo_id, &oid).await {
-                eprintln!("could not record LFS download: {error:#}");
+pub(super) struct Reader<'a> {
+    pub store: &'a forged_store::Store,
+    pub data_dir: &'a std::path::Path,
+    pub s3: Option<&'a forged_objectstore::S3>,
+    pub touch: Option<mpsc::Sender<i64>>,
+}
+
+impl Reader<'_> {
+    pub(super) async fn download(
+        &self,
+        repo: i64,
+        oid: &str,
+        method: &Method,
+        headers: &HeaderMap,
+    ) -> Response {
+        let Some(key) = lfs_object_key(repo, oid) else {
+            return super::git_error(StatusCode::BAD_REQUEST, "invalid oid");
+        };
+        let object = match self.store.lfs_object(repo, oid).await {
+            Ok(Some(object)) => object,
+            Ok(None) => return super::git_error(StatusCode::NOT_FOUND, "object not found"),
+            Err(_) => return storage_unavailable(),
+        };
+        let Ok(total) = u64::try_from(object.size) else {
+            return storage_unavailable();
+        };
+        let etag = format!("\"{oid}\"");
+        let range = match local_download::requested_range(method, headers, total, Some(&etag)) {
+            Ok(range) => range,
+            Err(response) => return response,
+        };
+        let OpenedObject { reader, len: size } = match self.open_object(&object, &key, range).await
+        {
+            Ok(Some(object)) => object,
+            Ok(None) => {
+                return super::git_error(StatusCode::NOT_FOUND, "LFS object not found");
             }
-        });
+            Err(error) => {
+                eprintln!("LFS object could not be opened: {error:#}");
+                return storage_unavailable();
+            }
+        };
+        if range.map_or(total, ObjectRange::content_length) != size {
+            return super::git_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "LFS object size mismatch",
+            );
+        }
+        let body = if method == Method::HEAD {
+            Body::empty()
+        } else {
+            let stream = local_download::reader_stream(reader, size);
+            let mut consumed = 0;
+            let mut touch = self.touch.clone();
+            let id = object.id;
+            if size == 0 {
+                record_download(touch.take(), id).await;
+            }
+            Body::from_stream(stream.then(move |result| {
+                let finished = match &result {
+                    Ok(bytes) => {
+                        consumed += bytes.len() as u64;
+                        if consumed == size { touch.take() } else { None }
+                    }
+                    Err(_) => {
+                        touch.take();
+                        None
+                    }
+                };
+                async move {
+                    record_download(finished, id).await;
+                    result
+                }
+            }))
+        };
+        let mut response =
+            local_download::download_response(body, "application/octet-stream", total, range);
+        response
+            .headers_mut()
+            .insert(header::ETAG, etag.parse().expect("hexadecimal oid"));
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, max-age=31536000, immutable"),
+        );
+        response
     }
+
+    async fn open_object(
+        &self,
+        object: &LfsObject,
+        canonical: &str,
+        range: Option<ObjectRange>,
+    ) -> anyhow::Result<Option<OpenedObject>> {
+        let local_key = canonical
+            .strip_prefix("lfs/")
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+        open_recorded_range(
+            self.s3,
+            &object.location,
+            canonical,
+            &lfs_local_root(self.data_dir),
+            local_key,
+            range,
+        )
+        .await
+    }
+}
+async fn record_download(queue: Option<mpsc::Sender<i64>>, id: i64) {
+    if let Some(queue) = queue
+        && queue.send(id).await.is_err()
+    {
+        eprintln!("LFS download tracking unavailable");
+    }
+}
+
+pub(super) fn track_downloads(
+    store: forged_store::Store,
+    tasks: &tokio_util::task::TaskTracker,
+) -> mpsc::Sender<i64> {
+    let (sender, mut queue) = mpsc::channel(512);
+    tasks.spawn(async move {
+        let mut ids = Vec::with_capacity(queue.max_capacity());
+        loop {
+            forged_concurrency::receive_batch(&mut queue, &mut ids, Duration::from_millis(20))
+                .await;
+            if ids.is_empty() {
+                break;
+            }
+            ids.sort_unstable();
+            ids.dedup();
+            if let Err(error) = store.touch_lfs_downloads(&ids).await {
+                eprintln!("could not record LFS downloads: {error:#}");
+            }
+        }
+    });
+    sender
 }
 
 pub(super) fn storage_unavailable() -> Response {
@@ -320,10 +412,10 @@ fn is_loopback(url: &Url) -> bool {
     }
 }
 
-fn download_url(base: Url, repo: &ReadableRepository, oid: &str) -> Url {
+fn object_base(base: Url, repo: &ReadableRepository) -> Url {
     let mut url = repository_url(base, repo);
     url.path_segments_mut()
         .expect("validated HTTP URL has hierarchical path")
-        .extend(["info", "lfs", "objects", oid]);
+        .extend(["info", "lfs", "objects"]);
     url
 }

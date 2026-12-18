@@ -1,4 +1,4 @@
-use std::{fs::File, net::SocketAddr, time::Duration};
+use std::{net::SocketAddr, time::Duration};
 
 use anyhow::Context;
 use axum::{
@@ -590,7 +590,10 @@ impl QueueIdentity {
     }
 }
 
-async fn lock(state: &RepositoryState, repo_id: i64) -> Result<File, Response> {
+async fn lock(
+    state: &RepositoryState,
+    repo_id: i64,
+) -> Result<forged_git::MergeQueueGuard, Response> {
     forged_git::lock_repository_merge_queue(state.repositories(), repo_id, LOCK_TIMEOUT)
         .await
         .map_err(|_| {

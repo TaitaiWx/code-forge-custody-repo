@@ -14,7 +14,6 @@ use tokio::{
 };
 
 use crate::{
-    actions::shell_quote,
     client::{Job, Values},
     docker::Policy,
     state::{CLAIM_LABEL, OWNER_LABEL},
@@ -348,7 +347,7 @@ impl KubernetesExecutor {
         logger: &mut JobLogger<'_>,
     ) -> Result<i32> {
         let path = Path::new("/workspace/checkout").join(directory);
-        let input = step_input(&path, env, script);
+        let input = steps::container_script(Some(&path), env, script);
         let mut command = self.exec(pod);
         command.args([shell, "-eu", "-s"]);
         let code = steps::process_step(command, &input, logger, false)
@@ -366,14 +365,6 @@ impl KubernetesExecutor {
         }
         Ok(code)
     }
-}
-
-fn step_input(path: &Path, env: &Values, script: &str) -> String {
-    format!(
-        "cd {}\n{}",
-        shell_quote(&path.to_string_lossy()),
-        steps::container_script(env, script)
-    )
 }
 
 fn cleanup_selector(owner: &str, scope: Option<&str>) -> String {
@@ -587,8 +578,8 @@ jobs:
         fs::create_dir(&path)?;
         let value = "quotes' and\n\"$(false)\"";
         let env = Values::from([("BUILD_VALUE".to_string(), value.to_owned())]);
-        let input = step_input(
-            &path,
+        let input = steps::container_script(
+            Some(&path),
             &env,
             "printf '%s' \"$BUILD_VALUE\" > result; exit 27",
         );

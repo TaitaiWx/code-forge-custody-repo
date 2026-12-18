@@ -114,7 +114,7 @@ async fn lookup(store: &Store, slug: &str) -> Result<Repository> {
     store.repository_named(namespace, name).await
 }
 
-async fn lock_repository(root: &Path, id: i64) -> Result<(File, File)> {
+async fn lock_repository(root: &Path, id: i64) -> Result<(forged_git::MergeQueueGuard, File)> {
     let queue = forged_git::lock_repository_merge_queue(root, id, LOCK_TIMEOUT)
         .await
         .context("lock repository policy")?;

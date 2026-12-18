@@ -1,7 +1,7 @@
 import { Alert, Button, Checkbox, FormField, Input, LoadingState, TextLink } from 'minerva-design'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ApiError, Pipelines, Deployments as DeployAPI, Environments as EnvAPI, type Deployment, type Environment, type EnvironmentRow } from '../api'
+import { ApiError, Deployments as DeployAPI, Environments as EnvAPI, type Deployment, type Environment, type EnvironmentRow } from '../api'
 import { confirm } from '../components/Confirm'
 import { Icon } from '../components/Icon'
 import RelativeTime from '../components/RelativeTime'
@@ -74,29 +74,28 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
   }
 
   async function redeploy(deployment: Deployment) {
-    const pipeline = deployment.pipeline_id
-    if (!pipeline || pending !== null || !canManageEnvironment) return
+    const job = deployment.redeploy_job
+    if (!job || pending !== null) return
     const sha = deployment.commit_sha.slice(0, 8)
     const last = latest.get(deployment.environment_id)
     if (!last || !canRedeploy(deployment)) return
     if (!await confirm({
       title: t('deploy.redeploy'),
-      body: t('deploy.redeployConfirm', { sha, environment: deployment.environment_name, pipeline }),
+      body: t('deploy.redeployConfirm', { sha, environment: deployment.environment_name, job }),
       confirmLabel: t('deploy.redeploy'),
       danger: true,
       requireText: sha,
     })) return
     setPending(deployment.id)
     try {
-      const current = (await EnvAPI.list(owner, name)).find(row => row.environment.id === deployment.environment_id)?.latest
-      if (current?.id !== last.id || current.state !== last.state) {
+      const { new_pipeline_id } = await DeployAPI.redeploy(owner, name, deployment.id, last)
+      navigate(base + '/pipelines/' + new_pipeline_id)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
         refresh()
         toast.error(t('deploy.changed'))
-        return
-      }
-      const { new_pipeline_id } = await Pipelines.retry(owner, name, pipeline)
-      navigate(base + '/pipelines/' + new_pipeline_id)
-    } catch (err) { toast.error(err instanceof ApiError ? err.message : t('common.failed')) }
+      } else toast.error(err instanceof ApiError ? err.message : t('common.failed'))
+    }
     finally { setPending(null) }
   }
 
@@ -117,9 +116,9 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
   const latest = new Map(environments.map(row => [row.environment.id, row.latest]))
   function canRedeploy(deployment: Deployment) {
     const current = latest.get(deployment.environment_id)
-    return canManageEnvironment && !!deployment.pipeline_id && deployment.state === 'success'
-      && !!current && current.id !== deployment.id && current.state !== 'pending' && current.state !== 'in_progress'
-      && !(current.state === 'success' && current.commit_sha === deployment.commit_sha)
+    return canManageEnvironment && !!deployment.redeploy_job && deployment.state === 'success'
+      && !!current && current.id > deployment.id && current.state !== 'pending' && current.state !== 'in_progress'
+      && !(current.state === 'success' && current.commit_sha.toLowerCase() === deployment.commit_sha.toLowerCase())
   }
   function approvalActions(deployment: Deployment) {
     if (!canManageEnvironment || deployment.state !== 'pending') return null

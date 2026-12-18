@@ -1,15 +1,9 @@
-use lru::LruCache;
-use std::{
-    num::NonZeroUsize,
-    sync::{LazyLock, Mutex},
-};
-
 use anyhow::{Context, Result, ensure};
 use forged_git::ReadRepository;
 use jiff::{Span, Timestamp, civil::Date, tz::Offset};
 use serde::Serialize;
 
-use super::{GIT_STATS_TIMEOUT, STATS_SLOTS, Slots, cached, git_output};
+use super::{GIT_STATS_TIMEOUT, STATS_SLOTS, Slots, git_output};
 
 const WEEKS: usize = 52;
 const PREVIEW: usize = 3;
@@ -127,16 +121,18 @@ impl WeekIndex {
                 .execute(&mut *tx)
                 .await?;
         }
-        let mut child = repo.spawn_read(&[
-            "log",
-            "--no-patch",
-            "--no-show-signature",
-            "--no-notes",
-            "--no-decorate",
-            "--format=tformat:%at %H",
-            &range,
-            "--",
-        ])?;
+        let mut child = repo
+            .spawn_read(&[
+                "log",
+                "--no-patch",
+                "--no-show-signature",
+                "--no-notes",
+                "--no-decorate",
+                "--format=tformat:%at %H",
+                &range,
+                "--",
+            ])
+            .await?;
         let mut lines =
             BufReader::with_capacity(64 << 10, child.take_stdout().context("missing history")?)
                 .lines();
@@ -203,9 +199,8 @@ pub(super) async fn history(
     let (offset, limit) = page.map_or((0, PREVIEW), |(_, offset)| (offset, PAGE));
     let end_day = now.as_second().div_euclid(86400);
     let first_day = end_day - today.duration_since(weeks[0].week_start).as_hours() / 24;
-    static CACHE: Slots<tokio::sync::Mutex<WeekIndex>> =
-        LazyLock::new(|| Mutex::new(LruCache::new(NonZeroUsize::new(4).unwrap())));
-    let slot = cached(&CACHE, format!("{}/{today}/{branch}", repo.repository_id()));
+    static CACHE: Slots<tokio::sync::Mutex<WeekIndex>, 4> = Slots::new();
+    let slot = CACHE.get(format!("{}/{today}/{branch}", repo.repository_id()));
     let mut index = slot.get_or_try_init(WeekIndex::open).await?.lock().await;
     let total = timeout(
         GIT_STATS_TIMEOUT,

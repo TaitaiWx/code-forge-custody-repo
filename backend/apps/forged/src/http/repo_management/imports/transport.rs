@@ -101,6 +101,8 @@ async fn clone_pinned(
             "-c",
             "fetch.fsckObjects=true",
             "-c",
+            "fetch.unpackLimit=1",
+            "-c",
             "init.defaultBranch=main",
             "clone",
             "--bare",
@@ -134,7 +136,7 @@ async fn clone_pinned(
 }
 
 fn command() -> Command {
-    let mut command = Command::new("git");
+    let mut command = Command::new(forged_git::git_executable());
     command
         .env_clear()
         .env("LC_ALL", "C")

@@ -26,6 +26,8 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub repository_layout: String,
     pub http_addr: String,
+    pub http_backlog: u32,
+    pub http_tcp_user_timeout: Duration,
     pub ssh_addr: String,
     pub ci_docker: bool,
     pub ci_require_external_runner: bool,
@@ -33,6 +35,9 @@ pub struct Config {
     pub ci_local_job_api_url: String,
     pub ci_protect_secrets: bool,
     pub ci_workers: i64,
+    pub pr_plan_concurrency: usize,
+    pub git_spool_mib: usize,
+    pub lfs_spool_mib: usize,
     pub osv_rescan_url: String,
     pub osv_rescan_interval: Duration,
     pub db_driver: String,
@@ -93,6 +98,8 @@ impl Default for Config {
             data_dir: ".".into(),
             repository_layout: String::new(),
             http_addr: ":8080".into(),
+            http_backlog: 1024,
+            http_tcp_user_timeout: Duration::from_secs(120),
             ssh_addr: ":2222".into(),
             ci_docker: true,
             ci_require_external_runner: false,
@@ -100,6 +107,9 @@ impl Default for Config {
             ci_local_job_api_url: String::new(),
             ci_protect_secrets: false,
             ci_workers: 2,
+            pr_plan_concurrency: 16,
+            git_spool_mib: 512,
+            lfs_spool_mib: 10240,
             osv_rescan_url: String::new(),
             osv_rescan_interval: Duration::from_secs(6 * 60 * 60),
             db_driver: String::new(),
@@ -241,6 +251,12 @@ impl Config {
                 .map_or(defaults.data_dir, PathBuf::from),
             repository_layout: trimmed_env("REPOSITORY_LAYOUT"),
             http_addr: nonempty_env("HTTP_ADDR").unwrap_or(defaults.http_addr),
+            http_backlog: integer_env("HTTP_BACKLOG", 1, 65_535)
+                .map_or(defaults.http_backlog, |value| value as u32),
+            http_tcp_user_timeout: integer_env("HTTP_TCP_USER_TIMEOUT_SECONDS", 1, 3600)
+                .map_or(defaults.http_tcp_user_timeout, |value| {
+                    Duration::from_secs(value as u64)
+                }),
             ssh_addr: nonempty_env("SSH_ADDR").unwrap_or(defaults.ssh_addr),
             ci_docker: !matches!(forged_env("CI_DOCKER").as_str(), "false" | "0" | "no"),
             ci_require_external_runner,
@@ -250,6 +266,16 @@ impl Config {
             ci_local_job_api_url: forged_env("CI_LOCAL_JOB_API_URL"),
             ci_protect_secrets,
             ci_workers: integer_env("CI_WORKERS", 1, i64::MAX).unwrap_or(defaults.ci_workers),
+            git_spool_mib: nonempty_env("GIT_SPOOL_MIB").map_or(defaults.git_spool_mib, |value| {
+                value.parse().unwrap_or(usize::MAX)
+            }),
+            lfs_spool_mib: nonempty_env("LFS_SPOOL_MIB").map_or(defaults.lfs_spool_mib, |value| {
+                value.parse().unwrap_or_default()
+            }),
+            pr_plan_concurrency: nonempty_env("PR_PLAN_CONCURRENCY")
+                .map_or(defaults.pr_plan_concurrency, |value| {
+                    value.parse().unwrap_or_default()
+                }),
             osv_rescan_url: trimmed_env("OSV_RESCAN_URL"),
             osv_rescan_interval: trimmed_env("OSV_RESCAN_INTERVAL")
                 .parse::<jiff::SignedDuration>()
@@ -336,6 +362,15 @@ impl Config {
             if let Err(error) = listen_parts(addr) {
                 errors.push(format!("{name} {addr:?}: {error}"));
             }
+        }
+        if self.git_spool_mib > 65536 {
+            errors.push("FORGED_GIT_SPOOL_MIB must be in 0..=65536".to_owned());
+        }
+        if !(1..=1048576).contains(&self.lfs_spool_mib) {
+            errors.push("FORGED_LFS_SPOOL_MIB must be in 1..=1048576".to_owned());
+        }
+        if !(1..=128).contains(&self.pr_plan_concurrency) {
+            errors.push("PR plan concurrency must be in 1..=128".to_owned());
         }
         if self.ci_workers < 1 {
             errors.push(format!("ci workers must be >= 1, got {}", self.ci_workers));

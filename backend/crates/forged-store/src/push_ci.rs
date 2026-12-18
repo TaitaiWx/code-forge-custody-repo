@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Pool, Store,
+    Store,
     lfs_write::{UploadTransaction, storage_query},
 };
 
@@ -28,19 +28,6 @@ pub struct PendingPushJob {
     pub labels: String,
     /// 0 is basic, 1 adds health options, 2 adds the health start interval, and 3 adds host ports.
     pub runner_service_level: i32,
-}
-
-impl PendingPushJob {
-    pub fn matches_stored(&self, stored: &Self) -> bool {
-        self.name == stored.name
-            && self.image == stored.image
-            && self.needs == stored.needs
-            && self.matrix_key == stored.matrix_key
-            && self.labels == stored.labels
-            // Older rows and jobs dispatched to the host shell use level zero.
-            && (stored.runner_service_level == 0
-                || stored.runner_service_level == self.runner_service_level)
-    }
 }
 
 pub struct PushWorkflowEvent<'a> {
@@ -88,7 +75,10 @@ pub(crate) async fn ensure_dispatch_workspace(
         tx,
         sqlx::query(
             "INSERT INTO ci_workspace_dispatch (workspace_id)
-             SELECT workspace_id FROM repository_workspaces WHERE repo_id = $1
+             SELECT rw.workspace_id FROM repository_workspaces rw
+             WHERE rw.repo_id = $1 AND NOT EXISTS (
+                 SELECT 1 FROM ci_workspace_dispatch d WHERE d.workspace_id = rw.workspace_id
+             )
              ON CONFLICT(workspace_id) DO NOTHING"
         )
         .bind(repo_id),
@@ -105,23 +95,29 @@ pub(crate) async fn queue_pipeline(
     let Some(pipeline_id) = create_pipeline(tx, &pipeline, false).await? else {
         return Ok(None);
     };
-    for job in jobs {
-        storage_query!(
-            &mut *tx,
-            sqlx::query(
-                "INSERT INTO jobs (pipeline_id, name, image, needs, matrix_key, labels, runner_service_level)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)"
-            )
-            .bind(pipeline_id)
-            .bind(&job.name)
-            .bind(&job.image)
-            .bind(&job.needs)
-            .bind(&job.matrix_key)
-            .bind(&job.labels)
-            .bind(job.runner_service_level),
-            execute
-        )
-        .with_context(|| format!("queue job {} for {}", job.name, pipeline.path))?;
+    for batch in jobs.chunks(128) {
+        macro_rules! insert {
+            ($db:expr) => {{
+                let mut query = sqlx::QueryBuilder::new(
+                    "INSERT INTO jobs (pipeline_id, name, image, needs, matrix_key, labels, runner_service_level) "
+                );
+                query.push_values(batch, |mut row, job| {
+                    row.push_bind(pipeline_id)
+                        .push_bind(&job.name)
+                        .push_bind(&job.image)
+                        .push_bind(&job.needs)
+                        .push_bind(&job.matrix_key)
+                        .push_bind(&job.labels)
+                        .push_bind(job.runner_service_level);
+                });
+                query.build().execute(&mut **$db).await.map(|_| ())
+            }};
+        }
+        match tx {
+            UploadTransaction::Sqlite(db) => insert!(db),
+            UploadTransaction::Postgres(db) => insert!(db),
+        }
+        .with_context(|| format!("queue jobs for {}", pipeline.path))?;
     }
     Ok(Some(pipeline_id))
 }
@@ -216,7 +212,6 @@ impl Store {
         if workflows.is_empty() {
             return Ok(());
         }
-        self.require_write_access()?;
         let (trigger, stored_ref, scope) = match event.trigger {
             PushWorkflowTrigger::Push => (
                 "push",
@@ -249,19 +244,13 @@ impl Store {
         }
         event_key.update(trigger);
         event_key.update(b"\0");
+        let timing = forged_concurrency::CiTiming::capture();
         let now = format!("{:.9}", Timestamp::now());
 
-        // Acquire the repository lock first to match repository moves and
-        // CI queue creation lock ordering.
-        let mut tx = match &self.pool {
-            Pool::Sqlite(pool) => {
-                UploadTransaction::Sqlite(pool.begin_with("BEGIN IMMEDIATE").await?)
-            }
-            Pool::Postgres(pool) => UploadTransaction::Postgres(pool.begin().await?),
-        };
+        let mut tx = self.begin_storage_transaction().await?;
         let lock_repo = tx.locking_sql(
             "SELECT id FROM repos WHERE id = $1 AND deleted_at = '' AND is_archived = 0",
-            "SELECT id FROM repos WHERE id = $1 AND deleted_at = '' AND is_archived = 0 FOR UPDATE",
+            "SELECT id FROM repos WHERE id = $1 AND deleted_at = '' AND is_archived = 0 FOR SHARE",
         );
         let repository: Option<i64> = storage_query!(
             &mut tx,
@@ -273,9 +262,10 @@ impl Store {
             return Ok(());
         }
         ensure_dispatch_workspace(&mut tx, event.repo_id).await?;
+        let mut pending = Vec::new();
         for workflow in workflows {
             let key = hex::encode(event_key.clone().chain_update(&workflow.path).finalize());
-            record_workflow_plan(
+            let created = record_workflow_plan(
                 &mut tx,
                 QueuePipeline {
                     repo_id: event.repo_id,
@@ -290,7 +280,19 @@ impl Store {
                 &workflow.plan,
             )
             .await?;
+            if let Some(id) = created
+                && matches!(workflow.plan, WorkflowPlan::Jobs(_))
+            {
+                pending.push(id);
+            }
         }
-        tx.commit().await.context("commit push workflows")
+        tx.commit().await.context("commit push workflows")?;
+        if !pending.is_empty() {
+            for id in pending {
+                timing.record("created", id);
+            }
+            self.runner_dispatch.notify_one();
+        }
+        Ok(())
     }
 }

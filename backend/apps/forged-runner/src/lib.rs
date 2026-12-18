@@ -4,9 +4,13 @@ mod client;
 mod conditions;
 mod docker;
 mod kubernetes;
+mod lfs;
+pub use lfs::pointer as lfs_pointer;
+mod resources;
 mod service_options;
 mod shell;
 mod signing;
+mod source;
 mod state;
 mod steps;
 mod worker;
@@ -87,6 +91,8 @@ impl Runner {
         )?;
         let executor = Executor::Docker(DockerExecutor {
             cli: find_cli("docker")?,
+            idle_networks: Default::default(),
+            inspector: Default::default(),
             limits: docker::DockerLimits::from_env()?,
             policy,
         });

@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use tempfile::{Builder, TempDir};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::AsyncWriteExt,
     sync::{Semaphore, SemaphorePermit},
     time::timeout,
 };
@@ -140,35 +140,89 @@ pub(crate) async fn verify_fork_branch(
         "invalid fork source revision"
     );
     let reference = format!("refs/heads/{branch}");
-    let mut verify = source.spawn_source_verifier()?;
-    timeout(VERIFY_TIMEOUT, async {
-        if source.direct_ref_object_id(&reference).await?.as_deref() != Some(head) {
+    if timeout(VERIFY_TIMEOUT, source.direct_ref_object_id(&reference))
+        .await
+        .context("fork source lookup timed out")??
+        .as_deref()
+        != Some(head)
+    {
+        return Err(PublicationError::RefChanged.into());
+    }
+    verify_refs(source.spawn_ref_transaction()?, &[(&reference, head)]).await
+}
+
+#[must_use]
+pub struct PullRequestVerification<'a> {
+    repository: &'a ReadRepository,
+    verifier: GitProcess,
+    reader: Option<GitProcess>,
+    head: String,
+    base: String,
+    tips: &'a [String; 2],
+}
+
+impl ReadRepository {
+    pub async fn begin_pull_request_verification<'a>(
+        &'a self,
+        source: &str,
+        target: &str,
+        tips: &'a [String; 2],
+    ) -> Result<PullRequestVerification<'a>> {
+        self.require_live_objects()?;
+        let head = stored_branch_ref(source).context("invalid source branch")?;
+        let base = stored_branch_ref(target).context("invalid target branch")?;
+        ensure!(head != base, "identical branches");
+        let (verifier, reader) = crate::read_process::launch(|| {
+            Ok((self.spawn_ref_transaction()?, self.start_ref_reader()?))
+        })
+        .await?;
+        Ok(PullRequestVerification {
+            repository: self,
+            verifier,
+            reader,
+            head,
+            base,
+            tips,
+        })
+    }
+}
+
+impl PullRequestVerification<'_> {
+    pub async fn pin(self) -> Result<GitProcess> {
+        let pins = verify_refs(
+            self.verifier,
+            &[(&self.head, &self.tips[0]), (&self.base, &self.tips[1])],
+        )
+        .await?;
+        if self
+            .repository
+            .read_ref_tips(&self.head, &self.base, self.reader)
+            .await?
+            .as_ref()
+            != Some(self.tips)
+        {
             return Err(PublicationError::RefChanged.into());
         }
-        let (input, output) = verify
-            .verification_pipes()
-            .context("Git source verifier pipes missing")?;
-        input
-            .write_all(
-                format!("start\noption no-deref\nverify {reference} {head}\nprepare\n").as_bytes(),
-            )
-            .await?;
-        let mut output = BufReader::new(output);
-        let mut response = String::new();
-        output.read_line(&mut response).await?;
+        Ok(pins)
+    }
+}
+
+async fn verify_refs(mut verify: GitProcess, refs: &[(&str, &str)]) -> Result<GitProcess> {
+    let mut commands = String::from("start\n");
+    for (reference, sha) in refs {
         ensure!(
-            response == "start: ok\n",
-            "could not start Git source verification"
+            valid_object_id(sha) && !zero_oid(sha),
+            "invalid pinned object"
         );
-        response.clear();
-        output.read_line(&mut response).await?;
-        if response != "prepare: ok\n" {
-            return Err(PublicationError::RefChanged.into());
-        }
-        Ok::<_, anyhow::Error>(())
-    })
-    .await
-    .context("fork source verification timed out")??;
+        commands.push_str(&format!("option no-deref\nverify {reference} {sha}\n"));
+    }
+    commands.push_str("prepare\n");
+    if !timeout(VERIFY_TIMEOUT, verify.prepare_ref_transaction(&commands))
+        .await
+        .context("Git reference verification timed out")??
+    {
+        return Err(PublicationError::RefChanged.into());
+    }
     Ok(verify)
 }
 
@@ -412,4 +466,116 @@ fn install_pack(quarantine: &Path, objects: &Path) -> Result<PackKeep> {
     }
     File::open(destination)?.sync_all()?;
     Ok(keep)
+}
+
+#[tokio::test]
+async fn pull_request_pins_only_the_reviewed_refs_and_rejects_stale_tips() -> Result<()> {
+    crate::check_receive_git()?;
+    use crate::{RepositoryLayout, lock_repository_for_read, provision_repository};
+    let root = tempfile::tempdir()?;
+    provision_repository(
+        root.path().to_owned(),
+        "team".into(),
+        "review".into(),
+        1,
+        RepositoryLayout::Id,
+    )
+    .await
+    .expect("provision repository")
+    .complete(true)
+    .await?;
+    let lock = lock_repository_for_read(root.path(), 1, VERIFY_TIMEOUT).await?;
+    let git = lock
+        .open("team", "review")
+        .await?
+        .context("missing repository")?;
+    let mut initial = git
+        .prepare_initial_commit(
+            &[("README", "Review")],
+            "author",
+            "author@example.test",
+            "Initial",
+        )
+        .await?;
+    initial.promote().await?;
+    let tips = [initial.oid().to_owned(), initial.oid().to_owned()];
+    for branch in ["refs/heads/source", "refs/heads/main"] {
+        ensure!(
+            git.read_output(&["update-ref", branch, initial.oid()])
+                .await?
+                .0
+                .success(),
+            "create branch"
+        );
+    }
+    assert!(git.direct_ref_object_id("refs/heads/m*").await.is_err());
+    for args in [
+        &["pack-refs", "--all", "--prune"][..],
+        &["symbolic-ref", "refs/heads/alias", "refs/heads/main"],
+        &["symbolic-ref", "refs/heads/dangling", "refs/heads/absent"],
+        &["update-ref", "refs/heads/topic/sub", initial.oid()],
+    ] {
+        assert!(git.read_output(args).await?.0.success());
+    }
+    for name in ["alias", "dangling", "topic", "absent"] {
+        assert_eq!(git.resolve_branch_commit(name).await?, None);
+        assert_eq!(git.branch_tips(name, "main").await?, None);
+    }
+    assert_eq!(
+        git.resolve_branch_commit("main").await?,
+        Some(tips[1].clone())
+    );
+    let verification = git
+        .begin_pull_request_verification("source", "main", &tips)
+        .await?;
+    let guard = verification.pin().await?;
+    let delete = async |name: &str| -> Result<bool> {
+        Ok(git
+            .read_output(&[
+                "-c",
+                "core.filesRefLockTimeout=0",
+                "update-ref",
+                "-d",
+                name,
+                initial.oid(),
+            ])
+            .await?
+            .0
+            .success())
+    };
+    assert!(!delete("refs/heads/main").await?);
+    assert!(!delete("refs/heads/source").await?);
+    assert!(
+        git.read_output(&["update-ref", "refs/heads/other", initial.oid()])
+            .await?
+            .0
+            .success()
+    );
+    drop(guard);
+    let pending = git
+        .begin_pull_request_verification("source", "main", &tips)
+        .await?;
+    timeout(VERIFY_TIMEOUT, async {
+        while !delete("refs/heads/source").await? {
+            tokio::task::yield_now().await;
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    assert!(pending.pin().await.is_err());
+    let alias = git
+        .begin_pull_request_verification("source", "main", &tips)
+        .await?;
+    assert!(
+        git.read_output(&["symbolic-ref", "refs/heads/source", "refs/heads/main"])
+            .await?
+            .0
+            .success()
+    );
+    assert!(alias.pin().await.is_err());
+    assert_eq!(
+        git.resolve_branch_commit("main").await?.as_deref(),
+        Some(initial.oid())
+    );
+    Ok(())
 }

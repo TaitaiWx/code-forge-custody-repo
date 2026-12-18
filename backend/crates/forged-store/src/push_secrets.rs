@@ -42,16 +42,39 @@ pub(crate) const REPOSITORY_POLICY: &str = "
         SELECT o.id, o.parent_id, o.secret_protection_mode
         FROM orgs o JOIN ancestors a ON o.id = a.parent_id
     )
-    SELECT target.mode, COALESCE((SELECT mode FROM ancestors
+    SELECT target.mode AS local_mode, COALESCE((SELECT mode FROM ancestors
         ORDER BY CASE mode WHEN 'block' THEN 2 WHEN 'monitor' THEN 1 ELSE 0 END DESC
-        LIMIT 1), 'disabled')
+        LIMIT 1), 'disabled') AS inherited_mode, target.parent_id AS org_id,
+        (SELECT id FROM ancestors WHERE parent_id IS NULL) AS approval_root
     FROM target";
+
+#[derive(Debug, sqlx::FromRow)]
+pub(crate) struct RepositoryPolicy {
+    pub(crate) local_mode: String,
+    pub(crate) inherited_mode: String,
+    pub(crate) org_id: Option<i64>,
+    pub(crate) approval_root: Option<i64>,
+}
+
+impl RepositoryPolicy {
+    pub(crate) fn valid_root(&self) -> bool {
+        match self.org_id {
+            None => self.approval_root.is_none(),
+            Some(_) => self.approval_root.is_some_and(|id| id > 0),
+        }
+    }
+
+    pub(crate) fn effective_mode(&self) -> Result<SecretProtectionMode> {
+        Ok(SecretProtectionMode::parse(&self.local_mode)?
+            .max(SecretProtectionMode::parse(&self.inherited_mode)?))
+    }
+}
 
 impl Store {
     pub async fn repo_secret_protection(&self, repo_id: i64) -> Result<SecretProtectionMode> {
         // The write pool rules out stale policy reads on a PostgreSQL replica.
         self.require_write_access()?;
-        let policy: Option<(String, String)> = match &self.pool {
+        let policy: Option<RepositoryPolicy> = match &self.pool {
             Pool::Sqlite(pool) => {
                 sqlx::query_as(REPOSITORY_POLICY)
                     .bind(repo_id)
@@ -65,8 +88,9 @@ impl Store {
                     .await?
             }
         };
-        let (mode, inherited) = policy.context("repository unavailable for secret protection")?;
-        Ok(SecretProtectionMode::parse(&mode)?.max(SecretProtectionMode::parse(&inherited)?))
+        policy
+            .context("repository unavailable for secret protection")?
+            .effective_mode()
     }
 
     /// Record the hook's redacted finding metadata in the shared audit log.

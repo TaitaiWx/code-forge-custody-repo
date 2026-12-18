@@ -2178,6 +2178,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "clap",
+ "libc",
  "reqwest",
  "rpassword",
  "serde",
@@ -2198,6 +2199,7 @@ dependencies = [
  "cap-std",
  "clap",
  "forged-backup",
+ "forged-concurrency",
  "forged-git",
  "forged-objectstore",
  "forged-runner",
@@ -2233,6 +2235,7 @@ dependencies = [
  "serde_json",
  "sha1 0.10.7",
  "sha2 0.10.9",
+ "socket2",
  "sqlx",
  "tempfile",
  "tokio",
@@ -2281,15 +2284,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "forged-concurrency"
+version = "0.9.0"
+dependencies = [
+ "rustix",
+ "tokio",
+]
+
+[[package]]
 name = "forged-git"
 version = "0.9.0"
 dependencies = [
  "anyhow",
+ "forged-concurrency",
  "fs2",
+ "futures-util",
  "getrandom 0.3.4",
  "hex",
  "jiff",
  "libc",
+ "lru",
  "regex",
  "sequoia-openpgp",
  "serde",
@@ -2322,6 +2336,7 @@ dependencies = [
  "anyhow",
  "cap-std",
  "flate2",
+ "forged-concurrency",
  "fs2",
  "futures-util",
  "getrandom 0.3.4",
@@ -2349,6 +2364,7 @@ dependencies = [
  "anyhow",
  "argon2",
  "data-encoding",
+ "forged-concurrency",
  "futures-util",
  "getrandom 0.3.4",
  "hex",

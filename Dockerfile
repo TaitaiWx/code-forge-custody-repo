@@ -39,6 +39,9 @@ COPY --from=web-store-cache /root/.local/share/pnpm/store/ /opt/forge-pnpm/store
 COPY --from=web-store-cache /root/.cache/pnpm/ /opt/forge-pnpm/metadata/
 RUN chmod -R a+rX /opt/forge-pnpm
 
+FROM python:3.13-alpine@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d AS python-ci
+RUN python -m compileall -q -j 2 /usr/local/lib/python3.13
+
 FROM rust:1.94.1-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55 AS rust-toolchain
 WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends \

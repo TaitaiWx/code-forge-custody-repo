@@ -10,16 +10,69 @@ use super::failover::Failover;
 
 #[derive(Clone)]
 pub(crate) enum PostgresPool {
-    Fixed(PgPool),
+    Fixed(Pools),
     Switching(Arc<Failover>),
 }
 
+#[derive(Clone)]
+pub(crate) struct Pools {
+    pub(super) regular: PgPool,
+    pub(super) access: Option<PgPool>,
+}
+
+impl Pools {
+    pub(super) fn close(&self) -> impl Future<Output = ()> + '_ {
+        let regular = self.regular.close();
+        let access = self.access.as_ref().map(PgPool::close);
+        async move {
+            tokio::join!(regular, async {
+                if let Some(close) = access {
+                    close.await;
+                }
+            });
+        }
+    }
+}
+
 impl PostgresPool {
-    fn current(&self) -> PgPool {
+    fn pools(&self) -> Pools {
         match self {
             Self::Fixed(pool) => pool.clone(),
             Self::Switching(failover) => failover.pool(),
         }
+    }
+
+    pub(crate) fn current(&self) -> PgPool {
+        self.pools().regular
+    }
+
+    pub(crate) fn snapshot_pool(&self) -> PgPool {
+        let pools = self.pools();
+        match pools.access {
+            Some(access)
+                if access.num_idle() == 0
+                    && access.size() == access.options().get_max_connections()
+                    && pools.regular.num_idle() > 1 =>
+            {
+                pools.regular
+            }
+            Some(access) => access,
+            None => pools.regular,
+        }
+    }
+
+    pub(crate) fn metrics(&self) -> (u32, u32, usize) {
+        let pools = self.pools();
+        std::iter::once(pools.regular).chain(pools.access).fold(
+            (0, 0, 0),
+            |(limit, size, idle), pool| {
+                (
+                    limit + pool.options().get_max_connections(),
+                    size + pool.size(),
+                    idle + pool.num_idle(),
+                )
+            },
+        )
     }
 
     pub(crate) async fn begin(&self) -> sqlx::Result<Transaction<'static, Postgres>> {

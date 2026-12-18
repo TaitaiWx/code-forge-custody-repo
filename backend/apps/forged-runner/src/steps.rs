@@ -1,7 +1,7 @@
 use std::{
     io,
     os::{fd::OwnedFd, unix::net::UnixStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::LazyLock,
     time::Duration,
@@ -36,7 +36,7 @@ pub(super) fn valid_env_name(key: &str) -> bool {
 }
 
 pub(super) enum StepTarget<'a> {
-    Docker(&'a DockerExecutor, &'a str),
+    Docker(&'a DockerExecutor, &'a crate::docker::DockerJob),
     Kubernetes(&'a KubernetesExecutor, &'a str),
     Shell(&'a ShellJob),
 }
@@ -145,14 +145,24 @@ impl Worker {
             let expand = |text: &str| resolve(text, plan, secrets, &github, &env, cache.as_ref());
             let script = expand(&step.run);
             let cache_step = is_cache(&step.uses);
-            if script.trim().is_empty() && !cache_step {
+            let checkout = crate::actions::uses_workspace(step);
+            if script.trim().is_empty() && !cache_step && !checkout {
                 continue;
             }
             let mut name = expand(&step.name);
-            if name.is_empty() {
+            if name.is_empty() && checkout {
+                name = format!("uses: {}", step.uses);
+            } else if name.is_empty() {
                 name = format!("step {number}");
             }
             logger.append(format!("==> {name}\n").as_bytes()).await?;
+            if checkout {
+                logger
+                    .append(format!("Checked out {}\n", job.commit_sha).as_bytes())
+                    .await?;
+                last_failed = false;
+                continue;
+            }
             if cache_step {
                 let with = step
                     .with
@@ -232,8 +242,11 @@ impl Worker {
     }
 }
 
-pub(super) fn container_script(env: &Values, script: &str) -> String {
+pub(super) fn container_script(directory: Option<&Path>, env: &Values, script: &str) -> String {
     let mut input = String::new();
+    if let Some(path) = directory {
+        input.push_str(&format!("cd {}\n", shell_quote(&path.to_string_lossy())));
+    }
     for (key, value) in env {
         input.push_str(&format!("export {key}={}\n", shell_quote(value)));
     }
@@ -302,6 +315,7 @@ pub(super) async fn process_step(
         let mut buffer = [0; 8192];
         let mut final_output_budget = 256 * 1024;
         let mut flush = interval(Duration::from_secs(1));
+        flush.reset();
         flush.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             let size = if allow_background && exited.is_cancelled() {

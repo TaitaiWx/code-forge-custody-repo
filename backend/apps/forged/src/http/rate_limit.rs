@@ -37,7 +37,7 @@ pub(super) fn protect(router: Router, config: &crate::Config, store: Store) -> R
         config.rate_limit_burst.min(f64::MAX / USER_MULTIPLIER) * USER_MULTIPLIER,
     ));
     let transport = Arc::new(BrowserTransport::new(config));
-    router.layer(from_fn(move |request: Request, next: Next| {
+    router.layer(from_fn(move |mut request: Request, next: Next| {
         let ip = Arc::clone(&ip);
         let account = Arc::clone(&account);
         let transport = Arc::clone(&transport);
@@ -46,12 +46,16 @@ pub(super) fn protect(router: Router, config: &crate::Config, store: Store) -> R
             if !request.uri().path().starts_with("/api/") {
                 return next.run(request).await;
             }
-            let allowed = match write_auth::identify(&store, request.headers()).await {
-                Ok(Some((actor, _))) => actor.is_admin || account.take(actor.id),
-                Ok(None) => ip.take(transport.client_ip(&request)),
+            let identity = match write_auth::identify(&store, request.headers()).await {
+                Ok(viewer) => write_auth::RequestIdentity(viewer),
                 Err(response) => return response,
             };
+            let allowed = match &identity.0 {
+                Some((actor, _)) => actor.is_admin || account.take(actor.id),
+                None => ip.take(transport.client_ip(&request)),
+            };
             if allowed {
+                request.extensions_mut().insert(identity);
                 next.run(request).await
             } else {
                 let mut response = api_error(StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded");

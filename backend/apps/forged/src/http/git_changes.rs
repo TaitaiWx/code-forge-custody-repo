@@ -47,6 +47,15 @@ pub(super) async fn check_storage(
         .merge_git_storage_limit(repo_id)
         .await
         .map_err(unavailable)?;
+    check_storage_limit(state, repo_id, path, limit).await
+}
+
+pub(super) async fn check_storage_limit(
+    state: &RepositoryState,
+    repo_id: i64,
+    path: &Path,
+    limit: i64,
+) -> Result<MergeStorageAdmission, Response> {
     if limit <= 0 {
         return Ok(MergeStorageAdmission {
             limit,

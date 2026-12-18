@@ -1,12 +1,12 @@
 use std::{future::Future, io, sync::Arc, time::Duration};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use forged_git::ReadRepository;
 use forged_store::{
     Identity, MergeQueueSetting, MergeQueueWork, PullRequest, QueueMergeCandidate,
     QueueScanDecision, QueueScanInput, QueueTerminal, ReadableRepository, Store,
 };
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use tokio::time::{MissedTickBehavior, interval};
 use tokio_util::sync::CancellationToken;
 
@@ -29,7 +29,6 @@ use publication::publish;
 
 const BATCH_SIZE: i64 = 16;
 const TICK: Duration = Duration::from_secs(2);
-const CHECK_TIMEOUT: SignedDuration = SignedDuration::from_hours(2);
 
 struct Advisory {
     source: Option<String>,
@@ -334,80 +333,24 @@ async fn advance(
     {
         return start_candidate(state, &review).await;
     }
-    let pipeline = match state.store.merge_queue_pipeline(entry).await {
-        Ok(Some(pipeline)) => pipeline,
-        Ok(None) => {
-            return finish(
-                state,
-                entry,
-                QueueTerminal::Failed,
-                "validation pipeline is missing",
-            )
-            .await;
+    match state
+        .store
+        .merge_queue_scan_gates(QueueScanInput {
+            entry,
+            dependency_job: &review.setting.dependency_scan_job,
+            sast_job: &review.setting.sast_scan_job,
+            advisory_source: advisory.source.as_deref(),
+            now: Timestamp::now(),
+            rescan_interval: advisory.interval,
+        })
+        .await
+    {
+        Ok(QueueScanDecision::Ready) => publish(state, advisory, &review).await,
+        Ok(QueueScanDecision::Waiting) => Ok(()),
+        Ok(QueueScanDecision::Blocked(reason)) => {
+            finish(state, entry, QueueTerminal::Failed, reason).await
         }
-        Err(error) => return handle_store(state, entry, error).await,
-    };
-    let deadline = timestamp(&entry.started_at)? + CHECK_TIMEOUT;
-    match pipeline.status.as_str() {
-        "success" => {
-            let valid_time = pipeline
-                .finished_at
-                .as_deref()
-                .and_then(|finished| timestamp(finished).ok())
-                .is_some_and(|finished| finished <= deadline);
-            if !valid_time {
-                return finish(
-                    state,
-                    entry,
-                    QueueTerminal::Failed,
-                    "merge result pipeline timed out",
-                )
-                .await;
-            }
-            let pipeline_id = entry.pipeline_id.context("missing validation pipeline")?;
-            let gate = state
-                .store
-                .merge_queue_scan_gates(QueueScanInput {
-                    pipeline_id,
-                    repo_id: entry.repo_id,
-                    candidate_sha: &entry.candidate_sha,
-                    base_sha: &entry.base_sha,
-                    workflow: &entry.workflow,
-                    dependency_job: &review.setting.dependency_scan_job,
-                    sast_job: &review.setting.sast_scan_job,
-                    advisory_source: advisory.source.as_deref(),
-                    now: Timestamp::now(),
-                    deadline,
-                    rescan_interval: advisory.interval,
-                })
-                .await?;
-            match gate {
-                QueueScanDecision::Ready => publish(state, advisory, &review).await,
-                QueueScanDecision::Waiting => Ok(()),
-                QueueScanDecision::Blocked(reason) => {
-                    finish(state, entry, QueueTerminal::Failed, reason).await
-                }
-            }
-        }
-        "failure" | "canceled" => {
-            finish(
-                state,
-                entry,
-                QueueTerminal::Failed,
-                &format!("merge result pipeline {}", pipeline.status),
-            )
-            .await
-        }
-        _ if Timestamp::now() >= deadline => {
-            finish(
-                state,
-                entry,
-                QueueTerminal::Failed,
-                "merge result pipeline timed out",
-            )
-            .await
-        }
-        _ => Ok(()),
+        Err(error) => handle_store(state, entry, error).await,
     }
 }
 
@@ -422,8 +365,4 @@ async fn finish(
         .finish_merge_queue_work(entry, terminal, reason)
         .await?;
     Ok(())
-}
-
-fn timestamp(text: &str) -> Result<Timestamp> {
-    Ok(text.parse::<Timestamp>()?)
 }

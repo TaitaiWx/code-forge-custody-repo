@@ -35,6 +35,7 @@ struct Input {
 }
 
 pub struct Plan {
+    pub lfs: Option<globset::GlobSet>,
     pub env: Values,
     pub matrix: Values,
     pub steps: Vec<Step>,
@@ -62,6 +63,7 @@ pub fn load(workspace: &Path, job: &Job, alternate: Option<&[u8]>) -> Result<Pla
         .context("claimed job is missing from its workflow")?;
     let matrix = spec.matrix(&job.matrix_key)?;
     workflow.env.extend(spec.env);
+    let lfs = spec.lfs.patterns(&spec.steps)?;
     let (steps, conditions) = resolve_steps(workspace, spec.steps)?;
     let minutes = if spec.timeout_minutes <= 0 {
         60
@@ -69,6 +71,7 @@ pub fn load(workspace: &Path, job: &Job, alternate: Option<&[u8]>) -> Result<Pla
         spec.timeout_minutes.min(24 * 60)
     };
     Ok(Plan {
+        lfs,
         env: workflow.env,
         matrix,
         services: spec.services,
@@ -87,7 +90,7 @@ fn resolve_steps(workspace: &Path, input: Vec<Step>) -> Result<(Vec<Step>, Vec<S
             "step {:?} must specify exactly one of run or uses",
             step.name
         );
-        if step.uses.is_empty() || is_cache(&step.uses) {
+        if step.uses.is_empty() || is_cache(&step.uses) || crate::actions::uses_workspace(&step) {
             steps.push(step);
             continue;
         }
@@ -264,6 +267,8 @@ jobs:
         };
         let plan = load(workspace.path(), &job, None)?;
         assert_eq!(plan.steps.len(), 2);
+        assert!(plan.steps[0].run.is_empty());
+        assert!(crate::actions::uses_workspace(&plan.steps[0]));
         assert_eq!(plan.matrix["platform"], "arm64");
         assert_eq!(plan.env["MODE"], "job");
         assert_eq!(plan.steps[1].env["MODE"], "step");

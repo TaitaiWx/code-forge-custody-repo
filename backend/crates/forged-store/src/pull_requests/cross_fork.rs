@@ -6,13 +6,13 @@ use crate::{
     catalog::now,
     lfs_write::{UploadTransaction, storage_query},
     pull_request_reviews::codeowners::request_reviews,
-    push_policy::admit_git_storage_in,
-    push_secrets::REPOSITORY_POLICY,
+    push_policy::{admit_git_storage_in, lock_policy_groups},
+    push_secrets::{REPOSITORY_POLICY, RepositoryPolicy},
 };
 
 use super::{
     NewPullRequest, PullRequest, PullRequestError,
-    lifecycle::{emit_lifecycle, next_pull_request_number, notify_watchers},
+    lifecycle::{emit_lifecycle, insert_pull_request},
     lock_pull_request,
 };
 
@@ -157,30 +157,10 @@ impl Store {
                 if new.source_branch != snapshot.reference {
                     return Err(CrossForkError::Changed);
                 }
-                let number = next_pull_request_number(&mut tx, target.id).await?;
-                storage_query!(
-                    &mut tx,
-                    sqlx::query(
-                        "INSERT INTO pull_requests
-                    (repo_id, number, title, description, source_branch, target_branch,
-                     state, author_id, created_at, updated_at, is_draft, source_repo_id)
-                     VALUES ($1,$2,$3,$4,$5,$6,'open',$7,$8,$8,$9,$10)"
-                    )
-                    .bind(target.id)
-                    .bind(number)
-                    .bind(new.title)
-                    .bind(new.description)
-                    .bind(snapshot.reference)
-                    .bind(new.target_branch)
-                    .bind(actor.actor.id)
-                    .bind(&at)
-                    .bind(i64::from(new.is_draft))
-                    .bind(source.id),
-                    execute
-                )?;
-                let pr = lock_pull_request(&mut tx, target.id, number).await?;
+                let pr =
+                    insert_pull_request(&mut tx, target.id, actor.actor, new, Some(source.id), &at)
+                        .await?;
                 emit_lifecycle(&mut tx, target, &pr, actor.actor, "pr.opened", &at).await?;
-                notify_watchers(&mut tx, target, &pr, actor.actor, &at).await?;
                 let detail = json!({
                     "source": format!("{}/{}:{}", source.namespace, source.name, snapshot.source_branch),
                     "target": pr.target_branch,
@@ -189,7 +169,7 @@ impl Store {
                 (pr, "pr.cross_fork_open", detail)
             }
             CrossForkChange::Refresh(observed) => {
-                let current = lock_pull_request(&mut tx, target.id, observed.number).await?;
+                let mut current = lock_pull_request(&mut tx, target.id, observed.number).await?;
                 if current.id != observed.id
                     || current.source_repo_id != Some(source.id)
                     || current.source_branch != observed.source_branch
@@ -210,9 +190,10 @@ impl Store {
                 if updated.is_none() {
                     return Err(CrossForkError::Changed);
                 }
-                let pr = lock_pull_request(&mut tx, target.id, observed.number).await?;
-                let detail = json!({"pr_number": pr.number, "head_sha": snapshot.head});
-                (pr, "pr.fork_refreshed", detail)
+                current.source_branch = snapshot.reference.to_owned();
+                current.updated_at.clone_from(&at);
+                let detail = json!({"pr_number": current.number, "head_sha": snapshot.head});
+                (current, "pr.fork_refreshed", detail)
             }
         };
         request_reviews(&mut tx, target, &request, snapshot.codeowners, &at).await?;
@@ -324,23 +305,13 @@ async fn verify_secret_mode(
     target: i64,
     expected: SecretProtectionMode,
 ) -> Result<(), CrossForkError> {
-    let trailer = tx.locking_sql("", " FOR SHARE OF o");
-    let sql = format!("WITH RECURSIVE parents(id) AS (
-        SELECT org_id FROM repos WHERE id = $1 AND org_id IS NOT NULL
-        UNION SELECT o.parent_id FROM orgs o JOIN parents p ON p.id = o.id WHERE o.parent_id IS NOT NULL
-    ) SELECT o.id FROM orgs o JOIN parents p ON p.id = o.id ORDER BY o.id{trailer}");
-    let _: Vec<i64> = storage_query!(
-        &mut *tx,
-        sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(target),
-        fetch_all
-    )?;
-    let (local, ancestor): (String, String) = storage_query!(
+    lock_policy_groups(tx, target).await?;
+    let policy: RepositoryPolicy = storage_query!(
         tx,
         sqlx::query_as(REPOSITORY_POLICY).bind(target),
         fetch_one
     )?;
-    if SecretProtectionMode::parse(&local)?.max(SecretProtectionMode::parse(&ancestor)?) != expected
-    {
+    if !policy.valid_root() || policy.effective_mode()? != expected {
         return Err(CrossForkError::Changed);
     }
     Ok(())

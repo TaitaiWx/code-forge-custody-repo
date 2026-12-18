@@ -47,9 +47,10 @@ async fn pipelines(
     State(state): State<RepositoryState>,
     Path((owner, name)): Path<(String, String)>,
     RawQuery(query): RawQuery,
-    headers: HeaderMap,
+    identity: super::write_auth::RequestIdentity,
 ) -> Result<Response, Response> {
-    let (repo, actor) = repository_access(&state, &headers, &owner, &name).await?;
+    let (repo, actor) =
+        pipeline_access(&state, identity.0.map(|(actor, _)| actor.id), &owner, &name).await?;
     let limit = query_integer(query.as_deref(), "limit");
     let rows = state
         .store
@@ -63,21 +64,24 @@ async fn pipelines(
 async fn pipeline(
     State(state): State<RepositoryState>,
     Path((owner, name, id)): Path<(String, String, String)>,
-    headers: HeaderMap,
+    identity: super::write_auth::RequestIdentity,
 ) -> Result<Response, Response> {
-    let (repo, actor) = repository_access(&state, &headers, &owner, &name).await?;
+    let (actor, _) = identity
+        .0
+        .ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "unauthorized"))?;
+    crate::git_access::validate(&owner, &name)
+        .map_err(|err| super::repository::access_error(err, false))?;
     let id = positive_id(&id, "invalid pipeline id")?;
-    let pipeline = state
+    let key = forged_store::RepositoryKey::Path(&owner, &name);
+    let Some((pipeline, jobs)) = state
         .store
-        .repository_pipeline(repo, actor, id)
+        .repository_pipeline_detail(key, actor.id, id)
         .await
         .map_err(|error| read_error(error, "could not load pipeline"))?
-        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "pipeline not found"))?;
-    let jobs = state
-        .store
-        .repository_pipeline_jobs(repo, actor, id)
-        .await
-        .map_err(|error| read_error(error, "could not load pipeline jobs"))?;
+    else {
+        state.lookup(&owner, &name, Some(actor.id), false).await?;
+        return Err(api_error(StatusCode::NOT_FOUND, "pipeline not found"));
+    };
     Ok(private_response(
         Json(PipelineDetail {
             pipeline: pipeline.into(),
@@ -228,10 +232,19 @@ async fn repository_access(
         .authentication
         .identify(headers, false)
         .await
-        .map_err(IntoResponse::into_response)?
-        .ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "unauthorized"))?;
-    let repository = state.lookup(owner, name, Some(identity.id), false).await?;
-    Ok((repository.id, identity.id))
+        .map_err(IntoResponse::into_response)?;
+    pipeline_access(state, identity.map(|actor| actor.id), owner, name).await
+}
+
+async fn pipeline_access(
+    state: &RepositoryState,
+    actor: Option<i64>,
+    owner: &str,
+    name: &str,
+) -> Result<(i64, i64), Response> {
+    let id = actor.ok_or_else(|| api_error(StatusCode::UNAUTHORIZED, "unauthorized"))?;
+    let repository = state.lookup(owner, name, Some(id), false).await?;
+    Ok((repository.id, id))
 }
 
 async fn open_job(
@@ -555,9 +568,9 @@ impl From<PipelineRun> for PipelineDto {
             workflow_sha: row.workflow_sha,
             status: row.status,
             trigger: row.trigger,
-            created_at: seconds(&row.created_at),
-            started_at: row.started_at.as_deref().map(seconds),
-            finished_at: row.finished_at.as_deref().map(seconds),
+            created_at: milliseconds(&row.created_at),
+            started_at: row.started_at.as_deref().map(milliseconds),
+            finished_at: row.finished_at.as_deref().map(milliseconds),
         }
     }
 }
@@ -614,9 +627,9 @@ impl From<PipelineRunJob> for JobDto {
                 }
                 _ => None,
             },
-            claimed_at: row.claimed_at.as_deref().map(seconds),
-            started_at: row.started_at.as_deref().map(seconds),
-            finished_at: row.finished_at.as_deref().map(seconds),
+            claimed_at: row.claimed_at.as_deref().map(milliseconds),
+            started_at: row.started_at.as_deref().map(milliseconds),
+            finished_at: row.finished_at.as_deref().map(milliseconds),
         }
     }
 }
@@ -631,11 +644,7 @@ struct LogDto {
 
 impl From<PipelineLogLine> for LogDto {
     fn from(row: PipelineLogLine) -> Self {
-        let timestamp = row
-            .timestamp
-            .parse::<Timestamp>()
-            .map(|time| time.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
-            .unwrap_or_else(|_| "0001-01-01T00:00:00.000Z".to_owned());
+        let timestamp = milliseconds(&row.timestamp);
         Self {
             seq: row.seq,
             timestamp,
@@ -645,9 +654,17 @@ impl From<PipelineLogLine> for LogDto {
     }
 }
 
-fn seconds(timestamp: &str) -> String {
+fn milliseconds(timestamp: &str) -> String {
     timestamp
         .parse::<Timestamp>()
-        .map(|time| format!("{time:.0}"))
-        .unwrap_or_else(|_| "0001-01-01T00:00:00Z".to_owned())
+        .map(|time| format!("{time:.3}"))
+        .unwrap_or_else(|_| "0001-01-01T00:00:00.000Z".to_owned())
+}
+
+#[test]
+fn lifecycle_times_preserve_subsecond_queue_delays() {
+    assert_eq!(
+        milliseconds("2026-12-18T08:00:00.123456789+08:00"),
+        "2026-12-18T00:00:00.123Z"
+    );
 }

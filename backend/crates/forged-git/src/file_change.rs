@@ -489,6 +489,20 @@ mod tests {
             )
             .await?;
         seed.promote().await?;
+        let scan = async |oid: &str| {
+            crate::scan_push_secrets(root.path(), git.as_ref(), None, &[oid.to_owned()]).await
+        };
+        let fresh = scan(seed.oid()).await;
+        assert!(fresh.complete() && fresh.has_findings());
+        assert!(
+            git.read_output(&["update-ref", "refs/heads/main", seed.oid()])
+                .await?
+                .0
+                .success()
+        );
+        let existing = scan(seed.oid()).await;
+        assert!(existing.complete() && !existing.has_findings());
+        assert!(!scan(&"f".repeat(seed.oid().len())).await.complete());
 
         let staged = git
             .prepare_file_changes(FileChangeBatch {

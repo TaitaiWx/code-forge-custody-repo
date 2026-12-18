@@ -13,10 +13,12 @@ mod http;
 mod infrastructure;
 mod install;
 mod ldap;
+mod lfs_policy;
 mod local_ci;
 mod mail;
 mod mail_tasks;
 mod migrate_objects;
+mod object_cache;
 mod object_storage;
 mod oidc;
 mod outbound;
@@ -24,7 +26,6 @@ mod passkey;
 mod post_push;
 mod push_ci;
 mod push_mirrors;
-mod push_pull_request;
 mod receive_hook;
 mod replicate;
 mod repository_deletion;
@@ -41,7 +42,7 @@ mod storage_maintenance;
 mod system_observability;
 mod webhooks;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use forged::{config::Config, health};
 use forged_git::Phase;
@@ -61,7 +62,7 @@ struct Cli {
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
     #[command(subcommand)]
-    command: Option<Command>,
+    command: Option<Entry>,
 }
 
 #[derive(Subcommand)]
@@ -157,14 +158,18 @@ enum Command {
         #[arg(long, value_name = "ADDR")]
         ssh: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum Entry {
+    #[command(flatten)]
+    Application(Command),
     #[command(hide = true)]
     GitCheckReceive,
     #[command(hide = true)]
     GitRecordPush,
     #[command(hide = true)]
-    GitRecordRefTransaction {
-        phase: JournalPhase,
-    },
+    GitRecordRefTransaction { phase: JournalPhase },
 }
 
 #[derive(Subcommand)]
@@ -295,24 +300,13 @@ enum JournalPhase {
 }
 
 fn main() -> std::process::ExitCode {
-    let cli = Cli::parse_from(cli_compat::args());
-    let mut runtime = if matches!(
-        &cli.command,
-        Some(
-            Command::GitCheckReceive
-                | Command::GitRecordPush
-                | Command::GitRecordRefTransaction { .. }
-        )
-    ) {
-        tokio::runtime::Builder::new_current_thread()
+    let result = if env::args_os().nth(1).is_some_and(|v| v == "git-pack-cache")
+        && env::var_os("FORGED_PACK_PROGRAM").is_some()
+    {
+        forged_git::pack_cache::run()
     } else {
-        tokio::runtime::Builder::new_multi_thread()
+        dispatch(Cli::parse_from(cli_compat::args()))
     };
-    let result = runtime
-        .enable_all()
-        .build()
-        .context("start Forge runtime")
-        .and_then(|runtime| runtime.block_on(run(cli)));
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
@@ -322,9 +316,55 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-async fn run(cli: Cli) -> Result<()> {
+fn dispatch(cli: Cli) -> Result<()> {
+    let command = match cli.command {
+        Some(Entry::GitCheckReceive) => return receive_hook::run(),
+        Some(Entry::GitRecordPush) => {
+            let directory = journal_dir("FORGED_PUSH_JOURNAL")?;
+            forged_git::record_received_push(
+                &directory,
+                journal_repo()?,
+                &env::var("FORGED_PUSHER").unwrap_or_default(),
+                io::stdin().lock(),
+            )?;
+            return Ok(());
+        }
+        Some(Entry::GitRecordRefTransaction { phase }) => {
+            let phase = match phase {
+                JournalPhase::Prepared => Phase::Prepared,
+                JournalPhase::Committed => Phase::Committed,
+                JournalPhase::Aborted => Phase::Aborted,
+            };
+            let directory = journal_dir("FORGED_REF_JOURNAL")?;
+            let repository = env::current_dir()?;
+            let receive_id = env::var("FORGED_PUSH_RECEIVE_ID").unwrap_or_default();
+            let repo_id = journal_repo()?;
+            let pusher = env::var("FORGED_PUSHER").unwrap_or_default();
+            let input = io::stdin().lock();
+            forged_git::record_ref_transaction(
+                &directory,
+                &repository,
+                phase,
+                &receive_id,
+                repo_id,
+                &pusher,
+                input,
+            )?;
+            return Ok(());
+        }
+        Some(Entry::Application(command)) => Some(command),
+        None => None,
+    };
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("start Forge runtime")?
+        .block_on(run(command, cli.data_dir))
+}
+
+async fn run(command: Option<Command>, data_dir: Option<PathBuf>) -> Result<()> {
     let mut config = Config::from_env();
-    let data_dir_override = cli.data_dir.or_else(|| {
+    let data_dir_override = data_dir.or_else(|| {
         env::var_os("FORGED_DATA_DIR")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
@@ -333,7 +373,7 @@ async fn run(cli: Cli) -> Result<()> {
         config.data_dir = data_dir.clone();
     }
     backup::load_passphrase_file(&mut config)?;
-    match cli.command {
+    match command {
         None => {
             use clap::CommandFactory;
             Cli::command().print_help()?;
@@ -438,57 +478,6 @@ async fn run(cli: Cli) -> Result<()> {
                 config.ssh_addr = address;
             }
             infrastructure::serve(&config, infrastructure::Mode::Ci, enable_ssh).await?;
-        }
-        Some(Command::GitCheckReceive) => receive_hook::run(&config).await?,
-        Some(Command::GitRecordPush) => {
-            let directory = journal_dir("FORGED_PUSH_JOURNAL")?;
-            forged_git::record_received_push(
-                &directory,
-                journal_repo()?,
-                &env::var("FORGED_PUSHER").unwrap_or_default(),
-                io::stdin().lock(),
-            )?;
-        }
-        Some(Command::GitRecordRefTransaction { phase }) => {
-            let phase = match phase {
-                JournalPhase::Prepared => Phase::Prepared,
-                JournalPhase::Committed => Phase::Committed,
-                JournalPhase::Aborted => Phase::Aborted,
-            };
-            let directory = journal_dir("FORGED_REF_JOURNAL")?;
-            let repository = env::current_dir()?;
-            let receive_id = env::var("FORGED_PUSH_RECEIVE_ID").unwrap_or_default();
-            let repo_id = journal_repo()?;
-            let pusher = env::var("FORGED_PUSHER").unwrap_or_default();
-            let input = io::stdin().lock();
-            if let Some(event_id) = env::var_os("FORGED_DIRECT_EVENT_ID") {
-                let event_id = event_id
-                    .to_str()
-                    .context("invalid direct Git publication ID")?;
-                ensure!(
-                    event_id == receive_id.as_str(),
-                    "direct Git publication identity mismatch"
-                );
-                forged_git::record_direct_ref_transaction(
-                    &directory,
-                    &repository,
-                    phase,
-                    event_id,
-                    repo_id,
-                    &pusher,
-                    input,
-                )?;
-            } else {
-                forged_git::record_ref_transaction(
-                    &directory,
-                    &repository,
-                    phase,
-                    &receive_id,
-                    repo_id,
-                    &pusher,
-                    input,
-                )?;
-            }
         }
     }
     Ok(())

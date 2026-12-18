@@ -141,7 +141,7 @@ function PipelineRun({ owner, name, pid }: { owner: string; name: string; pid: n
   const summaryParams = new URLSearchParams(params)
   summaryParams.delete('job')
   const overviewLabel = lang === 'zh' ? '运行概览' : 'Run overview'
-  const knownTrigger = ['push', 'manual', 'schedule', 'merge_queue'].includes(pipe.trigger)
+  const knownTrigger = ['push', 'manual', 'schedule', 'merge_queue', 'redeploy'].includes(pipe.trigger)
   const running = ['pending', 'running', 'awaiting_approval'].includes(pipe.status)
   const base = repositoryPage(owner, name)
   const elapsed = duration(lang, pipe.created_at, pipe.finished_at, running)
@@ -161,7 +161,7 @@ function PipelineRun({ owner, name, pid }: { owner: string; name: string; pid: n
               {aiBusy ? t('pipelines.diagnosing') : t('pipelines.diagnose')}
             </Button>}
             {canWrite && running && <Button variant="outline" color="neutral" size="small" onClick={doCancel} disabled={busy}>{t('common.cancel')}</Button>}
-            {canWrite && !running && pipe.trigger !== 'merge_queue' && <Button variant="outline" color="neutral" size="small" onClick={doRetry}
+            {canWrite && !running && !['merge_queue', 'redeploy'].includes(pipe.trigger) && <Button variant="outline" color="neutral" size="small" onClick={doRetry}
               startIcon={<Icon name="refresh" size={14} />} disabled={busy}>{t('pipelines.retry')}</Button>}
           </div>
         </div>

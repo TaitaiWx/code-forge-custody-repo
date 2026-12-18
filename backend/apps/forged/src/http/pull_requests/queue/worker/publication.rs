@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use forged_git::PullRequestPublication;
-use forged_store::{QueuePublication, QueueTerminal, RecordedMergeEffect};
+use forged_store::{QueuePublication, QueueTerminal};
 
 use crate::http::git_changes::check_storage;
 
@@ -17,6 +17,23 @@ pub(super) async fn publish(
 ) -> Result<()> {
     let entry = review.entry;
     let result = &entry.candidate_sha;
+    if crate::lfs_policy::merge(
+        &state.store,
+        review.git,
+        review.actor.id,
+        review.base,
+        result,
+    )
+    .await?
+    {
+        return finish(
+            state,
+            entry,
+            QueueTerminal::Failed,
+            crate::lfs_policy::CONFLICT,
+        )
+        .await;
+    }
     let mode = state.store.repo_secret_protection(review.repo.id).await?;
     let rules = match review_requirements(state, review, review.git, result).await {
         Ok(rules) => rules,
@@ -28,6 +45,27 @@ pub(super) async fn publish(
     let storage = match check_storage(state, review.repo.id, review.git.as_ref()).await {
         Ok(storage) => storage,
         Err(response) => return handle_policy(state, entry, response).await,
+    };
+
+    let payload = serde_json::value::to_raw_value(&Summary::from(review.pr))?;
+    let request = PullRequestPublication {
+        pr_id: review.pr.id,
+        pusher: &review.actor.username,
+        target: &entry.target_branch,
+        source: &review.pr.source_branch,
+        before: review.base,
+        head: &entry.head_sha,
+        result,
+        auto: true,
+        payload,
+    };
+    let prepared = match review
+        .git
+        .prepare_queue_publication(entry.id, request, review.source.map(|fork| &fork.git))
+        .await
+    {
+        Ok(prepared) => prepared,
+        Err(error) => return handle_git(state, entry, error).await,
     };
     let reservation = match state
         .store
@@ -51,57 +89,18 @@ pub(super) async fn publish(
         Ok(None) => return Ok(()),
         Err(error) => return handle_store(state, entry, error).await,
     };
-    let executable = std::env::current_exe().context("find queue Git journal hook")?;
-    let payload = serde_json::value::to_raw_value(&Summary::from(review.pr))?;
-    let request = PullRequestPublication {
-        pr_id: review.pr.id,
-        pusher: &review.actor.username,
-        target: &entry.target_branch,
-        source: &review.pr.source_branch,
-        before: review.base,
-        head: &entry.head_sha,
-        result,
-        auto: true,
-        payload,
-    };
-    let applied = if let Some(fork) = review.source {
-        review
-            .git
-            .publish_fork_merge_queue_candidate(&executable, entry.id, request, &fork.git)
-            .await
-    } else {
-        review
-            .git
-            .publish_merge_queue_candidate(&executable, entry.id, request)
-            .await
-    };
-    let event = match applied {
+    let event = match prepared.publish().await {
         Ok(event) => event,
         Err(error) => {
             drop(reservation);
             return handle_git(state, entry, error).await;
         }
     };
-    reservation.finish().await?;
-    let catalog = state.store.repository(review.repo.id).await?;
     let merge = event
         .merge
         .context("queued merge receipt omitted its pull request")?;
-    state
-        .store
-        .persist_recorded_merge_effects(
-            &catalog,
-            RecordedMergeEffect {
-                event_id: &event.id,
-                pr_id: merge.pr_id,
-                commit: result,
-                at: event.at,
-                auto: merge.auto,
-                pusher: &event.pusher,
-                queue_entry: merge.queue_entry,
-                payload: &merge.payload,
-            },
-        )
+    reservation
+        .finish_merge(review.repo.id, merge.pr_id, &event.id, result, event.at)
         .await?;
     finish(state, entry, QueueTerminal::Merged, "").await
 }

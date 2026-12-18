@@ -1,7 +1,6 @@
 # forged
 
-自托管代码平台，React 前端和 Rust 服务端独立构建、发布。数据库支持 SQLite 和 PostgreSQL，SQLite 为默认安装选项。
-GitLab/Gitee 的轻量替代,定位 30–200 人团队、私有化部署、首选中文 UI、开箱即用。
+Forge 是面向内部团队的自托管代码平台，提供 Git 仓库、代码评审、CI 和包管理。默认使用 SQLite，也支持 PostgreSQL。React 前端与 Rust 服务端独立构建，本仓库自举发布时要求两个制品来自同一提交。
 
 ---
 
@@ -29,22 +28,68 @@ GitLab/Gitee 的轻量替代,定位 30–200 人团队、私有化部署、首�
 
 ## 快速开始
 
-SQLite 安装内置数据库，适合本机或单机部署。
+已有团队实例可直接跳到[日常使用](#日常使用)。首次安装可在项目根目录通过 Docker Compose 启动 SQLite 实例。
 
 ```bash
-# Docker Compose 构建 Rust 服务端，启动后打开 http://127.0.0.1:8080 完成管理员设置
 docker compose up -d --build --wait
-
-# 从源码构建并启动本地实例
-make run
 ```
 
-PostgreSQL 安装可以连接已有实例，也可以用 Compose 启动配套数据库。每个 Forge 实例使用一个数据库。
+打开 [本机工作台](http://127.0.0.1:8080) 完成管理员设置。源码开发也可用 `make run` 启动。PostgreSQL 安装可以连接已有实例，也可以用 Compose 启动配套数据库。每个 Forge 实例使用一个数据库。
 [PostgreSQL 安装](docs/deploy-01.md#docker-compose) · [SQLite 迁移到 PostgreSQL](docs/deploy-01.md#sqlite-迁移到-postgresql)
 
 Compose 和 systemd 安装默认用独立 Runner 执行 CI 作业。 [启动独立 Runner](docs/user-guide-03.md#启动独立-runner)
 
 systemd、反向代理和其余部署参数见 [部署文档](docs/deploy-01.md)。
+
+## 日常使用
+
+1. 登录工作台，在「设置 → SSH keys」添加公钥。选择个人或群组空间，新建仓库并勾选初始化 README。已有本地项目请选择空仓库，用 `git remote add forge <克隆地址>` 关联。
+2. 从仓库页复制 SSH 克隆地址，替换下例中的示例地址。首次连接请核对 SSH 指纹。使用 HTTPS 时以个人访问令牌作为密码。
+
+```bash
+git clone ssh://git@forge.example.com:2222/acme/game.git
+cd game
+git switch -c docs/getting-started
+printf '\n构建步骤见流水线配置。\n' >> README.md
+git add README.md
+git commit -m "补充构建说明"
+git push -u origin HEAD
+```
+
+3. 在「合并请求」从工作分支向默认分支创建 PR，查看文件差异、邀请评审。目标分支启用合并队列时，加入队列并等待候选提交验证通过。
+4. 在「流水线」按提交找到运行记录，点选作业查看日志和制品。部署需要单独配置发布流程。推送到 GitHub 只会触发 GitHub 侧已配置的工作流。
+
+### 接入 CI
+
+先[注册独立 Runner](docs/user-guide-03.md#启动独立-runner)。将下列文件保存为 `.forge/workflow.yaml`，把 `linux` 换成已注册的标签，提交并推送。Runner 已检出本次提交的源码。
+
+```yaml
+name: Repository check
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  check:
+    runs-on: [self-hosted, linux]
+    image: docker.io/library/alpine:3.24
+    steps:
+      - run: test -s README.md
+```
+
+大型素材用 `git lfs track --lockable "*.uasset"` 跟踪，一起提交 `.gitattributes`。在作业中与 `steps` 同级设置 `lfs: ["Content/**"]`，只下载指定目录的素材。[文件锁和断点续传](docs/user-guide-03.md#大型素材)
+
+### 终端与 Codex
+
+在 Forge 源码根目录执行 `make forge` 生成用户 CLI。以下示例在提示时输入个人令牌。先从流水线列表取 ID，再从作业列表取日志所需的作业 ID。
+
+```bash
+./forge auth login --host https://forge.example.com --user alice
+./forge auth whoami
+./forge pr list acme/game
+./forge ci status acme/game --ref main
+./forge ci jobs acme/game 27
+./forge ci logs acme/game 81 --follow
+```
+
+仓库内提供 [Forge Skill](.agents/skills/forge/SKILL.md)。在 Codex 中可直接输入「$forge 查看当前仓库 main 最近一次失败的流水线，定位失败作业和原因」。
 
 ## 文档
 
