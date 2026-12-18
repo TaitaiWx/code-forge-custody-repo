@@ -420,14 +420,18 @@ impl Store {
             }
             Database::Postgres(dsn) => Pool::Postgres(postgres::connect(dsn, access).await?),
         };
-        Ok(Self {
+        Ok(Self::from_pool(pool, access))
+    }
+
+    fn from_pool(pool: Pool, access: Access) -> Self {
+        Self {
             pool,
             access,
             pending_reads: Default::default(),
             runner_dispatch: Default::default(),
             runner_jobs: Default::default(),
             runner_claimed: Default::default(),
-        })
+        }
     }
 
     /// Wait for SQLite's connection to close so its final WAL checkpoint can finish.
