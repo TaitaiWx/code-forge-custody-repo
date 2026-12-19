@@ -144,6 +144,7 @@ impl Cache {
         step: &Step,
         with: &Values,
         pod: Option<Pod<'_>>,
+        pristine_checkout: bool,
     ) -> String {
         let output = cache_output(&step.id);
         self.outputs.insert(output.clone(), "false".into());
@@ -169,7 +170,10 @@ impl Cache {
                     None => std::env::consts::ARCH.to_owned(),
                 };
                 let snapshot = match pod {
-                    Some(pod) if with.values().any(|value| CACHE_HASH.is_match(value)) => {
+                    Some(pod)
+                        if !pristine_checkout
+                            && with.values().any(|value| CACHE_HASH.is_match(value)) =>
+                    {
                         Some(self.snapshot(pod, None).await?)
                     }
                     _ => None,

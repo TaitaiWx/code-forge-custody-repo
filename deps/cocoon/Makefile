@@ -75,6 +75,10 @@ linux-snapshot:
 	cocoon vm exec -i "$$name" -- tar -xzf - -C /srv/ci <"$(abspath $(ROOTFS))"
 	cocoon vm exec -i "$$name" -- sh -eu -s <<EOF
 	chmod 1777 /srv/ci/tmp
+	case "$$kind" in
+		rust) chown -R $$uid:$$gid /srv/ci/opt/forge-target ;;
+		web) chown -R $$uid:$$gid /srv/ci/opt/forge-pnpm ;;
+	esac
 	cat > /etc/systemd/system/forge-api.service <<END
 	[Service]
 	DynamicUser=yes

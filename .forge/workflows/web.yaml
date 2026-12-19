@@ -27,12 +27,10 @@ jobs:
           test -z "$(git remote)"
           printf 'Building web assets from Forge commit %s\n' "$FORGED_COMMIT"
           cd web
-          store="$HOME/.pnpm-store"
           export XDG_CACHE_HOME="$HOME/.cache"
-          mkdir -p "$store" "$XDG_CACHE_HOME/pnpm"
-          cp -R /opt/forge-pnpm/store/. "$store/"
-          cp -R /opt/forge-pnpm/metadata/. "$XDG_CACHE_HOME/pnpm/"
-          pnpm install --frozen-lockfile --offline --store-dir "$store"
+          mkdir -p "$XDG_CACHE_HOME"
+          ln -s /opt/forge-pnpm/metadata "$XDG_CACHE_HOME/pnpm"
+          pnpm install --frozen-lockfile --offline --store-dir /opt/forge-pnpm/store
           pnpm build
           test -s dist/index.html
           test -s dist/api-docs/init.js

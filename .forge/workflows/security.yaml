@@ -69,7 +69,7 @@ jobs:
             exit 0
           fi
           mkdir backend/target
-          cp -a --no-preserve=ownership /opt/forge-target/debug backend/target/
+          mv /opt/forge-target/debug backend/target/
           set --
           if [ "${{ github.event_name }}" = merge_queue ] && git diff --no-renames --quiet HEAD^1 HEAD -- . ':(exclude)backend/apps' ':(exclude)backend/crates' ':(exclude)web' ':(exclude)docs'; then
             for manifest in backend/apps/*/Cargo.toml backend/crates/*/Cargo.toml; do
@@ -103,12 +103,10 @@ jobs:
             exit 0
           fi
           cd web
-          store="$HOME/.pnpm-store"
           export XDG_CACHE_HOME="$HOME/.cache"
-          mkdir -p "$store" "$XDG_CACHE_HOME/pnpm"
-          cp -R /opt/forge-pnpm/store/. "$store/"
-          cp -R /opt/forge-pnpm/metadata/. "$XDG_CACHE_HOME/pnpm/"
-          pnpm install --frozen-lockfile --offline --store-dir "$store"
+          mkdir -p "$XDG_CACHE_HOME"
+          ln -s /opt/forge-pnpm/metadata "$XDG_CACHE_HOME/pnpm"
+          pnpm install --frozen-lockfile --offline --store-dir /opt/forge-pnpm/store
           pnpm build
           pnpm exec tsc -p e2e/tsconfig.json
           node --test e2e/tests/ai-stream.spec.ts e2e/tests/25-job-log-format.spec.ts

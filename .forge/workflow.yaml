@@ -21,6 +21,11 @@ jobs:
     runs-on: [self-hosted, cocoon, linux, amd64, forge-rust]
     timeout-minutes: 90
     steps:
+      - uses: actions/cache@v4
+        with:
+          path: backend/target/release/incremental
+          key: rust-release-${{ hashFiles('backend/Cargo.lock') }}-${{ hashFiles('.forge/workflow.yaml', 'backend/apps/**', 'backend/crates/**', 'backend/Cargo.toml', 'resources/api/**', 'resources/systemd/**') }}
+          restore-keys: rust-release-${{ hashFiles('backend/Cargo.lock') }}-
       - name: Prepare isolated Cargo target
         run: |
           id -un >/dev/null
@@ -28,15 +33,13 @@ jobs:
           test "$(git rev-parse HEAD)" = "$FORGED_COMMIT"
           test -z "$(git remote)"
           test "$(uname -m)" = x86_64
-          test ! -e backend/target
           test ! -d /opt/forge-target/release/incremental
-          mkdir backend/target
-          cp -a --no-preserve=ownership /opt/forge-target/release backend/target/
-      - uses: actions/cache@v4
-        with:
-          path: backend/target/release/incremental
-          key: rust-release-${{ hashFiles('backend/Cargo.lock') }}-${{ hashFiles('.forge/workflow.yaml', 'backend/apps/**', 'backend/crates/**', 'backend/Cargo.toml', 'resources/api/**', 'resources/systemd/**') }}
-          restore-keys: rust-release-${{ hashFiles('backend/Cargo.lock') }}-
+          if [ -d backend/target/release/incremental ]; then
+            mv backend/target/release/incremental /opt/forge-target/release/
+            rmdir backend/target/release
+          fi
+          mkdir -p backend/target
+          mv /opt/forge-target/release backend/target/
       - name: Compile locked Rust workspace
         env:
           CARGO_PROFILE_RELEASE_STRIP: symbols

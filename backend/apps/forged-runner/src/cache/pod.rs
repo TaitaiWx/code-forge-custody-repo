@@ -82,7 +82,7 @@ impl Cache {
         );
         let stage = timeout(budget.min(MOTION_LIMIT), self.snapshot(pod, Some(targets)))
             .await
-            .context("Kubernetes cache snapshot timed out")??;
+            .context("remote cache snapshot timed out")??;
         self.workspace = stage.keep();
         self.pending = pending;
         Ok(())
@@ -184,7 +184,7 @@ async fn download(mut command: Command, input: &str, limit: u64) -> Result<File>
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .context("start Kubernetes cache transfer")?;
+        .context("start remote cache transfer")?;
     let mut stdin = child.stdin.take().context("no cache stdin")?;
     let mut stdout = child
         .stdout
@@ -200,7 +200,7 @@ async fn download(mut command: Command, input: &str, limit: u64) -> Result<File>
         let bytes = tokio::io::copy(&mut stdout, &mut file).await?;
         ensure!(
             bytes <= limit,
-            "Kubernetes cache transfer exceeds its size limit"
+            "remote cache transfer exceeds its size limit"
         );
         file.flush().await?;
         Ok::<_, anyhow::Error>(())
@@ -208,7 +208,7 @@ async fn download(mut command: Command, input: &str, limit: u64) -> Result<File>
     let wait = async {
         ensure!(
             child.wait().await?.success(),
-            "Kubernetes cache transfer failed"
+            "remote cache transfer failed"
         );
         Ok::<_, anyhow::Error>(())
     };
@@ -232,14 +232,14 @@ fn extract(
     }
     ensure!(
         (1024..=MAX_TAR).contains(&length) && length.is_multiple_of(512),
-        "invalid Kubernetes cache archive size"
+        "invalid remote cache archive size"
     );
     file.seek(SeekFrom::End(-1024))?;
     let mut end = [0; 1024];
     file.read_exact(&mut end)?;
     ensure!(
         end.iter().all(|b| *b == 0),
-        "incomplete Kubernetes cache archive"
+        "incomplete remote cache archive"
     );
     file.rewind()?;
     let root = Dir::open_ambient_dir(workspace, ambient_authority())?;
@@ -250,7 +250,7 @@ fn extract(
         let mut entry = entry?;
         ensure!(
             index < MAX_ENTRIES && entry.size() <= remaining,
-            "Kubernetes cache exceeds file count or size limit"
+            "remote cache exceeds file count or size limit"
         );
         remaining -= entry.size();
         let kind = entry.header().entry_type();
@@ -291,7 +291,7 @@ fn extract(
             Some((prefix, rest)) if prefix == home => ("home", rest),
             _ => ("work", path),
         };
-        ensure!(valid_path(relative), "invalid Kubernetes cache member");
+        ensure!(valid_path(relative), "invalid remote cache member");
         let member = format!("{volume_name}/{relative}");
         if let Some(targets) = targets {
             ensure!(

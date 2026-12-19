@@ -196,7 +196,16 @@ impl Worker {
                         StepTarget::Remote(remote) => Some(remote),
                         _ => None,
                     };
-                    let message = cache.restore(&self.client, job, step, &with, pod).await;
+                    let message = cache
+                        .restore(
+                            &self.client,
+                            job,
+                            step,
+                            &with,
+                            pod,
+                            index == 0 && matches!(pod, Some(Pod::Guest(_))),
+                        )
+                        .await;
                     logger.append(format!("{message}\n").as_bytes()).await?;
                 }
                 logger.end_step().await?;
