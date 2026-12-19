@@ -6,8 +6,7 @@ on:
 jobs:
   sast:
     name: Semgrep source analysis
-    runs-on: [self-hosted, forge-build]
-    image: forged-ci-semgrep:1.189.0-3be23ae7
+    runs-on: [self-hosted, cocoon, linux, amd64, forge-osv]
     timeout-minutes: 15
     steps:
       - name: Scan the Forge checkout and publish findings
@@ -22,8 +21,7 @@ jobs:
 
   dependencies:
     name: OSV dependency scan
-    runs-on: [self-hosted, forge-build]
-    image: forged-ci-osv:2.7.1
+    runs-on: [self-hosted, cocoon, linux, amd64, forge-osv]
     timeout-minutes: 15
     steps:
       - name: Check both lockfiles against the offline database
@@ -54,8 +52,7 @@ jobs:
 
   rust:
     name: Check the Rust workspace
-    runs-on: [self-hosted, forge-build]
-    image: forged-ci-rust:1.94.1-6ebca1154ef6
+    runs-on: [self-hosted, cocoon, linux, amd64, forge-rust]
     timeout-minutes: 20
     steps:
       - name: Validate server changes
@@ -72,7 +69,7 @@ jobs:
             exit 0
           fi
           mkdir backend/target
-          cp -a --no-preserve=ownership /opt/forge-target/debug backend/target/
+          mv /opt/forge-target/debug backend/target/
           set --
           if [ "${{ github.event_name }}" = merge_queue ] && git diff --no-renames --quiet HEAD^1 HEAD -- . ':(exclude)backend/apps' ':(exclude)backend/crates' ':(exclude)web' ':(exclude)docs'; then
             for manifest in backend/apps/*/Cargo.toml backend/crates/*/Cargo.toml; do
@@ -94,8 +91,7 @@ jobs:
 
   web:
     name: Check Web types and tests
-    runs-on: [self-hosted, forge-build]
-    image: forged-ci-web:node24-pnpm11.23.0
+    runs-on: [self-hosted, cocoon, linux, amd64, forge-web]
     timeout-minutes: 10
     steps:
       - name: Validate Web changes
@@ -107,12 +103,10 @@ jobs:
             exit 0
           fi
           cd web
-          store="$HOME/.pnpm-store"
           export XDG_CACHE_HOME="$HOME/.cache"
-          mkdir -p "$store" "$XDG_CACHE_HOME/pnpm"
-          cp -R /opt/forge-pnpm/store/. "$store/"
-          cp -R /opt/forge-pnpm/metadata/. "$XDG_CACHE_HOME/pnpm/"
-          pnpm install --frozen-lockfile --prefer-offline --fetch-timeout=300000 --store-dir "$store"
+          mkdir -p "$XDG_CACHE_HOME"
+          ln -s /opt/forge-pnpm/metadata "$XDG_CACHE_HOME/pnpm"
+          pnpm install --frozen-lockfile --offline --store-dir /opt/forge-pnpm/store
           pnpm build
           pnpm exec tsc -p e2e/tsconfig.json
           node --test e2e/tests/ai-stream.spec.ts e2e/tests/25-job-log-format.spec.ts

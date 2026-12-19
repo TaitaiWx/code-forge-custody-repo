@@ -1,0 +1,23 @@
+name: Verify Cocoon Windows
+
+on:
+  push:
+    branches: [ci/windows]
+
+jobs:
+  windows:
+    runs-on: [self-hosted, cocoon, windows, amd64, forge-windows]
+    timeout-minutes: 10
+    steps:
+      - name: Check Windows checkout and PowerShell
+        shell: pwsh
+        run: |
+          if (!$IsWindows -or (Get-Content .git/HEAD) -ne $env:FORGED_COMMIT) { throw 'Unexpected checkout' }
+          [Environment]::OSVersion.VersionString
+          $PSVersionTable.PSVersion.ToString()
+          (Get-FileHash backend/Cargo.lock).Hash | Set-Content cargo.sha256
+      - name: Verify persistent workspace
+        shell: pwsh
+        run: |
+          if ((Get-Content cargo.sha256) -ne (Get-FileHash backend/Cargo.lock).Hash) { throw 'Workspace changed' }
+          Get-Content cargo.sha256
