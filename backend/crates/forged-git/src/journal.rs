@@ -265,7 +265,11 @@ fn pending_filename(repo_id: i64, reference: &str) -> String {
     format!("{}{TRANSACTION_SUFFIX}", hex::encode(key))
 }
 
-pub(crate) fn lock_pending_ref(directory: &Path, name: &str, wait: bool) -> Result<Option<File>> {
+pub(crate) fn lock_pending_ref(
+    directory: &Path,
+    name: &str,
+    wait: bool,
+) -> Result<Option<JournalLock>> {
     let key = name
         .strip_suffix(TRANSACTION_SUFFIX)
         .filter(|key| key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()))
@@ -287,7 +291,7 @@ pub(crate) fn lock_pending_ref(directory: &Path, name: &str, wait: bool) -> Resu
             Err(error) => return Err(error.into()),
         }
     }
-    Ok(Some(lock))
+    Ok(Some(JournalLock(lock)))
 }
 
 pub(crate) fn pending_record(path: &Path, filename: &str) -> Result<Option<PendingRef>> {
@@ -461,11 +465,19 @@ pub(crate) fn new_event(
 }
 
 /// Keep the lock on the renamed inode until the caller finishes publication.
+pub(crate) struct JournalLock(pub(crate) File);
+
+impl Drop for JournalLock {
+    fn drop(&mut self) {
+        let _ = FileExt::unlock(&self.0);
+    }
+}
+
 pub(crate) fn persist_locked(
     directory: &Path,
     name: &str,
     record: &impl Serialize,
-) -> Result<File> {
+) -> Result<JournalLock> {
     stage_locked(directory, name, record)?.publish()
 }
 
@@ -475,12 +487,12 @@ pub(crate) struct StagedRecord {
 }
 
 impl StagedRecord {
-    pub(crate) fn publish(self) -> Result<File> {
+    pub(crate) fn publish(self) -> Result<JournalLock> {
         let directory = self
             .destination
             .parent()
             .context("missing Git journal directory")?;
-        let file = self.temporary.persist(&self.destination)?;
+        let file = JournalLock(self.temporary.persist(&self.destination)?);
         File::open(directory)?.sync_all()?;
         Ok(file)
     }
@@ -597,12 +609,20 @@ mod tests {
         );
         drop(staged);
         assert_eq!(dir.read_dir()?.count(), 0);
-        let published = super::stage_locked(dir, name, &43)?.publish()?;
+        let staged = super::stage_locked(dir, name, &43)?;
+        let inherited = staged.temporary.as_file().try_clone()?;
+        let published = staged.publish()?;
         assert_eq!(std::fs::read_to_string(&path)?, "43\n");
         let reader = std::fs::File::open(path)?;
-        assert!(fs2::FileExt::try_lock_exclusive(&reader).is_err());
+        assert_eq!(
+            fs2::FileExt::try_lock_exclusive(&reader)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::WouldBlock
+        );
         drop(published);
         fs2::FileExt::try_lock_exclusive(&reader)?;
+        drop(inherited);
         Ok(())
     }
 }

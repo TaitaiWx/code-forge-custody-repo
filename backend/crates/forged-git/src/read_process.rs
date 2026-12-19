@@ -797,7 +797,7 @@ pub struct GitProcess {
     temporary_directory: Option<TempDir>,
     receive_hooks: Option<ReceiveHooks>,
     receive_policy: Option<RepositoryReceivePolicyLock>,
-    publication_lock: Option<Arc<File>>,
+    publication_lock: Option<Arc<dyn Send + Sync>>,
     candidate_objects: Option<Arc<TempDir>>,
     source_verification: Option<Box<GitProcess>>,
     pack_slot: Option<SemaphorePermit<'static>>,
@@ -818,7 +818,7 @@ impl GitProcess {
         self.receive_hooks = Some(hooks);
     }
 
-    pub(crate) fn hold_publication_lock(&mut self, lock: Arc<File>) {
+    pub(crate) fn hold_publication_lock(&mut self, lock: Arc<impl Send + Sync + 'static>) {
         self.publication_lock = Some(lock);
     }
 
