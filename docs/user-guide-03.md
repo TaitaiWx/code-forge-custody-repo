@@ -150,6 +150,10 @@ jobs:
 
 #### Cocoon 依赖和容量
 
+本仓库的 [Debian 13 Runner](../resources/systemd/forged-runner@cocoon.service) 使用独立账号 `forge-vm`、KVM、systemd 254+ 的 CPU 委派和 `forge-debian13` 快照。以该账号在 `/var/lib/forge-cocoon` 下准备快照，运行目录为其下的 `run`。注册仓库级标签 `self-hosted,cocoon,linux,amd64,debian13`，将凭据保存在仅 root 可读的 `/etc/forged-runner/credentials/cocoon`。每次只运行一个 2 核、2 GiB 的无网卡客户机，适合离线作业，需要联网安装依赖或访问制品 API 的任务请选用可联网的执行器。
+
+从本仓库推送 `git push forge HEAD:refs/heads/ci/cocoon` 可触发[虚拟机验收](../.forge/workflows/cocoon.yaml)。两个作业依次校验提交、作业内状态保留和新克隆的文件隔离。该分支不触发部署。
+
 在 Linux CI 节点准备 Git、GNU Make、Rust、满足上游 go.mod 要求的 Go 工具链和 KVM。[依赖构建](../deps/cocoon/Makefile) 每次从 GitHub 获取对应仓库默认分支的最新提交，复用 Git 对象和 Go 缓存。拉取失败会停止构建。成功后可在 `deps/cocoon/.cache/bin/*.rev` 查看实际使用的提交。默认 Forge 构建不需要 Go。仅在专用构建机执行以下步骤。
 
 ```bash
