@@ -4,6 +4,7 @@ After=forged-agent.service
 Wants=forged-agent.service
 
 [Service]
+Slice=system.slice
 User=forge-vm
 SupplementaryGroups=kvm
 UMask=0077
