@@ -1,8 +1,8 @@
 use crate::exact_ref::{self, ExactRef};
 use crate::journal::{
-    JOURNAL_REFS, PENDING_PREFIX, PendingRef, ReceiveUpdate, ReceivedPush, TRANSACTION_SUFFIX,
-    confirm_missing, journal_open_options, lock_pending_ref, pending_record, promote_pending_ref,
-    symbolic_result, zero_oid,
+    JOURNAL_REFS, JournalLock, PENDING_PREFIX, PendingRef, ReceiveUpdate, ReceivedPush,
+    TRANSACTION_SUFFIX, confirm_missing, journal_open_options, lock_pending_ref, pending_record,
+    promote_pending_ref, symbolic_result, zero_oid,
 };
 use crate::read_process::{ReadRepository, command_for_path};
 use anyhow::{Context, Result, ensure};
@@ -222,7 +222,7 @@ where
         let Some(claim) = FileClaim::try_open(path)? else {
             return Ok(None);
         };
-        let event: ReceivedPush = serde_json::from_reader(BufReader::new(&claim.file))?;
+        let event: ReceivedPush = serde_json::from_reader(BufReader::new(&claim.file.0))?;
         event.validate()?;
         ensure!(
             repository_hint(&claim.path).is_none_or(|id| id == event.repo_id),
@@ -433,7 +433,7 @@ where
     .await?
 }
 
-fn transaction_claim(path: &Path) -> Result<Option<(File, PendingRef)>> {
+fn transaction_claim(path: &Path) -> Result<Option<(JournalLock, PendingRef)>> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -446,7 +446,7 @@ fn transaction_claim(path: &Path) -> Result<Option<(File, PendingRef)>> {
 
 struct FileClaim {
     path: PathBuf,
-    file: File,
+    file: JournalLock,
     metadata: Metadata,
 }
 
@@ -468,7 +468,7 @@ impl FileClaim {
         ensure!(metadata.is_file(), "invalid Git journal entry type");
         let claim = Self {
             path,
-            file,
+            file: JournalLock(file),
             metadata,
         };
         Ok(claim.is_current()?.then_some(claim))

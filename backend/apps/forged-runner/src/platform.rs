@@ -23,6 +23,8 @@ pub(super) struct Platform {
     pub os: String,
     pub arch: String,
     backend: Backend,
+    api_port: Option<u16>,
+    guest_exec: Option<PathBuf>,
 }
 
 enum Backend {
@@ -128,12 +130,17 @@ fn prefix(owner: &str) -> String {
     format!("forge-{}-", &owner[..16])
 }
 
-async fn owned(cli: &Path, owner: &str) -> Result<Vec<String>> {
+async fn machines(cli: &Path) -> Result<Vec<(String, Option<PathBuf>)>> {
     #[derive(serde::Deserialize)]
     #[serde(untagged)]
     enum Vm {
-        Mac { name: String },
-        Standard { config: Config },
+        Mac {
+            name: String,
+        },
+        Standard {
+            config: Config,
+            vsock_socket: Option<PathBuf>,
+        },
     }
     #[derive(serde::Deserialize)]
     struct Config {
@@ -146,14 +153,25 @@ async fn owned(cli: &Path, owner: &str) -> Result<Vec<String>> {
     .await??;
     ensure!(output.status.success(), "cannot list Cocoon environments");
     let entries: Option<Vec<Vm>> = serde_json::from_slice(&output.stdout)?;
-    let prefix = prefix(owner);
     Ok(entries
         .unwrap_or_default()
         .into_iter()
         .map(|v| match v {
-            Vm::Mac { name } => name,
-            Vm::Standard { config } => config.name,
+            Vm::Mac { name } => (name, None),
+            Vm::Standard {
+                config,
+                vsock_socket,
+            } => (config.name, vsock_socket),
         })
+        .collect())
+}
+
+async fn owned(cli: &Path, owner: &str) -> Result<Vec<String>> {
+    let prefix = prefix(owner);
+    Ok(machines(cli)
+        .await?
+        .into_iter()
+        .map(|(name, _)| name)
         .filter(|n| {
             n.strip_prefix(&prefix)
                 .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -162,7 +180,7 @@ async fn owned(cli: &Path, owner: &str) -> Result<Vec<String>> {
 }
 
 impl Platform {
-    pub fn new(mode: &str) -> Result<Self> {
+    pub fn new(mode: &str, config: &crate::RunnerConfig) -> Result<Self> {
         let (os, arch) = if mode == "shell" {
             (
                 env::consts::OS.to_owned(),
@@ -205,7 +223,32 @@ impl Platform {
                 || (arch == "arm64" && cfg!(target_arch = "aarch64")),
             "Cocoon requires the host CPU architecture"
         );
+        let api_port = if env::var_os("FORGED_RUNNER_VSOCK_API").is_some() {
+            let url = crate::client::parse_url(&config.server)?;
+            ensure!(
+                mode == "cocoon"
+                    && os == "linux"
+                    && setting("FORGED_RUNNER_VSOCK_API")? == "1"
+                    && config.job_api_url.is_empty()
+                    && url.host_str() == Some("127.0.0.1")
+                    && url.path() == "/"
+                    && url.scheme() == "http",
+                "vsock requires a local loopback Forge server and Linux Cocoon"
+            );
+            Some(url.port_or_known_default().context("missing Forge port")?)
+        } else {
+            None
+        };
+        let guest_exec = env::var_os("FORGED_RUNNER_GUEST_EXEC").map(PathBuf::from);
+        if let Some(path) = &guest_exec {
+            ensure!(
+                mode == "cocoon" && os == "linux" && path.is_absolute(),
+                "guest launcher requires Linux Cocoon and an absolute path"
+            );
+        }
         Ok(Self {
+            guest_exec,
+            api_port,
             target: format!("{mode},{os},{arch}"),
             os,
             arch,
@@ -286,6 +329,7 @@ impl Platform {
             format!("/tmp/{name}")
         };
         Guest {
+            bridge: tokio::task::JoinSet::new(),
             platform: self,
             name,
             root,
@@ -346,7 +390,7 @@ impl Platform {
     }
 
     pub async fn prepare(&self, owner: &str, scope: &str) -> Result<Guest<'_>> {
-        let guest = self.guest(owner, scope);
+        let mut guest = self.guest(owner, scope);
         if let Backend::Cocoon { cli, template, mac } = &self.backend {
             let mut cmd = vm_command(cli);
             cmd.args(["clone", "--name", &guest.name]);
@@ -361,6 +405,18 @@ impl Platform {
             control(cmd.arg(template))
                 .await
                 .context("clone Cocoon template")?;
+            if let Some(port) = self.api_port {
+                let mut path = machines(cli)
+                    .await?
+                    .into_iter()
+                    .find(|(name, _)| name == &guest.name)
+                    .and_then(|(_, socket)| socket)
+                    .context("missing Cocoon vsock")?
+                    .into_os_string();
+                path.push(format!("_{port}"));
+                let listener = tokio::net::UnixListener::bind(Path::new(&path))?;
+                guest.bridge.spawn(forward_api(listener, port));
+            }
             if mac.is_some() {
                 control(vm_command(cli).args(["start", &guest.name]))
                     .await
@@ -388,8 +444,27 @@ impl Platform {
     }
 }
 
+async fn forward_api(listener: tokio::net::UnixListener, port: u16) -> std::io::Result<()> {
+    let mut connections = tokio::task::JoinSet::new();
+    loop {
+        tokio::select! {
+            _ = connections.join_next(), if !connections.is_empty() => {}
+            result = listener.accept(), if connections.len() < 12 => {
+                let (mut guest,_) = result?;
+                connections.spawn(async move {
+                    let _ = timeout(Duration::from_secs(600), async {
+                        let mut server = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST,port)).await?;
+                        tokio::io::copy_bidirectional(&mut guest, &mut server).await
+                    }).await;
+                });
+            }
+        }
+    }
+}
+
 pub(super) struct Guest<'a> {
     pub platform: &'a Platform,
+    bridge: tokio::task::JoinSet<std::io::Result<()>>,
     name: String,
     pub root: String,
 }
@@ -408,7 +483,11 @@ impl Guest<'_> {
         let mut cmd = match &self.platform.backend {
             Backend::Cocoon { cli, mac: None, .. } => {
                 let mut cmd = vm_command(cli);
-                cmd.args(["exec", "-i", &self.name, "--"]).args(args);
+                cmd.args(["exec", "-i", &self.name, "--"]);
+                if let Some(exec) = &self.platform.guest_exec {
+                    cmd.arg(exec);
+                }
+                cmd.args(args);
                 cmd
             }
             Backend::Ssh(_, ssh) | Backend::Cocoon { mac: Some(ssh), .. } => {
@@ -545,6 +624,31 @@ if ($null -ne $LASTEXITCODE) {exit $LASTEXITCODE}"#);
 }
 
 impl Guest<'_> {
+    pub async fn manifest(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
+        use tokio::io::AsyncReadExt;
+        ensure!(
+            self.platform.isolated() && self.platform.os == "linux",
+            "signing requires Linux Cocoon"
+        );
+        let mut child = self
+            .command(&["cat", &format!("{}/checkout/{path}/SHA256SUMS", self.root)])
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut manifest = Vec::new();
+        child
+            .stdout
+            .take()
+            .context("missing guest stdout")?
+            .take(limit + 1)
+            .read_to_end(&mut manifest)
+            .await?;
+        ensure!(
+            manifest.len() as u64 <= limit && child.wait().await?.success(),
+            "cannot read guest manifest"
+        );
+        Ok(manifest)
+    }
+
     pub fn unix_cache(&self) -> Command {
         self.command(&["sh", "-eu", "-s"])
     }

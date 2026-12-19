@@ -87,7 +87,7 @@ impl Runner {
         {
             bail!("container policy cannot be applied to a platform executor");
         }
-        let platform = platform::Platform::new(mode)?;
+        let platform = platform::Platform::new(mode, &config)?;
         Self::configure(config, token, false, Executor::Platform(Box::new(platform)))
     }
 

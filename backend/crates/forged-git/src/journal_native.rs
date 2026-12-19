@@ -4,7 +4,6 @@ use super::{
     stage_locked, valid_object_id, valid_ref_name, zero_oid,
 };
 use anyhow::{Context, Result, ensure};
-use std::fs::File;
 use std::path::Path;
 
 pub(crate) fn stage_direct_intent(
@@ -23,7 +22,11 @@ pub(crate) fn stage_direct_intent(
 }
 
 impl StagedRecord {
-    pub(crate) fn publish_direct(self, repository: &Path, event: &ReceivedPush) -> Result<File> {
+    pub(crate) fn publish_direct(
+        self,
+        repository: &Path,
+        event: &ReceivedPush,
+    ) -> Result<super::JournalLock> {
         let target = &event.updates[0];
         let directory = self
             .destination

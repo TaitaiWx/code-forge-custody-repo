@@ -676,7 +676,13 @@ impl Worker {
                         )
                         .await?;
                     if code == 0 {
-                        crate::signing::publish(&self.client, job, &workspace, &plan.steps).await?;
+                        crate::signing::publish(
+                            &self.client,
+                            job,
+                            crate::signing::Source::Local(&workspace),
+                            &plan.steps,
+                        )
+                        .await?;
                     }
                     return Ok(code);
                 }
@@ -711,6 +717,17 @@ impl Worker {
                     &mut cache,
                 )
                 .await?;
+            if code == 0
+                && let Pod::Guest(guest) = remote
+            {
+                crate::signing::publish(
+                    &self.client,
+                    job,
+                    crate::signing::Source::Guest(guest),
+                    &plan.steps,
+                )
+                .await?;
+            }
             if code == 0
                 && let Some(cache) = &mut cache
             {

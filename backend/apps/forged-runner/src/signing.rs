@@ -11,7 +11,12 @@ use reqwest::StatusCode;
 use std::{env, io::Read, path::Path, process::Stdio};
 use tokio::{io::AsyncWriteExt, process::Command};
 
-pub async fn publish(client: &Client, job: &Job, workspace: &Path, steps: &[Step]) -> Result<()> {
+pub enum Source<'a> {
+    Local(&'a Path),
+    Guest(&'a crate::platform::Guest<'a>),
+}
+
+pub async fn publish(client: &Client, job: &Job, source: Source<'_>, steps: &[Step]) -> Result<()> {
     if job.trigger != "push" || !matches!(job.git_ref.as_str(), "main" | "refs/heads/main") {
         return Ok(());
     }
@@ -41,16 +46,23 @@ pub async fn publish(client: &Client, job: &Job, workspace: &Path, steps: &[Step
                     .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
             "invalid signed artifact"
         );
-        let dir = Dir::open_ambient_dir(workspace, ambient_authority())?;
-        let file = dir.open_with(
-            format!("{path}/SHA256SUMS"),
-            OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK),
-        )?;
-        ensure!(file.metadata()?.is_file(), "missing checksum manifest");
-        let mut manifest = Vec::new();
-        file.take((2 << 20) + 1).read_to_end(&mut manifest)?;
+        const LIMIT: u64 = 2 << 20;
+        let manifest = match source {
+            Source::Guest(guest) => guest.manifest(path, LIMIT).await?,
+            Source::Local(workspace) => {
+                let dir = Dir::open_ambient_dir(workspace, ambient_authority())?;
+                let file = dir.open_with(
+                    format!("{path}/SHA256SUMS"),
+                    OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK),
+                )?;
+                ensure!(file.metadata()?.is_file(), "missing checksum manifest");
+                let mut manifest = Vec::new();
+                file.take(LIMIT + 1).read_to_end(&mut manifest)?;
+                manifest
+            }
+        };
         ensure!(
-            (1..=2 << 20).contains(&manifest.len()),
+            (1..=LIMIT as usize).contains(&manifest.len()),
             "invalid manifest size"
         );
         let key = Path::new(
