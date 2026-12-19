@@ -112,6 +112,65 @@ unset runner_token
 
 工作目录应固定、私有，并可由 Runner 进程写入。默认使用 Docker 串行执行。Docker 和 Kubernetes 模式可用 `--concurrency N` 设置每进程的并发作业上限（1–64），按可用内存和 CPU 配置。Docker 由 Runner 管理员通过 `FORGED_RUNNER_DOCKER_CPU_MILLIS` 和 `FORGED_RUNNER_DOCKER_MEMORY_MIB` 限制每个作业的 CPU 和内存，默认 2000 毫核、2048 MiB。主容器与服务容器均分作业预算，向下取整。每个容器至少需要 10 毫核和 6 MiB，预算不足时拒绝启动。带数据库等服务的作业应按容器数和单容器峰值设置预算。作业独享工作区和容器，同一宿主机只运行同一信任域的任务。Shell 和 `--once` 仅允许串行。多个进程使用各自的工作目录和凭据。系统支持实例级、组织级和仓库级 Runner，领单按范围和作业标签匹配。[Runner API](api-04.md#ci-与-runner)
 
+### 跨平台执行器
+
+先更新 Forge 服务端，再注册专用的 Runner。注册标签和工作流的 `runs-on` 都要包含 `self-hosted`、执行器、系统和架构。每种目标使用独立的凭据和工作目录。工具链标签由管理员按实际镜像填写。工作流不能指定 SSH 地址、虚拟机模板、`image` 或 `services`。
+
+| 执行器 | 注册标签示例 | 运行位置 |
+|---|---|---|
+| `shell` | `self-hosted,shell,linux,amd64` | CI 机非 root 服务账号，自动识别本机系统与架构 |
+| `ssh` | `self-hosted,ssh,windows,amd64` | Linux Runner 通过 OpenSSH 调用 Windows 宿主机 |
+| `cocoon` | `self-hosted,cocoon,windows,amd64` | Linux KVM 节点从快照克隆虚拟机，用 vsock 执行 |
+| `cocoon` | `self-hosted,cocoon,macos,amd64` | 独立 cocoon-macos 引擎，从关机模板克隆，经 SSH 执行 |
+
+Shell 和 SSH 只接受仓库级 Runner。设置 `FORGED_RUNNER_TRUSTED_REPO_ID` 匹配注册仓库，串行执行。仅开放默认分支的 push，要求精确同名保护规则、强制 PR、至少一次审批、禁止强推和删除。请使用专用低权限账号，作业能访问该账号有权读取的资源。PR 和合并队列应使用隔离执行器。
+
+例如在 CI 机上注册 Windows SSH 目标，沿用上面的注册请求，将标签改为 `["self-hosted","ssh","windows","amd64"]`。先在 Runner 账号的 SSH 配置中设置别名、用户、密钥和已核验的主机公钥。Windows 需启用 OpenSSH，安装 PowerShell 7.4+、tar.exe 和构建工具，并允许该账号写入 `C:/ForgeJobs`。
+
+```bash
+FORGED_RUNNER_TRUSTED_REPO_ID=42 FORGED_RUNNER_SSH_HOST=ci-windows \
+FORGED_RUNNER_OS=windows FORGED_RUNNER_ARCH=amd64 \
+./forged-runner --executor ssh --server "$FORGED" --token-file ./runner.token \
+  --work-dir /var/lib/forged-runner/windows --job-api-url "$JOB_API"
+```
+
+```yaml
+on:
+  push:
+    branches: [main]
+jobs:
+  windows:
+    runs-on: [self-hosted, ssh, windows, amd64]
+    steps:
+      - run: dotnet build -c Release
+        shell: pwsh
+```
+
+`JOB_API` 是执行环境能访问的 Forge 地址，用于上传下载制品。远程 Windows 默认用 `pwsh`，Linux 和 macOS 用 `sh` 或 `bash`。源码已检出，支持 LFS 选择、缓存、制品和日志脱敏。新执行器的 `setup-*` 校验已装工具和指定的数字版本，工具链随模板维护。
+
+#### Cocoon 依赖和容量
+
+在 Linux CI 节点准备 Git、GNU Make、Rust、满足上游 go.mod 要求的 Go 工具链和 KVM。[依赖构建](../deps/cocoon/Makefile) 每次从 GitHub 获取对应仓库默认分支的最新提交，复用 Git 对象和 Go 缓存。拉取失败会停止构建。成功后可在 `deps/cocoon/.cache/bin/*.rev` 查看实际使用的提交。默认 Forge 构建不需要 Go。仅在专用构建机执行以下步骤。
+
+```bash
+make runner-cocoon
+sudo make -C deps/cocoon install
+cocoon-check
+```
+
+按 [Cocoon 宿主要求](https://github.com/cocoonstack/cocoon/blob/HEAD/docs/install.md) 准备虚拟化引擎、固件和网络。将 `/usr/local/lib/forge/guest` 中对应的 Agent 装到客户机并启动，确认有 vsock、tar、构建工具和到 Forge 的网络，再保存干净快照。快照应安排克隆后的网络和时间同步。Runner 账号需要对专用 Cocoon 实例的操作权限。模板中不要保留密钥或登录会话。
+
+```bash
+FORGED_RUNNER_OS=windows FORGED_RUNNER_ARCH=amd64 \
+FORGED_RUNNER_TEMPLATE=win-build FORGED_RUNNER_VM_POOL=/var/lib/forged-runner/pool \
+./forged-runner --executor cocoon --server "$FORGED" --token-file ./vm.token \
+  --work-dir /var/lib/forged-runner/vm --job-api-url "$JOB_API"
+```
+
+工作流将上例的 `ssh` 换成 `cocoon`。Linux 快照使用 `FORGED_RUNNER_OS=linux` 和对应标签。macOS 仅在符合许可的 x86_64 Linux/KVM 节点另行使用 `make runner-cocoon-macos` 和 `sudo make -C deps/cocoon install-macos`，按 [上游要求](https://github.com/cocoonstack/cocoon-macos/blob/HEAD/docs/install.md) 准备固件、QEMU 和关机模板。设置 `FORGED_RUNNER_OS=macos`、`FORGED_RUNNER_SSH_HOST` 及专用的 `FORGED_RUNNER_MACOS_PORT`，主机固定为回环地址，须预先核验 SSH 主机公钥。此模式串行执行。
+
+同机各虚拟机 Runner 使用同一服务账号、同一个已创建的私有 `FORGED_RUNNER_VM_POOL` 目录和一致的 `FORGED_RUNNER_VM_SLOTS`（默认 1）。目录应与虚拟机磁盘同卷。省略时仅共享工作目录内的锁。各进程仍受 `--concurrency` 限制。按模板填写 `FORGED_RUNNER_VM_CPUS`（4）、`FORGED_RUNNER_VM_MEMORY_MIB`（8192）、`FORGED_RUNNER_VM_DISK_MIB`（20480），用 `FORGED_RUNNER_VM_RESERVE_MIB`（4096）预留宿主内存。这些是领取任务前的资源预算，实际规格由模板决定。Docker 和其他宿主进程不占用虚拟机槽位。
+
 ### Kubernetes 执行器
 
 为独立 Runner 配置固定的 `KUBECONFIG` 和专用命名空间。建议单独注册带 `kubernetes` 标签的 Runner，工作流使用 `runs-on: [self-hosted, kubernetes]`。Runner 启动时用 [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/) 检查该命名空间下 `pods` 的 `get/list/watch/create/delete` 和 `pods/exec` 的 `get/create` 权限。通过命名空间配额和 NetworkPolicy 控制作业总资源和网络访问，允许访问所需的 DNS、Forge 和依赖源。

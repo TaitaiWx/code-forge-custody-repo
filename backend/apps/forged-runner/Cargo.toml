@@ -8,6 +8,7 @@ version.workspace = true
 forged-concurrency.workspace = true
 anyhow = "1"
 aho-corasick = "1"
+base64 = "0.22"
 cap-std = "3"
 flate2 = "1"
 fs2 = "0.4"

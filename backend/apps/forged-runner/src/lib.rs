@@ -6,6 +6,7 @@ mod docker;
 mod kubernetes;
 mod lfs;
 pub use lfs::pointer as lfs_pointer;
+mod platform;
 mod resources;
 mod service_options;
 mod shell;
@@ -76,6 +77,18 @@ impl Runner {
 
     pub fn local_docker(config: RunnerConfig, token: &str) -> Result<Self> {
         Self::docker(config, token, true)
+    }
+
+    pub fn platform(config: RunnerConfig, token: &str, mode: &str) -> Result<Self> {
+        if !config.network_mode.is_empty()
+            || !config.service_port_bind.is_empty()
+            || !config.allowed_registries.is_empty()
+            || config.require_image_digest
+        {
+            bail!("container policy cannot be applied to a platform executor");
+        }
+        let platform = platform::Platform::new(mode)?;
+        Self::configure(config, token, false, Executor::Platform(Box::new(platform)))
     }
 
     pub fn local_shell(config: RunnerConfig, token: &str) -> Result<Self> {

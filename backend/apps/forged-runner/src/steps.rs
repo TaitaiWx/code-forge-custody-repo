@@ -22,7 +22,6 @@ use crate::{
     client::{Job, Values},
     conditions,
     docker::DockerExecutor,
-    kubernetes::KubernetesExecutor,
     shell::ShellJob,
     worker::{JobLogger, Worker},
     workflow::{self, Plan, Step},
@@ -37,7 +36,7 @@ pub(super) fn valid_env_name(key: &str) -> bool {
 
 pub(super) enum StepTarget<'a> {
     Docker(&'a DockerExecutor, &'a crate::docker::DockerJob),
-    Kubernetes(&'a KubernetesExecutor, &'a str),
+    Remote(Pod<'a>),
     Shell(&'a ShellJob),
 }
 
@@ -47,14 +46,17 @@ impl StepTarget<'_> {
             Self::Docker(..) => base
                 .replacen("://127.0.0.1", "://host.docker.internal", 1)
                 .replacen("://localhost", "://host.docker.internal", 1),
-            Self::Shell(_) | Self::Kubernetes(..) => base.to_owned(),
+            Self::Remote(_) | Self::Shell(_) => base.to_owned(),
         }
     }
 
     fn home(&self, cache: Option<&Cache>) -> Option<String> {
         match self {
             Self::Docker(..) => cache.map(|cache| cache.container_home().to_owned()),
-            Self::Kubernetes(..) => Some(cache.map_or_else(|| "/tmp".into(), Cache::pod_home)),
+            Self::Remote(Pod::Kubernetes(..)) => {
+                Some(cache.map_or_else(|| "/tmp".into(), Cache::pod_home))
+            }
+            Self::Remote(Pod::Guest(g)) => Some(g.home(cache)),
             Self::Shell(job) => Some(cache.map_or_else(
                 || job.home().to_string_lossy().into_owned(),
                 |cache| cache.host_home().to_string_lossy().into_owned(),
@@ -96,6 +98,26 @@ impl Worker {
         .map(|(key, value)| (key.into(), value))
         .collect();
 
+        if let crate::worker::Executor::Platform(platform) = &self.executor {
+            env.insert(
+                "RUNNER_OS".into(),
+                match platform.os.as_str() {
+                    "macos" => "macOS",
+                    "windows" => "Windows",
+                    _ => "Linux",
+                }
+                .into(),
+            );
+            env.insert(
+                "RUNNER_ARCH".into(),
+                if platform.arch == "amd64" {
+                    "X64"
+                } else {
+                    "ARM64"
+                }
+                .into(),
+            );
+        }
         env.extend(plan.env.clone());
         let expanded = plan
             .env
@@ -171,7 +193,7 @@ impl Worker {
                     .collect();
                 if let Some(cache) = cache {
                     let pod = match target {
-                        StepTarget::Kubernetes(kube, name) => Some(Pod(kube, name)),
+                        StepTarget::Remote(remote) => Some(remote),
                         _ => None,
                     };
                     let message = cache.restore(&self.client, job, step, &with, pod).await;
@@ -206,13 +228,26 @@ impl Worker {
         logger: &mut JobLogger<'_>,
     ) -> Result<i32> {
         let directory = within_checkout(&resolve(&step.working_directory))?;
+        let windows = matches!(target,StepTarget::Remote(Pod::Guest(g)) if g.windows());
+        ensure!(
+            !windows
+                || (!directory.to_string_lossy().contains(['\\', ':'])
+                    && directory
+                        .iter()
+                        .all(|c| !c.to_string_lossy().ends_with(['.', ' ']))),
+            "invalid Windows working directory"
+        );
         let shell = if step.shell.is_empty() {
-            "sh"
+            if windows { "pwsh" } else { "sh" }
         } else {
             &step.shell
         };
         ensure!(
-            matches!(shell, "sh" | "bash"),
+            if windows {
+                shell == "pwsh"
+            } else {
+                matches!(shell, "sh" | "bash")
+            },
             "unsupported step shell {shell:?}"
         );
         let mut env = env.clone();
@@ -228,7 +263,7 @@ impl Worker {
         );
 
         match target {
-            StepTarget::Kubernetes(kube, pod) => {
+            StepTarget::Remote(Pod::Kubernetes(kube, pod)) => {
                 kube.run_step(pod, &directory, shell, script, &env, logger)
                     .await
             }
@@ -236,6 +271,9 @@ impl Worker {
                 docker
                     .run_step(container, &directory, shell, script, &env, logger)
                     .await
+            }
+            StepTarget::Remote(Pod::Guest(g)) => {
+                g.run_step(&directory, shell, script, &env, logger).await
             }
             StepTarget::Shell(job) => job.run_step(&directory, shell, script, &env, logger).await,
         }

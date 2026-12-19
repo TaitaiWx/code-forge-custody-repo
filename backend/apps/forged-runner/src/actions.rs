@@ -98,7 +98,8 @@ NV=__VERSION__
 case "$NV" in lts) NV=20 ;; latest) NV=22 ;; esac
 echo "forged: installing Node $NV"
 curl -fsSL "https://nodejs.org/dist/latest-v${NV%%.*}.x/" >/tmp/idx
-TAR=$(grep -oE "node-v${NV%%.*}[^\"]*linux-x64.tar.xz" /tmp/idx | head -1)
+ARCH=$(uname -m); case "$ARCH" in x86_64) ARCH=x64;; aarch64|arm64) ARCH=arm64;; *) exit 1;; esac
+TAR=$(grep -oE "node-v${NV%%.*}[^\"]*linux-${ARCH}.tar.xz" /tmp/idx | head -1)
 curl -fsSL "https://nodejs.org/dist/latest-v${NV%%.*}.x/${TAR}" -o /tmp/node.tar.xz
 tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1
 node --version
@@ -189,4 +190,101 @@ echo "forged: downloaded artifact ${NAME} → $DEST"
         }
         Builtin::Cache => return None,
     })
+}
+
+pub(super) fn native_steps(steps: &mut [crate::workflow::Step], os: &str) -> anyhow::Result<()> {
+    let windows = os == "windows";
+    for step in steps {
+        let Some(action) = Builtin::parse(&step.uses) else {
+            continue;
+        };
+        let setup = match action {
+            Builtin::SetupNode => Some(("node --version", "node-version")),
+            Builtin::SetupGo => Some(("go version", "go-version")),
+            Builtin::SetupPython => Some((
+                if windows {
+                    "python --version"
+                } else {
+                    "python3 --version"
+                },
+                "python-version",
+            )),
+            Builtin::SetupJava => Some(("java -version", "java-version")),
+            _ => None,
+        };
+        if let Some((command, key)) = setup {
+            let version = step
+                .with
+                .get(key)
+                .map_or("", String::as_str)
+                .trim()
+                .trim_start_matches('v')
+                .trim_end_matches(".x");
+            anyhow::ensure!(
+                version.is_empty()
+                    || version
+                        .split('.')
+                        .all(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())),
+                "native setup requires a numeric version in {key}"
+            );
+            if version.is_empty() {
+                step.run = command.into();
+                continue;
+            }
+            if windows {
+                let pattern = version.replace('.', r"\.");
+                step.run = format!(
+                    r#"$v=(& {command} 2>&1 | Out-String)
+Write-Output $v
+if ($LASTEXITCODE -ne 0 -or $v -notmatch '(?<![\d.]){pattern}(?!\d)') {{throw 'Required toolchain {version} missing from image'}}"#
+                );
+            } else {
+                let pattern = version.replace('.', r"\.");
+                step.run = format!(
+                    "version=$({command} 2>&1)\nprintf '%s\\n' \"$version\"\nprintf '%s\\n' \"$version\" | grep -Eq '(^|[^0-9.]){pattern}([^0-9]|$)' || exit 1"
+                );
+            }
+        } else if windows {
+            match action {
+                Builtin::UploadArtifact | Builtin::DownloadArtifact => {
+                    let upload = matches!(action, Builtin::UploadArtifact);
+                    let name = step.with.get("name").map_or("artifact", String::as_str);
+                    anyhow::ensure!(!name.is_empty(), "artifact name is required");
+                    let name = path_escape(name);
+                    let path = step
+                        .with
+                        .get("path")
+                        .map_or(".", String::as_str)
+                        .replace('\'', "''");
+                    let operation = if upload {
+                        r#"$item=Get-Item -LiteralPath $path
+if ($item.PSIsContainer) {tar.exe -czf $tmp -C $item.FullName .}
+else {tar.exe -czf $tmp -C $item.DirectoryName ('./'+$item.Name)}
+if ($LASTEXITCODE) {throw 'artifact pack failed'}
+Invoke-RestMethod -Method Put -Headers $headers -InFile $tmp -Uri "$env:FORGED_API_URL/api/ci/artifacts/$name""#
+                    } else {
+                        r#"New-Item -ItemType Directory -Path $path -Force | Out-Null
+Invoke-RestMethod -Headers $headers -OutFile $tmp -Uri "$env:FORGED_API_URL/api/ci/artifacts/download/by-name/$name"
+tar.exe -xzf $tmp -C $path
+if ($LASTEXITCODE) {throw 'artifact extract failed'}"#
+                    };
+                    step.run = format!(
+                        r#"$name='{name}'
+$path='{path}'
+$headers=@{{Authorization="Bearer $env:FORGED_JOB_TOKEN"}}
+$tmp=[IO.Path]::GetTempFileName()
+try {{
+{operation}
+}} finally {{Remove-Item -LiteralPath $tmp -Force}}"#
+                    );
+                }
+                Builtin::Checkout => anyhow::ensure!(
+                    uses_workspace(step),
+                    "Windows checkout requires the default workspace"
+                ),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
 }

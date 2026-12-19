@@ -62,6 +62,12 @@ impl Workflow {
                 "invalid job configuration or expanded job limit exceeded",
             );
         };
+        if jobs
+            .iter()
+            .any(|j| j.labels.split(',').any(|s| matches!(s, "shell" | "ssh")))
+        {
+            return MergeQueueWorkflow::Invalid("host executors cannot validate merge queues");
+        }
         if from_fork
             && jobs
                 .iter()
@@ -246,7 +252,13 @@ impl Workflow {
                     (None, normalized_labels(values.iter().map(String::as_str)))
                 }
             };
-            let default_image = runs_on
+            let target = forged_store::Runner::target_labels(&labels).ok()?;
+            if target.is_some() && (!job.services.is_empty() || !job.image.is_empty()) {
+                return None;
+            }
+            let default_image = target
+                .as_deref()
+                .or(runs_on)
                 .or_else(|| labels.first().map(String::as_str))
                 .unwrap_or_default();
             let labels = labels.join(",");

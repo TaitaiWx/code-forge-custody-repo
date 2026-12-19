@@ -12,7 +12,7 @@ Forge 是面向内部团队的自托管代码平台，提供 Git 仓库、代码
   Star/Watch、Webhook(重试 + 死信,Slack/钉钉/飞书格式)、commit 签名验证、Org + 子组、
   GitHub 组织批量导入、codeload 兼容的源码 tarball(pnpm/npm 依赖直接可用)。
 - **CI/CD**:兼容 GitHub Actions YAML 子集(也支持 `.forge/workflow.yaml`)、Docker/exec 执行、
-  矩阵、`needs`、service 容器、手动 job、部署审批、独立 Docker Runner、缓存、制品、加密 secrets、
+  矩阵、`needs`、service 容器、手动 job、部署审批、[Docker、Kubernetes、Shell、SSH 和 Cocoon 执行器](docs/user-guide-03.md#跨平台执行器)、缓存、制品、加密 secrets、
   日志 SSE 流式、定时调度、硬超时，以及依赖和静态扫描报告与合并门槛。
 - **包仓库**:Docker(OCI)、npm、Maven、PyPI。
 - **系统管理**:运行时统计、磁盘 top-N、CI 队列、实时日志、备份(定时/加密/异地镜像/完整性校验)、

@@ -26,7 +26,10 @@ struct Args {
 }
 
 const HELP: &str = "Usage: forged-runner [options]
-  --executor MODE               docker (default) or kubernetes (FORGED_RUNNER_EXECUTOR)
+  --executor MODE               docker (default), kubernetes, shell, ssh or cocoon (FORGED_RUNNER_EXECUTOR)
+  Platform runners use FORGED_RUNNER_OS and FORGED_RUNNER_ARCH (auto for shell).
+  Host shell and SSH require FORGED_RUNNER_TRUSTED_REPO_ID.
+  SSH uses FORGED_RUNNER_SSH_HOST. Cocoon uses FORGED_RUNNER_TEMPLATE.
   --kubernetes-namespace NAME   Required job namespace (FORGED_RUNNER_KUBERNETES_NAMESPACE)
   --kubernetes-cpu-millis N     CPU per container in millicores (default 2000)
   --kubernetes-memory-mib N     Memory per container in MiB (default 2048)
@@ -217,12 +220,13 @@ async fn run() -> Result<()> {
         shutdown_grace: args.shutdown_grace,
     };
     let worker = match args.executor.as_str() {
-        "docker" if args.kubernetes.is_some() => {
+        mode if mode != "kubernetes" && args.kubernetes.is_some() => {
             bail!("Kubernetes options require --executor kubernetes")
         }
         "docker" => Runner::external(config, &token)?,
         "kubernetes" => Runner::kubernetes(config, &token, args.kubernetes.unwrap_or_default())?,
-        _ => bail!("executor must be docker or kubernetes"),
+        mode @ ("shell" | "ssh" | "cocoon") => Runner::platform(config, &token, mode)?,
+        _ => bail!("unknown executor"),
     };
     let mut sigterm = signal(SignalKind::terminate())?;
     let shutdown = CancellationToken::new();
