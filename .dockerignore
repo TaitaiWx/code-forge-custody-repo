@@ -3,6 +3,7 @@
 web/dist
 web/tsconfig.tsbuildinfo
 backend/target
+deps/cocoon/.cache
 backend/tests/
 forge
 forged

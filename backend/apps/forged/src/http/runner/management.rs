@@ -150,6 +150,22 @@ async fn create(State(state): State<Management>, request: Request) -> Result<Res
         req.org_id,
     )?;
 
+    let normalized = labels
+        .iter()
+        .map(|label| forged_store::normalize_runner_label(label))
+        .collect::<Vec<_>>();
+    let target = Runner::target_labels(&normalized).map_err(|_| {
+        api_error(
+            StatusCode::BAD_REQUEST,
+            "expected self-hosted, one executor, OS and architecture",
+        )
+    })?;
+    if target.is_some_and(|s| !s.starts_with("cocoon,")) && scope.repo_id.is_none() {
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "host runners require repository scope",
+        ));
+    }
     state.check_creation_access(&actor, &scope).await?;
     let _policy = if let Some(repo_id) = scope.repo_id {
         let held = lock_repository_merge_queue(&state.repositories, repo_id, POLICY_LOCK_TIMEOUT)

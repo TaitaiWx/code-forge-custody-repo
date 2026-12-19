@@ -113,6 +113,10 @@ impl Cache {
         })
     }
 
+    pub fn home_name(&self) -> &str {
+        &self.home
+    }
+
     pub fn container_home(&self) -> &str {
         &self.container_home
     }
@@ -148,10 +152,17 @@ impl Cache {
         }
 
         let request = {
-            let image = job.image.clone();
+            let image = match pod {
+                Some(Pod::Guest(g)) => g.platform.cache_scope(),
+                _ => job.image.clone(),
+            };
             let workspace = self.workspace.clone();
             let with = with.clone();
-            let container = self.container;
+            let os = match pod {
+                Some(Pod::Guest(guest)) => guest.platform.os.clone(),
+                _ if self.container => "linux".to_string(),
+                _ => std::env::consts::OS.to_string(),
+            };
             timeout(MOTION_LIMIT, async {
                 let arch = match pod {
                     Some(pod) => pod.arch().await?,
@@ -167,7 +178,7 @@ impl Cache {
                     let workspace = snapshot
                         .as_ref()
                         .map_or(workspace.as_path(), |dir| dir.path());
-                    build_request(workspace, &image, &with, container, &arch, &cancel)
+                    build_request(workspace, &image, &with, &os, &arch, &cancel)
                 })
                 .await
             })
@@ -316,7 +327,7 @@ fn build_request(
     workspace: &Path,
     image: &str,
     with: &Values,
-    container: bool,
+    os: &str,
     arch: &str,
     cancel: &CancellationToken,
 ) -> Result<CacheRequest> {
@@ -354,13 +365,7 @@ fn build_request(
         "386" => "X86".into(),
         other => other.to_ascii_uppercase(),
     };
-    let os = if container {
-        "linux"
-    } else if std::env::consts::OS == "macos" {
-        "darwin"
-    } else {
-        std::env::consts::OS
-    };
+    let os = if os == "macos" { "darwin" } else { os };
     let runner_os = match os {
         "linux" => "Linux",
         "darwin" => "macOS",

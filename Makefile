@@ -130,3 +130,10 @@ runner:
 agent:
 	$(RUST_BUILD) --package forged-agent
 	install -m 0755 "$(RUST_BIN_DIR)/forged-agent" "$(ROOT)/forged-agent"
+
+.PHONY: runner-cocoon runner-cocoon-macos
+runner-cocoon: runner
+	$(MAKE) -C deps/cocoon all
+
+runner-cocoon-macos: runner
+	$(MAKE) -C deps/cocoon macos

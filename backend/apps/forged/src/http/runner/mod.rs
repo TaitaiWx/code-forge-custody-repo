@@ -176,6 +176,10 @@ async fn claim(
     let sha256 = headers
         .get(SHA256_SOURCE_HEADER)
         .is_some_and(|value| value == "1");
+    let target = headers
+        .get("x-forge-execution-target")
+        .map(|v| v.to_str().unwrap_or("invalid"))
+        .unwrap_or_default();
     let supported_service_level = match headers
         .get(SERVICE_LEVEL_HEADER)
         .and_then(|value| value.to_str().ok())
@@ -193,6 +197,23 @@ async fn claim(
     let job = loop {
         let runner = state.authenticate(&headers).await?;
         state.allow_mutation().await?;
+        if runner.executor == "external" {
+            let trusted = headers
+                .get("x-forge-trusted-repo")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.parse::<i64>().ok());
+            if !runner.accepts_target(target)
+                || (matches!(runner.execution_target(), Some("shell" | "ssh"))
+                    && runner.repo_id != trusted)
+            {
+                let error = Json(
+                    json!({"error":"runner target does not match registered labels or repository scope"}),
+                );
+                return Err(private_response(
+                    (StatusCode::FORBIDDEN, error).into_response(),
+                ));
+            }
+        }
         if runner.poll_heartbeat_due()
             && !state
                 .store
@@ -257,6 +278,7 @@ async fn claim(
                 "matrix_key": job.matrix_key,
                 "runner_service_level": job.runner_service_level,
                 "labels": job.labels,
+                "execution_target": target,
                 "pipeline_id": job.pipeline_id,
                 "repo_id": job.repo_id,
                 "repo": {"owner": job.repo_owner, "name": job.repo_name},

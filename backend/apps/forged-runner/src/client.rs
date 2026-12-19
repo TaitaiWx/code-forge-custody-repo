@@ -26,6 +26,8 @@ pub struct Job {
     pub id: i64,
     pub pipeline_id: i64,
     pub name: String,
+    pub execution_target: String,
+    pub labels: Vec<String>,
     pub image: String,
     pub matrix_key: String,
     #[serde(default)]
@@ -156,10 +158,18 @@ impl Client {
         hash.finalize().into()
     }
 
+    pub async fn heartbeat(&self) -> Result<()> {
+        let request = self.request(Method::POST, "/api/runners/heartbeat", None);
+        let response = send(request, &[StatusCode::OK]).await?;
+        let _: serde_json::Value = decode(response, 1 << 20).await?;
+        Ok(())
+    }
+
     pub async fn claim(
         &self,
         service_level: ServiceLevel,
         wait: bool,
+        target: Option<&crate::platform::Platform>,
     ) -> Result<(Option<Job>, bool)> {
         #[derive(Deserialize)]
         struct Claim {
@@ -174,6 +184,12 @@ impl Client {
                 "X-Forge-CI-Service-Level",
                 (service_level as i32).to_string(),
             );
+        if let Some(platform) = target {
+            request = request.header("X-Forge-Execution-Target", platform.target.as_str());
+            if let Some(id) = platform.trusted_repo() {
+                request = request.header("X-Forge-Trusted-Repo", id.to_string());
+            }
+        }
         if wait {
             request = request.header("Prefer", "wait=2");
         }

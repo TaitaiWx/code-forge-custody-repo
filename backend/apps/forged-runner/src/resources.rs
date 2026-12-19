@@ -23,8 +23,8 @@ fn sample_offset(owner: &str) -> Result<Duration> {
 }
 
 impl Admission {
-    pub fn new(maximum: usize, docker: bool, owner: &str, group: Option<PathBuf>) -> Result<Self> {
-        let minimum = if cfg!(target_os = "linux") && docker && maximum > 1 {
+    pub fn new(maximum: usize, local: bool, owner: &str, group: Option<PathBuf>) -> Result<Self> {
+        let minimum = if cfg!(target_os = "linux") && local && maximum > 1 {
             match std::env::var("FORGED_RUNNER_MIN_CONCURRENCY") {
                 Ok(value) => value
                     .parse()
@@ -127,4 +127,124 @@ fn sampling_is_staggered_within_one_period() {
     assert!(offset < SAMPLE_PERIOD);
     assert_eq!(offset, sample_offset(&owner).unwrap());
     assert_ne!(offset, sample_offset(&format!("{next:x}")).unwrap());
+}
+
+pub(super) struct VmBudget {
+    directory: PathBuf,
+    slots: usize,
+    cpu: u64,
+    memory: u64,
+    reserve: u64,
+    storage: u64,
+}
+
+impl VmBudget {
+    pub fn new(work: &std::path::Path) -> Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        fn amount(key: &str, default: u64) -> Result<u64> {
+            let n = match std::env::var(key) {
+                Ok(v) => v.parse::<u64>().with_context(|| format!("invalid {key}"))?,
+                Err(std::env::VarError::NotPresent) => default,
+                Err(e) => return Err(e.into()),
+            };
+            ensure!((1..=1 << 30).contains(&n), "invalid {key}");
+            Ok(n)
+        }
+        let directory = std::env::var_os("FORGED_RUNNER_VM_POOL")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| work.to_owned());
+        let info = directory.symlink_metadata()?;
+        ensure!(
+            directory.is_absolute()
+                && info.is_dir()
+                && info.mode() & 0o022 == 0
+                && (info.uid() == 0 || info.uid() == unsafe { libc::geteuid() }),
+            "VM pool requires a protected, absolute directory"
+        );
+        let cpu = amount("FORGED_RUNNER_VM_CPUS", 4)? as usize;
+        let available = std::thread::available_parallelism()?.get();
+        let slots = amount("FORGED_RUNNER_VM_SLOTS", 1)? as usize;
+        ensure!(
+            slots <= 64 && cpu <= available,
+            "invalid VM slots or CPU request"
+        );
+        Ok(Self {
+            directory,
+            slots,
+            cpu: cpu as u64,
+            memory: amount("FORGED_RUNNER_VM_MEMORY_MIB", 8192)?,
+            reserve: amount("FORGED_RUNNER_VM_RESERVE_MIB", 4096)?,
+            storage: amount("FORGED_RUNNER_VM_DISK_MIB", 20480)?,
+        })
+    }
+
+    pub async fn reserve(&self) -> Result<Option<std::fs::File>> {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::OpenOptionsExt;
+        let cpu = self.cpu;
+        let dir = self.directory.clone();
+        let (slots, memory, reserve, storage) =
+            (self.slots, self.memory, self.reserve, self.storage);
+        tokio::task::spawn_blocking(move || {
+            let lock = |name: &str| -> Result<std::result::Result<std::fs::File, std::fs::File>> {
+                let f = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .custom_flags(libc::O_NOFOLLOW)
+                    .mode(0o600)
+                    .open(dir.join(name))?;
+                match fs2::FileExt::try_lock_exclusive(&f) {
+                    Ok(()) => Ok(Ok(f)),
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(Err(f)),
+                    Err(e) => Err(e.into()),
+                }
+            };
+            let Ok(_guard) = lock(".forge-admission")? else {
+                return Ok(None);
+            };
+            let mut slot = None;
+            let mut total = [cpu, memory, storage];
+            for i in 0..slots {
+                match lock(&format!(".forge-vm-{i}"))? {
+                    Ok(f) if slot.is_none() => slot = Some(f),
+                    Ok(_) => {}
+                    Err(mut active) => {
+                        let mut bytes = [0u8; 24];
+                        active.read_exact(&mut bytes)?;
+                        for (sum, n) in total.iter_mut().zip(bytes.chunks_exact(8)) {
+                            *sum = sum.saturating_add(u64::from_le_bytes(n.try_into()?));
+                        }
+                    }
+                }
+            }
+            let Some(mut slot) = slot else {
+                return Ok(None);
+            };
+            if total[0] > std::thread::available_parallelism()?.get() as u64 {
+                return Ok(None);
+            }
+            let mem = std::fs::read_to_string("/proc/meminfo")?;
+            let field = |key: &str| -> Result<u64> {
+                Ok(mem
+                    .lines()
+                    .find_map(|line| line.strip_prefix(key))
+                    .and_then(|s| s.split_whitespace().next())
+                    .context("missing host memory counter")?
+                    .parse::<u64>()?
+                    / 1024)
+            };
+            if field("MemAvailable:")? < reserve + memory
+                || field("MemTotal:")? < reserve.saturating_add(total[1])
+                || fs2::available_space(&dir)? / (1 << 20) < total[2]
+            {
+                return Ok(None);
+            }
+            let bytes = [cpu, memory, storage].map(u64::to_le_bytes).concat();
+            slot.write_all(&bytes)?;
+            Ok(Some(slot))
+        })
+        .await?
+    }
 }

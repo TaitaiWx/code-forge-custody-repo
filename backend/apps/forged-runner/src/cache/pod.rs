@@ -5,13 +5,19 @@ use crate::{actions::shell_quote, kubernetes::KubernetesExecutor};
 use tokio::{io::AsyncReadExt, process::Command};
 
 #[derive(Clone, Copy)]
-pub(crate) struct Pod<'a>(pub &'a KubernetesExecutor, pub &'a str);
+pub(crate) enum Pod<'a> {
+    Kubernetes(&'a KubernetesExecutor, &'a str),
+    Guest(&'a crate::platform::Guest<'a>),
+}
 
 impl Pod<'_> {
     pub(super) async fn arch(self) -> Result<String> {
-        let mut child = self
-            .0
-            .exec(self.1)
+        let (kube, pod) = match self {
+            Self::Guest(g) => return Ok(g.platform.arch.clone()),
+            Self::Kubernetes(k, p) => (k, p),
+        };
+        let mut child = kube
+            .exec(pod)
             .args(["uname", "-m"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -38,7 +44,10 @@ impl Pod<'_> {
     }
 
     pub(super) async fn upload(self, path: &Path) -> Result<()> {
-        self.0.upload(self.1, path).await
+        match self {
+            Self::Guest(g) => g.upload(path).await,
+            Self::Kubernetes(k, p) => k.upload(p, path).await,
+        }
     }
 }
 
@@ -84,9 +93,41 @@ impl Cache {
         pod: Pod<'_>,
         targets: Option<BTreeSet<String>>,
     ) -> Result<tempfile::TempDir> {
-        let script = snapshot_script(&self.home, targets.as_ref())?;
-        let mut command = pod.0.exec(pod.1);
-        command.args(["sh", "-eu", "-s"]);
+        let (command, script) = match pod {
+            Pod::Kubernetes(k, p) => {
+                let mut cmd = k.exec(p);
+                cmd.args(["sh", "-eu", "-s"]);
+                (cmd, snapshot_script(&self.home, targets.as_ref())?)
+            }
+            Pod::Guest(g) if g.windows() => {
+                let paths = targets
+                    .as_ref()
+                    .map(|set| {
+                        set.iter()
+                            .filter(|path| !ancestors(path).any(|p| set.contains(p)))
+                            .map(|path| {
+                                let (volume, relative) =
+                                    path.split_once('/').context("invalid cache path")?;
+                                Ok(if volume == "home" {
+                                    format!("checkout/{}/{relative}", self.home)
+                                } else {
+                                    format!("checkout/{relative}")
+                                })
+                            })
+                            .collect::<Result<Vec<_>>>()
+                    })
+                    .transpose()?;
+                (g.windows_cache(), serde_json::to_string(&paths)?)
+            }
+            Pod::Guest(g) => (
+                g.unix_cache(),
+                format!(
+                    "cd '{}'\n{}",
+                    g.root,
+                    snapshot_script(&self.home, targets.as_ref())?
+                ),
+            ),
+        };
         let file = download(command, &script, MAX_TAR).await?;
         let stage = self.staging()?;
         let home = self.home.clone();
@@ -331,7 +372,7 @@ mod tests {
                     format!("{name}\n{name}/index\n~/packages\nabsent"),
                 ),
             ]),
-            true,
+            "linux",
             "aarch64",
             &cancel,
         )?;

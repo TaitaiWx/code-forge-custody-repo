@@ -55,7 +55,7 @@ impl Store {
         let row: Option<(i64, String, String, String, bool, bool)> = for_pool!(self, |pool| {
             sqlx::query_as(
                 "SELECT r.id, p.trigger, p.ref, r.default_branch, r.is_archived <> 0,
-                    COALESCE(rr.executor = 'shell', FALSE)
+                    COALESCE(rr.executor = 'shell' OR (',' || rr.labels || ',') LIKE '%,shell,%' OR (',' || rr.labels || ',') LIKE '%,ssh,%', FALSE)
                  FROM jobs j JOIN pipelines p ON p.id = j.pipeline_id
                  JOIN repos r ON r.id = p.repo_id
                  LEFT JOIN runners rr ON rr.id = j.runner_id WHERE j.id = $1 AND r.deleted_at = ''",

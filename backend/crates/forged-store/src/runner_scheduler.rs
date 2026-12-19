@@ -478,6 +478,11 @@ impl Store {
 
                 let reference = candidate.reference.as_str();
                 let branch = reference.strip_prefix("refs/heads/").unwrap_or(reference);
+                let host_job=|labels:&str|labels.split(',').any(|s|matches!(s,"shell"|"ssh"));
+                let trusted=if jobs.iter().any(|j|host_job(&j.labels)){
+                    let query=format!("SELECT COUNT(*) FROM pipelines p WHERE p.id=$1 {}",crate::runner_claim::TRUSTED_HOST_PUSH);
+                    sqlx::query_scalar::<_,i64>(sqlx::AssertSqlSafe(query)).bind(candidate.id).fetch_one(&mut *tx).await?==1
+                }else{false};
                 let mut environments = HashMap::new();
                 let mut occupied = HashSet::new();
                 let mut environment_jobs = HashMap::<&str, Vec<&StoredJob>>::new();
@@ -521,6 +526,12 @@ impl Store {
                             continue;
                         }
                         if matches!(job.status.as_str(), "running" | "queued-external" | "queued-local" | "queued-shell" | "manual_pending") {
+                            continue;
+                        }
+                        if !trusted && host_job(&job.labels) {
+                            transition!(job,"failure",1,None,0,"Host execution requires a push to the protected default branch with mandatory PR approval, force-push and deletion protection");
+                            finish_group(&mut groups,base);
+                            finished=true;
                             continue;
                         }
                         if gate.manual && job.manual_triggered == 0 {

@@ -408,7 +408,7 @@ fn pod_ready(status: &Value) -> Result<bool> {
     }
 }
 
-async fn upload_checkout(mut command: Command, workspace: &Path) -> Result<()> {
+pub(super) async fn upload_checkout(mut command: Command, workspace: &Path) -> Result<()> {
     // The socket provides backpressure and closes the writer on cancellation.
     let (reader, writer) = UnixStream::pair()?;
     writer.set_write_timeout(Some(Duration::from_secs(60)))?;
@@ -418,7 +418,7 @@ async fn upload_checkout(mut command: Command, workspace: &Path) -> Result<()> {
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .context("start Kubernetes checkout transfer")?;
+        .context("start checkout transfer")?;
     drop(command);
     let workspace = workspace.to_owned();
     let pack = tokio::task::spawn_blocking(move || {
@@ -430,9 +430,9 @@ async fn upload_checkout(mut command: Command, workspace: &Path) -> Result<()> {
     let (status, result) = tokio::join!(child.wait(), pack);
     ensure!(
         status?.success(),
-        "Kubernetes checkout transfer failed; job image requires tar and writable /workspace"
+        "checkout transfer failed; target requires tar and a writable workspace"
     );
-    result?.context("stream Git checkout to Kubernetes")
+    result?.context("stream Git checkout to executor")
 }
 
 #[cfg(test)]

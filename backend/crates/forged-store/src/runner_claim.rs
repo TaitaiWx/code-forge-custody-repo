@@ -27,6 +27,11 @@ pub const RUNNER_TOKEN_PREFIX: &str = "forged_runner_";
 const CI_ADMISSION_KEY: &str =
     "hashtextextended(current_database() || ':' || current_schema() || ':forged-ci-admission', 0)";
 const CLAIM_ATTEMPTS: usize = 4;
+pub(crate) const TRUSTED_HOST_PUSH: &str = "AND p.trigger='push' AND EXISTS (
+                SELECT 1 FROM repos target_repo JOIN branch_protections bp ON bp.repo_id=target_repo.id
+                WHERE target_repo.id=p.repo_id AND bp.pattern=target_repo.default_branch
+                AND bp.require_pr=1 AND bp.block_force_push=1 AND bp.block_deletion=1 AND bp.required_approvals>0
+                AND p.ref IN (target_repo.default_branch, 'refs/heads/' || target_repo.default_branch))";
 static RUNNER_CREDENTIAL_CHECKS: Semaphore = Semaphore::const_new(8);
 
 // Only memoize the deterministic digest. Every request still reads current runner state.
@@ -72,6 +77,54 @@ pub struct Runner {
 }
 
 impl Runner {
+    pub fn target_labels(labels: &[String]) -> Result<Option<String>> {
+        let select = |options: &[&str]| {
+            labels
+                .iter()
+                .filter(|s| options.contains(&s.as_str()))
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+        };
+        ensure!(
+            labels.iter().all(|label| !label.contains(',')),
+            "runner labels must be separate values"
+        );
+        let modes = select(&["shell", "ssh", "cocoon"]);
+        if modes.is_empty() {
+            return Ok(None);
+        }
+        let systems = select(&["windows", "macos", "linux"]);
+        let arches = select(&["arm64", "amd64"]);
+        ensure!(
+            modes.len() == 1
+                && systems.len() == 1
+                && arches.len() == 1
+                && labels.iter().any(|s| s == "self-hosted"),
+            "platform runner needs self-hosted, one executor, OS and architecture"
+        );
+        ensure!(
+            !(modes[0] == "shell" && systems[0] == "windows"
+                || modes[0] == "cocoon" && systems[0] == "macos" && arches[0] != "amd64"),
+            "unsupported execution target"
+        );
+        Ok(Some(format!("{},{},{}", modes[0], systems[0], arches[0])))
+    }
+
+    pub fn execution_target(&self) -> Option<&str> {
+        self.labels
+            .iter()
+            .map(String::as_str)
+            .find(|s| matches!(*s, "shell" | "ssh" | "cocoon"))
+    }
+
+    pub fn accepts_target(&self, target: &str) -> bool {
+        if self.execution_target().is_none() {
+            return target.is_empty();
+        }
+        (self.repo_id.is_some() || self.execution_target() == Some("cocoon"))
+            && Self::target_labels(&self.labels).is_ok_and(|s| s.as_deref() == Some(target))
+    }
+
     fn last_seen_at(&self) -> Option<Timestamp> {
         self.last_seen.as_deref()?.parse().ok()
     }
@@ -295,7 +348,11 @@ impl Store {
         Ok(Some(tx))
     }
 
-    async fn matching_runner_labels(&self, runner_labels: &str) -> Result<Option<String>> {
+    async fn matching_runner_labels(
+        &self,
+        runner_labels: &str,
+        target: Option<&str>,
+    ) -> Result<Option<String>> {
         let available = label_set(runner_labels);
         let mut matching = Vec::new();
         macro_rules! collect {
@@ -315,7 +372,19 @@ impl Store {
                     .await
                     .context("read queued runner labels")?
                 {
-                    if label_set(&csv).is_subset(&available) {
+                    let required = label_set(&csv);
+                    if required.is_subset(&available)
+                        && target.is_none_or(|mode| {
+                            required.contains("self-hosted")
+                                && required.contains(mode)
+                                && ["linux", "windows", "macos"]
+                                    .iter()
+                                    .any(|os| required.contains(*os))
+                                && ["amd64", "arm64"]
+                                    .iter()
+                                    .any(|arch| required.contains(*arch))
+                        })
+                    {
                         matching.push(csv);
                     }
                 }
@@ -344,7 +413,10 @@ impl Store {
         let runner_labels = runner.labels.join(",");
         let (queue, label_filter, matching) = match runner.executor.as_str() {
             "external" => {
-                let Some(matching) = self.matching_runner_labels(&runner_labels).await? else {
+                let Some(matching) = self
+                    .matching_runner_labels(&runner_labels, runner.execution_target())
+                    .await?
+                else {
                     return Ok(RunnerClaim::Empty);
                 };
                 let filter = match &self.pool {
@@ -386,6 +458,11 @@ impl Store {
                 "",
             )
         };
+        let trust = if matches!(runner.execution_target(), Some("shell" | "ssh")) {
+            TRUSTED_HOST_PUSH
+        } else {
+            ""
+        };
         let candidates_sql = format!(
             "WITH workspace_usage AS (
                 SELECT rw.workspace_id, COUNT(*) AS running
@@ -407,7 +484,7 @@ impl Store {
                     e.repo_name, e.workspace_id, e.owner_id, e.org_id, e.runner_job_limit
                 FROM jobs j JOIN pipelines p ON p.id = j.pipeline_id
                 JOIN eligible e ON e.id = p.repo_id
-                WHERE j.status = '{queue}' AND {label_filter}
+                WHERE j.status = '{queue}' AND {label_filter} {trust}
                 AND (e.executor <> 'shell' OR p.trigger <> 'merge_queue')
                 AND j.runner_service_level <= $4
                 AND (j.runner_service_level < 3 OR (
@@ -429,7 +506,7 @@ impl Store {
                 SELECT 1 FROM pipelines p JOIN repos r ON r.id = p.repo_id
                 JOIN repository_workspaces rw ON rw.repo_id = r.id
                 JOIN runners rr ON rr.id = $1 AND {RUNNER_JOB_SCOPE}
-                WHERE p.id = jobs.pipeline_id AND rw.workspace_id = $6 AND {DISPATCHABLE_RUNNER_PIPELINE}
+                WHERE p.id = jobs.pipeline_id {trust} AND rw.workspace_id = $6 AND {DISPATCHABLE_RUNNER_PIPELINE}
                     AND (p.workflow_sha = '' OR $8) AND rr.labels = $10
                     AND p.commit_sha = $12
                     AND (length(p.commit_sha) = 40 OR ($11 AND length(p.commit_sha) = 64))

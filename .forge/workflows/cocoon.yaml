@@ -1,0 +1,33 @@
+name: Verify isolated Cocoon jobs
+
+on:
+  push:
+    branches: [ci/cocoon]
+
+jobs:
+  checkout:
+    runs-on: [self-hosted, cocoon, linux, amd64, debian13]
+    timeout-minutes: 5
+    steps:
+      - name: Verify revision and workspace
+        run: |
+          test "$(uname -sm)" = "Linux x86_64"
+          grep -Fxq "$FORGED_COMMIT" .git/HEAD
+          test -s backend/apps/forged-runner/src/platform.rs
+          test -s deps/cocoon/Makefile
+          uname -a
+          cat /etc/debian_version
+          sha256sum backend/Cargo.lock
+          printf '%s\n' "$FORGED_COMMIT" > /tmp/forge-previous-job
+      - name: Verify state within the job
+        run: grep -Fxq "$FORGED_COMMIT" /tmp/forge-previous-job
+  isolation:
+    needs: [checkout]
+    runs-on: [self-hosted, cocoon, linux, amd64, debian13]
+    timeout-minutes: 5
+    steps:
+      - name: Verify clean clone
+        run: |
+          test ! -e /tmp/forge-previous-job
+          grep -Fxq "$FORGED_COMMIT" .git/HEAD
+          sha256sum backend/Cargo.lock

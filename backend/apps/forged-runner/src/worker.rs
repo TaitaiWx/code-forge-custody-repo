@@ -33,6 +33,7 @@ pub struct Worker {
 pub enum Executor {
     Docker(DockerExecutor),
     Kubernetes(KubernetesExecutor),
+    Platform(Box<crate::platform::Platform>),
     Shell,
 }
 
@@ -147,6 +148,13 @@ impl Worker {
                     .recover(&state.owner)
                     .await
                     .context("recover runner Kubernetes Pods")?,
+                Executor::Platform(platform) => {
+                    ensure!(
+                        concurrency == 1 || !platform.serial(),
+                        "dedicated host and macOS executors require concurrency 1"
+                    );
+                    platform.recover(&state.owner).await?;
+                }
                 Executor::Shell => {}
             }
             state.recover_workspaces()?;
@@ -206,7 +214,17 @@ impl Worker {
                     group,
                 )
             }
+            Executor::Platform(p) if p.isolated() => (true, None),
             _ => (false, None),
+        };
+        let target = match &self.executor {
+            Executor::Platform(p) => Some(p.as_ref()),
+            _ => None,
+        };
+        let budget = if matches!(&self.executor,Executor::Platform(p) if p.isolated()) {
+            Some(crate::resources::VmBudget::new(&self.work_dir)?)
+        } else {
+            None
         };
         let resources = crate::resources::Admission::new(concurrency, local, &state.owner, group)?;
         let changes = stream::unfold(
@@ -252,14 +270,39 @@ impl Worker {
             let mut window = ClaimWindow::new(concurrency);
             let mut result = Ok(());
             let mut retry = Instant::now();
+            let mut heartbeat = Instant::now();
             loop {
                 let accepting = result.is_ok() && !shutdown.is_cancelled();
                 if accepting && Instant::now() >= retry {
                     for _ in 0..window.available(jobs.len(), claims.len()) {
-                        claims.push(timeout(
-                            Duration::from_secs(30),
-                            self.client.claim(service_level, !once),
-                        ));
+                        let budget = budget.as_ref();
+                        let report = budget.is_some() && heartbeat <= Instant::now();
+                        if report {
+                            heartbeat = Instant::now() + Duration::from_secs(30);
+                        }
+                        claims.push(async move {
+                            let permit = if let Some(pool) = budget {
+                                let Some(permit) = pool.reserve().await? else {
+                                    if report {
+                                        timeout(Duration::from_secs(8), self.client.heartbeat())
+                                            .await
+                                            .context("runner heartbeat timed out")??;
+                                    }
+                                    return Ok((None, false, None));
+                                };
+                                Some(permit)
+                            } else {
+                                None
+                            };
+                            let (job, waited) = timeout(
+                                Duration::from_secs(30),
+                                self.client
+                                    .claim(service_level, !once && budget.is_none(), target),
+                            )
+                            .await
+                            .context("runner claim timed out")??;
+                            Ok::<_, anyhow::Error>((job, waited, permit))
+                        });
                     }
                 }
                 if !accepting && claims.is_empty() {
@@ -275,22 +318,23 @@ impl Worker {
                         continue;
                     }
                     _ = tokio::time::sleep_until(retry), if accepting && claims.is_empty() && jobs.len() < window.capacity => continue,
-                    Some(response) = claims.next(), if !claims.is_empty() => response.context("runner claim timed out").and_then(|r| r),
+                    Some(response) = claims.next(), if !claims.is_empty() => response,
                 };
-                if matches!(claimed, Ok((Some(_), _))) {
+                if matches!(claimed, Ok((Some(_), ..))) {
                     retry = Instant::now();
                     window.observe(true);
                 } else if claims.is_empty() {
                     window.observe(false);
                 }
                 match claimed {
-                    Ok((Some(job), _)) if once => {
+                    Ok((Some(job), _, _permit)) if once => {
                         return self.run_claim(active, state, job, &cleanup, &writes).await;
                     }
-                    Ok((Some(job), _)) => {
+                    Ok((Some(job), _, permit)) => {
                         let cleanup = &cleanup;
                         let writes = &writes;
                         jobs.push(async move {
+                            let _permit = permit;
                             let id = job.id;
                             if let Err(error) =
                                 self.run_claim(active, state, job, cleanup, writes).await
@@ -305,9 +349,9 @@ impl Worker {
                         continue;
                     }
                     Err(error) => eprintln!("runner claim failed: {error:#}"),
-                    Ok((None, _)) if once => break,
-                    Ok((None, true)) => continue,
-                    Ok((None, false)) => {}
+                    Ok((None, ..)) if once => break,
+                    Ok((None, true, _)) => continue,
+                    Ok((None, false, _)) => {}
                 }
                 retry = Instant::now() + Duration::from_secs(2);
             }
@@ -440,6 +484,7 @@ impl Worker {
         let result = match &self.executor {
             Executor::Docker(docker) => docker.cleanup_claim(scope, resources, completed).await,
             Executor::Kubernetes(kube) => kube.cleanup(owner, Some(scope)).await,
+            Executor::Platform(platform) => platform.cleanup(owner, scope).await,
             Executor::Shell => Ok(()),
         };
         if let Err(error) = result {
@@ -491,7 +536,14 @@ impl Worker {
         resources: &mut DockerClaim,
     ) -> Result<(i32, Option<(Cache, Redactor)>)> {
         let owner = (state.owner.as_str(), scope);
-        let container = !matches!(&self.executor, Executor::Shell);
+        let container = match &self.executor {
+            Executor::Platform(platform) => {
+                platform.validate(job)?;
+                platform.isolated()
+            }
+            Executor::Shell => false,
+            _ => true,
+        };
         ensure!(
             container || job.trigger != "merge_queue",
             "merge queue jobs cannot run in a host shell"
@@ -530,14 +582,29 @@ impl Worker {
                 if let Executor::Docker(docker) = &self.executor {
                     docker.reserve_network(owner.0, owner.1, resources).await?;
                 }
-                Ok::<_, anyhow::Error>(start.elapsed())
+                let guest = if let Executor::Platform(platform) = &self.executor
+                    && !platform.local()
+                {
+                    Some(
+                        timeout(Duration::from_secs(420), platform.prepare(owner.0, owner.1))
+                            .await
+                            .context("guest startup timed out")??,
+                    )
+                } else {
+                    None
+                };
+                Ok::<_, anyhow::Error>((start.elapsed(), guest))
             };
             let inputs = async {
                 let (checkout, alternate) = tokio::try_join!(checkout, alternate)?;
-                let plan = workflow::load(&workspace, job, alternate.as_deref())?;
+                let mut plan = workflow::load(&workspace, job, alternate.as_deref())?;
                 match &self.executor {
                     Executor::Docker(docker) => docker.policy.check_job(job, &plan)?,
                     Executor::Kubernetes(kube) => kube.check_job(job, &plan)?,
+                    Executor::Platform(p) => {
+                        p.check_plan(&plan)?;
+                        crate::actions::native_steps(&mut plan.steps, &p.os)?;
+                    }
                     Executor::Shell => {}
                 }
                 let (secrets, ()) = tokio::try_join!(
@@ -553,7 +620,7 @@ impl Worker {
             };
             tokio::try_join!(inputs, network)
         };
-        let ((plan, secrets, (checkout, source)), network) =
+        let ((plan, secrets, (checkout, source)), (network, guest)) =
             timeout(Duration::from_secs(600), prepare)
                 .await
                 .context("job preparation timed out")??;
@@ -563,37 +630,29 @@ impl Worker {
         let mut logger = JobLogger::new(&self.client, job, &redactor);
         let mut cache = Cache::new(&workspace, job, &plan.steps, container);
         let result = timeout(plan.timeout, async {
-            match &self.executor {
+            let deadline = Instant::now() + plan.timeout;
+            let pod;
+            let remote = match &self.executor {
                 Executor::Kubernetes(kube) => {
-                    let deadline = Instant::now() + plan.timeout;
-                    let pod = kube
+                    pod = kube
                         .prepare(owner, &workspace, job, &plan, &mut logger)
                         .await?;
-                    let code = self
-                        .run_steps(
-                            StepTarget::Kubernetes(kube, &pod),
-                            job,
-                            &plan,
-                            &secrets,
-                            &mut logger,
-                            &mut cache,
+                    Pod::Kubernetes(kube, &pod)
+                }
+                Executor::Platform(platform) if !platform.local() => {
+                    let guest = guest.as_ref().context("guest was not prepared")?;
+                    logger
+                        .append(
+                            format!(
+                                "==> {} ready in {:.1}s, transferring checkout\n",
+                                platform.target,
+                                network.as_secs_f32()
+                            )
+                            .as_bytes(),
                         )
                         .await?;
-                    if code == 0
-                        && let Some(cache) = &mut cache
-                    {
-                        let budget = deadline
-                            .saturating_duration_since(Instant::now())
-                            .saturating_sub(Duration::from_secs(12));
-                        if let Err(error) = cache.capture(Pod(kube, &pod), budget).await {
-                            eprintln!(
-                                "runner job {}: {}",
-                                job.id,
-                                redactor.mask(&format!("Kubernetes cache skipped: {error:#}"))
-                            );
-                        }
-                    }
-                    Ok(code)
+                    guest.upload(&workspace).await?;
+                    Pod::Guest(guest)
                 }
                 Executor::Docker(docker) => {
                     let container = docker
@@ -619,9 +678,9 @@ impl Worker {
                     if code == 0 {
                         crate::signing::publish(&self.client, job, &workspace, &plan.steps).await?;
                     }
-                    Ok(code)
+                    return Ok(code);
                 }
-                Executor::Shell => {
+                Executor::Platform(_) | Executor::Shell => {
                     if !plan.services.is_empty() {
                         logger
                             .append(b"==> Service containers are skipped in host shell mode\n")
@@ -639,9 +698,34 @@ impl Worker {
                         )
                         .await;
                     shell.finish().await?;
-                    result
+                    return result;
+                }
+            };
+            let code = self
+                .run_steps(
+                    StepTarget::Remote(remote),
+                    job,
+                    &plan,
+                    &secrets,
+                    &mut logger,
+                    &mut cache,
+                )
+                .await?;
+            if code == 0
+                && let Some(cache) = &mut cache
+            {
+                let budget = deadline
+                    .saturating_duration_since(Instant::now())
+                    .saturating_sub(Duration::from_secs(12));
+                if let Err(e) = cache.capture(remote, budget).await {
+                    eprintln!(
+                        "runner job {}: {}",
+                        job.id,
+                        redactor.mask(&format!("remote cache skipped: {e:#}"))
+                    );
                 }
             }
+            Ok(code)
         })
         .await
         .context("job execution timed out")?;
