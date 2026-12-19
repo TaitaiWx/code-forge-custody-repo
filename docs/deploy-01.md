@@ -218,7 +218,7 @@ Agent 比较运行版本与候选版本的 `backend/crates/forged-store/migratio
 
 在 Agent 上设置 `FORGED_ENCRYPT_BACKUPS=true`，下次服务端切换自动挂载 `/etc/forged/backup.passphrase` 到 `/run/secrets/forged-backup`。仅允许运行账号读取，口令在独立位置托管。后续自动更新会保留此只读挂载。
 
-构建机用 `ssh-keygen -t ed25519` 生成独立签名密钥。只为受信 Docker 构建 Runner 配置 `LoadCredential=artifact-key:/etc/forged/artifact-key` 和 `Environment=FORGED_RUNNER_SIGN_REPOSITORY=admin/code-forge-custody-repo`。将公钥独立分发到部署机 `/etc/forged/allowed_signers`，每行以 `forge-build ` 开头再接 OpenSSH 公钥。Runner 仅对指定仓库 main 推送中声明 `sign: 'true'` 的制品签署 SHA256SUMS。签名绑定制品名、作业号和提交，Agent 拒绝未签名、篡改或重放的归档。
+构建机用 `ssh-keygen -t ed25519` 生成独立签名密钥。只为受信的 Rust 和 Web 构建 Runner 配置 `LoadCredential=artifact-key:/etc/forged/artifact-key` 和 `Environment=FORGED_RUNNER_SIGN_REPOSITORY=admin/code-forge-custody-repo`。将公钥独立分发到部署机 `/etc/forged/allowed_signers`，每行以 `forge-build ` 开头再接 OpenSSH 公钥。Runner 仅对指定仓库 main 推送中声明 `sign: 'true'` 的制品签署 SHA256SUMS。签名绑定制品名、作业号和提交，Agent 拒绝未签名、篡改或重放的归档。
 
 首次安装从可信源码构建 Agent 和 Runner，放入 `/usr/local/lib/forged-host/<提交>/`，建立同目录 `current` 相对软链接。Agent 和各 Runner 单元使用 `current/` 下的程序，保留原参数。服务端和 Web 自动切换。宿主组件由维护者执行下列命令，检查新服务端版本、签名并排空 CI，逐一重启运行中的 Runner 和 Agent，失败回退。更新前保留上一版。
 
@@ -286,15 +286,24 @@ forge repo import-history acme/app --github acme/app
 
 ## 用 Forge 构建 Forge
 
-将源码导入 Forge 私有仓库，保留分支和标签。保护 `main`，要求经合并请求评审，并禁止强推和删除。为该仓库注册带 `self-hosted` 和 `forge-build` 两个标签的 Linux amd64 Runner，由系统服务常驻运行。在 Runner 主机上，从已审核的 `main` 构建 `.forge/workflow.yaml` 所用的工具链镜像。
+将源码导入 Forge 私有仓库，保留分支和标签。保护 `main`，要求经合并请求评审，并禁止强推和删除。日常构建使用三套无网卡 Cocoon 快照。每次作业克隆独立磁盘，结束即销毁。构建机须支持 KVM，将 `/var/lib/forge-cocoon` 挂载为支持 reflink 的独立 XFS 或 Btrfs 卷。快照和克隆应在同一文件系统。
+
+| 快照 | 仓库专属标签 | vCPU | 内存 MiB | 磁盘 MiB | 内容 |
+| --- | --- | ---: | ---: | ---: | --- |
+| forge-rust | forge-rust | 3 | 6144 | 35840 | Rust 工具链和锁定依赖，UID 1001、GID 1002 |
+| forge-web | forge-web | 2 | 3072 | 15360 | Node、pnpm 及预热的离线依赖，UID 1000 |
+| forge-osv | forge-osv | 2 | 3072 | 15360 | Semgrep 规则和 OSV 离线库，UID 1000 |
+
+从受信工具链镜像导出根文件系统。Rust 使用 `make rust-ci-cache RUNNER_UID=1001 RUNNER_GID=1002`。Web 构建 `web-ci` 时通过 `PNPM_STORE_BASE` 提供已预热的 store。每次变更依赖、扫描规则或漏洞库后重新制备快照。以 web 为例，准备阶段在镜像构建机执行下列命令。
 
 ```bash
-docker build --target web-ci -t forged-ci-web:node24-pnpm11.23.0 .
-make rust-ci-cache
+id=$(docker create --network none forged-ci-web:node24-pnpm11.23.0 /bin/sh)
+docker export "$id" | gzip -1 > web.tgz
+docker rm "$id"
 ```
 
-默认使用执行 Make 的账号构建 Rust 作业镜像。若系统服务使用其他账号，运行 `make rust-ci-cache RUNNER_UID="$(id -u 用户名)" RUNNER_GID="$(id -g 用户名)"`。同一台机器上使用该镜像的构建 Runner 应使用同一非特权账号，保证 OpenSSH 能通过 UID 解析用户名。
+以 `forge-vm` 在具备 CPU 委派的服务中运行 `make -C deps/cocoon linux-snapshot PROFILE=web ROOTFS=/path/to/web.tgz SNAPSHOT=forge-web`。使用已安装 Agent 的 `forge-debian:13`、兼容客户机的 socat 和与 Runner 相同的 Cocoon 目录。另两套使用 `PROFILE=rust`、`PROFILE=osv`。轮换时先用新名称制备和验证，随后切换模板。运行期无需 Docker 守护进程参与作业。
 
-仅用已审核的源码和相同架构的工具链预热依赖。Rust 镜像在复制缓存前清除工作区包，只保留第三方依赖。每个作业使用独立的容器和目标目录，保持镜像内的 `CARGO_HOME` 路径，按锁文件构建。锁文件变动后重新预热，按锁文件 SHA-256 前 12 位同步更新构建和验证工作流中的 Rust 镜像标签。自举按工具链镜像和锁文件隔离增量缓存。只保存本轮生成的编译会话，优先保留较大的包，展开后最多 960 MiB。缓存未命中时正常编译，发布前仍逐一核对二进制版本。前端可通过 `PNPM_STORE_BASE` 预热 pnpm 缓存。
+每个角色单独注册仓库 Runner，标签为 `self-hosted,cocoon,linux,amd64` 加表中的专属标签。将 [服务单元](../resources/systemd/forged-runner@cocoon.service) 安装为 `forged-runner@cocoon-web.service` 等实例，按 [Runner 配置](user-guide-03.md#启动独立-runner) 提供凭据和环境。Linux 构建实例设置 `FORGED_RUNNER_GUEST_EXEC=/usr/local/bin/forge-exec`、`FORGED_RUNNER_VSOCK_API=1`，将客户机回环端口经 vsock 转发到宿主 Forge。只为 Rust 和 Web 加载签名凭据。作业以普通用户运行，签名在宿主机完成。
 
-合并队列可指定 `.forge/workflows/security.yaml`，将 `sast` 和 `dependencies` 设为必需报告。Rust 按候选变更测试受影响的包及其工作区反向依赖，公共构建配置变化时测试整个工作区。前端变更执行生产构建、类型检查和单元测试。推送 `main` 会触发构建，也可在仓库的「流水线」手动运行。各作业由 Runner 从 Forge 获取指定提交。`.forge/workflows/web.yaml` 构建 `forge-web`，忽略 `web/e2e/`。`.forge/workflow.yaml` 构建 `forge-linux-amd64`，下载二进制核验版本、提交和 SHA-256，执行 `forged self-test`。CI 作业以普通用户在容器内运行，部署由独立的更新服务负责。 [启动独立 Runner](user-guide-03.md#启动独立-runner)
+合并队列可指定 `.forge/workflows/security.yaml`，将 `sast` 和 `dependencies` 设为必需报告。Rust 按候选变更测试受影响的包及其工作区反向依赖，公共构建配置变化时测试整个工作区。前端变更执行生产构建、类型检查和单元测试。推送 `main` 会触发构建，也可在仓库的「流水线」手动运行。各作业由 Runner 从 Forge 获取指定提交。`.forge/workflows/web.yaml` 构建 `forge-web`，忽略 `web/e2e/`。`.forge/workflow.yaml` 构建 `forge-linux-amd64`，下载二进制核验版本、提交和 SHA-256，执行 `forged self-test`。部署由独立的更新服务负责。 [启动独立 Runner](user-guide-03.md#启动独立-runner)

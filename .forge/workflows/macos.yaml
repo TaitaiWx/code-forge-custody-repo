@@ -1,0 +1,20 @@
+name: Verify Cocoon macOS
+
+on:
+  push:
+    branches: [ci/macos]
+
+jobs:
+  macos:
+    runs-on: [self-hosted, cocoon, macos, amd64, forge-macos]
+    timeout-minutes: 10
+    steps:
+      - name: Check macOS checkout and developer tools
+        run: |
+          test "$(uname -sm)" = "Darwin x86_64"
+          test "$(cat .git/HEAD)" = "$FORGED_COMMIT"
+          sw_vers
+          xcode-select -p
+          shasum -a 256 backend/Cargo.lock > cargo.sha256
+      - name: Verify persistent workspace
+        run: shasum -a 256 -c cargo.sha256

@@ -18,8 +18,7 @@ on:
 jobs:
   web:
     name: Build web assets
-    runs-on: [self-hosted, forge-build]
-    image: forged-ci-web:node24-pnpm11.23.0
+    runs-on: [self-hosted, cocoon, linux, amd64, forge-web]
     timeout-minutes: 20
     steps:
       - name: Build from the Forge checkout
@@ -33,7 +32,7 @@ jobs:
           mkdir -p "$store" "$XDG_CACHE_HOME/pnpm"
           cp -R /opt/forge-pnpm/store/. "$store/"
           cp -R /opt/forge-pnpm/metadata/. "$XDG_CACHE_HOME/pnpm/"
-          pnpm install --frozen-lockfile --prefer-offline --fetch-timeout=300000 --store-dir "$store"
+          pnpm install --frozen-lockfile --offline --store-dir "$store"
           pnpm build
           test -s dist/index.html
           test -s dist/api-docs/init.js

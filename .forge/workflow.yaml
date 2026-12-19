@@ -18,8 +18,7 @@ on:
 jobs:
   binaries:
     name: Build Linux binaries
-    runs-on: [self-hosted, forge-build]
-    image: forged-ci-rust:1.94.1-6ebca1154ef6
+    runs-on: [self-hosted, cocoon, linux, amd64, forge-rust]
     timeout-minutes: 90
     steps:
       - name: Prepare isolated Cargo target
@@ -50,12 +49,10 @@ jobs:
             printf 'Using cached Cargo dependencies for %s\n' "$target"
           fi
           incremental=backend/target/release/incremental
-          # Snapshot restored rustc sessions before the isolated workspace rebuild.
           set -- "$incremental"/*/s-*
           cargo build --locked --release --workspace --jobs 2 --manifest-path backend/Cargo.toml
           cargo test --locked --release --jobs 2 --manifest-path backend/Cargo.toml -p forged-agent
           rm -rf -- "$@"
-          # Prioritize the largest crates within the Runner's expanded cache limit.
           budget=$((960 * 1024 * 1024))
           du -sbl "$incremental"/* | sort -rn | while read -r bytes crate; do
             case "$crate" in "$incremental"/*) ;; *) exit 1 ;; esac
@@ -82,8 +79,7 @@ jobs:
   verify:
     name: Verify downloaded binaries
     needs: [binaries]
-    runs-on: [self-hosted, forge-build]
-    image: forged-ci-rust:1.94.1-6ebca1154ef6
+    runs-on: [self-hosted, cocoon, linux, amd64, forge-rust]
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v4

@@ -434,6 +434,17 @@ impl Platform {
                 }
             }
         }
+        if self.isolated() && guest.windows() {
+            let now = std::time::UNIX_EPOCH.elapsed()?.as_millis();
+            control(&mut guest.powershell(&format!(
+                r#"$hostTime = [DateTimeOffset]::FromUnixTimeMilliseconds({now})
+if ([Math]::Abs(([DateTimeOffset]::UtcNow - $hostTime).TotalSeconds) -gt 5) {{
+    Set-Date -Date $hostTime.LocalDateTime | Out-Null
+}}"#
+            )))
+            .await
+            .context("synchronize Windows snapshot clock")?;
+        }
         let root = &guest.root;
         let unix = format!("umask 077 && mkdir '{root}' && mkdir '{root}/home'");
         let windows = format!(

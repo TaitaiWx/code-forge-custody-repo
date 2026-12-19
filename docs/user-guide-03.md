@@ -150,7 +150,15 @@ jobs:
 
 #### Cocoon 依赖和容量
 
-本仓库的 [Debian 13 Runner](../resources/systemd/forged-runner@cocoon.service) 使用独立账号 `forge-vm`、KVM、systemd 254+ 的 CPU 委派和 `forge-debian13` 快照。以该账号在 `/var/lib/forge-cocoon` 下准备快照，运行目录为其下的 `run`。注册仓库级标签 `self-hosted,cocoon,linux,amd64,debian13`，将凭据保存在仅 root 可读的 `/etc/forged-runner/credentials/cocoon`。每次只运行一个 2 核、2 GiB 的无网卡客户机，适合离线作业，需要联网安装依赖或访问制品 API 的任务请选用可联网的执行器。
+[Cocoon 服务](../resources/systemd/forged-runner@cocoon.service) 使用独立账号 `forge-vm`、KVM、systemd 254+ 的 CPU 委派和独立挂载卷。每个实例 `forged-runner@名称.service` 从 `/etc/forged-runner/credentials/名称` 读取凭据，在 `/etc/forged-runner/名称.env` 中配置以下变量。按模板实际规格填写，两个并发槽位由所有实例共享。仓库自举见 [部署指南](deploy-01.md#用-forge-构建-forge)。
+
+```ini
+FORGED_RUNNER_OS=linux
+FORGED_RUNNER_TEMPLATE=forge-debian13
+FORGED_RUNNER_VM_CPUS=2
+FORGED_RUNNER_VM_MEMORY_MIB=2048
+FORGED_RUNNER_VM_DISK_MIB=10240
+```
 
 从本仓库推送 `git push forge HEAD:refs/heads/ci/cocoon` 可触发[虚拟机验收](../.forge/workflows/cocoon.yaml)。两个作业依次校验提交、作业内状态保留和新克隆的文件隔离。该分支不触发部署。
 
@@ -172,6 +180,8 @@ FORGED_RUNNER_TEMPLATE=win-build FORGED_RUNNER_VM_POOL=/var/lib/forged-runner/po
 ```
 
 工作流将上例的 `ssh` 换成 `cocoon`。Linux 快照使用 `FORGED_RUNNER_OS=linux` 和对应标签。macOS 仅在符合许可的 x86_64 Linux/KVM 节点另行使用 `make runner-cocoon-macos` 和 `sudo make -C deps/cocoon install-macos`，按 [上游要求](https://github.com/cocoonstack/cocoon-macos/blob/HEAD/docs/install.md) 准备固件、QEMU 和关机模板。设置 `FORGED_RUNNER_OS=macos`、`FORGED_RUNNER_SSH_HOST` 及专用的 `FORGED_RUNNER_MACOS_PORT`，主机固定为回环地址，须预先核验 SSH 主机公钥。此模式串行执行。
+
+有授权模板后，分别注册附加标签 `forge-windows`、`forge-macos`，推送 `ci/windows` 或 `ci/macos` 分支验收。Windows 需要 Agent 服务可直接调用 PowerShell 7.4+ 的 `pwsh` 和 `tar.exe`，macOS 需要 SSH 和 Xcode 命令行工具。两份工作流均核验客户机系统、检出提交和跨步骤工作区。
 
 同机各虚拟机 Runner 使用同一服务账号、同一个已创建的私有 `FORGED_RUNNER_VM_POOL` 目录和一致的 `FORGED_RUNNER_VM_SLOTS`（默认 1）。目录应与虚拟机磁盘同卷。省略时仅共享工作目录内的锁。各进程仍受 `--concurrency` 限制。按模板填写 `FORGED_RUNNER_VM_CPUS`（4）、`FORGED_RUNNER_VM_MEMORY_MIB`（8192）、`FORGED_RUNNER_VM_DISK_MIB`（20480），用 `FORGED_RUNNER_VM_RESERVE_MIB`（4096）预留宿主内存。这些是领取任务前的资源预算，实际规格由模板决定。Docker 和其他宿主进程不占用虚拟机槽位。
 
