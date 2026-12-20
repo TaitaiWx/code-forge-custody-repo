@@ -91,7 +91,9 @@ pub async fn publish(client: &Client, job: &Job, source: Source<'_>, steps: &[St
             "artifact signing failed"
         );
         send(
-            client.signature_request(job, name).body(output.stdout),
+            client
+                .artifact_request(job, &format!("{name}.sig"))?
+                .body(output.stdout),
             &[StatusCode::CREATED],
         )
         .await?;

@@ -7,6 +7,7 @@ use std::{
 
 use crate::{
     client::{Job, Values},
+    resources::{VmBudget, VmSpec},
     steps,
     worker::JobLogger,
     workflow::Plan,
@@ -34,6 +35,7 @@ enum Backend {
         cli: PathBuf,
         template: String,
         mac: Option<Ssh>,
+        spec: VmSpec,
     },
 }
 
@@ -213,6 +215,7 @@ impl Platform {
                     cli: crate::find_cli(if mac { "cocoon-macos" } else { "cocoon" })?,
                     template: setting("FORGED_RUNNER_TEMPLATE")?,
                     mac: if mac { Some(Ssh::new(true)?) } else { None },
+                    spec: VmSpec::from_env()?,
                 }
             }
             _ => bail!("unsupported platform executor"),
@@ -276,6 +279,12 @@ impl Platform {
     }
     pub fn isolated(&self) -> bool {
         matches!(self.backend, Backend::Cocoon { .. })
+    }
+    pub fn budget(&self, work: &Path) -> Result<Option<VmBudget>> {
+        match &self.backend {
+            Backend::Cocoon { spec, .. } => VmBudget::new(work, *spec).map(Some),
+            _ => Ok(None),
+        }
     }
     pub fn serial(&self) -> bool {
         !matches!(self.backend, Backend::Cocoon { mac: None, .. })
@@ -391,11 +400,21 @@ impl Platform {
 
     pub async fn prepare(&self, owner: &str, scope: &str) -> Result<Guest<'_>> {
         let mut guest = self.guest(owner, scope);
-        if let Backend::Cocoon { cli, template, mac } = &self.backend {
+        if let Backend::Cocoon {
+            cli,
+            template,
+            mac,
+            spec,
+        } = &self.backend
+        {
             let mut cmd = vm_command(cli);
             cmd.args(["clone", "--name", &guest.name]);
             if let Some(ssh) = mac {
                 cmd.args([
+                    "--cpus",
+                    &spec.cpu.to_string(),
+                    "--memory",
+                    &spec.memory.to_string(),
                     "--net",
                     "user",
                     "--ssh-port",
@@ -635,6 +654,66 @@ if ($null -ne $LASTEXITCODE) {exit $LASTEXITCODE}"#);
 }
 
 impl Guest<'_> {
+    pub async fn collect_artifact(&self, path: &str) -> Result<tokio::fs::File> {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        let path = format!("{}/checkout/{path}", self.root);
+        let archive = format!("{}/artifact.tgz", self.root);
+        let pack = self.control(
+            &format!(
+                r#"p={}
+out={}
+if test -d "$p"; then tar -czf "$out" -C "$p" .; else
+    test -f "$p"
+    tar -czf "$out" -C "$(dirname "$p")" "./$(basename "$p")"
+fi
+stat -f %z "$out"
+shasum -a 256 "$out" | cut -d ' ' -f1"#,
+                crate::actions::shell_quote(&path),
+                crate::actions::shell_quote(&archive)
+            ),
+            &format!(
+                r#"$item=Get-Item -LiteralPath '{}'
+$tmp='{archive}'
+if ($item.PSIsContainer) {{tar.exe -czf $tmp -C $item.FullName .}}
+else {{tar.exe -czf $tmp -C $item.DirectoryName ('./'+$item.Name)}}
+if ($LASTEXITCODE) {{throw 'artifact pack failed'}}
+[Console]::WriteLine((Get-Item -LiteralPath $tmp).Length)
+[Console]::WriteLine((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash)"#,
+                path.replace('\'', "''")
+            ),
+        );
+        let mut info = tokio::fs::File::from_std(
+            steps::download(pack, "", 256)
+                .await
+                .context("pack guest artifact")?,
+        );
+        info.rewind().await?;
+        let mut manifest = String::new();
+        info.read_to_string(&mut manifest).await?;
+        let mut fields = manifest.split_whitespace();
+        let size = fields
+            .next()
+            .context("missing artifact size")?
+            .parse::<u64>()?;
+        let digest = fields.next().context("missing artifact digest")?;
+        ensure!(fields.next().is_none(), "invalid artifact metadata");
+        steps::verified_download(size, digest, Duration::from_secs(30), |offset| {
+            self.control(
+                &format!("exec tail -c +{} '{}'", offset + 1, archive),
+                &format!(
+                    r#"$file=[IO.File]::OpenRead('{archive}')
+try {{
+    $file.Position={offset}
+    $stream=[Console]::OpenStandardOutput()
+    $file.CopyTo($stream,32768)
+    $stream.Flush()
+}} finally {{$file.Dispose()}}"#
+                ),
+            )
+        })
+        .await
+    }
+
     pub async fn manifest(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
         use tokio::io::AsyncReadExt;
         ensure!(

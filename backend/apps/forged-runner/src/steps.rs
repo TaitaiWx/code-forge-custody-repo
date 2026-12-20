@@ -213,9 +213,30 @@ impl Worker {
                 continue;
             }
 
-            let result = self
-                .run_step(&target, step, &script, &env, expand, logger)
-                .await;
+            let result = if let StepTarget::Remote(Pod::Guest(guest)) = &target
+                && guest.platform.isolated()
+                && matches!(guest.platform.os.as_str(), "macos" | "windows")
+                && crate::actions::is_upload(&step.uses)
+            {
+                let name = expand(step.with.get("name").map_or("artifact", String::as_str));
+                let path = expand(step.with.get("path").map_or(".", String::as_str));
+                let dir = expand(&step.working_directory);
+                let result = self
+                    .upload_artifact(guest, job, &name, &dir, &path, logger)
+                    .await;
+                match result {
+                    Err(e) if step.continue_on_error => {
+                        logger
+                            .append(format!("Artifact upload failed: {e}\n").as_bytes())
+                            .await?;
+                        Ok(1)
+                    }
+                    other => other,
+                }
+            } else {
+                self.run_step(&target, step, &script, &env, expand, logger)
+                    .await
+            };
             logger.end_step().await?;
             let code = result?;
             last_failed = code != 0;
@@ -224,6 +245,32 @@ impl Worker {
             }
         }
         logger.end_step().await?;
+        Ok(0)
+    }
+
+    async fn upload_artifact(
+        &self,
+        guest: &crate::platform::Guest<'_>,
+        job: &Job,
+        name: &str,
+        dir: &str,
+        path: &str,
+        logger: &mut JobLogger<'_>,
+    ) -> Result<i32> {
+        let request = self.client.artifact_request(job, name)?;
+        let relative = artifact_path(dir, path)?;
+        let file = guest.collect_artifact(&relative.to_string_lossy()).await?;
+        let size = file.metadata().await?.len();
+        crate::client::send(
+            request
+                .header(reqwest::header::CONTENT_LENGTH, size)
+                .body(file),
+            &[reqwest::StatusCode::CREATED],
+        )
+        .await?;
+        logger
+            .append(format!("Uploaded artifact ({size} bytes)\n").as_bytes())
+            .await?;
         Ok(0)
     }
 
@@ -302,6 +349,46 @@ pub(super) fn container_script(directory: Option<&Path>, env: &Values, script: &
     input
 }
 
+fn artifact_path(dir: &str, path: &str) -> Result<PathBuf> {
+    ensure!(
+        !path.starts_with('/')
+            && !path.is_empty()
+            && !path.contains(['\\', ':'])
+            && !dir.contains(['\\', ':']),
+        "invalid artifact path"
+    );
+    let relative = within_checkout(&format!(
+        "{}/{path}",
+        if dir.is_empty() { "." } else { dir }
+    ))?;
+    ensure!(
+        relative
+            .iter()
+            .all(|c| !c.to_string_lossy().ends_with(['.', ' '])),
+        "invalid artifact path"
+    );
+    Ok(relative)
+}
+
+#[test]
+fn artifact_paths_stay_in_checkout() {
+    assert_eq!(
+        artifact_path("windows", "../dist").unwrap(),
+        Path::new("dist")
+    );
+    assert_eq!(artifact_path("", ".").unwrap(), Path::new(""));
+    for path in [
+        "",
+        "../outside",
+        "/etc",
+        "C:/Windows",
+        r"..\outside",
+        ".. /outside",
+    ] {
+        assert!(artifact_path("", path).is_err());
+    }
+}
+
 fn within_checkout(directory: &str) -> Result<PathBuf> {
     ensure!(
         !directory.starts_with('/') && !directory.contains('\0'),
@@ -319,6 +406,179 @@ fn within_checkout(directory: &str) -> Result<PathBuf> {
         }
     }
     Ok(path)
+}
+
+pub(crate) async fn verified_download(
+    size: u64,
+    digest: &str,
+    idle: Duration,
+    command: impl Fn(u64) -> Command,
+) -> Result<tokio::fs::File> {
+    use sha2::{Digest, Sha256};
+    use tokio::io::AsyncSeekExt;
+    ensure!((1..=512 << 20).contains(&size), "invalid artifact size");
+    let mut expected = [0u8; 32];
+    hex::decode_to_slice(digest, &mut expected).context("invalid artifact SHA-256")?;
+    let mut file = tokio::io::BufWriter::with_capacity(
+        256 << 10,
+        tokio::fs::File::from_std(tempfile::tempfile()?),
+    );
+    let mut hash = Sha256::new();
+    let mut block = vec![0u8; 128 << 10];
+    let mut offset = 0;
+    let mut stalls = 0;
+    for _ in 0..64 {
+        let start = offset;
+        let mut child = command(start)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?;
+        let mut stdout = child.stdout.take().context("missing artifact stream")?;
+        let reason = loop {
+            let n = match timeout(idle, stdout.read(&mut block)).await {
+                Ok(Ok(0)) => break None,
+                Ok(Ok(n)) => n,
+                Ok(Err(e))
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
+                    ) =>
+                {
+                    break Some("connection lost");
+                }
+                Ok(Err(e)) => return Err(e.into()),
+                Err(_) => break Some("idle timeout"),
+            };
+            offset += n as u64;
+            ensure!(offset <= size, "artifact exceeds reported size");
+            hash.update(&block[..n]);
+            file.write_all(&block[..n]).await?;
+        };
+        drop(stdout);
+        if reason.is_none()
+            && let Ok(status) = timeout(Duration::from_secs(10), child.wait()).await
+        {
+            status?;
+        } else {
+            child.kill().await?;
+        }
+        if offset == size {
+            break;
+        }
+        let reason = reason.unwrap_or("end of stream");
+        eprintln!("Artifact transfer interrupted at {offset}/{size} bytes ({reason}), resuming");
+        if offset == start {
+            stalls += 1;
+            ensure!(
+                stalls < 3,
+                "artifact stopped at byte {offset} of {size} ({reason})"
+            );
+            tokio::time::sleep(Duration::from_millis(250 * stalls)).await;
+        } else {
+            stalls = 0;
+        }
+    }
+    ensure!(
+        offset == size,
+        "incomplete artifact at byte {offset} of {size}"
+    );
+    ensure!(hash.finalize()[..] == expected, "artifact SHA-256 mismatch");
+    file.flush().await?;
+    let mut file = file.into_inner();
+    file.rewind().await?;
+    Ok(file)
+}
+
+#[tokio::test]
+async fn resume_artifact_and_reject_changed_bytes() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let digest = hex::encode(Sha256::digest(b"abcdef"));
+    let stream = |offset| {
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            if offset == 0 {
+                "printf abc;exit 1"
+            } else {
+                "printf def"
+            },
+        ]);
+        cmd
+    };
+    let idle = Duration::from_secs(5);
+    let mut file = verified_download(6, &digest, idle, stream).await?;
+    let mut bytes = vec![];
+    file.read_to_end(&mut bytes).await?;
+    assert_eq!(bytes, b"abcdef");
+    assert!(
+        verified_download(6, &"0".repeat(64), idle, stream)
+            .await
+            .is_err()
+    );
+    assert!(verified_download(4, &digest, idle, stream).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn stalled_artifact_reader_resumes_at_last_byte() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let digest = hex::encode(Sha256::digest(b"abcdef"));
+    let mut file = verified_download(6, &digest, Duration::from_millis(500), |offset| {
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            match offset {
+                0 => "printf abc; exec sleep 10",
+                3 => "printf def",
+                _ => panic!("unexpected offset {offset}"),
+            },
+        ]);
+        cmd
+    })
+    .await?;
+    let mut bytes = vec![];
+    file.read_to_end(&mut bytes).await?;
+    assert_eq!(bytes, b"abcdef");
+    Ok(())
+}
+
+pub(crate) async fn download(
+    mut command: Command,
+    input: &str,
+    limit: u64,
+) -> Result<std::fs::File> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .context("start remote transfer")?;
+    let mut stdin = child.stdin.take().context("no remote stdin")?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .context("no remote stdout")?
+        .take(limit + 1);
+    let mut file = tokio::fs::File::from_std(tempfile::tempfile()?);
+    let send = async move {
+        stdin.write_all(input.as_bytes()).await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let receive = async {
+        let bytes = tokio::io::copy(&mut stdout, &mut file).await?;
+        ensure!(bytes <= limit, "remote transfer exceeds its size limit");
+        file.flush().await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let wait = async {
+        ensure!(child.wait().await?.success(), "remote transfer failed");
+        Ok::<_, anyhow::Error>(())
+    };
+    tokio::try_join!(send, receive, wait)?;
+    Ok(file.into_std().await)
 }
 
 pub(super) async fn process_step(

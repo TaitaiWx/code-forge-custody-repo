@@ -47,6 +47,10 @@ pub fn is_cache(uses: &str) -> bool {
     uses.starts_with("actions/cache@") && matches!(Builtin::parse(uses), Some(Builtin::Cache))
 }
 
+pub fn is_upload(uses: &str) -> bool {
+    matches!(Builtin::parse(uses), Some(Builtin::UploadArtifact))
+}
+
 pub fn uses_workspace(step: &crate::workflow::Step) -> bool {
     step.uses.starts_with("actions/checkout@")
         && step.with.is_empty()
@@ -60,7 +64,7 @@ pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 
-fn path_escape(value: &str) -> String {
+pub(super) fn path_escape(value: &str) -> String {
     let mut escaped = String::new();
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~:@&=+$".contains(&byte) {

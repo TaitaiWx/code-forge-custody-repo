@@ -3,18 +3,27 @@ name: Verify Cocoon macOS
 on:
   push:
     branches: [ci/macos]
+  workflow_dispatch:
 
 jobs:
   macos:
     runs-on: [self-hosted, cocoon, macos, amd64, forge-macos]
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Check macOS checkout and developer tools
         run: |
           test "$(uname -sm)" = "Darwin x86_64"
           test "$(cat .git/HEAD)" = "$FORGED_COMMIT"
           sw_vers
-          xcode-select -p
+          xcodebuild -checkFirstLaunchStatus
+          xcodebuild -version
+          xcrun swiftc --version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
           shasum -a 256 backend/Cargo.lock > cargo.sha256
       - name: Verify persistent workspace
         run: shasum -a 256 -c cargo.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-checkout
+          path: cargo.sha256

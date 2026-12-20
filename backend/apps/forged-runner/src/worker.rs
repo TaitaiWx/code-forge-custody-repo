@@ -221,11 +221,13 @@ impl Worker {
             Executor::Platform(p) => Some(p.as_ref()),
             _ => None,
         };
-        let budget = if matches!(&self.executor,Executor::Platform(p) if p.isolated()) {
-            Some(crate::resources::VmBudget::new(&self.work_dir)?)
-        } else {
-            None
+        let budget = match target {
+            Some(platform) => platform.budget(&self.work_dir)?,
+            None => None,
         };
+        let concurrency = budget
+            .as_ref()
+            .map_or(concurrency, |pool| pool.capacity(concurrency));
         let resources = crate::resources::Admission::new(concurrency, local, &state.owner, group)?;
         let changes = stream::unfold(
             (resources, concurrency),
