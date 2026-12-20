@@ -185,7 +185,11 @@ FORGED_RUNNER_TEMPLATE=win-build FORGED_RUNNER_VM_POOL=/var/lib/forged-runner/po
 
 两份工作流核验检出提交、跨步骤工作区和制品上传。Cocoon Windows 和 macOS 作业通过 `actions/upload-artifact@v4` 指定检出目录内的单个文件或目录。Runner 经虚拟机通道接收压缩包，使用当前作业令牌上传，单包上限 512 MiB。离线模板须预置构建依赖。
 
-同机各虚拟机 Runner 使用同一服务账号、同一个已创建的私有 `FORGED_RUNNER_VM_POOL` 目录和一致的 `FORGED_RUNNER_VM_SLOTS`（默认 1）。目录应与虚拟机磁盘同卷。省略时仅共享工作目录内的锁。各进程仍受 `--concurrency` 限制。按模板填写 `FORGED_RUNNER_VM_CPUS`（4）、`FORGED_RUNNER_VM_MEMORY_MIB`（8192）、`FORGED_RUNNER_VM_DISK_MIB`（20480），用 `FORGED_RUNNER_VM_RESERVE_MIB`（4096）预留宿主内存。这些是领取任务前的资源预算，实际规格由模板决定。Docker 和其他宿主进程不占用虚拟机槽位。
+同机虚拟机 Runner 共用服务账号和私有目录 `FORGED_RUNNER_VM_POOL`，目录须与虚拟磁盘同卷。池内统一设置槽位数 `FORGED_RUNNER_VM_SLOTS`（默认 1）和总 CPU 预算 `FORGED_RUNNER_VM_POOL_CPUS`（默认取进程可用并行度）。总预算不得超过 CPU 亲和性范围。每个服务仍受自身 CPU 配额和 `--concurrency` 限制。
+
+每台虚拟机使用 `FORGED_RUNNER_VM_CPUS`（默认 4）和 `FORGED_RUNNER_VM_MEMORY_MIB`（默认 8192）。macOS 克隆按这两个值启动，Windows 和 Linux 必须按快照实际规格填写。调度同时检查宿主总内存和当前可用内存，扣除 `FORGED_RUNNER_VM_RESERVE_MIB`（默认 4096）后才可接单。为虚拟化开销及其他服务留足空间。
+
+磁盘默认按 `FORGED_RUNNER_VM_DISK_MIB`（默认 20480）预留。已确认写时复制的模板可用 `FORGED_RUNNER_VM_OVERLAY_MIB` 设置每个作业的预计新增占用，涵盖工作区、缓存和构建输出。用 `FORGED_RUNNER_VM_DISK_RESERVE_MIB`（默认 0）保留池内空闲空间。两项均以 MiB 计，只影响接单判断，不限制运行中写入。
 
 ### Kubernetes 执行器
 

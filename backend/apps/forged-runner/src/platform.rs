@@ -7,6 +7,7 @@ use std::{
 
 use crate::{
     client::{Job, Values},
+    resources::{VmBudget, VmSpec},
     steps,
     worker::JobLogger,
     workflow::Plan,
@@ -34,6 +35,7 @@ enum Backend {
         cli: PathBuf,
         template: String,
         mac: Option<Ssh>,
+        spec: VmSpec,
     },
 }
 
@@ -213,6 +215,7 @@ impl Platform {
                     cli: crate::find_cli(if mac { "cocoon-macos" } else { "cocoon" })?,
                     template: setting("FORGED_RUNNER_TEMPLATE")?,
                     mac: if mac { Some(Ssh::new(true)?) } else { None },
+                    spec: VmSpec::from_env()?,
                 }
             }
             _ => bail!("unsupported platform executor"),
@@ -276,6 +279,12 @@ impl Platform {
     }
     pub fn isolated(&self) -> bool {
         matches!(self.backend, Backend::Cocoon { .. })
+    }
+    pub fn budget(&self, work: &Path) -> Result<Option<VmBudget>> {
+        match &self.backend {
+            Backend::Cocoon { spec, .. } => VmBudget::new(work, *spec).map(Some),
+            _ => Ok(None),
+        }
     }
     pub fn serial(&self) -> bool {
         !matches!(self.backend, Backend::Cocoon { mac: None, .. })
@@ -391,11 +400,21 @@ impl Platform {
 
     pub async fn prepare(&self, owner: &str, scope: &str) -> Result<Guest<'_>> {
         let mut guest = self.guest(owner, scope);
-        if let Backend::Cocoon { cli, template, mac } = &self.backend {
+        if let Backend::Cocoon {
+            cli,
+            template,
+            mac,
+            spec,
+        } = &self.backend
+        {
             let mut cmd = vm_command(cli);
             cmd.args(["clone", "--name", &guest.name]);
             if let Some(ssh) = mac {
                 cmd.args([
+                    "--cpus",
+                    &spec.cpu.to_string(),
+                    "--memory",
+                    &spec.memory.to_string(),
                     "--net",
                     "user",
                     "--ssh-port",

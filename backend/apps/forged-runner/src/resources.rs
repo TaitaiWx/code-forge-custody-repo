@@ -129,27 +129,70 @@ fn sampling_is_staggered_within_one_period() {
     assert_ne!(offset, sample_offset(&format!("{next:x}")).unwrap());
 }
 
-pub(super) struct VmBudget {
-    directory: PathBuf,
-    slots: usize,
-    cpu: u64,
-    memory: u64,
-    reserve: u64,
+fn amount(key: &str, default: u64) -> Result<u64> {
+    let n = match std::env::var(key) {
+        Ok(value) => value.parse().with_context(|| format!("invalid {key}"))?,
+        Err(std::env::VarError::NotPresent) => return Ok(default),
+        Err(error) => return Err(error.into()),
+    };
+    ensure!((1..=1 << 30).contains(&n), "invalid {key}");
+    Ok(n)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct VmSpec {
+    pub cpu: u64,
+    pub memory: u64,
     storage: u64,
 }
 
+impl VmSpec {
+    pub fn from_env() -> Result<Self> {
+        let disk = amount("FORGED_RUNNER_VM_DISK_MIB", 20480)?;
+        let storage = amount("FORGED_RUNNER_VM_OVERLAY_MIB", disk)?;
+        ensure!(storage <= disk, "VM overlay budget exceeds virtual disk");
+        Ok(Self {
+            cpu: amount("FORGED_RUNNER_VM_CPUS", 4)?,
+            memory: amount("FORGED_RUNNER_VM_MEMORY_MIB", 8192)?,
+            storage,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PoolLimits {
+    cpu: u64,
+    reserve: u64,
+    disk_reserve: u64,
+}
+
+impl PoolLimits {
+    fn admits(
+        self,
+        requested: VmSpec,
+        total: [u64; 3],
+        available: u64,
+        memory: u64,
+        disk: u64,
+    ) -> bool {
+        total[0] <= self.cpu
+            && requested.memory <= available.saturating_sub(self.reserve)
+            && total[1] <= memory.saturating_sub(self.reserve)
+            && total[2] <= disk.saturating_sub(self.disk_reserve)
+    }
+}
+
+pub(super) struct VmBudget {
+    directory: PathBuf,
+    slots: usize,
+    local_slots: usize,
+    spec: VmSpec,
+    limits: PoolLimits,
+}
+
 impl VmBudget {
-    pub fn new(work: &std::path::Path) -> Result<Self> {
+    pub fn new(work: &std::path::Path, spec: VmSpec) -> Result<Self> {
         use std::os::unix::fs::MetadataExt;
-        fn amount(key: &str, default: u64) -> Result<u64> {
-            let n = match std::env::var(key) {
-                Ok(v) => v.parse::<u64>().with_context(|| format!("invalid {key}"))?,
-                Err(std::env::VarError::NotPresent) => default,
-                Err(e) => return Err(e.into()),
-            };
-            ensure!((1..=1 << 30).contains(&n), "invalid {key}");
-            Ok(n)
-        }
         let directory = std::env::var_os("FORGED_RUNNER_VM_POOL")
             .map(PathBuf::from)
             .unwrap_or_else(|| work.to_owned());
@@ -161,30 +204,52 @@ impl VmBudget {
                 && (info.uid() == 0 || info.uid() == unsafe { libc::geteuid() }),
             "VM pool requires a protected, absolute directory"
         );
-        let cpu = amount("FORGED_RUNNER_VM_CPUS", 4)? as usize;
-        let available = std::thread::available_parallelism()?.get();
+        let local_cpu = std::thread::available_parallelism()?.get() as u64;
+        let pool_cpu = amount("FORGED_RUNNER_VM_POOL_CPUS", local_cpu)?;
+        if pool_cpu > local_cpu {
+            let status = std::fs::read_to_string("/proc/thread-self/status")?;
+            let mask = status
+                .lines()
+                .find_map(|s| s.strip_prefix("Cpus_allowed:"))
+                .context("missing CPU affinity")?;
+            let allowed = mask.trim().split(',').try_fold(0u64, |sum, word| {
+                u32::from_str_radix(word, 16).map(|v| sum + u64::from(v.count_ones()))
+            })?;
+            ensure!(pool_cpu <= allowed, "VM pool CPUs exceed host CPU affinity");
+        }
         let slots = amount("FORGED_RUNNER_VM_SLOTS", 1)? as usize;
         ensure!(
-            slots <= 64 && cpu <= available,
+            slots <= 64 && spec.cpu <= local_cpu.min(pool_cpu),
             "invalid VM slots or CPU request"
+        );
+        let limits = PoolLimits {
+            cpu: pool_cpu,
+            reserve: amount("FORGED_RUNNER_VM_RESERVE_MIB", 4096)?,
+            disk_reserve: amount("FORGED_RUNNER_VM_DISK_RESERVE_MIB", 0)?,
+        };
+        let local_slots = slots.min((local_cpu / spec.cpu) as usize);
+        eprintln!(
+            "VM pool CPUs={pool_cpu}, slots={slots}, local CPUs={local_cpu}, VM CPUs={}, memory={} MiB, disk={} MiB, reserve={} MiB RAM + {} MiB disk",
+            spec.cpu, spec.memory, spec.storage, limits.reserve, limits.disk_reserve
         );
         Ok(Self {
             directory,
             slots,
-            cpu: cpu as u64,
-            memory: amount("FORGED_RUNNER_VM_MEMORY_MIB", 8192)?,
-            reserve: amount("FORGED_RUNNER_VM_RESERVE_MIB", 4096)?,
-            storage: amount("FORGED_RUNNER_VM_DISK_MIB", 20480)?,
+            local_slots,
+            spec,
+            limits,
         })
+    }
+
+    pub fn capacity(&self, concurrency: usize) -> usize {
+        self.local_slots.min(concurrency)
     }
 
     pub async fn reserve(&self) -> Result<Option<std::fs::File>> {
         use std::io::{Read, Write};
         use std::os::unix::fs::OpenOptionsExt;
-        let cpu = self.cpu;
         let dir = self.directory.clone();
-        let (slots, memory, reserve, storage) =
-            (self.slots, self.memory, self.reserve, self.storage);
+        let (slots, spec, limits) = (self.slots, self.spec, self.limits);
         tokio::task::spawn_blocking(move || {
             let lock = |name: &str| -> Result<std::result::Result<std::fs::File, std::fs::File>> {
                 let f = std::fs::OpenOptions::new()
@@ -205,7 +270,8 @@ impl VmBudget {
                 return Ok(None);
             };
             let mut slot = None;
-            let mut total = [cpu, memory, storage];
+            let request = [spec.cpu, spec.memory, spec.storage];
+            let mut total = request;
             for i in 0..slots {
                 match lock(&format!(".forge-vm-{i}"))? {
                     Ok(f) if slot.is_none() => slot = Some(f),
@@ -222,7 +288,7 @@ impl VmBudget {
             let Some(mut slot) = slot else {
                 return Ok(None);
             };
-            if total[0] > std::thread::available_parallelism()?.get() as u64 {
+            if total[0] > limits.cpu {
                 return Ok(None);
             }
             let mem = std::fs::read_to_string("/proc/meminfo")?;
@@ -235,16 +301,70 @@ impl VmBudget {
                     .parse::<u64>()?
                     / 1024)
             };
-            if field("MemAvailable:")? < reserve + memory
-                || field("MemTotal:")? < reserve.saturating_add(total[1])
-                || fs2::available_space(&dir)? / (1 << 20) < total[2]
-            {
+            if !limits.admits(
+                spec,
+                total,
+                field("MemAvailable:")?,
+                field("MemTotal:")?,
+                fs2::available_space(&dir)? / (1 << 20),
+            ) {
                 return Ok(None);
             }
-            let bytes = [cpu, memory, storage].map(u64::to_le_bytes).concat();
+            let bytes = request.map(u64::to_le_bytes).concat();
             slot.write_all(&bytes)?;
             Ok(Some(slot))
         })
         .await?
     }
+}
+
+#[test]
+fn vm_pool_keeps_memory_and_storage_headroom() {
+    let spec = VmSpec {
+        cpu: 4,
+        memory: 6144,
+        storage: 24576,
+    };
+    let limits = PoolLimits {
+        cpu: 8,
+        reserve: 3584,
+        disk_reserve: 16384,
+    };
+    let pair = [8, 12288, 49152];
+    assert!(limits.admits(spec, pair, 9728, 15872, 65536));
+    assert!(!limits.admits(spec, pair, 9727, 15872, 65536));
+    assert!(!limits.admits(spec, pair, 9728, 15871, 65536));
+    assert!(!limits.admits(spec, pair, 9728, 15872, 65535));
+    assert!(!limits.admits(spec, [9, 12288, 49152], 9728, 15872, 65536));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn vm_slots_are_shared_across_runner_processes_and_released_on_drop() -> Result<()> {
+    let pool = tempfile::tempdir()?;
+    let runner = |cpu| VmBudget {
+        directory: pool.path().to_owned(),
+        slots: 3,
+        local_slots: 1,
+        spec: VmSpec {
+            cpu,
+            memory: 1,
+            storage: 1,
+        },
+        limits: PoolLimits {
+            cpu: 8,
+            reserve: 1,
+            disk_reserve: 1,
+        },
+    };
+    let mac = runner(4);
+    let win = runner(4);
+    assert_eq!(mac.capacity(3), 1);
+    let first = mac.reserve().await?.unwrap();
+    let second = win.reserve().await?.unwrap();
+    assert!(runner(1).reserve().await?.is_none());
+    drop(first);
+    assert!(runner(4).reserve().await?.is_some());
+    drop(second);
+    Ok(())
 }
