@@ -190,6 +190,16 @@ pub(super) struct VmBudget {
     limits: PoolLimits,
 }
 
+pub(super) struct VmLease(std::fs::File);
+
+impl Drop for VmLease {
+    fn drop(&mut self) {
+        if let Err(error) = fs2::FileExt::unlock(&self.0) {
+            eprintln!("Failed to release VM lease: {error}");
+        }
+    }
+}
+
 impl VmBudget {
     pub fn new(work: &std::path::Path, spec: VmSpec) -> Result<Self> {
         use std::os::unix::fs::MetadataExt;
@@ -245,13 +255,13 @@ impl VmBudget {
         self.local_slots.min(concurrency)
     }
 
-    pub async fn reserve(&self) -> Result<Option<std::fs::File>> {
+    pub async fn reserve(&self) -> Result<Option<VmLease>> {
         use std::io::{Read, Write};
         use std::os::unix::fs::OpenOptionsExt;
         let dir = self.directory.clone();
         let (slots, spec, limits) = (self.slots, self.spec, self.limits);
         tokio::task::spawn_blocking(move || {
-            let lock = |name: &str| -> Result<std::result::Result<std::fs::File, std::fs::File>> {
+            let lock = |name: &str| -> Result<std::result::Result<VmLease, std::fs::File>> {
                 let f = std::fs::OpenOptions::new()
                     .read(true)
                     .write(true)
@@ -261,7 +271,7 @@ impl VmBudget {
                     .mode(0o600)
                     .open(dir.join(name))?;
                 match fs2::FileExt::try_lock_exclusive(&f) {
-                    Ok(()) => Ok(Ok(f)),
+                    Ok(()) => Ok(Ok(VmLease(f))),
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Ok(Err(f)),
                     Err(e) => Err(e.into()),
                 }
@@ -311,7 +321,7 @@ impl VmBudget {
                 return Ok(None);
             }
             let bytes = request.map(u64::to_le_bytes).concat();
-            slot.write_all(&bytes)?;
+            slot.0.write_all(&bytes)?;
             Ok(Some(slot))
         })
         .await?
@@ -340,7 +350,7 @@ fn vm_pool_keeps_memory_and_storage_headroom() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn vm_slots_are_shared_across_runner_processes_and_released_on_drop() -> Result<()> {
+async fn vm_slots_are_shared_across_runners_and_released_on_drop() -> Result<()> {
     let pool = tempfile::tempdir()?;
     let runner = |cpu| VmBudget {
         directory: pool.path().to_owned(),
@@ -360,11 +370,13 @@ async fn vm_slots_are_shared_across_runner_processes_and_released_on_drop() -> R
     let mac = runner(4);
     let win = runner(4);
     assert_eq!(mac.capacity(3), 1);
-    let first = mac.reserve().await?.unwrap();
-    let second = win.reserve().await?.unwrap();
+    let first = mac.reserve().await?.context("macOS lease")?;
+    let inherited = first.0.try_clone()?;
+    let second = win.reserve().await?.context("Windows lease")?;
     assert!(runner(1).reserve().await?.is_none());
     drop(first);
     assert!(runner(4).reserve().await?.is_some());
+    drop(inherited);
     drop(second);
     Ok(())
 }

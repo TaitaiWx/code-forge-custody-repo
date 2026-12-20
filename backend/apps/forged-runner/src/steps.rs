@@ -411,6 +411,7 @@ fn within_checkout(directory: &str) -> Result<PathBuf> {
 pub(crate) async fn verified_download(
     size: u64,
     digest: &str,
+    idle: Duration,
     command: impl Fn(u64) -> Command,
 ) -> Result<tokio::fs::File> {
     use sha2::{Digest, Sha256};
@@ -418,7 +419,10 @@ pub(crate) async fn verified_download(
     ensure!((1..=512 << 20).contains(&size), "invalid artifact size");
     let mut expected = [0u8; 32];
     hex::decode_to_slice(digest, &mut expected).context("invalid artifact SHA-256")?;
-    let mut file = tokio::fs::File::from_std(tempfile::tempfile()?);
+    let mut file = tokio::io::BufWriter::with_capacity(
+        256 << 10,
+        tokio::fs::File::from_std(tempfile::tempfile()?),
+    );
     let mut hash = Sha256::new();
     let mut block = vec![0u8; 128 << 10];
     let mut offset = 0;
@@ -432,27 +436,44 @@ pub(crate) async fn verified_download(
             .kill_on_drop(true)
             .spawn()?;
         let mut stdout = child.stdout.take().context("missing artifact stream")?;
-        loop {
-            let n = timeout(Duration::from_secs(30), stdout.read(&mut block))
-                .await
-                .context("artifact stream stalled")??;
-            if n == 0 {
-                break;
-            }
+        let reason = loop {
+            let n = match timeout(idle, stdout.read(&mut block)).await {
+                Ok(Ok(0)) => break None,
+                Ok(Ok(n)) => n,
+                Ok(Err(e))
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
+                    ) =>
+                {
+                    break Some("connection lost");
+                }
+                Ok(Err(e)) => return Err(e.into()),
+                Err(_) => break Some("idle timeout"),
+            };
             offset += n as u64;
             ensure!(offset <= size, "artifact exceeds reported size");
             hash.update(&block[..n]);
             file.write_all(&block[..n]).await?;
+        };
+        drop(stdout);
+        if reason.is_none()
+            && let Ok(status) = timeout(Duration::from_secs(10), child.wait()).await
+        {
+            status?;
+        } else {
+            child.kill().await?;
         }
-        let status = timeout(Duration::from_secs(10), child.wait()).await??;
         if offset == size {
             break;
         }
+        let reason = reason.unwrap_or("end of stream");
+        eprintln!("Artifact transfer interrupted at {offset}/{size} bytes ({reason}), resuming");
         if offset == start {
             stalls += 1;
             ensure!(
                 stalls < 3,
-                "artifact stopped at byte {offset} of {size} ({status})"
+                "artifact stopped at byte {offset} of {size} ({reason})"
             );
             tokio::time::sleep(Duration::from_millis(250 * stalls)).await;
         } else {
@@ -465,6 +486,7 @@ pub(crate) async fn verified_download(
     );
     ensure!(hash.finalize()[..] == expected, "artifact SHA-256 mismatch");
     file.flush().await?;
+    let mut file = file.into_inner();
     file.rewind().await?;
     Ok(file)
 }
@@ -485,12 +507,40 @@ async fn resume_artifact_and_reject_changed_bytes() -> Result<()> {
         ]);
         cmd
     };
-    let mut file = verified_download(6, &digest, stream).await?;
+    let idle = Duration::from_secs(5);
+    let mut file = verified_download(6, &digest, idle, stream).await?;
     let mut bytes = vec![];
     file.read_to_end(&mut bytes).await?;
     assert_eq!(bytes, b"abcdef");
-    assert!(verified_download(6, &"0".repeat(64), stream).await.is_err());
-    assert!(verified_download(4, &digest, stream).await.is_err());
+    assert!(
+        verified_download(6, &"0".repeat(64), idle, stream)
+            .await
+            .is_err()
+    );
+    assert!(verified_download(4, &digest, idle, stream).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn stalled_artifact_reader_resumes_at_last_byte() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let digest = hex::encode(Sha256::digest(b"abcdef"));
+    let mut file = verified_download(6, &digest, Duration::from_millis(500), |offset| {
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            match offset {
+                0 => "printf abc; exec sleep 10",
+                3 => "printf def",
+                _ => panic!("unexpected offset {offset}"),
+            },
+        ]);
+        cmd
+    })
+    .await?;
+    let mut bytes = vec![];
+    file.read_to_end(&mut bytes).await?;
+    assert_eq!(bytes, b"abcdef");
     Ok(())
 }
 

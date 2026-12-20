@@ -697,7 +697,7 @@ if ($LASTEXITCODE) {{throw 'artifact pack failed'}}
             .parse::<u64>()?;
         let digest = fields.next().context("missing artifact digest")?;
         ensure!(fields.next().is_none(), "invalid artifact metadata");
-        steps::verified_download(size, digest, |offset| {
+        steps::verified_download(size, digest, Duration::from_secs(30), |offset| {
             self.control(
                 &format!("exec tail -c +{} '{}'", offset + 1, archive),
                 &format!(
