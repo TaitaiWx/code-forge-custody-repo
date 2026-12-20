@@ -3,6 +3,7 @@ name: Verify Cocoon Windows
 on:
   push:
     branches: [ci/windows]
+  workflow_dispatch:
 
 jobs:
   windows:
@@ -21,3 +22,7 @@ jobs:
         run: |
           if ((Get-Content cargo.sha256) -ne (Get-FileHash backend/Cargo.lock).Hash) { throw 'Workspace changed' }
           Get-Content cargo.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-checkout
+          path: cargo.sha256

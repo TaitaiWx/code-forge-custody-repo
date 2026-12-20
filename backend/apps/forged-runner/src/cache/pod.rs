@@ -1,8 +1,11 @@
 use std::process::Stdio;
 
 use super::*;
+use crate::steps::download;
 use crate::{actions::shell_quote, kubernetes::KubernetesExecutor};
-use tokio::{io::AsyncReadExt, process::Command};
+use tokio::io::AsyncReadExt;
+#[cfg(test)]
+use tokio::process::Command;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Pod<'a> {
@@ -175,45 +178,6 @@ done
 
 fn ancestors(name: &str) -> impl Iterator<Item = &str> {
     name.match_indices('/').map(|(index, _)| &name[..index])
-}
-
-async fn download(mut command: Command, input: &str, limit: u64) -> Result<File> {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .context("start remote cache transfer")?;
-    let mut stdin = child.stdin.take().context("no cache stdin")?;
-    let mut stdout = child
-        .stdout
-        .take()
-        .context("no cache stdout")?
-        .take(limit + 1);
-    let mut file = tokio::fs::File::from_std(tempfile::tempfile()?);
-    let send = async move {
-        stdin.write_all(input.as_bytes()).await?;
-        Ok::<_, anyhow::Error>(())
-    };
-    let receive = async {
-        let bytes = tokio::io::copy(&mut stdout, &mut file).await?;
-        ensure!(
-            bytes <= limit,
-            "remote cache transfer exceeds its size limit"
-        );
-        file.flush().await?;
-        Ok::<_, anyhow::Error>(())
-    };
-    let wait = async {
-        ensure!(
-            child.wait().await?.success(),
-            "remote cache transfer failed"
-        );
-        Ok::<_, anyhow::Error>(())
-    };
-    tokio::try_join!(send, receive, wait)?;
-    Ok(file.into_std().await)
 }
 
 // Pod output is untrusted. Extract into a fresh capability-scoped directory

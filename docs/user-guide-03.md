@@ -181,7 +181,9 @@ FORGED_RUNNER_TEMPLATE=win-build FORGED_RUNNER_VM_POOL=/var/lib/forged-runner/po
 
 工作流将上例的 `ssh` 换成 `cocoon`。Linux 快照使用 `FORGED_RUNNER_OS=linux` 和对应标签。macOS 仅在符合许可的 x86_64 Linux/KVM 节点另行使用 `make runner-cocoon-macos` 和 `sudo make -C deps/cocoon install-macos`，按 [上游要求](https://github.com/cocoonstack/cocoon-macos/blob/HEAD/docs/install.md) 准备固件、QEMU 和关机模板。设置 `FORGED_RUNNER_OS=macos`、`FORGED_RUNNER_SSH_HOST` 及专用的 `FORGED_RUNNER_MACOS_PORT`，主机固定为回环地址，须预先核验 SSH 主机公钥。此模式串行执行。
 
-有授权模板后，分别注册附加标签 `forge-windows`、`forge-macos`，推送 `ci/windows` 或 `ci/macos` 分支验收。Windows 需要 Agent 服务可直接调用 PowerShell 7.4+ 的 `pwsh` 和 `tar.exe`，macOS 需要 SSH 和 Xcode 命令行工具。两份工作流均核验客户机系统、检出提交和跨步骤工作区。
+使用 `forge-windows`、`forge-macos` 标签注册专用 Runner，手动触发验收工作流或推送 `ci/windows`、`ci/macos` 分支。Windows Agent 需要 PowerShell 7.4+ 和 `tar.exe`。macOS 模板需安装完整 Xcode、iOS 和模拟器 SDK，完成首次初始化。构建前用干净克隆验证，切换时更新 `FORGED_RUNNER_TEMPLATE` 并重启对应服务。保留旧模板和配置供回滚，签名私钥不得写入模板。
+
+两份工作流核验检出提交、跨步骤工作区和制品上传。Cocoon Windows 和 macOS 作业通过 `actions/upload-artifact@v4` 指定检出目录内的单个文件或目录。Runner 经虚拟机通道接收压缩包，使用当前作业令牌上传，单包上限 512 MiB。离线模板须预置构建依赖。
 
 同机各虚拟机 Runner 使用同一服务账号、同一个已创建的私有 `FORGED_RUNNER_VM_POOL` 目录和一致的 `FORGED_RUNNER_VM_SLOTS`（默认 1）。目录应与虚拟机磁盘同卷。省略时仅共享工作目录内的锁。各进程仍受 `--concurrency` 限制。按模板填写 `FORGED_RUNNER_VM_CPUS`（4）、`FORGED_RUNNER_VM_MEMORY_MIB`（8192）、`FORGED_RUNNER_VM_DISK_MIB`（20480），用 `FORGED_RUNNER_VM_RESERVE_MIB`（4096）预留宿主内存。这些是领取任务前的资源预算，实际规格由模板决定。Docker 和其他宿主进程不占用虚拟机槽位。
 

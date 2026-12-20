@@ -300,10 +300,18 @@ impl Client {
         Ok(())
     }
 
-    pub fn signature_request(&self, job: &Job, name: &str) -> RequestBuilder {
-        self.http
-            .put(format!("{}/api/ci/artifacts/{name}.sig", self.base))
-            .bearer_auth(&job.token)
+    pub fn artifact_request(&self, job: &Job, name: &str) -> Result<RequestBuilder> {
+        ensure!(
+            name.len() <= 200
+                && !matches!(name, "" | "." | "..")
+                && !name.contains(['/', '\\', '\0', '\r', '\n']),
+            "invalid artifact name"
+        );
+        let name = crate::actions::path_escape(name);
+        Ok(self
+            .http
+            .put(format!("{}/api/ci/artifacts/{name}", self.base))
+            .bearer_auth(&job.token))
     }
 
     pub fn cache_request(&self, method: Method, job: &Job, suffix: &str) -> RequestBuilder {

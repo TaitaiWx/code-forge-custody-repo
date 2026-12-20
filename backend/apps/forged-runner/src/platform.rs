@@ -635,6 +635,66 @@ if ($null -ne $LASTEXITCODE) {exit $LASTEXITCODE}"#);
 }
 
 impl Guest<'_> {
+    pub async fn collect_artifact(&self, path: &str) -> Result<tokio::fs::File> {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        let path = format!("{}/checkout/{path}", self.root);
+        let archive = format!("{}/artifact.tgz", self.root);
+        let pack = self.control(
+            &format!(
+                r#"p={}
+out={}
+if test -d "$p"; then tar -czf "$out" -C "$p" .; else
+    test -f "$p"
+    tar -czf "$out" -C "$(dirname "$p")" "./$(basename "$p")"
+fi
+stat -f %z "$out"
+shasum -a 256 "$out" | cut -d ' ' -f1"#,
+                crate::actions::shell_quote(&path),
+                crate::actions::shell_quote(&archive)
+            ),
+            &format!(
+                r#"$item=Get-Item -LiteralPath '{}'
+$tmp='{archive}'
+if ($item.PSIsContainer) {{tar.exe -czf $tmp -C $item.FullName .}}
+else {{tar.exe -czf $tmp -C $item.DirectoryName ('./'+$item.Name)}}
+if ($LASTEXITCODE) {{throw 'artifact pack failed'}}
+[Console]::WriteLine((Get-Item -LiteralPath $tmp).Length)
+[Console]::WriteLine((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash)"#,
+                path.replace('\'', "''")
+            ),
+        );
+        let mut info = tokio::fs::File::from_std(
+            steps::download(pack, "", 256)
+                .await
+                .context("pack guest artifact")?,
+        );
+        info.rewind().await?;
+        let mut manifest = String::new();
+        info.read_to_string(&mut manifest).await?;
+        let mut fields = manifest.split_whitespace();
+        let size = fields
+            .next()
+            .context("missing artifact size")?
+            .parse::<u64>()?;
+        let digest = fields.next().context("missing artifact digest")?;
+        ensure!(fields.next().is_none(), "invalid artifact metadata");
+        steps::verified_download(size, digest, |offset| {
+            self.control(
+                &format!("exec tail -c +{} '{}'", offset + 1, archive),
+                &format!(
+                    r#"$file=[IO.File]::OpenRead('{archive}')
+try {{
+    $file.Position={offset}
+    $stream=[Console]::OpenStandardOutput()
+    $file.CopyTo($stream,32768)
+    $stream.Flush()
+}} finally {{$file.Dispose()}}"#
+                ),
+            )
+        })
+        .await
+    }
+
     pub async fn manifest(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
         use tokio::io::AsyncReadExt;
         ensure!(
