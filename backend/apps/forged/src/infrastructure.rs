@@ -391,6 +391,10 @@ async fn serve_inner(
             stop.clone(),
         );
         workers.spawn(auto_merge);
+        workers.spawn(crate::http::run_tag_releases(
+            crate::http::RepositoryState::new(store.clone(), config, s3.clone(), None, None),
+            stop.clone(),
+        ));
         if mode == Mode::Ci {
             workers.spawn(merge_queue);
             workers.spawn(crate::runner_scheduler::run(

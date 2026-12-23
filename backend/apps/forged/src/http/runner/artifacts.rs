@@ -17,6 +17,7 @@ use forged_store::{
 };
 use futures_util::{StreamExt, TryStreamExt, stream};
 use jiff::{SignedDuration, Timestamp};
+use sha2::{Digest, Sha256};
 use tempfile::TempPath;
 use tokio::{io::AsyncWriteExt, time::timeout};
 use tokio_util::sync::CancellationToken;
@@ -220,6 +221,7 @@ pub(super) async fn active_job<'a>(
 }
 
 struct StagedArtifact {
+    digest: String,
     path: TempPath,
     size: u64,
 }
@@ -232,6 +234,7 @@ async fn stage(body: Body) -> Result<StagedArtifact, Response> {
     let (file, path) = file.into_parts();
     let mut file = tokio::fs::File::from_std(file);
     let mut body = body.into_data_stream();
+    let mut digest = Sha256::new();
     let mut size = 0_u64;
     while let Some(bytes) = body
         .try_next()
@@ -242,10 +245,15 @@ async fn stage(body: Body) -> Result<StagedArtifact, Response> {
         if size > MAX_RUNNER_ARTIFACT_BYTES {
             return Err(too_large());
         }
+        digest.update(&bytes);
         file.write_all(&bytes).await.map_err(stage_error)?;
     }
     file.flush().await.map_err(stage_error)?;
-    Ok(StagedArtifact { path, size })
+    Ok(StagedArtifact {
+        path,
+        size,
+        digest: hex::encode(digest.finalize()),
+    })
 }
 
 async fn publish(
@@ -303,7 +311,7 @@ async fn publish(
 
     let id = match state
         .store
-        .finalize_runner_artifact(&reservation, &token)
+        .finalize_runner_artifact(&reservation, &token, &staged.digest)
         .await
     {
         Ok(id) => id,

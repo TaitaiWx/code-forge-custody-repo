@@ -189,6 +189,9 @@ async fn delete_environment(
 
 #[derive(Default, Deserialize)]
 struct DeploymentRequest {
+    artifact_id: Option<i64>,
+    rollback_of: Option<i64>,
+    expected_latest_id: Option<i64>,
     commit_sha: Option<String>,
     branch: Option<String>,
     description: Option<String>,
@@ -223,16 +226,36 @@ async fn create_deployment(
             "gitops_revision requires a mapped environment and a full Git commit SHA",
         ));
     }
-    let reference = input.branch.as_deref().unwrap_or_default();
+    let build = if let Some(id) = input.artifact_id {
+        if !repo.can_admin {
+            return Err(api_error(StatusCode::FORBIDDEN, "admin only"));
+        }
+        Some(super::super::builds::verified(&state, repo.id, previous_actor.id, id, &sha).await?)
+    } else {
+        None
+    };
+    let reference = build
+        .as_ref()
+        .map(|b| b.artifact.git_ref.as_str())
+        .or(input.branch.as_deref())
+        .unwrap_or_default();
     if !environment.allows_branch(reference) {
         return Err(api_error(
             StatusCode::FORBIDDEN,
             "branch is not allowed for this environment",
         ));
     }
-    let (_policy, repo, actor) =
-        guarded_repository(&state, &metadata.headers, &repo, previous_actor.id, false).await?;
-    let (repo, _location, sha) = if environment.branch_pattern.is_empty() {
+    let (_policy, repo, actor) = guarded_repository(
+        &state,
+        &metadata.headers,
+        &repo,
+        previous_actor.id,
+        build.is_some(),
+    )
+    .await?;
+    let (repo, _location, sha) = if environment.branch_pattern.is_empty()
+        || (build.is_some() && input.rollback_of.is_some())
+    {
         (repo, None, sha)
     } else {
         let (repo, git) = state.open_authorized(repo, Some(actor.id), false).await?;
@@ -274,6 +297,9 @@ async fn create_deployment(
             &repo,
             &metadata.for_actor(&actor),
             &NewCiDeployment {
+                build: build.as_ref(),
+                rollback_of: input.rollback_of,
+                expected_latest: input.expected_latest_id,
                 environment: &environment,
                 reference,
                 commit_sha: &sha,
@@ -333,6 +359,7 @@ async fn redeploy(
 
 #[derive(Default, Deserialize)]
 struct DeploymentStateRequest {
+    artifact_sha256: Option<String>,
     state: Option<String>,
     log_url: Option<String>,
 }
@@ -363,6 +390,7 @@ async fn report_deployment(
             id,
             status,
             input.log_url.as_deref().unwrap_or_default(),
+            input.artifact_sha256.as_deref(),
         )
         .await
         .map_err(|error| control_error(error, "could not update deployment"))?

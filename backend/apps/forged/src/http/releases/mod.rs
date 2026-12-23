@@ -45,6 +45,7 @@ pub(super) fn router(writes: bool) -> Router<RepositoryState> {
         .route(LIST, collection)
         .route(DETAIL, item)
         .merge(assets::router(writes))
+        .merge(super::builds::router(writes))
 }
 
 #[derive(Serialize)]
@@ -60,6 +61,7 @@ struct ReleaseDto {
     updated_at: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     assets: Vec<AssetDto>,
+    builds: Vec<forged_store::BuildArtifact>,
 }
 
 impl From<Release> for ReleaseDto {
@@ -75,6 +77,7 @@ impl From<Release> for ReleaseDto {
             created_at: timestamp(&release.created_at),
             updated_at: timestamp(&release.updated_at),
             assets: Vec::new(),
+            builds: Vec::new(),
         }
     }
 }
@@ -140,10 +143,16 @@ async fn list(
             );
             Default::default()
         });
+    let mut builds = state
+        .store
+        .release_builds(repository.id, 0)
+        .await
+        .map_err(unavailable)?;
     let releases: Vec<_> = rows
         .into_iter()
         .map(|release| {
             let mut dto = ReleaseDto::from(release);
+            dto.builds = builds.remove(&dto.id).unwrap_or_default();
             if let Some(items) = assets.remove(&dto.id) {
                 dto.assets = items
                     .into_iter()
@@ -163,7 +172,7 @@ async fn detail(
 ) -> Result<Response, Response> {
     let (repository, _) = state.authorize(&headers, &owner, &name, false).await?;
     let release = load_release_from(&state, repository.id, &tag).await?;
-    let dto = with_assets(&state, &repository, release).await;
+    let dto = with_assets(&state, &repository, release).await?;
     Ok(private_response(Json(dto).into_response()))
 }
 
@@ -171,8 +180,15 @@ async fn with_assets(
     state: &RepositoryState,
     repository: &ReadableRepository,
     release: Release,
-) -> ReleaseDto {
+) -> Result<ReleaseDto, Response> {
     let mut dto = ReleaseDto::from(release);
+    dto.builds = state
+        .store
+        .release_builds(repository.id, dto.id)
+        .await
+        .map_err(unavailable)?
+        .remove(&dto.id)
+        .unwrap_or_default();
     match state.store.list_release_assets(dto.id).await {
         Ok(assets) => {
             dto.assets = assets
@@ -182,11 +198,13 @@ async fn with_assets(
         }
         Err(error) => eprintln!("could not load assets for release {}: {error:#}", dto.id),
     }
-    dto
+    Ok(dto)
 }
 
 #[derive(Default, Deserialize)]
 struct CreateInput {
+    #[serde(default)]
+    artifact_ids: Vec<i64>,
     tag: Option<String>,
     #[serde(flatten)]
     notes: NotesInput,
@@ -211,6 +229,53 @@ impl NotesInput {
     }
 }
 
+async fn verify_selection(
+    state: &RepositoryState,
+    repository: &ReadableRepository,
+    actor: &Identity,
+    credential: AccountCredential<'_>,
+    tag: &str,
+    ids: Vec<i64>,
+) -> Result<
+    (
+        Option<forged_git::ReadRepository>,
+        Vec<forged_store::VerifiedBuild>,
+    ),
+    Response,
+> {
+    if ids.is_empty() {
+        return Ok((None, Vec::new()));
+    }
+    if repository.is_archived || ids.len() > 16 {
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "cannot attach artifacts",
+        ));
+    }
+    authorize_write(state, repository, actor, credential, tag).await?;
+    let open = || state.open_authorized(repository.clone(), Some(actor.id), false);
+    let (_, git) = open().await?;
+    let sha = super::builds::tag_commit(&git, tag).await?;
+    drop(git);
+    let mut names = std::collections::HashSet::new();
+    let mut builds = Vec::with_capacity(ids.len());
+    for id in ids {
+        let build = super::builds::verified(state, repository.id, actor.id, id, &sha).await?;
+        if !names.insert(build.artifact.name.clone()) {
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                "duplicate artifact name",
+            ));
+        }
+        builds.push(build);
+    }
+    let (_, git) = open().await?;
+    if super::builds::tag_commit(&git, tag).await? != sha {
+        return Err(api_error(StatusCode::CONFLICT, "tag changed"));
+    }
+    Ok((Some(git), builds))
+}
+
 async fn create(
     State(state): State<RepositoryState>,
     Path((owner, name)): Path<(String, String)>,
@@ -225,19 +290,35 @@ async fn create(
     let input = read_json::<Option<CreateInput>>(request, usize::MAX)
         .await?
         .unwrap_or_default();
+    let tag = input.tag.as_deref().unwrap_or_default();
+    let (_git, builds) = verify_selection(
+        &state,
+        &repository,
+        &actor,
+        credential,
+        tag,
+        input.artifact_ids,
+    )
+    .await?;
     let release = state
         .store
-        .create_release(
+        .publish_builds(
             &repository,
             &actor,
             credential,
-            input.tag.as_deref().unwrap_or_default(),
+            tag,
             input.notes.notes(),
+            &builds,
         )
         .await
         .map_err(mutation_error)?;
+
     Ok(private_response(
-        (StatusCode::CREATED, Json(ReleaseDto::from(release))).into_response(),
+        (
+            StatusCode::CREATED,
+            Json(with_assets(&state, &repository, release).await?),
+        )
+            .into_response(),
     ))
 }
 
@@ -252,16 +333,34 @@ async fn update(
     if !repository.can_write && !repository.is_archived {
         return Err(api_error(StatusCode::FORBIDDEN, "write access required"));
     }
-    let input = read_json::<Option<NotesInput>>(request, usize::MAX)
+    let input = read_json::<Option<CreateInput>>(request, usize::MAX)
         .await?
         .unwrap_or_default();
+    let notes = input.notes.notes();
+    let mut ids = input.artifact_ids;
+    if !ids.is_empty() || (release.is_draft && !notes.is_draft) {
+        let current = state
+            .store
+            .release_builds(repository.id, release.id)
+            .await
+            .map_err(unavailable)?;
+        if let Some(pinned) = current.get(&release.id) {
+            for build in pinned {
+                if !ids.contains(&build.id) {
+                    ids.push(build.id)
+                }
+            }
+        }
+    }
+    let (_git, builds) =
+        verify_selection(&state, &repository, &actor, credential, &tag, ids).await?;
     let release = state
         .store
-        .update_release(&repository, &actor, credential, &release, input.notes())
+        .update_release(&repository, &actor, credential, &release, notes, &builds)
         .await
         .map_err(mutation_error)?;
     Ok(private_response(
-        Json(ReleaseDto::from(release)).into_response(),
+        Json(with_assets(&state, &repository, release).await?).into_response(),
     ))
 }
 
@@ -308,7 +407,7 @@ async fn load_release_from(
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "release not found"))
 }
 
-async fn mutation_identity<'a>(
+pub(super) async fn mutation_identity<'a>(
     state: &RepositoryState,
     headers: &'a HeaderMap,
 ) -> Result<(Identity, AccountCredential<'a>), Response> {
@@ -353,6 +452,7 @@ fn mutation_error(error: ReleaseMutationError) -> Response {
         AdminOnly => api_error(StatusCode::FORBIDDEN, "admin only"),
         NotFound => api_error(StatusCode::NOT_FOUND, "release not found"),
         TagRequired => api_error(StatusCode::BAD_REQUEST, "tag required"),
+        ReleaseChanged => api_error(StatusCode::CONFLICT, "release changed, reload and retry"),
         TagExists => api_error(
             StatusCode::BAD_REQUEST,
             "a release already exists for this tag",

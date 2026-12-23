@@ -254,3 +254,12 @@ async fn postgres_writes_lock_site_until_transaction_end() -> Result<()> {
     })
     .await
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
+async fn postgres_artifact_delivery() -> Result<()> {
+    with_schema(async |dsn| {
+        verify_artifact_delivery(&Store::open(&dsn, Access::ReadWrite).await?).await
+    })
+    .await
+}

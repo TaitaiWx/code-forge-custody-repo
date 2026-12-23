@@ -32,6 +32,13 @@ curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' 
 
 以下各节用 `{repo}` 代指 `/api/repos/{owner}/{name}`。
 
+## 制品和部署
+
+- `GET {repo}/artifacts` 接受 `branch`、`tag`、`commit`、`platform`、`arch`、`successful` 和 `before`。ID 倒序，最多 51 条，第 51 条表示有下一页，下一页传第 50 条的 ID。用 `GET /api/ci/artifacts/download/{id}` 下载原包或 `signature_id` 指向的签名。写入者用 `POST {repo}/artifacts/{id}/verify` 核验成功构建。只有签名校验通过才写入 `verified_at`。
+- `POST {repo}/releases` 可以同时传 `tag` 和 `artifact_ids`。`PATCH {repo}/releases/{tag}` 保存完整发布说明时，可传 `artifact_ids` 追加同一提交的制品，已关联的制品保留。返回的 `builds` 与手动上传的 `assets` 分列。管理员用 `GET` 和 `PUT {repo}/release-rule` 查看或替换自动发布的制品名数组，空数组关闭。
+- 管理员向 `POST {repo}/environments/{env}/deployments` 提交 `artifact_id`、完整 `commit_sha` 和该环境的 `expected_latest_id`（首次为 0）。回滚时另传原成功部署 ID `rollback_of`。环境忙或历史已变化时重新读取记录再确认。
+- 执行器订阅 `deployment.created` 和 `deployment.in_progress`，校验 Webhook 并按部署 ID 去重，仅处理含 `artifact_id` 且状态为 `in_progress` 的记录。下载后核对 `artifact_sha256`，安装并检查运行版本。用仓库管理员身份向 `PATCH {repo}/deployments/{id}` 报告 `state`，成功时必须携带实际 `artifact_sha256`，失败时传 `failed`，可附 `log_url`。执行器也可轮询部署记录。
+
 ## CI 与 Runner
 
 - `GET {repo}/jobs/{job_id}/logs?q=error&from=0` 忽略大小写，在去除 ANSI 控制码的日志中按字面搜索 1–512 字节。每页最多返回 64 行，扫描预算 8 MiB。即使 `lines` 为空，也要用 `next` 作为下一页的 `from`，直到 `next` 为空。仅加 `?format=text` 可流式下载纯文本。

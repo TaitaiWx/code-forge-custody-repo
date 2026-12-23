@@ -20,7 +20,7 @@ use crate::{
 const ENVIRONMENT_COLUMNS: &str = "id, repo_id, name, url, description,
     (require_approval <> 0) AS require_approval, branch_pattern, created_at, updated_at";
 const DEPLOYMENT_COLUMNS: &str =
-    "id, repo_id, environment_id, environment_name, commit_sha, branch,
+    "id, repo_id, environment_id, environment_name, commit_sha, branch, artifact_id, signature_id, artifact_sha256, rollback_of,
     state, pipeline_id, triggered_by, triggered_by_name, approved_by, approved_by_name,
     log_url, description, gitops_revision, created_at, updated_at, finished_at";
 
@@ -85,6 +85,14 @@ pub struct CiEnvironmentRow {
 
 #[derive(Serialize, sqlx::FromRow)]
 pub struct CiDeployment {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artifact_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signature_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artifact_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rollback_of: Option<i64>,
     pub id: i64,
     repo_id: i64,
     environment_id: i64,
@@ -129,6 +137,9 @@ pub struct CiEnvironmentConfig<'a> {
 }
 
 pub struct NewCiDeployment<'a> {
+    pub build: Option<&'a crate::VerifiedBuild>,
+    pub rollback_of: Option<i64>,
+    pub expected_latest: Option<i64>,
     pub environment: &'a CiEnvironment,
     pub reference: &'a str,
     pub commit_sha: &'a str,
@@ -264,8 +275,8 @@ async fn insert_deployment(
     let sql = format!(
         "INSERT INTO deployments
             (repo_id, environment_id, environment_name, commit_sha, branch, state, pipeline_id,
-             triggered_by, triggered_by_name, log_url, description, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12) RETURNING {DEPLOYMENT_COLUMNS}"
+             triggered_by, triggered_by_name, log_url, description, created_at, updated_at,artifact_id,signature_id,artifact_sha256,rollback_of)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12,$13,$14,$15,$16) RETURNING {DEPLOYMENT_COLUMNS}"
     );
     let created: CiDeployment = storage_query!(
         &mut *tx,
@@ -281,7 +292,11 @@ async fn insert_deployment(
             .bind(&request.actor.username)
             .bind(deployment.log_url)
             .bind(deployment.description)
-            .bind(now()),
+            .bind(now())
+            .bind(deployment.build.map(|b| b.artifact.id))
+            .bind(deployment.build.map(|b| b.signature))
+            .bind(deployment.build.map(|b| b.artifact.sha256.as_str()))
+            .bind(deployment.rollback_of),
         fetch_one
     )
     .context("create CI deployment")?;
@@ -433,7 +448,9 @@ impl Store {
         if !environment.allows_branch(deployment.reference) {
             return Err(PipelineControlError::Forbidden);
         }
-        let mut tx = self.begin_deployment_change(repo, request, false).await?;
+        let mut tx = self
+            .begin_deployment_change(repo, request, deployment.build.is_some())
+            .await?;
         let Some(current) = lock_environment(&mut tx, repo.id, &environment.name)
             .await?
             .filter(|env| {
@@ -443,6 +460,46 @@ impl Store {
             return Ok(None);
         };
         require_idle(&mut tx, current.id, 0).await?;
+        if let Some(build) = deployment.build {
+            build.lock(&mut tx, repo.id, deployment.commit_sha).await?;
+            if build.artifact.git_ref != deployment.reference {
+                return Err(PipelineControlError::Forbidden);
+            }
+            let latest: Option<i64> = storage_query!(
+                &mut tx,
+                sqlx::query_scalar(
+                    "SELECT MAX(id) FROM deployments WHERE repo_id=$1 AND environment_id=$2"
+                )
+                .bind(repo.id)
+                .bind(current.id),
+                fetch_one
+            )?;
+            if deployment.expected_latest != Some(latest.unwrap_or(0)) {
+                return Err(PipelineControlError::DeploymentChanged);
+            }
+            if let Some(source) = deployment.rollback_of {
+                let exists: bool = storage_query!(
+                    &mut tx,
+                    sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT 1 FROM deployments
+                         WHERE id=$1 AND repo_id=$2 AND environment_id=$3 AND artifact_id=$4
+                         AND state='success' AND artifact_sha256=$5 AND signature_id=$6)"
+                    )
+                    .bind(source)
+                    .bind(repo.id)
+                    .bind(current.id)
+                    .bind(build.artifact.id)
+                    .bind(&build.artifact.sha256)
+                    .bind(build.signature),
+                    fetch_one
+                )?;
+                if !exists || source >= latest.unwrap_or(0) {
+                    return Err(PipelineControlError::DeploymentChanged);
+                }
+            }
+        } else if deployment.rollback_of.is_some() {
+            return Err(PipelineControlError::Forbidden);
+        }
         let created = insert_deployment(
             &mut tx,
             repo,
@@ -460,7 +517,7 @@ impl Store {
             request,
             "deployment.create",
             json!({"env": current.name, "sha": created.commit_sha,
-                   "gitops_revision": created.gitops_revision, "state": created.state}),
+                   "artifact_id":created.artifact_id,"rollback_of":created.rollback_of,"gitops_revision": created.gitops_revision, "state": created.state}),
         )
         .await?;
         tx.commit().await?;
@@ -567,6 +624,9 @@ impl Store {
             request,
             &NewCiDeployment {
                 environment: &environment,
+                build: None,
+                rollback_of: None,
+                expected_latest: None,
                 reference: &original.reference,
                 commit_sha: &source.commit_sha,
                 description: &format!("Redeploy #{id} · {job_name}"),
@@ -632,6 +692,7 @@ impl Store {
         id: i64,
         state: &str,
         log_url: &str,
+        artifact_sha256: Option<&str>,
     ) -> Result<Option<CiDeployment>, PipelineControlError> {
         if !matches!(state, "in_progress" | "success" | "failed") {
             return Err(anyhow!("invalid executor state").into());
@@ -640,11 +701,12 @@ impl Store {
             "UPDATE deployments SET state = $1, log_url = COALESCE(NULLIF($2, ''), log_url),
                  updated_at = $3, finished_at = COALESCE(NULLIF(finished_at, ''), $4)
              WHERE repo_id = $5 AND id = $6 AND pipeline_id IS NULL AND (state = 'in_progress' OR state = $1)
+             AND (artifact_id IS NULL OR ($7 AND ($1 <> 'success' OR artifact_sha256 = $8)))
              RETURNING {DEPLOYMENT_COLUMNS}"
         );
         let at = now();
         let finished = if state == "in_progress" { "" } else { &at };
-        let mut tx = self.begin_deployment_change(repo, request, false).await?;
+        let (mut tx, admin) = self.begin_pipeline_control(repo, request.actor).await?;
         let deployment: Option<CiDeployment> = storage_query!(
             &mut tx,
             sqlx::query_as(sqlx::AssertSqlSafe(sql))
@@ -653,7 +715,9 @@ impl Store {
                 .bind(&at)
                 .bind(finished)
                 .bind(repo.id)
-                .bind(id),
+                .bind(id)
+                .bind(admin)
+                .bind(artifact_sha256),
             fetch_optional
         )
         .context("report CI deployment state")?;
@@ -731,6 +795,9 @@ impl Store {
         };
         if approve {
             require_idle(&mut tx, resolved.environment_id, id).await?;
+        }
+        if resolved.artifact_id.is_some() {
+            queue_deployment_event(&mut tx, repo, &format!("deployment.{state}"), resolved).await?;
         }
         record_audit(
             &mut tx,

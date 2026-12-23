@@ -717,13 +717,24 @@ try {{
     pub async fn manifest(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
         use tokio::io::AsyncReadExt;
         ensure!(
-            self.platform.isolated() && self.platform.os == "linux",
-            "signing requires Linux Cocoon"
+            self.platform.isolated() && !path.contains(['\\', ':']),
+            "signing requires a relative path on isolated Cocoon"
         );
-        let mut child = self
-            .command(&["cat", &format!("{}/checkout/{path}/SHA256SUMS", self.root)])
-            .stdout(Stdio::piped())
-            .spawn()?;
+        let manifest_path = format!("{}/checkout/{path}/SHA256SUMS", self.root);
+        let mut command = if self.windows() {
+            self.powershell(&format!(
+                r#"$ErrorActionPreference='Stop'
+$file=[IO.File]::OpenRead('{}')
+try {{
+  if ($file.Length -gt {limit}) {{throw 'oversized checksum manifest'}}
+  $file.CopyTo([Console]::OpenStandardOutput())
+}} finally {{$file.Dispose()}}"#,
+                manifest_path.replace('\'', "''")
+            ))
+        } else {
+            self.command(&["cat", &manifest_path])
+        };
+        let mut child = command.stdout(Stdio::piped()).spawn()?;
         let mut manifest = Vec::new();
         child
             .stdout

@@ -296,3 +296,9 @@ async fn pipeline_completion_notifies_current_watchers_once() -> Result<()> {
     sqlx::raw_sql(WATCHED_PIPELINE).execute(db).await?;
     check_pipeline_notification(&store).await
 }
+
+#[tokio::test]
+async fn sqlite_artifact_delivery() -> Result<()> {
+    let dir = TempDir::new()?;
+    verify_artifact_delivery(&open_sqlite(&dir).await?).await
+}

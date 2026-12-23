@@ -35,11 +35,13 @@ impl ArtifactDeletion {
     }
 }
 
+const UNPINNED: &str = "NOT EXISTS (SELECT 1 FROM release_artifacts b WHERE b.artifact_id = a.id OR b.signature_id = a.id)
+    AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.artifact_id = a.id OR d.signature_id = a.id)";
 impl Store {
     pub async fn expired_ci_artifacts(&self, cutoff: Timestamp, after: i64) -> Result<Vec<i64>> {
         let query = format!(
             "SELECT a.id FROM ci_artifacts a JOIN pipelines p ON p.id = a.pipeline_id
-             WHERE a.id > $1 AND rtrim(a.created_at, 'Z') < $2 AND {TERMINAL_CI_PIPELINE}
+             WHERE a.id > $1 AND rtrim(a.created_at, 'Z') < $2 AND {UNPINNED} AND {TERMINAL_CI_PIPELINE}
                 AND (p.finished_at IS NULL OR rtrim(p.finished_at, 'Z') < $2)
              ORDER BY a.id LIMIT 128"
         );
@@ -70,7 +72,7 @@ impl Store {
         let sql = format!(
             "SELECT a.pipeline_id, a.job_id, a.storage_path, a.created_at, p.finished_at
              FROM ci_artifacts a JOIN pipelines p ON p.id = a.pipeline_id
-             WHERE a.id = $1 AND {TERMINAL_CI_PIPELINE}{lock}"
+             WHERE a.id = $1 AND {UNPINNED} AND {TERMINAL_CI_PIPELINE}{lock}"
         );
         let row: Option<(i64, i64, String, String, Option<String>)> = storage_query!(
             &mut tx,

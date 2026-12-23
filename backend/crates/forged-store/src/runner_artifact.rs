@@ -261,6 +261,7 @@ impl Store {
         &self,
         reservation: &RunnerArtifactReservation,
         token: &str,
+        digest: &str,
     ) -> Result<i64, RunnerArtifactError> {
         let job = &reservation.job;
         let mut tx = self.begin_storage_transaction().await?;
@@ -309,15 +310,16 @@ impl Store {
             &mut tx,
             sqlx::query_scalar(
                 "INSERT INTO ci_artifacts
-                    (pipeline_id, job_id, name, size_bytes, storage_path, created_at)
-                 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id"
+                    (pipeline_id, job_id, name, size_bytes, storage_path, created_at, sha256)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id"
             )
             .bind(job.pipeline_id)
             .bind(reservation.job_id)
             .bind(&reservation.name)
             .bind(reservation.size)
             .bind(&reservation.location)
-            .bind(now()),
+            .bind(now())
+            .bind(digest),
             fetch_one
         )?;
         tx.commit()

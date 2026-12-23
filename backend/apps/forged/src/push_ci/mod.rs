@@ -114,7 +114,12 @@ pub(crate) async fn prepare_pushes<'a>(
 }
 
 impl PreparedPushes<'_> {
-    pub(crate) async fn publish(self, store: &Store, repo: &ReadRepository) -> Result<()> {
+    pub(crate) async fn publish(
+        self,
+        store: &Store,
+        repo: &ReadRepository,
+        actor_id: Option<i64>,
+    ) -> Result<()> {
         let Self {
             push,
             updates,
@@ -138,6 +143,17 @@ impl PreparedPushes<'_> {
                 resolved = peeled;
                 &resolved
             };
+            if let Some(tag) = reference.strip_prefix("refs/tags/")
+                && update.before.bytes().all(|b| b == b'0')
+                && tag
+                    .strip_prefix('v')
+                    .is_some_and(|v| semver::Version::parse(v).is_ok())
+                && let Some(actor) = actor_id
+            {
+                store
+                    .request_tag_release(push.repo_id, actor, tag, commit, push.at)
+                    .await?;
+            }
             let event = PushWorkflowEvent {
                 repo_id: push.repo_id,
                 id: &push.id,

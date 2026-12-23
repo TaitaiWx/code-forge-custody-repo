@@ -12,7 +12,6 @@ import CommitView from './pages/Commit'
 import PullRequests, { NewPullRequest } from './pages/PullRequests'
 import IssueList, { NewIssue, IssueDetail } from './pages/Issues'
 import { PipelineDetail } from './pages/Pipelines'
-import ReleasesPage from './pages/Releases'
 import ProfilePage from './pages/Profile'
 import SearchResults from './pages/SearchResults'
 import { FileHistoryView, BlameView } from './pages/FileViews'
@@ -26,10 +25,12 @@ import { NewOrgPage, OrgPage, OrgsListPage } from './pages/Orgs'
 import CrossForkPRPage from './pages/CrossForkPR'
 import ShortcutCheatsheet from './components/ShortcutCheatsheet'
 import RepoRedirectToDefault from './components/RepoRedirect'
-import DeploymentsView from './pages/Deployments'
 
 const InsightsView = lazy(() => import('./pages/Insights'))
 const ApiDocsPage = lazy(() => import('./pages/ApiDocs'))
+const ReleasesPage = lazy(() => import('./pages/Releases'))
+const DeploymentsView = lazy(() => import('./pages/Deployments'))
+const ArtifactsPage = lazy(() => import('./pages/Artifacts'))
 const PipelineWorkspace = lazy(() => import('./pages/PipelineHistory'))
 const PipelineList = lazy(() => import('./pages/PipelineHistory').then(module => ({ default: module.RepositoryPipelineHistory })))
 const AdminPanel = lazy(() => import('./pages/Admin'))
@@ -124,6 +125,7 @@ export default function WorkspaceRoutes({ user, onLogout }: { user: User | null;
           <Route path="issues/new" element={<NewIssue />} />
           <Route path="issues/:number" element={<IssueDetail />} />
           <Route path="pipelines" element={<PipelineList />} />
+          <Route path="artifacts" element={<ArtifactsPage />} />
           <Route path="pipelines/:id" element={<PipelineDetail />} />
           <Route path="releases" element={<ReleasesPage />} />
           <Route path="wiki" element={<WikiList />} />

@@ -180,7 +180,7 @@ forged --data-dir /var/lib/forged migrate-objects --to=s3
 
 ## 升级与回退
 
-首次安装使用独立数据目录和空的 SQLite 数据库或 PostgreSQL schema。`forged schema status` 显示数据库迁移记录。已有 `0001_initial_schema.sql` 基线的实例按下列步骤应用 `0002_lfs_locks.sql`。遇到未知迁移时先停止升级，在隔离环境核对备份和结构，禁止直接改写迁移记录。
+首次安装使用独立数据目录和空的 SQLite 数据库或 PostgreSQL schema。`forged schema status` 显示数据库迁移记录。已有 `0001_initial_schema.sql` 基线的实例按下列步骤依次应用待执行的迁移，包括 `0002_lfs_locks.sql` 和 `0003_artifact_delivery.sql`。遇到未知迁移时先停止升级，在隔离环境核对备份和结构，禁止直接改写迁移记录。
 
 1. 记录原版本、镜像摘要、服务配置、卷路径和容器 UID/GID。排空或取消在途 CI，在维护窗口停止所有 Forge 副本、Runner、镜像同步及外部写入。
 2. 保留原二进制或镜像，备份数据库、完整数据目录和对象桶。PostgreSQL 使用目标一致的数据库转储或 PITR 恢复点。将快照保存到独立存储。 [备份与恢复](operate-02.md#备份与恢复)
@@ -219,6 +219,8 @@ Agent 比较运行版本与候选版本的 `backend/crates/forged-store/migratio
 在 Agent 上设置 `FORGED_ENCRYPT_BACKUPS=true`，下次服务端切换自动挂载 `/etc/forged/backup.passphrase` 到 `/run/secrets/forged-backup`。仅允许运行账号读取，口令在独立位置托管。后续自动更新会保留此只读挂载。
 
 构建机用 `ssh-keygen -t ed25519` 生成独立签名密钥。只为受信的 Rust 和 Web 构建 Runner 配置 `LoadCredential=artifact-key:/etc/forged/artifact-key` 和 `Environment=FORGED_RUNNER_SIGN_REPOSITORY=admin/code-forge-custody-repo`。将公钥独立分发到部署机 `/etc/forged/allowed_signers`，每行以 `forge-build ` 开头再接 OpenSSH 公钥。Runner 仅对指定仓库 main 推送中声明 `sign: 'true'` 的制品签署 SHA256SUMS。签名绑定制品名、作业号和提交，Agent 拒绝未签名、篡改或重放的归档。
+
+在每个 Forge 服务端的 `$FORGED_DATA_DIR/artifact-signers/<仓库数字ID>.pub` 放置该仓库的 OpenSSH 公钥，文件仅含一行公钥，不加 `forge-build` 前缀。让服务账号只读。私钥仅留在受信 Runner 的凭据目录。未设公钥时仍可下载，验签、关联制品发布及制品部署会被拒绝。轮换前确认历史制品的回滚计划，服务器每次按当前公钥验签。
 
 首次安装从可信源码构建 Agent 和 Runner，放入 `/usr/local/lib/forged-host/<提交>/`，建立同目录 `current` 相对软链接。Agent 和各 Runner 单元使用 `current/` 下的程序，保留原参数。服务端和 Web 自动切换。宿主组件由维护者执行下列命令，检查新服务端版本、签名并排空 CI，逐一重启运行中的 Runner 和 Agent，失败回退。更新前保留上一版。
 
