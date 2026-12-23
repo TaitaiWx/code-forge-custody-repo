@@ -151,3 +151,265 @@ async fn verify_inbox_only_notification(store: &Store) -> Result<()> {
     );
     Ok(())
 }
+
+async fn verify_artifact_delivery(store: &Store) -> Result<()> {
+    use crate::lfs_write::storage_query;
+    use crate::{
+        ArtifactFilter, CiRequestContext, NewCiDeployment, ReleaseNotes, RepoRead, VerifiedBuild,
+    };
+    store.migrate().await?;
+    let actor_id = store
+        .create_user(
+            "publisher",
+            "publisher@example.test",
+            "canary-password",
+            false,
+            false,
+        )
+        .await?;
+    let actor = store.release_actor(actor_id).await?.unwrap();
+    let mut tx = store.begin_storage_transaction().await?;
+    storage_query!(
+        &mut tx,
+        sqlx::query(
+            "INSERT INTO repos(id,owner_id,name,created_at,updated_at) VALUES(1,$1,'project',$2,$2)"
+        )
+        .bind(actor_id)
+        .bind(crate::catalog::now()),
+        execute
+    )?;
+    for sql in [
+        "INSERT INTO pipelines(id,repo_id,commit_sha,ref,status,created_at) VALUES(7,1,'abc123','refs/heads/main','success','2024-01-01T00:00:00Z')",
+        "INSERT INTO jobs(id,pipeline_id,name,labels,status) VALUES(8,7,'build','self-hosted,linux,amd64','success')",
+        "INSERT INTO ci_artifacts(id,pipeline_id,job_id,name,size_bytes,storage_path,created_at) VALUES(9,7,8,'bin',40,'7/8/bin','2024-01-01T00:00:00Z'),(10,7,8,'bin.sig',12,'7/8/bin.sig','2024-01-01T00:00:00Z')",
+        "INSERT INTO environments(id,repo_id,name,require_approval,created_at,updated_at) VALUES(1,1,'test',1,'2024-01-01T00:00:00Z','2024-01-01T00:00:00Z')",
+    ] {
+        storage_query!(&mut tx, sqlx::query(sql), execute)?;
+    }
+    tx.commit().await?;
+    let RepoRead::Allowed(repo) = store
+        .read_repository("publisher", "project", Some(actor.id))
+        .await?
+    else {
+        anyhow::bail!("missing repository")
+    };
+    let q = ArtifactFilter {
+        branch: "main".into(),
+        commit: "abc".into(),
+        platform: "linux".into(),
+        arch: "amd64".into(),
+        successful: true,
+        ..Default::default()
+    };
+    assert!(store.builds(2, &q).await?.is_empty());
+    assert_eq!(store.builds(1, &q).await?.len(), 1);
+    store
+        .record_artifact_check(9, &"a".repeat(64), Some(10))
+        .await?;
+    let build = store.builds(1, &q).await?.pop().unwrap();
+    assert_eq!(build.signature_id, Some(10));
+    assert!(!build.verified_at.is_empty());
+    let build = VerifiedBuild {
+        artifact: build,
+        signature: 10,
+    };
+    let password = store
+        .local_password("publisher")
+        .await?
+        .unwrap()
+        .verify(b"canary-password")
+        .unwrap();
+    let crate::PasswordLogin::Session(session) = store
+        .begin_password_login(
+            password,
+            crate::LoginContext {
+                ip: "127.0.0.1",
+                user_agent: "forge",
+            },
+        )
+        .await?
+    else {
+        anyhow::bail!("login failed")
+    };
+    let credential = crate::AccountCredential::BrowserSession(&session.token);
+    let draft = store
+        .publish_builds(
+            &repo,
+            &actor,
+            credential,
+            "v0.8.0",
+            ReleaseNotes {
+                name: "draft",
+                body: "",
+                is_draft: true,
+                is_prerelease: true,
+            },
+            &[],
+        )
+        .await
+        .unwrap();
+    let saved = store
+        .update_release(
+            &repo,
+            &actor,
+            credential,
+            &draft,
+            ReleaseNotes {
+                name: "release",
+                body: "",
+                is_draft: false,
+                is_prerelease: true,
+            },
+            std::slice::from_ref(&build),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.release_builds(repo.id, saved.id).await?[&saved.id][0].signature_id,
+        Some(10)
+    );
+    assert!(
+        store
+            .delete_release(&repo, &actor, credential, &saved)
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        store
+            .expired_ci_artifacts(jiff::Timestamp::now(), 0)
+            .await?,
+        vec![9, 10]
+    );
+    store.set_release_rule(&repo, &actor, "bin").await.unwrap();
+    let now = jiff::Timestamp::now();
+    store
+        .request_tag_release(1, actor.id, "v0.9.0", "abc123", now)
+        .await?;
+    let req = store.due_tag_release().await?.unwrap();
+    assert!(store.due_tag_release().await?.is_none());
+    let notes = ReleaseNotes {
+        name: "",
+        body: "",
+        is_draft: false,
+        is_prerelease: true,
+    };
+    let rel = store
+        .publish_tag(&repo, &actor, &req, notes, std::slice::from_ref(&build))
+        .await
+        .unwrap();
+    let attached = store.release_builds(1, rel.id).await?;
+    assert!(attached[&rel.id][0].retained);
+    assert!(store.expired_ci_artifacts(now, 0).await?.is_empty());
+    assert!(!store.retire_expired_ci_artifact(10, now).await?);
+    let env = store.ci_environment(1, "test").await?.unwrap();
+    let context = CiRequestContext {
+        actor: &actor,
+        ip: "",
+        user_agent: "",
+    };
+    let deploy = NewCiDeployment {
+        environment: &env,
+        reference: "refs/heads/main",
+        commit_sha: "abc123",
+        description: "",
+        log_url: "",
+        build: Some(&build),
+        rollback_of: None,
+        expected_latest: Some(0),
+    };
+    let created = store
+        .create_ci_deployment(&repo, &context, &deploy)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(created.state, "pending");
+    assert_eq!(serde_json::to_value(&created)?["artifact_id"], 9);
+    assert!(
+        store
+            .create_ci_deployment(&repo, &context, &deploy)
+            .await
+            .is_err()
+    );
+    store
+        .resolve_ci_deployment_approval(&repo, &context, created.id, true)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        store
+            .report_ci_deployment(&repo, &context, created.id, "success", "", Some("wrong"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    store
+        .report_ci_deployment(
+            &repo,
+            &context,
+            created.id,
+            "success",
+            "",
+            Some(&build.artifact.sha256),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        store
+            .create_ci_deployment(&repo, &context, &deploy)
+            .await
+            .is_err()
+    );
+    let second = store
+        .create_ci_deployment(
+            &repo,
+            &context,
+            &NewCiDeployment {
+                expected_latest: Some(created.id),
+                ..deploy
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .resolve_ci_deployment_approval(&repo, &context, second.id, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let rollback = NewCiDeployment {
+        expected_latest: Some(second.id),
+        rollback_of: Some(second.id),
+        ..deploy
+    };
+    assert!(
+        store
+            .create_ci_deployment(&repo, &context, &rollback)
+            .await
+            .is_err()
+    );
+    let restored = store
+        .create_ci_deployment(
+            &repo,
+            &context,
+            &NewCiDeployment {
+                rollback_of: Some(created.id),
+                ..rollback
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(restored.state, "pending");
+    assert_eq!(serde_json::to_value(&restored)?["rollback_of"], created.id);
+    let mut tx = store.begin_storage_transaction().await?;
+    storage_query!(
+        &mut tx,
+        sqlx::query("DELETE FROM releases WHERE id=$1").bind(rel.id),
+        execute
+    )?;
+    tx.commit().await?;
+    assert!(!store.retire_expired_ci_artifact(9, now).await?);
+    assert!(!store.retire_expired_ci_artifact(10, now).await?);
+    Ok(())
+}

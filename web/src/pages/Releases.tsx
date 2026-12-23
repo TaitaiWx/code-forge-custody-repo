@@ -1,18 +1,20 @@
 import { Alert, Badge, Button, Card, Checkbox, Empty, Input, LoadingState, Tag, Textarea, Upload } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { ApiError, Releases as RelApi, Tags as TagApi, type Release, type Tag as GitTag } from '../api'
+import { ApiError, Builds, Releases as RelApi, Tags as TagApi, type BuildArtifact, type Release, type Tag as GitTag } from '../api'
 import RelativeTime from '../components/RelativeTime'
 import Markdown from '../components/Markdown'
 import { toast } from '../components/Toast'
-import { useT } from '../i18n'
+import { BuildRow, Catalog } from '../components/ArtifactCatalog'
+import styles from '../components/ArtifactCatalog.module.css'
+import { useLang, useT } from '../i18n'
 import { useRepositoryAccess } from '../repoAccess'
 import { confirm } from '../components/Confirm'
 import viewStyles from './Releases.module.css'
 
 export default function ReleasesPage() {
   const t = useT()
-  const { canWrite } = useRepositoryAccess()
+  const { canWrite, canManageEnvironment } = useRepositoryAccess()
   const { owner = '', name = '' } = useParams<{ owner: string; name: string }>()
   const [releases, setReleases] = useState<Release[] | null>(null)
   const [tags, setTags] = useState<GitTag[]>([])
@@ -47,7 +49,7 @@ export default function ReleasesPage() {
       </header>
 
       {canWrite && showForm && (
-        <NewReleaseForm
+        <NewReleaseForm key={owner + '/' + name}
           tags={tags}
           onCancel={() => setShowForm(false)}
           onCreated={async () => {
@@ -72,14 +74,15 @@ export default function ReleasesPage() {
             {tags.length > 0 && <Tag variant="subtle" color="neutral" size="small">{tags[0].name}</Tag>}
           </Empty>
         ) : (
-          releases.map((r) => <ReleaseCard key={r.id} owner={owner} name={name} rel={r} onChange={refresh} />)
+          releases.map((r) => <ReleaseCard commit={tags.find(tag => tag.name === r.tag)?.commit} key={r.id} owner={owner} name={name} rel={r} onChange={refresh} />)
         )}
       </div>
+      {canManageEnvironment && <ReleaseRule key={owner + '/' + name} owner={owner} name={name} />}
     </div>
   )
 }
 
-function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: string; rel: Release; onChange: () => void }) {
+function ReleaseCard({ owner, name, rel, onChange, commit }: { commit?: string; owner: string; name: string; rel: Release; onChange: () => void }) {
   const t = useT()
   const { canWrite } = useRepositoryAccess()
   const [uploading, setUploading] = useState<File | null>(null)
@@ -133,7 +136,7 @@ function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: stri
         </div>}
       </div>
       {canWrite && editing && (
-        <ReleaseEditForm rel={rel} onSaved={(updated) => { setEditing(false); onChanged(updated) }} owner={owner} name={name} />
+        <ReleaseEditForm commit={commit} rel={rel} onSaved={(updated) => { setEditing(false); onChanged(updated) }} owner={owner} name={name} />
       )}
       {rel.body && (
         <div className={viewStyles['release-card-detail-small']}>
@@ -141,6 +144,7 @@ function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: stri
         </div>
       )}
       <div className={viewStyles['release-card-assets']}>
+        {rel.builds?.map(build => <BuildRow key={build.id} build={build} />)}
         {canWrite && <Upload
           label={t('releases.assets')}
           labels={{ select: t('releases.upload') }}
@@ -159,7 +163,7 @@ function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: stri
               </div>
             ))}
           </div>
-        ) : (
+        ) : !rel.builds?.length && (
           <div className="quiet-caption">{t('releases.emptyAssets')}</div>
         )}
       </div>
@@ -167,8 +171,9 @@ function ReleaseCard({ owner, name, rel, onChange }: { owner: string; name: stri
   )
 }
 
-function ReleaseEditForm({ rel, owner, name, onSaved }: { rel: Release; owner: string; name: string; onSaved: (r: Release) => void }) {
+function ReleaseEditForm({ rel, owner, name, onSaved, commit }: { commit?: string; rel: Release; owner: string; name: string; onSaved: (r: Release) => void }) {
   const t = useT()
+  const [selected, setSelected] = useState<BuildArtifact[]>([])
   const [title, setTitle] = useState(rel.name || '')
   const [body, setBody] = useState(rel.body || '')
   const [isDraft, setIsDraft] = useState(rel.is_draft)
@@ -180,7 +185,7 @@ function ReleaseEditForm({ rel, owner, name, onSaved }: { rel: Release; owner: s
     setSubmitting(true); setError(null)
     try {
       const updated = await RelApi.update(owner, name, rel.tag, {
-        name: title, body, is_draft: isDraft, is_prerelease: isPre,
+        name: title, body, is_draft: isDraft, is_prerelease: isPre, artifact_ids: selected.map(item => item.id),
       })
       onSaved(updated)
     } catch (e) {
@@ -202,6 +207,7 @@ function ReleaseEditForm({ rel, owner, name, onSaved }: { rel: Release; owner: s
         <div className="inline-controls"><Checkbox checked={isPre} onChange={(checked) => setIsPre(checked)}>{t('releases.field.prerelease')}</Checkbox></div>
       </div>
       {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
+      {commit && <ReleasePicker commit={commit} pinned={rel.builds} selected={selected} onChange={setSelected} />}
       <div className={viewStyles['release-edit-form-row-spaced']}>
         <Button variant="solid" size="small" type="submit" className={viewStyles['release-card-detail-small']} disabled={submitting}>
           {submitting ? t('common.saving') : t('common.save')}
@@ -209,6 +215,27 @@ function ReleaseEditForm({ rel, owner, name, onSaved }: { rel: Release; owner: s
       </div>
     </form>
   )
+}
+
+function ReleasePicker({ commit, selected, onChange, pinned = [] }: {
+  commit?: string
+  selected: BuildArtifact[]
+  onChange: (items: BuildArtifact[]) => void
+  pinned?: BuildArtifact[]
+}) {
+  const [lang] = useLang()
+  const zh = lang === 'zh'
+  if (!commit) return <p className="quiet-caption">{zh ? '先推送 Git 标签，即可选择对应提交的制品。' : 'Push a Git tag to select artifacts from its commit.'}</p>
+  const total = selected.length + pinned.length
+  function toggle(build: BuildArtifact) {
+    const others = selected.filter(item => item.name !== build.name)
+    onChange(selected.some(item => item.id === build.id) ? others : [...others, build])
+  }
+  return <div>
+    <p className="quiet-caption">{zh ? '可选同一提交的签名制品，发布前将重新验签。已选 ' : 'Signed artifacts at this commit will be verified again. Selected '}{total}/16</p>
+    <Catalog commit={commit} filters={false} selection={[...pinned, ...selected]} onSelect={toggle}
+      disabled={item => pinned.some(b => b.name === item.name) || (total >= 16 && !selected.some(b => b.name === item.name))} />
+  </div>
 }
 
 function NewReleaseForm({
@@ -221,7 +248,13 @@ function NewReleaseForm({
   onCreated: (r: Release) => void
 }) {
   const t = useT()
-  const [tag, setTag] = useState(tags[0]?.name || 'v0.1.0')
+  const [tag, setTag] = useState(tags[0]?.name || '')
+  const [selected, setSelected] = useState<BuildArtifact[]>([])
+  const matched = tags.find(item => item.name === tag)
+  function changeTag(value: string) {
+    setTag(value)
+    setSelected([])
+  }
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [isDraft, setIsDraft] = useState(false)
@@ -234,7 +267,7 @@ function NewReleaseForm({
     setError(null)
     setSubmitting(true)
     try {
-      const r = await RelApi.create(owner, name, { tag, name: title || tag, body, is_draft: isDraft, is_prerelease: isPre })
+      const r = await RelApi.create(owner, name, { tag, artifact_ids: selected.map(item => item.id), name: title || tag, body, is_draft: isDraft, is_prerelease: isPre })
       onCreated(r)
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Failed')
@@ -247,10 +280,10 @@ function NewReleaseForm({
         <div className={viewStyles['new-release-form-grid']}>
           <div>
             <label className="label">{t('releases.field.tag')}</label>
-            <Input value={tag} onChange={(e) => setTag(e.target.value)} className={viewStyles['new-release-form-field']} required />
+            <Input value={tag} onChange={(e) => changeTag(e.target.value)} className={viewStyles['new-release-form-field']} required />
             {tags.length > 0 && (
               <div className={viewStyles['new-release-form-detail']}>
-                {tags.slice(0, 5).map((tg) => tg.name).join(', ')}
+                {tags.slice(0, 5).map(tg => <Button type="button" size="small" variant="ghost" key={tg.name} onClick={() => changeTag(tg.name)}>{tg.name}</Button>)}
               </div>
             )}
           </div>
@@ -268,9 +301,10 @@ function NewReleaseForm({
           <div className="inline-controls"><Checkbox checked={isPre} onChange={(checked) => setIsPre(checked)}>{t('releases.field.prerelease')}</Checkbox></div>
         </div>
         {error && <Alert color="danger" variant="subtle" size="small">{error}</Alert>}
+        <ReleasePicker key={matched?.commit} commit={matched?.commit} selected={selected} onChange={setSelected} />
         <div className={viewStyles['new-release-form-row']}>
           <Button variant="ghost" color="neutral" size="small" type="button" onClick={onCancel}>{t('common.cancel')}</Button>
-          <Button variant="solid" size="small" type="submit" disabled={submitting || !tag}>{submitting ? t('common.loading') : t('releases.create')}</Button>
+          <Button variant="solid" size="small" type="submit" disabled={submitting || !tag || selected.length > 16}>{submitting ? t('common.loading') : t('releases.create')}</Button>
         </div>
       </form>
     </Card>
@@ -282,4 +316,39 @@ function formatBytes(n: number) {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
   if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
   return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`
+}
+
+function ReleaseRule({ owner, name }: { owner: string; name: string }) {
+  const [lang] = useLang()
+  const zh = lang === 'zh'
+  const t = useT()
+  const [names, setNames] = useState('')
+  const [saved, setSaved] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    Builds.rule(owner, name).then(list => { if (active) { setNames(list.join(', ')); setSaved(list.join(', ')) } })
+      .catch(() => { if (active) setError(t('common.failed')) })
+    return () => { active = false }
+  }, [owner, name, t])
+  return <form className={styles.rule} onSubmit={async e => {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const list = await Builds.saveRule(owner, name, names.split(',').map(n => n.trim()).filter(Boolean))
+      setSaved(list.join(', '))
+      setNames(list.join(', '))
+    } catch (err) { setError(err instanceof ApiError ? err.message : t('common.failed')) }
+    finally { setBusy(false) }
+  }}>
+    <div className={styles.line}><strong>{zh ? 'Tag 自动发布' : 'Tag releases'}</strong>
+      {saved !== undefined && <span>{saved ? (zh ? '已开启' : 'Enabled') : (zh ? '已关闭' : 'Off')}</span>}
+    </div>
+    <p className={styles.muted}>{zh ? '推送新版本标签（如 v1.2.0）后，等待同一提交的 main 制品全部验签通过。v0 和预发布标签标为预发布。制品名用英文逗号分隔，清空保存即可关闭。' : 'New version tags wait for all signed main artifacts at the same commit. v0 and prerelease tags are marked as prereleases. Separate names with commas. Clear to disable.'}</p>
+    <div className={styles.line}><Input aria-label={zh ? '制品名称' : 'Artifact names'} value={names} disabled={busy || saved === undefined} onChange={e => setNames(e.target.value)} placeholder="forge-linux-amd64, forge-web" />
+      <Button size="small" type="submit" disabled={busy || saved === undefined || names === saved}>{t('common.save')}</Button></div>
+    {error && <Alert color="danger">{error}</Alert>}
+  </form>
 }

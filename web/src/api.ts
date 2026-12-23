@@ -136,6 +136,7 @@ export type Release = {
   created_at: string
   updated_at: string
   assets?: Asset[]
+  builds?: BuildArtifact[]
 }
 
 export type Protection = {
@@ -199,6 +200,20 @@ export type ActivityEntry = {
   kind: string
   payload: ActivityPayload
   created_at: string
+}
+
+export type BuildArtifact = Omit<Artifact, 'url'> & {
+  pipeline_id: number
+  job: string
+  git_ref: string
+  labels: string
+  commit_sha: string
+  workflow: string
+  status: string
+  sha256: string
+  signature_id: number | null
+  verified_at: string
+  retained: boolean
 }
 
 export type Artifact = {
@@ -740,13 +755,22 @@ export const PushMirrors = {
     api.delete<void>(`${repoBase(o, n)}/push-mirrors/${id}`),
 }
 
+export const Builds = {
+  list: (o: string, n: string, params: URLSearchParams) =>
+    api.get<BuildArtifact[]>(`${repoBase(o,n)}/artifacts?${params}`),
+  verify: (o: string, n: string, id: number) => api.post<BuildArtifact>(`${repoBase(o,n)}/artifacts/${id}/verify`, {}),
+  download: (id: number) => `/api/ci/artifacts/download/${id}`,
+  rule: (o: string, n: string) => api.get<string[]>(`${repoBase(o,n)}/release-rule`),
+  saveRule: (o: string, n: string, names: string[]) => api.put<string[]>(`${repoBase(o,n)}/release-rule`, names),
+}
+
 export const Releases = {
   list: (o: string, n: string) => api.get<Release[]>(`${repoBase(o, n)}/releases`),
-  create: (o: string, n: string, body: { tag: string; name: string; body: string; is_draft: boolean; is_prerelease: boolean }) =>
+  create: (o: string, n: string, body: { tag: string; name: string; body: string; is_draft: boolean; is_prerelease: boolean; artifact_ids?: number[] }) =>
     api.post<Release>(`${repoBase(o, n)}/releases`, body),
   get: (o: string, n: string, tag: string) =>
     api.get<Release>(`${repoBase(o, n)}/releases/${encodeURIComponent(tag)}`),
-  update: (o: string, n: string, tag: string, body: { name: string; body: string; is_draft: boolean; is_prerelease: boolean }) =>
+  update: (o: string, n: string, tag: string, body: { name: string; body: string; is_draft: boolean; is_prerelease: boolean; artifact_ids?: number[] }) =>
     api.patch<Release>(`${repoBase(o, n)}/releases/${encodeURIComponent(tag)}`, body),
   remove: (o: string, n: string, tag: string) =>
     api.delete<void>(`${repoBase(o, n)}/releases/${encodeURIComponent(tag)}`),
@@ -1859,6 +1883,10 @@ export type Environment = {
 }
 
 export type Deployment = {
+  artifact_id?: number
+  signature_id?: number
+  artifact_sha256?: string
+  rollback_of?: number
   id: number
   repo_id: number
   environment_id: number
@@ -1897,9 +1925,9 @@ export const Deployments = {
     if (before) query.set('before', String(before))
     return api.get<Deployment[]>(`${repoBase(o, n)}/deployments?${query}`)
   },
-  create: (o: string, n: string, env: string, body: { commit_sha: string; branch?: string; description?: string; log_url?: string }) =>
+  create: (o: string, n: string, env: string, body: { commit_sha: string; branch?: string; description?: string; log_url?: string; artifact_id?: number; expected_latest_id?: number; rollback_of?: number }) =>
     api.post<Deployment>(`${repoBase(o, n)}/environments/${encodeURIComponent(env)}/deployments`, body),
-  update: (o: string, n: string, id: number, body: { state: string; log_url?: string }) =>
+  update: (o: string, n: string, id: number, body: { state: string; log_url?: string; artifact_sha256?: string }) =>
     api.patch<Deployment>(`${repoBase(o, n)}/deployments/${id}`, body),
   redeploy: (o: string, n: string, id: number, latest: Pick<Deployment, 'id' | 'state'>) =>
     api.post<{ new_pipeline_id: number; deployment_id: number }>(`${repoBase(o, n)}/deployments/${id}/redeploy`, {

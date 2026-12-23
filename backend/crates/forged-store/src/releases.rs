@@ -44,6 +44,7 @@ pub enum ReleaseMutationError {
     NotFound,
     TagRequired,
     TagExists,
+    ReleaseChanged,
 }
 
 impl From<PipelineControlError> for ReleaseMutationError {
@@ -73,6 +74,7 @@ macro_rules! for_pool {
     };
 }
 
+pub(crate) use for_pool;
 impl Store {
     pub async fn list_releases(&self, repository_id: i64) -> Result<Vec<Release>> {
         let sql = format!(
@@ -122,17 +124,74 @@ impl Store {
         Ok(releases)
     }
 
-    pub async fn create_release(
+    pub async fn publish_builds(
         &self,
         repository: &ReadableRepository,
         actor: &Identity,
         credential: AccountCredential<'_>,
         tag: &str,
         notes: ReleaseNotes<'_>,
+        builds: &[crate::VerifiedBuild],
     ) -> Result<Release, ReleaseMutationError> {
-        let mut tx = self
+        let tx = self
             .begin_release_write(repository, actor, credential, tag, false)
             .await?;
+        self.insert_release(tx, repository.id, actor.id, tag, notes, builds)
+            .await
+    }
+
+    pub async fn publish_tag(
+        &self,
+        repository: &ReadableRepository,
+        actor: &Identity,
+        request: &crate::ReleaseRequest,
+        notes: ReleaseNotes<'_>,
+        builds: &[crate::VerifiedBuild],
+    ) -> Result<Release, ReleaseMutationError> {
+        let (mut tx, admin) = self.begin_pipeline_control(repository, actor).await?;
+        check_tag_write_access(&mut tx, repository.id, &request.tag, admin).await?;
+        let pending: Option<i64> = storage_query!(
+            &mut tx,
+            sqlx::query_scalar(
+                "DELETE FROM release_requests WHERE repo_id=$1 AND tag=$2
+                AND commit_sha=$3 AND actor_id=$4 AND expires>$6
+                AND EXISTS(SELECT 1 FROM release_rules WHERE repo_id=$1 AND names=$5)
+                RETURNING repo_id"
+            )
+            .bind(repository.id)
+            .bind(&request.tag)
+            .bind(&request.commit_sha)
+            .bind(actor.id)
+            .bind(&request.names)
+            .bind(jiff::Timestamp::now().as_second()),
+            fetch_optional
+        )?;
+        if pending.is_none()
+            || builds.is_empty()
+            || !request
+                .names
+                .split(',')
+                .eq(builds.iter().map(|b| b.artifact.name.as_str()))
+            || !builds.iter().all(|b| {
+                b.artifact.commit_sha == request.commit_sha
+                    && matches!(b.artifact.git_ref.as_str(), "main" | "refs/heads/main")
+            })
+        {
+            return Err(ReleaseMutationError::NotFound);
+        }
+        self.insert_release(tx, repository.id, actor.id, &request.tag, notes, builds)
+            .await
+    }
+
+    async fn insert_release(
+        &self,
+        mut tx: UploadTransaction,
+        repository_id: i64,
+        actor_id: i64,
+        tag: &str,
+        notes: ReleaseNotes<'_>,
+        builds: &[crate::VerifiedBuild],
+    ) -> Result<Release, ReleaseMutationError> {
         if tag.is_empty() {
             return Err(ReleaseMutationError::TagRequired);
         }
@@ -150,18 +209,26 @@ impl Store {
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
                  ON CONFLICT (repo_id, tag) DO NOTHING RETURNING id"
             )
-            .bind(repository.id)
+            .bind(repository_id)
             .bind(tag)
             .bind(name)
             .bind(notes.body)
             .bind(i64::from(notes.is_draft))
             .bind(i64::from(notes.is_prerelease))
-            .bind(actor.id)
+            .bind(actor_id)
             .bind(&at),
             fetch_optional
         )
         .context("create repository release")?;
         let release_id = release_id.ok_or(ReleaseMutationError::TagExists)?;
+        attach_builds(&mut tx, repository_id, release_id, builds).await?;
+        storage_query!(
+            &mut tx,
+            sqlx::query("DELETE FROM release_requests WHERE repo_id=$1 AND tag=$2")
+                .bind(repository_id)
+                .bind(tag),
+            execute
+        )?;
         let payload = serde_json::json!({"tag": tag}).to_string();
         storage_query!(
             &mut tx,
@@ -169,8 +236,8 @@ impl Store {
                 "INSERT INTO activity_log (repo_id, actor_id, kind, payload, created_at)
                  VALUES ($1, $2, 'release.created', $3, $4)"
             )
-            .bind(repository.id)
-            .bind(actor.id)
+            .bind(repository_id)
+            .bind(actor_id)
             .bind(payload)
             .bind(at),
             execute
@@ -188,6 +255,7 @@ impl Store {
         credential: AccountCredential<'_>,
         release: &Release,
         notes: ReleaseNotes<'_>,
+        builds: &[crate::VerifiedBuild],
     ) -> Result<Release, ReleaseMutationError> {
         let mut tx = self
             .begin_release_write(repository, actor, credential, &release.tag, false)
@@ -197,7 +265,7 @@ impl Store {
             sqlx::query_scalar(
                 "UPDATE releases SET name = $1, body = $2, is_draft = $3,
                                      is_prerelease = $4, updated_at = $5
-                 WHERE id = $6 AND repo_id = $7 RETURNING id"
+                 WHERE id = $6 AND repo_id = $7 AND updated_at=$8 RETURNING id"
             )
             .bind(notes.name)
             .bind(notes.body)
@@ -205,12 +273,14 @@ impl Store {
             .bind(i64::from(notes.is_prerelease))
             .bind(now())
             .bind(release.id)
-            .bind(repository.id),
+            .bind(repository.id)
+            .bind(&release.updated_at),
             fetch_optional
         )
         .context("update repository release")?;
-        let release =
-            load_release_in(&mut tx, changed.ok_or(ReleaseMutationError::NotFound)?).await?;
+        let changed = changed.ok_or(ReleaseMutationError::ReleaseChanged)?;
+        attach_builds(&mut tx, repository.id, changed, builds).await?;
+        let release = load_release_in(&mut tx, changed).await?;
         tx.commit().await.context("commit release update")?;
         Ok(release)
     }
@@ -285,6 +355,32 @@ impl Store {
         check_tag_write_access(&mut tx, repository.id, tag, can_admin).await?;
         Ok(tx)
     }
+}
+
+async fn attach_builds(
+    tx: &mut UploadTransaction,
+    repo: i64,
+    release: i64,
+    builds: &[crate::VerifiedBuild],
+) -> Result<(), ReleaseMutationError> {
+    let Some(first) = builds.first() else {
+        return Ok(());
+    };
+    for build in builds {
+        build.lock(tx, repo, &first.artifact.commit_sha).await?;
+        storage_query!(
+            &mut *tx,
+            sqlx::query(
+                "INSERT INTO release_artifacts(release_id,artifact_id,signature_id)
+                VALUES($1,$2,$3) ON CONFLICT(release_id,artifact_id) DO NOTHING"
+            )
+            .bind(release)
+            .bind(build.artifact.id)
+            .bind(build.signature),
+            execute
+        )?;
+    }
+    Ok(())
 }
 
 async fn load_release_in(tx: &mut UploadTransaction, id: i64) -> Result<Release> {

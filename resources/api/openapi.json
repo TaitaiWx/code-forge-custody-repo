@@ -226,6 +226,72 @@
         "parameters":[{"name":"background","in":"query","schema":{"type":"integer","enum":[1]},"description":"Queue a background scan"}],
         "responses":{"200":{"description":"Synchronous scan result or current terminal background result"},"202":{"description":"Background scan accepted"},"403":{"description":"Repository administrator required"},"503":{"description":"Historical scan unavailable"}}}
     },
+    "/api/repos/{owner}/{name}/artifacts": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}],
+      "get":{"tags":["ci"],"summary":"Find repository artifacts and their detached signatures","parameters":[
+        {"name":"branch","in":"query","schema":{"type":"string"}},
+        {"name":"tag","in":"query","schema":{"type":"string"}},
+        {"name":"commit","in":"query","schema":{"type":"string"}},
+        {"name":"platform","in":"query","schema":{"type":"string"}},
+        {"name":"arch","in":"query","schema":{"type":"string"}},
+        {"name":"successful","in":"query","schema":{"type":"boolean"}},
+        {"name":"before","in":"query","schema":{"type":"integer","minimum":1}}
+      ],"responses":{"200":{"description":"Newest first. If a 51st item is present pass the 50th ID as before."}}}
+    },
+    "/api/repos/{owner}/{name}/artifacts/{id}/verify": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}],
+      "post":{"tags":["ci"],"summary":"Check artifact digest and detached signature when present","responses":{"200":{"description":"Artifact metadata including sha256. A nonempty verified_at indicates signature verification."},"422":{"description":"Verification failed"}}}
+    },
+    "/api/ci/artifacts/download/{id}": {
+      "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}],
+      "get":{"tags":["ci"],"summary":"Download an artifact or signature","responses":{"200":{"description":"Stored bytes"}}}
+    },
+    "/api/repos/{owner}/{name}/releases/{tag}": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"tag","in":"path","required":true,"schema":{"type":"string"}}],
+      "get":{"tags":["repos"],"summary":"Read release with signed builds and uploaded assets","responses":{"200":{"description":"Release"}}},
+      "patch":{"tags":["repos"],"summary":"Save release notes and optionally append signed artifacts",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","properties":{
+          "name":{"type":"string"},"body":{"type":"string"},"is_draft":{"type":"boolean"},"is_prerelease":{"type":"boolean"},
+          "artifact_ids":{"type":"array","maxItems":16,"uniqueItems":true,"items":{"type":"integer","minimum":1}}
+        }}}}},
+        "responses":{"200":{"description":"Updated release"},"409":{"description":"Release, tag or commit changed"},"422":{"description":"Verification failed"}}}
+    },
+    "/api/repos/{owner}/{name}/release-rule": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}],
+      "get":{"tags":["ci"],"summary":"Read required artifact names for version tag releases","responses":{"200":{"description":"Required names"}}},
+      "put":{"tags":["ci"],"summary":"Replace required artifact names or disable with an empty array",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"array","uniqueItems":true,"maxItems":16,"items":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,100}$"}}}}},
+        "responses":{"200":{"description":"Saved names"}}}
+    },
+    "/api/repos/{owner}/{name}/releases": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}],
+      "get":{"tags":["repos"],"summary":"List releases with signed builds and uploaded assets","responses":{"200":{"description":"Releases"}}},
+      "post":{"tags":["repos"],"summary":"Publish a release with optional signed artifacts at its tag",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["tag"],"properties":{
+          "tag":{"type":"string"},"name":{"type":"string"},"body":{"type":"string"},"is_draft":{"type":"boolean"},"is_prerelease":{"type":"boolean"},
+          "artifact_ids":{"type":"array","maxItems":16,"uniqueItems":true,"items":{"type":"integer","minimum":1}}
+        }}}}},
+        "responses":{"201":{"description":"Release"},"409":{"description":"Tag or commit changed"},"422":{"description":"Verification failed"}}}
+    },
+    "/api/repos/{owner}/{name}/environments/{env}/deployments": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"env","in":"path","required":true,"schema":{"type":"string"}}],
+      "post":{"tags":["ci"],"summary":"Request a deployment or roll back to a verified artifact",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["commit_sha"],"properties":{
+          "commit_sha":{"type":"string"},"branch":{"type":"string"},"artifact_id":{"type":"integer","minimum":1},
+          "expected_latest_id":{"type":"integer","minimum":0,"description":"Required with artifact_id. Zero for first deployment."},
+          "rollback_of":{"type":"integer","minimum":1,"description":"Successful deployment of this artifact in the same environment."}
+        }}}}},
+        "responses":{"201":{"description":"Deployment awaiting approval or executor"},"409":{"description":"Busy or changed environment"},"422":{"description":"Verification failed"}}}
+    },
+    "/api/repos/{owner}/{name}/deployments/{id}": {
+      "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}},{"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}],
+      "patch":{"tags":["ci"],"summary":"Report deployment result",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["state"],"properties":{
+          "state":{"type":"string","enum":["in_progress","success","failed"]},"log_url":{"type":"string"},
+          "artifact_sha256":{"type":"string","description":"Required to confirm artifact deployment success."}
+        }}}}},
+        "responses":{"200":{"description":"Updated deployment"},"409":{"description":"Invalid transition or digest"}}}
+    },
     "/api/repos/{owner}/{name}/deployments": {
       "parameters":[{"name":"owner","in":"path","required":true,"schema":{"type":"string"}},{"name":"name","in":"path","required":true,"schema":{"type":"string"}}],
       "get":{"tags":["ci"],"summary":"List deployments, newest first","parameters":[

@@ -132,7 +132,7 @@ function RepoNavigation({ owner, name, branch, signedIn, canAdmin }: {
     item('tree', t('work.code'), 'code', repositoryFilePage(owner, name, 'tree', currentBranch)),
     item('prs', t('prs.title'), 'pr'),
     item('issues', t('issues.title'), 'issue'),
-    ...(signedIn ? [item('pipelines', t('pipelines.title'), 'pipeline')] : []),
+    ...(signedIn ? [item('pipelines', t('pipelines.title'), 'pipeline'), item('artifacts', t('work.artifacts'), 'packages')] : []),
     item('releases', t('releases.title'), 'release'),
   ]
   const secondary = [

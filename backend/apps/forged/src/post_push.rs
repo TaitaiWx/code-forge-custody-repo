@@ -199,7 +199,7 @@ async fn apply(
             let (recorded, prepared) =
                 tokio::join!(persist, push_ci::prepare_pushes(store, &git, &event, live));
             recorded?;
-            prepared?.publish(store, &git).await?;
+            prepared?.publish(store, &git, actor_id).await?;
         }
     }
     if let Some(tip) = default_tip {

@@ -76,6 +76,7 @@ function PipelineRun({ owner, name, pid }: { owner: string; name: string; pid: n
     return () => { active = false; clearTimeout(timer); sequence.current++ }
   }, [owner, name, pid])
 
+  const [artifactError, setArtifactError] = useState(false)
   const [artifacts, setArtifacts] = useState<Artifact[]>([])
   const [busy, setBusy] = useState(false)
   const [aiEnabled, setAIEnabled] = useState(false)
@@ -84,7 +85,7 @@ function PipelineRun({ owner, name, pid }: { owner: string; name: string; pid: n
 
   useEffect(() => {
     let current = true
-    PipeApi.artifacts(owner, name, pid).then((items) => { if (current) setArtifacts(items ?? []) }).catch(() => {})
+    PipeApi.artifacts(owner, name, pid).then((items) => { if (current) { setArtifacts(items ?? []); setArtifactError(false) } }).catch(() => { if (current) setArtifactError(true) })
     return () => { current = false }
   }, [owner, name, pid, pipe?.status])
 
@@ -157,6 +158,7 @@ function PipelineRun({ owner, name, pid }: { owner: string; name: string; pid: n
         <div className={runStyles.runNav} data-status={displayStatus}>
           <h2>{runName}</h2><PipelineStatusBadge status={displayStatus} showIcon />
           <div className={runStyles.actions}>
+            {(artifacts.length > 0 || artifactError) && <TextLink asChild><Link to={base + '/artifacts?commit=' + pipe.commit_sha}><Icon name="packages" size={14} />{t('work.artifacts')}</Link></TextLink>}
             {aiEnabled && pipe.status === 'failure' && <Button variant="outline" color="neutral" size="small" onClick={diagnose} disabled={aiBusy}>
               {aiBusy ? t('pipelines.diagnosing') : t('pipelines.diagnose')}
             </Button>}
@@ -224,6 +226,7 @@ function PipelineRun({ owner, name, pid }: { owner: string; name: string; pid: n
       <DependencyReports owner={owner} name={name} pipelineID={pid} status={pipe.status} />
       <SASTReports key={pid} owner={owner} name={name} pipelineID={pid} status={pipe.status} />
 
+      {artifactError && <Alert color="danger">{lang === 'zh' ? '加载构建产物失败，请刷新重试' : 'Unable to load artifacts. Refresh to retry.'}</Alert>}
       {artifacts.length > 0 && (
         <section className={runStyles.inspector}>
           <h3>{t('work.artifacts')}</h3>

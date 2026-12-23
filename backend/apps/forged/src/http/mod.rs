@@ -3,6 +3,8 @@ mod ai;
 mod api;
 mod apidocs;
 mod archives;
+mod builds;
+pub(crate) use builds::run_tag_releases;
 mod authentication;
 mod browse;
 mod ci_cache_blob;

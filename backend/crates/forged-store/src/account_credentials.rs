@@ -58,6 +58,7 @@ impl TokenScopes {
     }
 }
 
+#[derive(Clone, Copy)]
 pub enum AccountCredential<'a> {
     BrowserSession(&'a str),
     PersonalToken(&'a [u8]),

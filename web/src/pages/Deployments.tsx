@@ -1,13 +1,14 @@
 import { Alert, Button, Checkbox, FormField, Input, LoadingState, TextLink } from 'minerva-design'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ApiError, Deployments as DeployAPI, Environments as EnvAPI, type Deployment, type Environment, type EnvironmentRow } from '../api'
+import { Catalog } from '../components/ArtifactCatalog'
+import { ApiError, Builds, type BuildArtifact, Deployments as DeployAPI, Environments as EnvAPI, type Deployment, type Environment, type EnvironmentRow } from '../api'
 import { confirm } from '../components/Confirm'
 import { Icon } from '../components/Icon'
 import RelativeTime from '../components/RelativeTime'
 import StatusBadge from '../components/StatusBadge'
 import { useToast } from '../components/Toast'
-import { useT } from '../i18n'
+import { useLang, useT } from '../i18n'
 import { useRepositoryAccess } from '../repoAccess'
 import { repositoryPage } from '../repoPaths'
 import styles from './Deployments.module.css'
@@ -23,6 +24,10 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
   const { canManageEnvironment } = useRepositoryAccess()
   const t = useT()
   const toast = useToast()
+  const [lang] = useLang()
+  const zh = lang === 'zh'
+  const [target, setTarget] = useState('')
+  const [selected, setSelected] = useState<BuildArtifact>()
   const navigate = useNavigate()
   const base = repositoryPage(owner, name)
   const [data, setData] = useState<{ environments: EnvironmentRow[]; history: Deployment[]; filter: string; before?: number }>()
@@ -114,9 +119,40 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
   const first = !!data && environments.length === 0
   const showCreate = canManageEnvironment && (first || editor === '')
   const latest = new Map(environments.map(row => [row.environment.id, row.latest]))
+  function occupied(current?: Deployment) {
+    return current?.state === 'pending' || current?.state === 'in_progress'
+  }
+  async function promote(env: string, current: Deployment | undefined, id: number, commit: string, rollback?: number) {
+    if (pending !== null || occupied(current)) return
+    const title = rollback ? (zh ? '回滚到此制品' : 'Roll back to artifact') : (zh ? '部署制品' : 'Deploy artifact')
+    const sha = commit.slice(0, 8)
+    if (!await confirm({
+      title, confirmLabel: title, danger: true, requireText: sha,
+      body: zh ? `将制品 #${id}（${sha}）交给 ${env} 环境的部署执行器。需要执行器回报结果。` :
+        `Send artifact #${id} (${sha}) to the ${env} deployment executor. The executor must report the result.`,
+    })) return
+    setPending(current?.id ?? 0)
+    try {
+      await DeployAPI.create(owner, name, env, {
+        artifact_id: id, commit_sha: commit, expected_latest_id: current?.id ?? 0, rollback_of: rollback,
+      })
+      setTarget('')
+      setSelected(undefined)
+      selectEnvironment(env)
+    } catch (err) { toast.error(err instanceof ApiError ? err.message : t('common.failed')) }
+    finally { setPending(null); refresh() }
+  }
+  function rollbackAction(d: Deployment) {
+    const current = latest.get(d.environment_id)
+    const id = d.artifact_id
+    if (!id || !canManageEnvironment || d.state !== 'success' || !current || current.id <= d.id || occupied(current)
+      || (current.state === 'success' && current.artifact_id === id)) return null
+    return <Button size="small" variant="outline" disabled={pending !== null || loading}
+      onClick={() => promote(d.environment_name, current, id, d.commit_sha, d.id)}>{zh ? '回滚到此制品' : 'Roll back to artifact'}</Button>
+  }
   function canRedeploy(deployment: Deployment) {
     const current = latest.get(deployment.environment_id)
-    return canManageEnvironment && !!deployment.redeploy_job && deployment.state === 'success'
+    return canManageEnvironment && !deployment.artifact_id && !!deployment.redeploy_job && deployment.state === 'success'
       && !!current && current.id > deployment.id && current.state !== 'pending' && current.state !== 'in_progress'
       && !(current.state === 'success' && current.commit_sha.toLowerCase() === deployment.commit_sha.toLowerCase())
   }
@@ -156,7 +192,11 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
                 <div className={styles.name}><Icon name="deploy" size={16} /><strong>{env.name}</strong>
                   {latest && <DeploymentStatus state={latest.state} />}</div>
                 {canManageEnvironment && editor !== env.name && <div className={styles.actions}>
-                  <Button variant="ghost" color="neutral" size="small" onClick={() => setEditor(env.name)}>{t('common.edit')}</Button>
+                  <Button variant="outline" size="small" disabled={occupied(latest) || pending !== null}
+                    onClick={() => { setTarget(target === env.name ? '' : env.name); setSelected(undefined) }}>
+                    {target === env.name ? t('common.cancel') : zh ? '选择制品' : 'Select artifact'}
+                  </Button>
+                  <Button variant="ghost" color="neutral" size="small" onClick={() => { setTarget(''); setEditor(env.name) }}>{t('common.edit')}</Button>
                   <Button variant="ghost" color="neutral" size="small" onClick={() => remove(env.name)}>{t('common.delete')}</Button>
                 </div>}
               </div>
@@ -175,6 +215,14 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
                 {latest.triggered_by_name && <span>{t('work.startedBy', { author: latest.triggered_by_name })}</span>}
               </div> : <p className={styles.muted}>{t('deploy.noDeploys')}</p>}
               {latest && approvalActions(latest)}
+              {canManageEnvironment && target === env.name && !occupied(latest) && <>
+                <p className={styles.muted}>{zh ? '仅可部署签名制品。请先配置部署执行器接收 Webhook 并回报状态。' : 'Signed artifacts only. Configure a deployment executor to receive webhooks and report status first.'}</p>
+                <Catalog selection={selected ? [selected] : []} onSelect={b => setSelected(selected?.id === b.id ? undefined : b)} />
+                {selected && <div className={styles.actions}>
+                  <code>{selected.name} · {selected.commit_sha.slice(0, 8)}</code>
+                  <Button size="small" disabled={pending !== null || loading} onClick={() => promote(env.name, latest, selected.id, selected.commit_sha)}>{zh ? '部署制品' : 'Deploy artifact'}</Button>
+                </div>}
+              </>}
             </li>
           )}
         </ul>
@@ -195,6 +243,10 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
             {data.history.slice(0, pageSize).map(deployment => <li key={deployment.id} className={styles.historyRow}>
               <div className={styles.name}><DeploymentStatus state={deployment.state} /><strong>{deployment.environment_name}</strong></div>
               <div className={styles.metadata}>
+                {deployment.artifact_id && <TextLink href={Builds.download(deployment.artifact_id)}>{zh ? '制品' : 'Artifact'} #{deployment.artifact_id}</TextLink>}
+                {deployment.signature_id && <TextLink href={Builds.download(deployment.signature_id)}>.sig</TextLink>}
+                {deployment.artifact_sha256 && <code style={{ overflowWrap: 'anywhere' }}>SHA-256 {deployment.artifact_sha256}</code>}
+                {deployment.rollback_of && <span>{zh ? '回滚至部署' : 'Restored deployment'} #{deployment.rollback_of}</span>}
                 {deployment.description && <span className={styles.description}>{deployment.description}</span>}
                 {deployment.branch && <span><Icon name="branch" size={13} />{deployment.branch}</span>}
                 <TextLink asChild><Link to={base + '/commits/' + encodeURIComponent(deployment.commit_sha)}><code>{deployment.commit_sha.slice(0, 8)}</code></Link></TextLink>
@@ -205,6 +257,7 @@ function RepositoryDeployments({ owner, name }: { owner: string; name: string })
               </div>
               <div className={styles.revision}>
                 <RelativeTime date={deployment.created_at} />
+                {rollbackAction(deployment)}
                 {canRedeploy(deployment) && <Button size="small" variant="outline" disabled={pending !== null}
                   onClick={() => redeploy(deployment)}>{t('deploy.redeploy')}</Button>}
               </div>
