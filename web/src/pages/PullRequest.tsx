@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { AI, ApiError, type AIPRNudge, AutoMerge, csrfHeader, Labels, PRDrafts, PRs as PRApi, Reviewers, Reviews as ReviewApi, type BatchReview, type Comment, type CompareDetail, type FileDiff, type Label, type MergeStyle, type PR, type PullRequestDetail, type Reviewer, type ReviewComment } from '../api'
 import { DiffFile, DiffToolbar, useDiffMode, type DiffMode, type DiffSide } from '../components/Diff'
+import ReviewPreview, { useReviewPreview } from '../components/ReviewPreview'
 import RevisionRuns from '../components/RevisionRuns'
 import { repositoryPage } from '../repoPaths'
 import StatusBadge from '../components/StatusBadge'
@@ -43,7 +44,9 @@ function ReviewWorkspace({ owner, name, num }: { owner: string; name: string; nu
   const t = useT()
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useSearchParams()
-  const tab = ['diff', 'commits', ...(viewer ? ['checks'] : [])].find(value => value === search.get('view')) ?? 'conversation'
+  const preview = useReviewPreview(owner, name, num, viewer && pr?.state === 'open' ? pr.source_branch : undefined, diff?.head_sha)
+  const ready = preview?.state === 'success'
+  const tab = ['diff', 'commits', ...(ready ? ['preview'] : []), ...(viewer ? ['checks'] : [])].find(value => value === search.get('view')) ?? 'conversation'
   function setTab(value: string) {
     setSearch(current => {
       const next = new URLSearchParams(current)
@@ -335,6 +338,7 @@ function ReviewWorkspace({ owner, name, num }: { owner: string; name: string; nu
             <MinervaTab value="diff">
               {t('pr.tab.diff')} {diff && <Badge variant="subtle" color="neutral" size="small" content={diff.files.length} />}
             </MinervaTab>
+            {ready && <MinervaTab value="preview">{lang === 'zh' ? '预览' : 'Preview'}</MinervaTab>}
             {viewer && <MinervaTab value="checks"><Icon name="pipeline" size={15} />{t('revision.checks')}</MinervaTab>}
           </TabList>
         <div className={viewStyles['row-spaced']}>
@@ -615,6 +619,7 @@ function ReviewWorkspace({ owner, name, num }: { owner: string; name: string; nu
           />
         </div>}
       </TabPanel>
+      {ready && <TabPanel value="preview">{tab === 'preview' && <ReviewPreview key={preview.id} owner={owner} name={name} run={preview} />}</TabPanel>}
       {viewer && <TabPanel value="checks">
         <div className={viewStyles.checks}>
           {diff?.head_sha && <RevisionRuns owner={owner} name={name} sha={diff.head_sha} context="review" />}
