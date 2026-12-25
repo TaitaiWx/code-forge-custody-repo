@@ -19,7 +19,7 @@ use super::{
     with_digest,
 };
 use crate::http::{
-    registry::{Credential, authenticate, fs::valid_upload_id, upload},
+    registry::{Credential, authenticate_resource, fs::valid_upload_id, upload},
     write_auth,
 };
 
@@ -219,9 +219,14 @@ async fn run(
         name: name.into(),
     };
     let (parts, body) = request.into_parts();
-    let (actor, credential) = authenticate(state, &parts.headers, true)
-        .await?
-        .ok_or(Error::Unauthorized)?;
+    let (actor, credential) = authenticate_resource(
+        state,
+        &parts.headers,
+        true,
+        forged_store::RegistryResource::Image { owner, name },
+    )
+    .await?
+    .ok_or(Error::Unauthorized)?;
     if matches!(credential, Credential::Session(_))
         && parts.method != Method::GET
         && let Err(response) = write_auth::require_mutation(

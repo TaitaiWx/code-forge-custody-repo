@@ -28,13 +28,46 @@ pub struct RegistryToken {
     pub last_used_at: String,
 }
 
+#[derive(Clone, Copy)]
+pub enum RegistryResource<'a> {
+    Ping,
+    Unscoped,
+    Image { owner: &'a str, name: &'a str },
+}
+
 pub struct RegistryScope(String);
+
+fn repository_scope(value: &str) -> Option<(&str, &str, bool)> {
+    let (path, actions) = value.strip_prefix("repository:")?.split_once(':')?;
+    let (owner, name) = path.split_once('/')?;
+    if path.len() > 255
+        || !path.split('/').all(|segment| {
+            segment.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+                && segment.bytes().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_' | b'.')
+                })
+        })
+    {
+        return None;
+    }
+    match actions {
+        "pull" => Some((owner, name, false)),
+        "pull,push" => Some((owner, name, true)),
+        _ => None,
+    }
+}
 
 impl RegistryScope {
     pub(super) fn from_record(value: String) -> Self {
         Self(value)
     }
     pub fn parse(value: &str) -> Option<Self> {
+        if value.starts_with("repository:") {
+            return repository_scope(value).map(|_| Self(value.into()));
+        }
+        if value.len() > 256 {
+            return None;
+        }
         if value.trim().is_empty() {
             return Some(Self("read:packages,write:packages".into()));
         }
@@ -45,7 +78,17 @@ impl RegistryScope {
             .then(|| Self(value.into()))
     }
 
-    pub fn allows(&self, write: bool) -> bool {
+    pub fn allows(&self, write: bool, resource: RegistryResource<'_>) -> bool {
+        if self.0.starts_with("repository:") {
+            return repository_scope(&self.0).is_some_and(|(owner, name, push)| match resource {
+                RegistryResource::Ping => !write,
+                RegistryResource::Unscoped => false,
+                RegistryResource::Image {
+                    owner: requested_owner,
+                    name: requested_name,
+                } => (!write || push) && owner == requested_owner && name == requested_name,
+            });
+        }
         self.0
             .split(',')
             .map(str::trim)
@@ -66,6 +109,7 @@ impl Store {
         &self,
         token: &[u8],
         write: bool,
+        resource: RegistryResource<'_>,
     ) -> Result<Option<Identity>> {
         if !token.starts_with(REGISTRY_TOKEN_PREFIX.as_bytes()) || token.len() > 256 {
             return Ok(None);
@@ -94,7 +138,7 @@ impl Store {
                     .expires_at
                     .parse::<Timestamp>()
                     .is_ok_and(|expires| expires > Timestamp::now()))
-                && RegistryScope(viewer.scope.clone()).allows(write)
+                && RegistryScope(viewer.scope.clone()).allows(write, resource)
         }) else {
             return Ok(None);
         };

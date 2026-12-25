@@ -11,7 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use forged_store::OciObjectKind;
+use forged_store::{OciObjectKind, RegistryResource};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -53,12 +53,14 @@ impl Page {
 }
 
 async fn ping(State(state): State<RepositoryState>, headers: HeaderMap) -> Response {
-    let result = viewer(&state, &headers, false).await.and_then(|actor| {
-        if headers.contains_key(header::AUTHORIZATION) && actor.is_none() {
-            return Err(Error::Unauthorized);
-        }
-        Ok(Json(json!({})).into_response())
-    });
+    let result = super::authenticate_resource(&state, &headers, false, RegistryResource::Ping)
+        .await
+        .and_then(|actor| {
+            if actor.is_none() {
+                return Err(Error::Unauthorized);
+            }
+            Ok(Json(json!({})).into_response())
+        });
     versioned(result.unwrap_or_else(|error| fail(error, "UNKNOWN")))
 }
 
@@ -155,9 +157,15 @@ async fn read_object(
     page: &Page,
     request: &Parts,
 ) -> Result<Response, (Error, &'static str)> {
-    let actor = viewer(state, &request.headers, false)
-        .await
-        .map_err(|error| (error, "NAME_UNKNOWN"))?;
+    let actor = super::authenticate_resource(
+        state,
+        &request.headers,
+        false,
+        RegistryResource::Image { owner, name },
+    )
+    .await
+    .map(|viewer| viewer.map(|(actor, _)| actor))
+    .map_err(|error| (error, "NAME_UNKNOWN"))?;
     let package = package(state, owner, "docker", "", name, actor.as_ref())
         .await
         .map_err(|error| (error, "NAME_UNKNOWN"))?;

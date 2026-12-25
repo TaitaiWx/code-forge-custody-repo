@@ -6,9 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
+use regex::Regex;
 use serde::Deserialize;
 
 use crate::actions::{is_cache, translate};
@@ -197,13 +199,27 @@ pub fn git_context(job: &Job, repo: &str) -> Values {
 }
 
 pub fn substitute(namespace: &str, text: &str, values: &Values) -> String {
-    let mut result = text.to_owned();
-    for (name, value) in values {
-        let key = format!("{namespace}.{name}");
-        result = result
-            .replace(&format!("${{{{ {key} }}}}"), value)
-            .replace(&format!("${{{{{key}}}}}"), value);
+    static REFERENCE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\$\{\{\s*([a-z]+)\.([^\s{}]+)\s*\}\}").unwrap());
+    if !text.contains("${{") {
+        return text.to_owned();
     }
+    let mut result = String::with_capacity(text.len());
+    let mut start = 0;
+    for captures in REFERENCE.captures_iter(text) {
+        if &captures[1] != namespace {
+            continue;
+        }
+        let value = values.get(&captures[2]);
+        if value.is_none() && namespace != "secrets" {
+            continue;
+        }
+        let matched = captures.get(0).unwrap();
+        result.push_str(&text[start..matched.start()]);
+        result.push_str(value.map_or("", String::as_str));
+        start = matched.end();
+    }
+    result.push_str(&text[start..]);
     result
 }
 
@@ -233,7 +249,20 @@ fn read_file(workspace: &Path, name: &str) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Job, load};
+    use super::{Job, Values, load, substitute};
+
+    #[test]
+    fn resolves_missing_secrets_to_empty_without_recursing_into_values() {
+        let secrets = Values::from([
+            ("A".into(), "${{ secrets.B }}".into()),
+            ("B".into(), "value".into()),
+        ]);
+        let text = "${{ secrets.A }}:${{secrets.B}}:${{ secrets.MISSING }}:${{ env.TARGET }}";
+        assert_eq!(
+            substitute("secrets", text, &secrets),
+            "${{ secrets.B }}:value::${{ env.TARGET }}"
+        );
+    }
 
     #[test]
     fn prepares_claimed_matrix_job_and_rejects_invalid_paths_or_variants() -> anyhow::Result<()> {

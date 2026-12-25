@@ -24,6 +24,11 @@ function normalizeRegistry(registry: string): GuideKind {
   return 'pypi'
 }
 
+function packageName(p: Package): string {
+  const prefix = normalizeRegistry(p.registry) === 'oci' ? p.owner : p.scope
+  return prefix ? `${prefix}/${p.name}` : p.name
+}
+
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B'
   const units = ['B', 'KB', 'MB', 'GB']
@@ -52,9 +57,10 @@ export default function Packages() {
       return next
     })
   }
-  const [registryFilter, setRegistryFilter] = useState<RegistryFilter>('all')
+  const image = params.get('image') || ''
+  const [registryFilter, setRegistryFilter] = useState<RegistryFilter>(image ? 'oci' : 'all')
   const [guideKind, setGuideKind] = useState<GuideKind>('oci')
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(image)
   const [pkgs, setPkgs] = useState<Package[] | null>(null)
   const [tokens, setTokens] = useState<RegistryToken[] | null>(null)
   const [tokenError, setTokenError] = useState('')
@@ -62,10 +68,23 @@ export default function Packages() {
   const [creatingToken, setCreatingToken] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showCreateToken, setShowCreateToken] = useState(false)
+  const [tokenWrite, setTokenWrite] = useState(false)
+  const [tokenRepo, setTokenRepo] = useState('')
+  function openTokenForm() {
+    setTokenRepo(owner && image ? `${owner}/${image}` : '')
+    setTokenWrite(false)
+    setTab('tokens')
+    setShowCreateToken(true)
+  }
   const [newTokenName, setNewTokenName] = useState('')
   const [createdToken, setCreatedToken] = useState<{ name: string; token: string } | null>(null)
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [versionsByPkg, setVersionsByPkg] = useState<Record<number, PackageVersion[] | 'loading' | 'failed'>>({})
+
+  useEffect(() => {
+    setQuery(image)
+    setRegistryFilter(image ? 'oci' : 'all')
+  }, [owner, image])
 
   useEffect(() => {
     setPkgs(null)
@@ -97,7 +116,7 @@ export default function Packages() {
     return (pkgs ?? []).filter((p) => {
       const kind = normalizeRegistry(p.registry)
       const matchesKind = registryFilter === 'all' || kind === registryFilter
-      const fullName = `${p.scope ? `${p.scope}/` : ''}${p.name} ${p.owner}`.toLowerCase()
+      const fullName = `${packageName(p)} ${p.owner}`.toLowerCase()
       return matchesKind && (!q || fullName.includes(q))
     })
   }, [pkgs, registryFilter, query])
@@ -133,12 +152,18 @@ export default function Packages() {
 
   async function createToken(e: FormEvent) {
     e.preventDefault()
-    if (creatingToken) return
+    if (creatingToken || (tokenRepo && !tokenRepo.trim())) return
     setCreatingToken(true)
     try {
-      const r = await RegistryTokens.create(newTokenName.trim())
+      const image = tokenRepo.trim()
+      const scope = image
+        ? `repository:${image}:${tokenWrite ? 'pull,push' : 'pull'}`
+        : tokenWrite ? 'write:packages' : 'read:packages'
+      const r = await RegistryTokens.create(newTokenName.trim(), scope)
       setCreatedToken({ name: r.name, token: r.token })
       setNewTokenName('')
+      setTokenWrite(false)
+      setTokenRepo('')
       setShowCreateToken(false)
       setTokenRevision((current) => current + 1)
       toast.success(t('packages.token.created'))
@@ -170,8 +195,7 @@ export default function Packages() {
     const kind = normalizeRegistry(p.registry)
     const ver = version || 'latest'
     if (kind === 'oci') {
-      const repoPath = p.scope ? `${p.scope}/${p.name}` : `${p.owner || ns}/${p.name}`
-      return `docker pull ${host}/${repoPath}:${ver}`
+      return `docker pull ${host}/${packageName(p)}${ver.startsWith('sha256:') ? '@' : ':'}${ver}`
     }
     if (kind === 'npm') {
       const full = p.scope ? `${p.scope}/${p.name}` : p.name
@@ -216,7 +240,7 @@ twine upload \\
       <PageHeader title={owner ? t('packages.list.owner', { owner }) : t('packages.title')} description={t('packages.subtitle')}
         actions={<div className={styles.headerActions}>
           {owner && <Link className={styles.scopeReset} to="/packages">{t('packages.allNamespaces')}</Link>}
-          {tab !== 'tokens' && <Button variant="solid" onClick={() => { setTab('tokens'); setShowCreateToken(true) }}
+          {tab !== 'tokens' && <Button variant="solid" onClick={openTokenForm}
             startIcon={<Icon name="key" size={16} />}>{t('packages.token.new')}</Button>}
         </div>} />
 
@@ -289,7 +313,7 @@ twine upload \\
                   const kind = normalizeRegistry(p.registry)
                   const isOpen = expandedId === p.id
                   const versions = versionsByPkg[p.id]
-                  const fullName = `${p.scope ? `${p.scope}/` : ''}${p.name}`
+                  const fullName = packageName(p)
                   const latestVersion = Array.isArray(versions) && versions[0] ? versions[0].version : undefined
                   return (
                     <div key={p.id} className={styles.pkgBlock}>
@@ -314,13 +338,13 @@ twine upload \\
 
                       {isOpen && (
                         <div id={`package-versions-${p.id}`} className={styles.pkgDetail}>
-                          <div className={styles.pullBar}>
+                          {latestVersion && <div className={styles.pullBar}>
                             <span className={styles.pullLabel}>{t('packages.versions.pullCmd')}</span>
                             <code className={styles.pullCode}>{pullCommand(p, latestVersion)}</code>
                             <Button variant="ghost" color="neutral" size="small" onClick={() => copy(pullCommand(p, latestVersion))} startIcon={<Icon name="copy" size={13} />}>
                               {t('common.copy')}
                             </Button>
-                          </div>
+                          </div>}
 
                           {versions === 'loading' ? (
                             <div className="quiet-caption">{t('packages.versions.loading')}</div>
@@ -334,6 +358,9 @@ twine upload \\
                               columns={[
                                 { key: 'version', header: t('packages.versions.tag'), render: (v) => <code>{v.version}</code> },
                                 { key: 'digest', header: t('packages.versions.digest'), render: (v) => <code title={v.digest}>{v.digest?.slice(0, 19) || '—'}</code> },
+                                ...(kind === 'oci' ? [{ key: 'pull', header: t('packages.versions.pullCmd'), render: (v: PackageVersion) =>
+                                  <Button variant="ghost" size="small" color="neutral" onClick={() => copy(pullCommand(p, v.digest))}
+                                    startIcon={<Icon name="copy" size={13} />}>{t('packages.versions.byDigest')}</Button> }] : []),
                                 { key: 'size', header: t('packages.versions.size'), render: (v) => formatBytes(v.size) },
                                 { key: 'uploaded_at', header: t('packages.versions.uploaded'), render: (v) => new Date(v.uploaded_at).toLocaleDateString() },
                               ]} />
@@ -355,13 +382,23 @@ twine upload \\
                 <h2 className={styles.panelTitle}>{t('packages.token.section')}</h2>
                 <p className={styles.panelDesc}>{t('packages.token.help')}</p>
               </div>
-              <Button variant="solid" size="small" onClick={() => setShowCreateToken((v) => !v)} startIcon={<Icon name="plus" size={14} />}>
+              <Button variant="solid" size="small" onClick={() => showCreateToken ? setShowCreateToken(false) : openTokenForm()} startIcon={<Icon name="plus" size={14} />}>
                 {t('packages.token.new')}
               </Button>
             </div>
 
             {showCreateToken && (
               <form onSubmit={createToken} className={styles.tokenForm} autoComplete="off">
+                <SegmentedControl<'pull' | 'push'>
+                  aria-label={t('packages.token.access')}
+                  size="small"
+                  value={tokenWrite ? 'push' : 'pull'}
+                  onChange={value => setTokenWrite(value === 'push')}
+                  options={[
+                    { value: 'pull', label: t('packages.token.pull') },
+                    { value: 'push', label: t('packages.token.push') },
+                  ]}
+                />
                 <Input
                   size="small"
                   autoFocus
@@ -374,7 +411,17 @@ twine upload \\
                   onChange={(e) => setNewTokenName(e.target.value)}
                   className={styles.tokenInput}
                 />
-                <Button type="submit" variant="solid" size="small" disabled={creatingToken || !newTokenName.trim()}>
+                <Input
+                  size="small"
+                  name="registry-token-image"
+                  autoComplete="off"
+                  aria-label={t('packages.token.image')}
+                  placeholder={t('packages.token.image')}
+                  value={tokenRepo}
+                  onChange={(event) => setTokenRepo(event.target.value)}
+                  className={styles.tokenInput}
+                />
+                <Button type="submit" variant="solid" size="small" disabled={creatingToken || !newTokenName.trim() || (tokenRepo.length > 0 && !tokenRepo.trim())}>
                   {t('common.create')}
                 </Button>
                 <Button type="button" variant="ghost" color="neutral" size="small" onClick={() => setShowCreateToken(false)}>
@@ -407,6 +454,7 @@ twine upload \\
                   <div key={tk.id} className={styles.tokenRow}>
                     <div>
                       <div className={styles.tokenName}>{tk.name}</div>
+                      <code>{tk.scope}</code>
                       <div className={styles.tokenMeta}>
                         {t('packages.token.created')}: {new Date(tk.created_at).toLocaleString()}
                         {tk.last_used_at && ` · ${t('packages.token.lastUsed')}: ${new Date(tk.last_used_at).toLocaleString()}`}

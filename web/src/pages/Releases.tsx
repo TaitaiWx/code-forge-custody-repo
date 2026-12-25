@@ -1,6 +1,6 @@
-import { Alert, Badge, Button, Card, Checkbox, Empty, Input, LoadingState, Tag, Textarea, Upload } from 'minerva-design'
+import { Alert, Badge, Button, Card, Checkbox, Empty, Input, LoadingState, Tag, Textarea, TextLink, Upload } from 'minerva-design'
 import { FormEvent, useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { ApiError, Builds, Releases as RelApi, Tags as TagApi, type BuildArtifact, type Release, type Tag as GitTag } from '../api'
 import RelativeTime from '../components/RelativeTime'
 import Markdown from '../components/Markdown'
@@ -43,9 +43,12 @@ export default function ReleasesPage() {
             {t(tags.length === 1 ? 'releases.singleTag' : 'releases.tagCount', { count: tags.length })}
           </p>
         </div>
-        {canWrite && <Button variant="outline" color="neutral" size="small" onClick={() => setShowForm((v) => !v)}>
-          {showForm ? t('common.cancel') : t('releases.new')}
-        </Button>}
+        <div className={styles.line}>
+          <TextLink asChild><Link to={`/packages?${new URLSearchParams({owner,image:name})}`}>{t('packages.images')}</Link></TextLink>
+          {canWrite && <Button variant="outline" color="neutral" size="small" onClick={() => setShowForm((v) => !v)}>
+            {showForm ? t('common.cancel') : t('releases.new')}
+          </Button>}
+        </div>
       </header>
 
       {canWrite && showForm && (

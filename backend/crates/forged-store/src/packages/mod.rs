@@ -18,7 +18,7 @@ pub use publish::{
     PendingRegistryFile, RegistryFile, RegistryPublishCredential, RegistryPublishError,
     RegistryTarget,
 };
-pub use tokens::{RegistryScope, RegistryToken};
+pub use tokens::{RegistryResource, RegistryScope, RegistryToken};
 
 const PACKAGE_FIELDS: &str = "p.id, COALESCE(p.owner_id, 0) AS owner_id, p.org_id,
     p.owner_login, p.registry, p.scope, p.name, p.visibility, p.description, p.created_at, p.updated_at";
