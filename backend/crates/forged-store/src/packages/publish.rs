@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 
-use super::{Pool, RegistryScope, query_packages, tokens::PASSWORD_POLICY};
+use super::{Pool, RegistryResource, RegistryScope, query_packages, tokens::PASSWORD_POLICY};
 use crate::{
     AccountCredential, Store, VerifiedPassword,
     account_credentials::lock_account_credential,
@@ -80,7 +80,7 @@ impl Store {
         let Some(owner) = resolve_owner(&mut tx, &target).await? else {
             return Ok(false);
         };
-        can_publish(&mut tx, &owner, actor, credential).await
+        can_publish(&mut tx, &owner, &target, actor, credential).await
     }
 
     /// The caller holds the registry GC lock until the content is installed
@@ -149,7 +149,7 @@ impl Store {
             Some(org) => namespace_quota(&mut tx, org).await?,
             None => None,
         };
-        if !can_publish(&mut tx, &owner, actor, credential).await? {
+        if !can_publish(&mut tx, &owner, target, actor, credential).await? {
             return Err(RegistryPublishError::Denied);
         }
         let previous = match &quota {
@@ -303,10 +303,19 @@ async fn resolve_owner(
 async fn can_publish(
     tx: &mut UploadTransaction,
     owner: &Namespace,
+    target: &RegistryTarget<'_>,
     actor: i64,
     credential: RegistryPublishCredential<'_>,
 ) -> Result<bool> {
-    match authorized_account(tx, actor, credential).await? {
+    let resource = if target.registry == "docker" && target.scope.is_empty() {
+        RegistryResource::Image {
+            owner: target.owner,
+            name: target.name,
+        }
+    } else {
+        RegistryResource::Unscoped
+    };
+    match authorized_account(tx, actor, credential, resource).await? {
         None => Ok(false),
         Some(admin) if admin || owner.owner_id == Some(actor) => Ok(true),
         Some(_) => match owner.org_id {
@@ -339,6 +348,7 @@ async fn authorized_account(
     tx: &mut UploadTransaction,
     actor: i64,
     credential: RegistryPublishCredential<'_>,
+    resource: RegistryResource<'_>,
 ) -> Result<Option<bool>> {
     let lock = tx.locking_sql("", " FOR SHARE OF u");
     let sql = format!("SELECT u.is_admin <> 0 FROM users u WHERE u.id = $1 AND {ACTIVE_USER}
@@ -385,7 +395,7 @@ async fn authorized_account(
             )
             .context("recheck registry publisher token")?;
             row.is_some_and(|(scope, expiry)| {
-                RegistryScope::from_record(scope).allows(true)
+                RegistryScope::from_record(scope).allows(true, resource)
                     && (expiry.is_empty()
                         || expiry
                             .parse::<Timestamp>()

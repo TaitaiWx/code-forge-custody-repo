@@ -729,8 +729,39 @@ def verify_group_secret_protection(first, second, checkout, ssh, admin_basic, wr
     print("Group approvals verified across Git HTTP and SSH, with normal pushes to a review branch.")
 
 
+def verify_image_permissions(admin, client):
+    challenge = client.request("GET", "/v2/", expected=401, return_headers=True)
+    assert challenge["WWW-Authenticate"].startswith("Basic ")
+    image = "/v2/admin/project/site"
+    digest = "sha256:" + hashlib.sha256(b"site").hexdigest()
+    for scope in ("repository:admin/*:pull", "repository:admin/../site:pull", "repository:admin/site:pull,write:packages"):
+        admin.request("POST", "/api/registry/tokens", {"scope": scope}, expected=400)
+
+    def issue(actions):
+        return admin.request("POST", "/api/registry/tokens", {
+            "name": "site " + actions, "scope": "repository:admin/project/site:" + actions,
+        }, expected=201)
+
+    reader, writer = issue("pull"), issue("pull,push")
+    auth = "Basic " + base64.b64encode(("admin:" + reader["token"]).encode()).decode()
+    publish = "Bearer " + writer["token"]
+    client.request("GET", "/v2/", auth=auth)
+    client.request("POST", image + "/blobs/uploads/?digest=" + digest, b"site", auth=publish, expected=201)
+    assert client.request("GET", image + "/blobs/" + digest, auth=auth) == b"site"
+    client.request("POST", image + "/blobs/uploads/", auth=auth, expected=401)
+    for path in ("/v2/admin/project", image + "-other", "/v2/other/project/site"):
+        client.request("POST", path + "/blobs/uploads/", auth=publish, expected=401)
+        client.request("GET", path + "/tags/list", auth=auth, expected=401)
+    client.request("GET", "/v2/_catalog", auth=auth, expected=401)
+    client.request("GET", "/api/registry/npm/admin/project", auth=auth, expected=401)
+    for token in (reader, writer):
+        admin.request("DELETE", f"/api/registry/tokens/{token['id']}", expected=204)
+    client.request("GET", image + "/blobs/" + digest, auth=auth, expected=401)
+
+
 def verify_organization_registry(first, second, password, audit_file):
     first.request("POST", "/api/auth/login", {"username": "admin", "password": password})
+    verify_image_permissions(first, Client(second.base))
     org = first.request("POST", "/api/orgs", {"name": "packages-team"}, expected=201)
     sink = first.request("POST", "/api/admin/audit-sinks", {
         "kind": "file", "target": str(audit_file), "enabled": True, "filter": "org.member.",

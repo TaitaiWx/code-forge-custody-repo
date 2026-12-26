@@ -64,7 +64,7 @@ async fn create(
     let issuer = method.account(&headers).ok_or_else(unauthorized)?;
     let input: CreateRequest = read_json(request, 8192).await?;
     let name = input.name.trim();
-    if name.len() > 128 || name.chars().any(char::is_control) || input.scope.len() > 256 {
+    if name.len() > 128 || name.chars().any(char::is_control) {
         return Err(api_error(
             StatusCode::BAD_REQUEST,
             "invalid registry token settings",

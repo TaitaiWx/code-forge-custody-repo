@@ -18,6 +18,7 @@ export default function ArtifactsPage() {
     <header className={styles.row}>
       <h2>{t('work.artifacts')}</h2>
       <div className={styles.line}>
+        <TextLink asChild><Link to={`/packages?${new URLSearchParams({owner,image:name})}`}>{t('packages.images')}</Link></TextLink>
         {canWrite && <TextLink asChild><Link to={base + '/releases'}>{t('releases.title')}</Link></TextLink>}
         {canManageEnvironment && <TextLink asChild><Link to={base + '/deployments'}>{t('deploy.title')}</Link></TextLink>}
       </div>

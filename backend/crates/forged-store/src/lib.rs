@@ -183,7 +183,8 @@ pub use packages::{
     NpmPackageState, NpmRelease, NpmRevisionChange, OciDependency, OciManifestPublication,
     OciObjectKind, OciReference, OciUploadChange, Package, PackageAccess, PackageSummary,
     PackageVersion, PendingRegistryFile, RegistryBlob, RegistryFile, RegistryManifestRoot,
-    RegistryPublishCredential, RegistryPublishError, RegistryScope, RegistryTarget, RegistryToken,
+    RegistryPublishCredential, RegistryPublishError, RegistryResource, RegistryScope,
+    RegistryTarget, RegistryToken,
 };
 pub use passkeys::{
     PasskeyError, PasskeyLogin, PasskeyRegistration, StoredPasskey, VerifiedPasskeyUse,

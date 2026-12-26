@@ -17,7 +17,9 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use forged_store::{Identity, Package, PackageAccess, RegistryPublishCredential, VerifiedPassword};
+use forged_store::{
+    Identity, Package, PackageAccess, RegistryPublishCredential, RegistryResource, VerifiedPassword,
+};
 use zeroize::Zeroizing;
 
 use super::{
@@ -131,6 +133,29 @@ async fn authenticate(
     headers: &HeaderMap,
     write: bool,
 ) -> Result<Option<(Identity, Credential)>, Error> {
+    authenticate_resource(state, headers, write, RegistryResource::Unscoped).await
+}
+
+async fn token_actor(
+    state: &RepositoryState,
+    token: &[u8],
+    write: bool,
+    resource: RegistryResource<'_>,
+) -> Result<(Identity, Credential), Error> {
+    let actor = state
+        .store
+        .authenticate_registry_token(token, write, resource)
+        .await?
+        .ok_or(Error::Unauthorized)?;
+    Ok((actor, Credential::Token(Zeroizing::new(token.to_vec()))))
+}
+
+async fn authenticate_resource(
+    state: &RepositoryState,
+    headers: &HeaderMap,
+    write: bool,
+    resource: RegistryResource<'_>,
+) -> Result<Option<(Identity, Credential)>, Error> {
     let mut values = headers.get_all(header::AUTHORIZATION).iter();
     let authorization = values.next().map(|value| value.as_bytes());
     if values.next().is_some() {
@@ -150,11 +175,7 @@ async fn authenticate(
         return Err(Error::Invalid);
     }
     if let Some(token) = authorization.strip_prefix(b"Bearer ") {
-        return Ok(state
-            .store
-            .authenticate_registry_token(token, write)
-            .await?
-            .map(|actor| (actor, Credential::Token(Zeroizing::new(token.to_vec())))));
+        return token_actor(state, token, write, resource).await.map(Some);
     }
     let Some(credentials) = basic_credentials(authorization).map(Zeroizing::new) else {
         return Ok(None);
@@ -164,11 +185,7 @@ async fn authenticate(
     };
     let secret = &credentials[separator + 1..];
     if secret.starts_with(b"fpr_") {
-        return Ok(state
-            .store
-            .authenticate_registry_token(secret, write)
-            .await?
-            .map(|actor| (actor, Credential::Token(Zeroizing::new(secret.to_vec())))));
+        return token_actor(state, secret, write, resource).await.map(Some);
     }
     let (Ok(username), Ok(secret)) = (
         std::str::from_utf8(&credentials[..separator]),

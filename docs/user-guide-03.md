@@ -236,7 +236,9 @@ Kubernetes 缓存还需镜像提供 `uname -m`。Runner 从 Pod 读取执行架�
 
 ## 包仓库
 
-从「包仓库 → 注册令牌」创建 `fpr_…` 令牌，只展示一次。个人包使用个人命名空间。组织所有者和管理员可发布组织包，组织成员可拉取私有组织包。仅拉取时，可用 [注册令牌 API](api-04.md#认证) 创建 `read:packages` 令牌。
+「版本发布」和「构建产物」中的压缩包不会自动成为容器镜像。通过「容器镜像」查看同名 OCI 包。推送后可按标签查看版本，部署建议复制带 `@sha256:` 摘要的拉取命令。
+
+在「包仓库 → 注册令牌」填写镜像路径（如 `acme/myimage`），为部署节点选「读取」，为发布端选「读取与推送」。留空路径会授权账号可访问的全部包。令牌只展示一次。组织所有者和管理员可发布组织包，组织成员可拉取私有组织包。
 
 先将令牌放入 `FORGED_REGISTRY_TOKEN` 环境变量，并替换下例的主机名、用户和命名空间。
 
@@ -244,6 +246,7 @@ Kubernetes 缓存还需镜像提供 `uname -m`。Runner 从 Pod 读取执行架�
 printf '%s' "$FORGED_REGISTRY_TOKEN" | docker login forge.example.com -u alice --password-stdin
 docker tag myimage forge.example.com/acme/myimage:v1
 docker push forge.example.com/acme/myimage:v1
+docker pull forge.example.com/acme/myimage:v1
 ```
 
 - **npm**。对 `@acme/library`，在 `.npmrc` 设置 `@acme:registry=https://forge.example.com/api/registry/npm/` 和 `//forge.example.com/api/registry/npm/:_authToken=${FORGED_REGISTRY_TOKEN}`，再运行 `npm publish`。
